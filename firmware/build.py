@@ -77,7 +77,8 @@ def in_docker(argv):
                           stderr=subprocess.DEVNULL).returncode == 0
     if not have:
         print("building the toolchain image %s (once)..." % DOCKER_IMAGE, flush=True)
-        if subprocess.run(["docker", "build", "-q", "-t", DOCKER_IMAGE, str(ROOT)]).returncode:
+        # not quiet: when apt fails inside the image, its own error is the only clue (a CI log shows nothing else)
+        if subprocess.run(["docker", "build", "-t", DOCKER_IMAGE, str(ROOT)]).returncode:
             fail("docker build failed")
     cmd = ["docker", "run", "--rm", "-e", "LANG=C.UTF-8", "-v", "%s:/fw" % ROOT, DOCKER_IMAGE,
            "python3", "/fw/build.py"] + argv
