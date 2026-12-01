@@ -118,6 +118,26 @@ h1.page .count { margin-left: 12px; font-size: 13px; font-weight: 500; letter-sp
 .drv-extra > summary::before { content: "›"; width: 10px; color: var(--text-3); transition: transform .12s; }
 .drv-extra[open] > summary::before { transform: rotate(90deg); }
 .drv-extra > summary .faint { font-weight: 400; font-size: 12.5px; }
+.drv-note { margin: 0; padding: 0 16px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.drv-note.locked { color: var(--caution); }
+
+/* track layout: one line above the session, records are kept per layout */
+.layout-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 16px; margin-bottom: var(--gap); }
+.layout-field { display: flex; align-items: center; gap: 12px; flex: 1 1 320px; max-width: 460px; }
+.layout-label { font-weight: 600; white-space: nowrap; }
+.layout-field .input { flex: 1; min-width: 0; }
+.layout-bar p { margin: 0; flex: 1 1 260px; }
+
+/* saved drivers: chips under the table, with their best lap on the track in use */
+.roster-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 16px 16px; }
+.roster-list > p { margin: 0; }
+.roster-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px 0 12px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--raised); }
+.roster-chip .swatch { width: 12px; height: 12px; border-radius: 50%; }
+.roster-name { font-weight: 550; }
+.roster-chip .faint { font-size: 12.5px; }
+.roster-best { font-size: 12.5px; color: var(--sb); }
+.icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer; }
+.icon-btn:hover { background: var(--hover); color: var(--text); }
 
 /* ------------------------------------------------------------ history */
 
@@ -143,6 +163,20 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .h-title .faint { font-size: 12.5px; }
 .h-winner-m { display: none; }
 .h-winner { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* records: best lap per driver on one track layout */
+.records { margin-bottom: var(--gap); }
+.records-pick { display: flex; align-items: center; gap: 8px; }
+.records-layout { width: auto; min-width: 160px; }
+.rec-row { display: grid; grid-template-columns: 28px minmax(0, 1.4fr) 120px minmax(0, 1fr) 132px; align-items: center; gap: 0 16px; padding: 0 16px; min-height: 48px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.rec-row.head { min-height: 36px; border-top: 0; white-space: nowrap; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.rec-row > .r { text-align: right; }
+a.rec-row:hover { background: var(--raised); }
+a.rec-row:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
+.rec-pos { color: var(--text-3); font-weight: 600; text-align: center; }
+.rec-time { font-size: 15px; font-weight: 650; }
+a.rec-row:nth-child(2) .rec-time { color: var(--sb); }
+.rec-note { margin: 0; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
 
 .back { margin: 0 0 8px -10px; }
 .hist-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
@@ -355,6 +389,8 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
   .drv-head { display: none; }
   .drv-row { grid-template-columns: 40px 28px minmax(0, 1fr); gap: 10px 14px; }
   .drv-row > :nth-child(n + 4) { grid-column: 3; }
+  .rec-row { grid-template-columns: 28px minmax(0, 1fr) 120px; }
+  .rec-row > .rec-car, .rec-row > .rec-date { display: none; }
 
   .hist-rows .hrow, .hist-rows.with-laps .hrow { grid-template-columns: 96px minmax(0, 1fr) 64px; }
   .hist-rows .hrow > :nth-child(n + 4) { display: none; }

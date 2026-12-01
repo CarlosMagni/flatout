@@ -50,7 +50,9 @@ is `hello.client`),
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title}` | new session (state `grid`) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
-| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?}]` | drivers |
+| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster` |
+| `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
+| `layout.set` | `name` (40 chars max, `""` = no name) | the track layout in use (`meta.layout`), written in each recorded session; refused (`session`) while a session runs |
 | `bot.claim` | `slot`, `free?` | claim the slot for this agent (turns it into a bot, throttle 0) |
 | `bot.act` | `slot`, `throttle?` (0..15), `lane?` (bool) — or `actions: [{slot, throttle?, lane?}, …]` | agent action; refreshes the dead-man switch (without `throttle` it only refreshes: the throttle is unchanged) |
 | `episode.reset` | `slot` | `training` session (AI training): new episode for this slot; the lap in progress (the one containing the stop) does not count. Returns the episode number |
@@ -69,6 +71,7 @@ is `hello.client`),
 | `laps` | `slot?` | all the laps of the session |
 | `results` | | ranking + laps |
 | `sessions.list` / `sessions.get` | `session_id` | recorded sessions (also `GET /api/sessions/<id>`) |
+| `records.get` | | `{layout, layouts, records: {layout: [{name, ms, color, car, session, started}]}}`: each driver's best lap per layout, fastest first. Laps people drove only (no bot slot, no neutralized lap, no AI training, no default name); the virtual CU's sessions only while it is the CU in use |
 | `sim.drop_link` | `seconds` | simulator: cut the link (watchdog test) |
 | `firmware.images` | | available `.HMF` images (the ones you imported): `{id, name, label, tag, lines, size, sha256, source, status, issue, warning}` — `tag` and `status` (`recommended`, `stock`, `superseded`, `defective`, `unknown`) come from `firmware/manifest.json`, decided by the file's SHA-256 only (never its name) |
 | `firmware.build_status` | | `{state, log, available, missing}`: `state` is `idle`, `building`, `done` or `failed`; `missing` lists the manifest tags not built yet |

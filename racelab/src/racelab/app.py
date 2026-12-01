@@ -21,7 +21,7 @@ from . import __version__, update
 from .bots.manager import BotManager
 from .bots.brain import pilots_meta
 from .bots.profiles import PROFILE_LABELS, PROFILES
-from .config import Config, apply_connection_choice, save_overrides
+from .config import DEFAULT_NAMES, Config, apply_connection_choice, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
@@ -46,6 +46,7 @@ from .hwtest import HwTestBench
 from .race.engine import RaceEngine
 from .race.modes import SESSION_TYPES, SessionSettings
 from .race.recorder import SessionRecorder
+from .race.records import name_key, records
 from .race.tower import TowerManager
 from .track import TrackError, TrackFeed
 
@@ -74,7 +75,7 @@ def live_walk_steps(level: int, current: int) -> int:
     return (level - current) % LIVE_LEVELS
 # during a flash, only these commands go through (reads + flash control)
 FIRMWARE_SAFE_OPS = frozenset({
-    "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get",
+    "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get", "records.get",
     "firmware.images", "firmware.status", "firmware.abort", "firmware.build_status", "cu.scan", "interface.scan", "interface.bt_scan",
     "track.set", "track.positions", "track.clear", "connector.set", "connector.clear",
 })
@@ -187,6 +188,7 @@ class RaceLabApp:
         self.bots.load_profiles(cfg.bots)
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
+        self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
@@ -503,6 +505,8 @@ class RaceLabApp:
         self._event(name, data)
 
     def _on_bot_event(self, name: str, data: dict[str, Any]) -> None:
+        if name == "bot" and data.get("driver") != "manual" and self._recording:
+            self._bot_slots.add(data["slot"])  # the fader is a person driving, the rest is the computer
         if name == "agent_lost" and data.get("reason") == "estop":
             self._log("warn", f"E-STOP: agent {data['agent']} must call bot.claim again (slot {data['slot'] + 1})",
                       "agent_estop", agent=data["agent"], car=data["slot"] + 1)
@@ -524,16 +528,22 @@ class RaceLabApp:
             "session": self.engine.settings.to_dict(),
             "mode": self.mode,
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
+            "layout": self.cfg.layout,
             "link": {k: self.link_info.get(k) for k in ("transport", "version", "bots_supported",
                                                          "bot_transport", "bot_module")},
             "started": time.time(),
         })
         self._recording = True
+        self._bot_slots = set(self.bots.computer_slots())
 
     def _end_recording(self) -> None:
         self._recording = False
         try:
-            self.recorder.end(self.engine.results())
+            # drivers and layout again: they may have changed between `grid` and the start;
+            # the bots' slots let the records keep only the laps people drove
+            self.recorder.end({**self.engine.results(),
+                               "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
+                               "layout": self.cfg.layout, "bot_slots": sorted(self._bot_slots)})
         except Exception:
             logger.exception("session recording")
 
@@ -613,6 +623,8 @@ class RaceLabApp:
             "pilots": pilots_meta(),  # race brain: the driving models, in the UI's selector order
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
+            "roster": self.cfg.roster,
+            "layout": self.cfg.layout,
             "safety": dataclasses.asdict(self.cfg.safety),
             "api": {"state_hz": self.cfg.api.state_hz, "auth": bool(self.cfg.api.token)},
             "track": self.track_geometry(),
@@ -778,6 +790,9 @@ class RaceLabApp:
 
     # drivers
     def _op_drivers(self, args, client):
+        if self.engine.state not in IDLE_STATES:
+            # a car's laps belong to the driver on its controller: no swapping in the middle of a race
+            raise OpError("end the session before changing the drivers", "session")
         by_slot = {d.slot: d for d in self.cfg.drivers}
         for item in args["drivers"]:
             d = by_slot[int(item["slot"])]
@@ -788,8 +803,40 @@ class RaceLabApp:
             if not (isinstance(d.color, str) and d.color.startswith("#") and len(d.color) == 7):
                 raise OpError("color: #rrggbb format expected")
         self.engine.set_drivers(self.cfg.drivers)
+        for d in self.cfg.drivers:
+            if d.slot < 6 and d.name not in DEFAULT_NAMES:
+                self._remember_driver(d.name, d.color, d.car)
         self._save()
         return [dataclasses.asdict(d) for d in self.cfg.drivers]
+
+    def _remember_driver(self, name: str, color: str, car: str) -> None:
+        """Add or update a saved driver (matched by name, case aside)."""
+        entry = {"name": name, "color": color, "car": car}
+        for i, p in enumerate(self.cfg.roster):
+            if name_key(p["name"]) == name_key(name):
+                self.cfg.roster[i] = entry
+                return
+        self.cfg.roster.append(entry)
+
+    def _op_roster_remove(self, args, client):
+        """Forget a saved driver; the controllers and the recorded sessions are left as they are."""
+        key = name_key(str(args["name"]))
+        self.cfg.roster = [p for p in self.cfg.roster if name_key(p["name"]) != key]
+        self._save()
+        return self.cfg.roster
+
+    def _op_layout_set(self, args, client):
+        if self.engine.state not in IDLE_STATES:
+            raise OpError("end the session before changing the track layout", "session")
+        self.cfg.layout = str(args.get("name") or "").strip()[:40]
+        self._save()
+        return self.cfg.layout
+
+    def _op_records(self, args, client):
+        """Best lap per driver and layout; the virtual CU's sessions only when it is the CU in use."""
+        best = records(self.cfg.data_path / "sessions", sim=self.link_info["transport"] == "sim")
+        layouts = sorted(set(best) | ({self.cfg.layout} if self.cfg.layout else set()), key=str.casefold)
+        return {"layout": self.cfg.layout, "layouts": layouts, "records": best}
 
     # bots (advanced mode)
     def _require_enabled(self, slot: int) -> None:
@@ -1202,6 +1249,9 @@ class RaceLabApp:
         "race.stop": _op_stop,
         "cu.press": _op_press,
         "drivers.update": _op_drivers,
+        "roster.remove": _op_roster_remove,
+        "layout.set": _op_layout_set,
+        "records.get": _op_records,
         "bot.take": _op_bot_take,
         "bot.release": _op_bot_release,
         "bot.throttle": _op_bot_throttle,

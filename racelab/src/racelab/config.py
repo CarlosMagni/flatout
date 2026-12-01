@@ -5,7 +5,7 @@ Three layers, the last one wins:
 2. the TOML file (`--config`, else `./racelab.toml`, else
    `~/.racelab/racelab.toml`), see `racelab.example.toml`;
 3. the settings changed from the UI (`<data_dir>/settings.json`: drivers,
-   session settings, bot profiles).
+   session settings, bot profiles, saved drivers, track layout).
 """
 
 from __future__ import annotations
@@ -149,6 +149,9 @@ class Config:
     sim: SimConfig = field(default_factory=SimConfig)
     drivers: list[DriverConfig] = field(default_factory=default_drivers)
     bots: dict[str, Any] = field(default_factory=dict)  # profiles per slot ("0".."5")
+    # saved drivers ({name, color, car}): who can be put on a controller, kept when not racing
+    roster: list[dict[str, str]] = field(default_factory=list)
+    layout: str = ""  # name of the track layout in use: records are kept per layout
     source: str | None = None  # loaded TOML file
     # last CU chosen in the UI ({"transport", "device", "stock"}): only this
     # value is saved, never a command-line option
@@ -199,6 +202,16 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
                 _merge_section(by_slot[slot], item, f"drivers.{slot}")
         elif key == "bots":
             cfg.bots.update({str(k): v for k, v in value.items()})
+        elif key == "roster":
+            if not isinstance(value, list) or not all(
+                    isinstance(p, dict) and isinstance(p.get("name"), str) for p in value):
+                raise ConfigError("invalid saved drivers")
+            cfg.roster = [{"name": p["name"], "color": str(p.get("color", "")), "car": str(p.get("car", ""))}
+                          for p in value]
+        elif key == "layout":
+            if not isinstance(value, str):
+                raise ConfigError(f"invalid track layout: {value!r}")
+            cfg.layout = value
         elif key == "connection_choice":
             if value:
                 apply_connection_choice(cfg, value)
@@ -286,11 +299,13 @@ def load_config(path: str | None = None, *, overrides: bool = True,
 
 
 def save_overrides(cfg: Config) -> Path:
-    """Persist what the UI can change (drivers, session, bots)."""
+    """Persist what the UI can change (drivers, session, bots, saved drivers, layout)."""
     data = {
         "drivers": [dataclasses.asdict(d) for d in cfg.drivers],
         "race": {"session": cfg.race.session},
         "bots": cfg.bots,
+        "roster": cfg.roster,
+        "layout": cfg.layout,
     }
     if cfg.interface_choice is not None:
         data["interface_choice"] = cfg.interface_choice

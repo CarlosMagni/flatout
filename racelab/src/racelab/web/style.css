@@ -892,6 +892,14 @@ body.bigscreen { background: #000; overflow: hidden; }
 
 .bs-empty { display: grid; place-content: center; text-align: center; font-size: 6vh; font-weight: 700; }
 .bs-empty-sub { margin-top: 1.5vh; font-size: 3vh; font-weight: 500; color: #8a8d94; }
+.bs-records { display: grid; gap: 1.2vh; width: min(70vw, 110vh); margin: 6vh auto 0; text-align: left; }
+.bs-records-title { margin-bottom: .6vh; font-size: 2.4vh; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #8a8d94; text-align: center; }
+.bs-record { display: grid; grid-template-columns: 6vh minmax(0, 1fr) auto; align-items: center; gap: 2vw; padding: 1.4vh 2.5vh; border-radius: 1.2vh; background: #0f1013; font-size: 4.2vh; font-weight: 700; }
+.bs-record-pos { color: #8a8d94; text-align: center; }
+.bs-record-name { display: flex; align-items: center; gap: 1.5vh; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-record-name i { flex: none; width: 2.2vh; height: 2.2vh; border-radius: 50%; }
+.bs-record-time { font-variant-numeric: tabular-nums; }
+.bs-records-title + .bs-record .bs-record-time { color: #d29bff; }
 
 .bs-overlay { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 5vh; background: rgba(0, 0, 0, .72); pointer-events: none; }
 .bs-banner { padding: 2.5vh 6vh; border-radius: 2vh; font-size: 11vh; font-weight: 900; letter-spacing: .04em; }

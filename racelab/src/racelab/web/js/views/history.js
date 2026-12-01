@@ -99,8 +99,10 @@ export class HistoryView {
     const token = ++this.seq;
     this.status = "loading";
     const body = h("div", {}, stateBlock("loading", t("common.loading")));
-    this.wrap.replaceChildren(h("h1.page", { text: t("nav.history") }), h("section.panel.hist-list", {}, body));
+    const records = h("section.panel.records");
+    this.wrap.replaceChildren(h("h1.page", { text: t("nav.history") }), records, h("section.panel.hist-list", {}, body));
     if (!store.online) return; // the list loads on `hello` (see hello())
+    this.loadRecords(records, token);
     try {
       const rows = await request("sessions.list");
       if (token !== this.seq) return;
@@ -147,6 +149,49 @@ export class HistoryView {
     body.replaceChildren(list);
     const head = this.wrap.querySelector("h1.page");
     if (head) head.append(h("span.count", { text: t("history.count", { n: items.length }) }));
+  }
+
+  // ------------------------------------------------------------ records
+
+  async loadRecords(panel, token) {
+    try {
+      const data = await request("records.get");
+      if (token === this.seq) this.renderRecords(panel, data);
+    } catch {
+      panel.remove(); // the session list does not need them
+    }
+  }
+
+  renderRecords(panel, data, layout) {
+    const label = (name) => name || t("records.unnamed");
+    const layouts = data.layouts.includes(data.layout) ? data.layouts : [data.layout, ...data.layouts];
+    // the layout in use, unless it has no record yet and another one has
+    const shown = layout ?? (data.records[data.layout] || !layouts.some((l) => data.records[l])
+      ? data.layout : layouts.find((l) => data.records[l]));
+    let picker = h("span.dim", { text: label(shown) });
+    if (layouts.length > 1) {
+      picker = h("select.input.records-layout", { "aria-label": t("records.layout") },
+        ...layouts.map((l) => h("option", { value: l, text: label(l) })));
+      picker.value = shown;
+      picker.addEventListener("change", () => this.renderRecords(panel, data, picker.value));
+    }
+    const rows = (data.records[shown] || []).slice(0, 10);
+    const list = rows.length
+      ? h("div.rec-rows", {},
+        h("div.rec-row.head", { "aria-hidden": "true" }, h("div"), h("div", { text: t("records.col.driver") }),
+          h("div.r", { text: t("records.col.best") }), h("div.rec-car", { text: t("records.col.car") }), h("div.rec-date", { text: t("records.col.date") })),
+        ...rows.map((r, i) => h("a.rec-row", { href: `#/history/${encodeURIComponent(r.session)}` },
+          h("div.rec-pos.num", { text: i + 1 }),
+          h("div.h-winner", {}, h("span.swatch", { style: { background: r.color } }), h("span", { text: r.name })),
+          h("div.r.num.rec-time", { text: lapTime(r.ms) }),
+          h("div.dim.rec-car", { text: r.car || "—" }),
+          h("div.dim.num.rec-date", { text: dateTime(epochOf(r.started, r.session)) ?? "—" }))))
+      : stateBlock("empty", t("records.empty"));
+    panel.replaceChildren(
+      h("div.panel-head", {}, h("h2", { text: t("records.title") }), h("span.spacer"),
+        h("label.records-pick", {}, h("span.dim.small", { text: t("records.layout") }), picker)),
+      list,
+      h("p.note.rec-note", { text: store.state?.link?.transport === "sim" ? t("records.sim") : t("records.note") }));
   }
 
   // ------------------------------------------------------------ detail

@@ -367,6 +367,10 @@ class BotManager:
     def active_slots(self) -> list[int]:
         return [s.slot for s in self.slots if s.driver is not None]
 
+    def computer_slots(self) -> list[int]:
+        """Slots the computer drives (a profile or an agent): the fader is a person driving."""
+        return [s.slot for s in self.slots if s.driver not in (None, "manual")]
+
     # ------------------------------------------------------------ helpers
 
     def _check_usable(self) -> None:

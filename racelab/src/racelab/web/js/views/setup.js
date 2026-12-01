@@ -1,9 +1,9 @@
 // Session screen: pick a type, set its parameters, put it on the grid, then
 // manage the drivers (name, color, car).
-import { IDLE_STATES, STATE_LABEL, h, inkOn, setText, toggle } from "../dom.js";
+import { IDLE_STATES, STATE_LABEL, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { isAdvanced, refreshMeta, sessionDescription, sessionLabel, store } from "../store.js";
-import { Segmented, Stepper, Toggle, run } from "../ui/components.js";
+import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
+import { Segmented, Stepper, Toggle, run, toast } from "../ui/components.js";
 
 const DEFAULT_MINUTES = { practice: 10, qualifying: 5, endurance: 30 };
 const SAVE_DELAY_MS = 400;
@@ -27,6 +27,8 @@ const PALETTE = [
 ];
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// a driver's identity is the name, case and surrounding spaces aside (race/records.py name_key)
+const nameKey = (name) => String(name || "").trim().toLocaleLowerCase();
 const laps = (n) => t("unit.laps", { n });
 
 // client-side port of the server's format_duration(): 90 -> "1 min 30 s" (the placeholders and hints
@@ -149,15 +151,18 @@ export class SetupView {
       title: "",
     };
 
+    this.buildLayout();
     this.buildTypes();
     this.buildParams();
     this.buildDrivers();
 
     this.page.replaceChildren(
       h("h1.page", { text: t("setup.title") }),
+      this.layoutPanel,
       h("div.setup-grid", {}, this.typesPanel, this.paramsPanel),
       this.driversPanel);
     this.built = true;
+    this.loadRecords();
 
     const allowed = this.types.filter((type) => this.allowed(type));
     const wanted = this.types.find((type) => type.key === last.type && this.allowed(type)) || allowed[0] || this.types[0];
@@ -168,6 +173,44 @@ export class SetupView {
 
   allowed(type) {
     return !type.advanced_only || isAdvanced();
+  }
+
+  // ---- track layout: the records are kept per layout
+
+  buildLayout() {
+    this.layoutNames = h("datalist", { id: "layout-names" });
+    this.layoutInput = h("input.input", {
+      type: "text", maxlength: 40, autocomplete: "off", spellcheck: "false", list: "layout-names",
+      placeholder: t("setup.layout_placeholder"), "aria-describedby": "layout-hint",
+    });
+    this.layoutInput.value = store.meta.layout || "";
+    this.layoutInput.addEventListener("change", () => this.saveLayout());
+    this.layoutPanel = h("section.panel.layout-bar", {},
+      h("label.layout-field", {}, h("span.layout-label", { text: t("setup.layout") }), this.layoutInput),
+      h("p.dim.small", { id: "layout-hint", text: t("setup.layout_hint") }),
+      this.layoutNames);
+  }
+
+  async saveLayout() {
+    const name = this.layoutInput.value.trim();
+    if (name === (store.meta.layout || "")) return;
+    try {
+      await run("layout.set", { name }, name ? t("setup.layout_saved", { name }) : t("setup.layout_cleared"));
+      await refreshMeta().catch(() => {});
+      this.loadRecords();
+    } catch {
+      this.layoutInput.value = store.meta.layout || "";
+    }
+  }
+
+  async loadRecords() {
+    try {
+      this.records = await request("records.get");
+    } catch {
+      return; // the bests next to the saved drivers are a bonus: the page works without them
+    }
+    this.layoutNames.replaceChildren(...this.records.layouts.filter(Boolean).map((name) => h("option", { value: name })));
+    this.renderRoster();
   }
 
   currentType() {
@@ -407,6 +450,10 @@ export class SetupView {
     }
 
     toggle(this.busyBox, "hidden", !busy);
+    // a car's laps belong to the driver on its controller: no reassigning during a race (the server refuses too)
+    this.rows.forEach((r) => r?.setLocked(busy));
+    this.layoutInput.disabled = busy;
+    toggle(this.lockedNote, "hidden", !busy);
     setText(this.busyText, t("setup.busy", {
       title: sess.title || t("setup.untitled"),
       state: (STATE_LABEL[sess.state] || sess.state || "").toLowerCase(),
@@ -430,15 +477,25 @@ export class SetupView {
     const main = h("div.drv-list");
     const extra = h("div.drv-list");
     for (const d of drivers) {
-      const row = new DriverRow(d, (r) => this.touch(r));
+      const row = new DriverRow(d, (r) => this.touch(r), (r, before) => this.pick(r, before));
       this.rows[d.slot] = row;
       (d.slot < 6 ? main : extra).append(row.el);
     }
     const specialOn = drivers.some((d) => d.slot >= 6 && d.enabled);
     this.saveState = h("span.save-state", { role: "status", "aria-live": "polite" });
     this.retry = h("button.btn.ghost.sm.hidden", { type: "button", onclick: () => this.flush() }, t("common.retry"));
+    this.rosterNames = h("datalist", { id: "roster-names" });
+    this.lockedNote = h("p.drv-note.locked.hidden", { text: t("setup.locked") });
+    this.rosterCount = h("span.faint");
+    this.rosterBox = h("div.roster-list");
+    this.roster = h("details.drv-extra.roster", { open: true },
+      h("summary", {}, h("span", { text: t("setup.roster") }), this.rosterCount),
+      this.rosterBox);
     this.driversPanel = h("section.panel.drivers", {},
       h("div.panel-head", {}, h("h2", { text: t("setup.drivers") }), h("span.spacer"), this.saveState, this.retry),
+      h("p.drv-note", { text: t("setup.drivers_hint") }),
+      this.lockedNote,
+      this.rosterNames,
       h("div.drv-head", { "aria-hidden": "true" },
         h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span", { text: t("setup.col.color") })),
       main,
@@ -446,8 +503,63 @@ export class SetupView {
         ? h("details.drv-extra", { open: specialOn },
           h("summary", {}, h("span", { text: t("setup.special") }), h("span.faint", { text: t("setup.special_desc") })),
           extra)
-        : null);
+        : null,
+      this.roster);
     this.setSave("idle");
+    this.renderRoster();
+  }
+
+  // a name was typed or picked in a row: a saved driver already on another controller swaps with it,
+  // a saved driver brings their car and colour
+  pick(row, before) {
+    const key = nameKey(row.model.name);
+    if (!key || key === nameKey(before.name)) return;
+    const other = this.rows.find((r) => r && r !== row && r.slot < 6 && nameKey(r.model.name) === key);
+    if (other) {
+      const moved = { name: other.model.name, color: other.model.color, car: other.model.car };
+      other.assign({ name: before.name, color: before.color, car: before.car });
+      row.assign(moved);
+      this.touch(other);
+      toast(t("setup.swapped", { a: moved.name, x: row.slot + 1, b: before.name, y: other.slot + 1 }));
+    } else {
+      const saved = (store.meta.roster || []).find((p) => nameKey(p.name) === key);
+      if (saved) row.assign({ name: saved.name, color: saved.color || row.model.color, car: saved.car || "" });
+    }
+    this.touch(row);
+  }
+
+  renderRoster() {
+    if (!this.rosterBox) return;
+    const roster = store.meta?.roster || [];
+    this.rosterNames.replaceChildren(...roster.map((p) => h("option", { value: p.name })));
+    setText(this.rosterCount, t("setup.roster_count", { n: roster.length }));
+    const best = new Map((this.records?.records?.[this.records.layout] || []).map((r) => [nameKey(r.name), r.ms]));
+    if (!roster.length) {
+      this.rosterBox.replaceChildren(h("p.dim.small", { text: t("setup.roster_empty") }));
+      return;
+    }
+    this.rosterBox.replaceChildren(...roster.map((p) => {
+      const ms = best.get(nameKey(p.name));
+      const forget = h("button.icon-btn", {
+        type: "button", title: t("setup.roster_remove", { name: p.name }), "aria-label": t("setup.roster_remove", { name: p.name }),
+        onclick: () => this.forget(p.name),
+      }, s("svg", { viewBox: "0 0 24 24", width: 14, height: 14, fill: "none", stroke: "currentColor", "stroke-width": 2.2,
+        "stroke-linecap": "round", "aria-hidden": "true" }, s("path", { d: "M6 6l12 12M18 6L6 18" })));
+      return h("div.roster-chip", {},
+        h("span.swatch", { style: { background: p.color || "var(--line-2)" } }),
+        h("span.roster-name", { text: p.name }),
+        p.car ? h("span.faint", { text: p.car }) : null,
+        ms ? h("span.roster-best.num", { text: t("setup.roster_best", { time: lapTime(ms) }) }) : null,
+        forget);
+    }));
+  }
+
+  async forget(name) {
+    try {
+      await run("roster.remove", { name }, t("setup.roster_removed", { name }));
+      await refreshMeta().catch(() => {});
+      this.renderRoster();
+    } catch { /* toast already shown */ }
   }
 
   driverModels() {
@@ -497,6 +609,7 @@ export class SetupView {
       await run("drivers.update", { drivers: sent.map((s) => s.payload) });
       sent.forEach(({ row, payload }) => row.markSaved(payload));
       await refreshMeta().catch(() => {});
+      this.renderRoster(); // a new name is a new saved driver
     } catch {
       failed = true;
       sent.forEach(({ row }) => this.dirty.add(row.slot));
@@ -528,7 +641,7 @@ export class SetupView {
 // ============================================================ driver row
 
 class DriverRow {
-  constructor(driver, onChange) {
+  constructor(driver, onChange, onPick) {
     this.slot = driver.slot;
     this.onChange = onChange;
     const label = SPECIAL_NAMES[driver.slot] || t("driver.n", { n: driver.slot + 1 });
@@ -537,7 +650,10 @@ class DriverRow {
 
     this.toggle = Toggle(driver.enabled, (on) => { this.model.enabled = on; this.paint(); this.onChange(this); }, t("driver.enable", { label }));
     this.carno = h("span.carno", { text: driver.slot + 1 });
-    this.name = h("input.input", { type: "text", maxlength: NAME_MAX, autocomplete: "off", spellcheck: "false", "aria-label": t("driver.aria_name", { label }) });
+    this.name = h("input.input", {
+      type: "text", maxlength: NAME_MAX, autocomplete: "off", spellcheck: "false",
+      list: driver.slot < 6 ? "roster-names" : null, "aria-label": t("driver.aria_name", { label }),
+    });
     this.car = h("input.input", { type: "text", maxlength: CAR_MAX, autocomplete: "off", placeholder: t("driver.car_placeholder"), "aria-label": t("driver.aria_car", { label }) });
     this.swatches = h("div.swatches", { role: "radiogroup", "aria-label": t("driver.aria_color", { label }) });
     radioGroup(this.swatches);
@@ -547,6 +663,7 @@ class DriverRow {
       this.paintName();
       this.onChange(this);
     });
+    this.name.addEventListener("focus", () => { this.before = { ...this.model }; });
     this.name.addEventListener("change", () => {
       // field left empty: go back to the last saved name
       if (!this.name.value.trim()) {
@@ -554,12 +671,33 @@ class DriverRow {
         this.model.name = this.saved.name;
         this.paintName();
         this.onChange(this);
+      } else if (onPick && this.slot < 6) {
+        onPick(this, this.before || this.saved);
       }
+      this.before = { ...this.model };
     });
     this.car.addEventListener("input", () => { this.model.car = this.car.value; this.onChange(this); });
 
     this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, this.car, this.swatches);
     this.load(driver);
+  }
+
+  // name, car and colour from a saved driver or a swap; the controller's on/off stays
+  assign({ name, color, car }) {
+    Object.assign(this.model, { name, color, car });
+    this.customColor = PALETTE.some((p) => p.hex === color) ? null : color;
+    this.name.value = name;
+    this.car.value = car;
+    this.renderSwatches();
+    this.paintName();
+    this.paint();
+  }
+
+  setLocked(locked) {
+    if (this.locked === locked) return;
+    this.locked = locked;
+    this.name.disabled = this.car.disabled = this.toggle.input.disabled = locked;
+    for (const btn of this.swatches.children) btn.disabled = locked;
   }
 
   load(driver) {

@@ -2,7 +2,7 @@
 // Everything is sized on the screen height; F = fullscreen.
 import { STATE_LABEL, clock, gap, h, inkOn, lapTime, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { onEvent, rankedByBestLap, sessionCounter, sessionLabel, store } from "../store.js";
+import { onEvent, rankedByBestLap, request, sessionCounter, sessionLabel, store } from "../store.js";
 import { FuelGauge, estopButton, run } from "../ui/components.js";
 
 const MAX_ROWS = 8;
@@ -32,8 +32,9 @@ export class ScreenView {
       this.fuelCol = h("div.r", { text: t("race.col.fuel") }));
     this.list = h("div.bs-list");
     this.board = h("div.bs-board", {}, this.cols, this.list);
+    this.records = h("div.bs-records.hidden");
     this.empty = h("div.bs-empty.hidden", {}, h("div", { text: t("screen.waiting") }),
-      h("div.bs-empty-sub", { text: t("screen.waiting_sub") }));
+      h("div.bs-empty-sub", { text: t("screen.waiting_sub") }), this.records);
 
     // big lights in the center during the start procedure
     this.lightsBig = this.makeLights("bs-lights-big");
@@ -160,6 +161,8 @@ export class ScreenView {
     const cars = state.cars.filter((c) => c.enabled || c.laps > 0).slice(0, MAX_ROWS);
     const idle = sess.state === "idle";
     toggle(this.empty, "hidden", !idle);
+    if (idle && !this.recordsAsked) this.loadRecords(); // asked again after each session: it may hold a new record
+    this.recordsAsked = idle && this.recordsAsked;
     toggle(this.board, "hidden", idle || sess.state === "finished");
     this.renderPodium(state, sess.state === "finished");
     if (idle) return;
@@ -220,6 +223,25 @@ export class ScreenView {
     r.el.classList.remove("flash");
     void r.el.offsetWidth;
     r.el.classList.add("flash");
+  }
+
+  // while waiting: the top 5 of the track in use, readable from the track like the rest
+  async loadRecords() {
+    this.recordsAsked = true;
+    let data;
+    try {
+      data = await request("records.get");
+    } catch {
+      return;
+    }
+    const rows = (data.records[data.layout] || []).slice(0, 5);
+    toggle(this.records, "hidden", !rows.length);
+    this.records.replaceChildren(
+      h("div.bs-records-title", { text: `${t("screen.records")} · ${data.layout || t("records.unnamed")}` }),
+      ...rows.map((r, i) => h("div.bs-record", {},
+        h("span.bs-record-pos", { text: i + 1 }),
+        h("span.bs-record-name", {}, h("i", { style: { background: r.color } }), r.name),
+        h("span.bs-record-time", { text: lapTime(r.ms) }))));
   }
 
   renderPodium(state, finished) {
