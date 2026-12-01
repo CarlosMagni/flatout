@@ -142,9 +142,10 @@ export class ScreenView {
     this.paintLights(this.lightsSmall, state.cu);
 
     // start procedure, false start, checkered flag: shown big in the center. A finished (or reset)
-    // session leaves the CU armed on purpose (five lights hold the cars): not a start, the podium stays
+    // session leaves the CU armed on purpose (five lights hold the cars): not a start. The podium stays,
+    // and so does the grid, which says where to put each car; the start itself goes through `starting`
     const starting = sess.state === "starting"
-      || (state.cu.phase >= 1 && state.cu.phase <= 7 && !["running", "finished", "idle"].includes(sess.state));
+      || (state.cu.phase >= 1 && state.cu.phase <= 7 && !["running", "finished", "idle", "grid"].includes(sess.state));
     let banner = "", bannerKind = "";
     if (state.cu.phase >= 10) { banner = t("state.short_circuit"); bannerKind = "stop"; } // the CU cut the track
     else if (sess.false_start || state.cu.phase >= 8) { banner = t("state.false_start"); bannerKind = "stop"; }
@@ -199,11 +200,13 @@ export class ScreenView {
     }
     r.el.style.setProperty("--car", car.color);
     r.no.style.color = inkOn(car.color);
-    setText(r.pos, car.position ?? "–");
+    setText(r.pos, car.position ?? car.grid ?? "–"); // on the grid: the starting place
     setText(r.no, car.slot + 1);
     setText(r.name, car.name);
+    // on the grid, the car model: who puts which car on which place, read from across the room
+    const model = sess.state === "grid" && car.grid ? store.meta?.drivers?.find((d) => d.slot === car.slot)?.car : "";
     const tag = car.eliminated ? t("car.eliminated") : car.finished ? t("car.finished") : car.pit ? t("car.pit")
-      : car.controller === "api" ? t("bot.driver.api") : car.controller === "bot" ? t("bot.tag") : "";
+      : model || (car.controller === "api" ? t("bot.driver.api") : car.controller === "bot" ? t("bot.tag") : "");
     setText(r.tag, tag.toUpperCase());
     r.tag.className = `bs-tag ${car.eliminated ? "stop" : car.pit ? "caution" : car.finished ? "done" : ""}`;
     toggle(r.el, "out", car.eliminated);

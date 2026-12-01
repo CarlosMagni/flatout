@@ -261,7 +261,8 @@ class RaceEngine:
     def snapshot(self) -> dict[str, Any]:
         now = self._clock()
         lights, blink = lights_for_phase(self._phase)
-        cars = sorted(self._cars.values(), key=lambda c: (c.position is None, c.position or 0, c.slot))
+        # cars not classified yet (on the grid) come in the starting order, when the session has one
+        cars = sorted(self._cars.values(), key=lambda c: (c.position is None, c.position or 0, self._grid_pos(c.slot) or 99, c.slot))
         return {
             "session": self._session_dict(now),
             "cu": {
@@ -757,6 +758,10 @@ class RaceEngine:
             "false_start": self._false_start,
         }
 
+    def _grid_pos(self, slot: int) -> int | None:
+        grid = self.settings.grid or []
+        return grid.index(slot) + 1 if slot in grid else None
+
     def _car_dict(self, car: _Car, now: float) -> dict[str, Any]:
         driver = self._drivers.get(car.slot)
         if car.has_sectors:
@@ -769,6 +774,7 @@ class RaceEngine:
             "color": driver.color if driver else DEFAULT_COLORS[car.slot],
             "enabled": bool(driver and driver.enabled),
             "position": car.position,
+            "grid": self._grid_pos(car.slot),
             "laps": car.laps,
             "last_ms": car.lap_ms[-1] if car.lap_ms else None,
             "best_ms": car.best_ms,

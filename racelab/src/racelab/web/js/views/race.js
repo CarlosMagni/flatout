@@ -283,10 +283,12 @@ export class RaceView {
   fillRow(r, car, sess, state, fuelShown) {
     r.el.style.setProperty("--car", car.color);
     r.carno.style.color = inkOn(car.color);
-    setText(r.pos, car.position ?? "—");
+    setText(r.pos, car.position ?? car.grid ?? "—"); // on the grid: the starting place
     setText(r.carno, car.slot + 1);
     setText(r.name, car.name);
     const tags = [];
+    const model = sess.state === "grid" && car.grid ? store.meta?.drivers?.find((d) => d.slot === car.slot)?.car : "";
+    if (model) tags.push(h("span.faint.grid-car", { text: model })); // which car to put on that place
     if (state.mode === "advanced" && car.controller !== "human") {
       tags.push(h(`span.who.is-${car.controller}`, { text: car.controller === "api" ? t("bot.driver.api") : t("bot.tag") }));
     }

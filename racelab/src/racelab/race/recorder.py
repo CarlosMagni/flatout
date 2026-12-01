@@ -87,6 +87,7 @@ class SessionRecorder:
                         "duration_s": session.get("elapsed_s"),
                         "winner": winner.get("name") if winner else None,
                         "winner_slot": winner.get("slot") if winner else None,
+                        "grid_from": (meta.get("session") or {}).get("grid_from"),
                         "path": str(path),
                     }
                 )

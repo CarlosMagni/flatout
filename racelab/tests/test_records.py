@@ -87,3 +87,35 @@ def test_drivers_are_remembered_and_locked_during_a_race(tmp_path):
             await stopped(app, client)
 
     run(main())
+
+
+def test_the_latest_qualifying_gives_its_order(tmp_path):
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    drivers = [{"slot": 0, "name": "Léo", "color": "#e5383b", "car": "Ferrari"},
+               {"slot": 1, "name": "Papa", "color": "#2f80ed", "car": "BMW"}]
+    def write(sid, kind, classification, started):
+        doc = {"meta": {"id": sid, "type": kind, "title": kind, "started": started, "drivers": drivers},
+               "events": [], "results": {"classification": classification, "drivers": drivers}}
+        (sessions / f"{sid}.json").write_text(json.dumps(doc), encoding="utf-8")
+    write("20261201-140000-qualifying", "qualifying", [{"slot": 0, "name": "Léo", "best_ms": 6100},
+                                                      {"slot": 1, "name": "Papa", "best_ms": 6000}], 1)
+    write("20261201-150000-qualifying", "qualifying", [{"slot": 1, "name": "Papa", "best_ms": 6200},
+                                                      {"slot": 0, "name": "Léo", "best_ms": 6300}], 2)
+    write("20261201-160000-race", "race", [{"slot": 0, "name": "Léo", "best_ms": 6000}], 3)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            last = (await op(client, "qualifying.last"))["result"]
+            assert last["session"] == "20261201-150000-qualifying"  # the latest qualifying, not the race after it
+            assert [(d["name"], d["car"], d["best_ms"]) for d in last["order"]] == [("Papa", "BMW", 6200), ("Léo", "Ferrari", 6300)]
+            r = await op(client, "race.setup", settings={"type": "race", "laps": 3, "grid": [1, 0],
+                                                         "grid_from": last["session"]})
+            assert r["ok"] and app.cfg.race.session["grid"] is None  # not the next session's default
+            cars = (await (await client.get("/api/state")).json())["cars"]
+            assert [c["slot"] for c in cars if c["grid"]] == [1, 0]
+        finally:
+            await stopped(app, client)
+
+    run(main())

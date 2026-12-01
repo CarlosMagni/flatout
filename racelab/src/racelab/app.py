@@ -75,7 +75,7 @@ def live_walk_steps(level: int, current: int) -> int:
     return (level - current) % LIVE_LEVELS
 # during a flash, only these commands go through (reads + flash control)
 FIRMWARE_SAFE_OPS = frozenset({
-    "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get", "records.get",
+    "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get", "records.get", "qualifying.last",
     "firmware.images", "firmware.status", "firmware.abort", "firmware.build_status", "cu.scan", "interface.scan", "interface.bt_scan",
     "track.set", "track.positions", "track.clear", "connector.set", "connector.clear",
 })
@@ -756,7 +756,8 @@ class RaceLabApp:
         self.engine.configure(settings)
         if settings.type == "rival":
             self._setup_rival(settings)
-        self.cfg.race.session = settings.to_dict()
+        # a grid is for one race, not the next session's default
+        self.cfg.race.session = {**settings.to_dict(), "grid": None, "grid_from": None}
         self._save()
         return self.engine.snapshot()["session"]
 
@@ -831,6 +832,23 @@ class RaceLabApp:
         self.cfg.layout = str(args.get("name") or "").strip()[:40]
         self._save()
         return self.cfg.layout
+
+    def _op_last_qualifying(self, args, client):
+        """The latest recorded qualifying: its drivers in their final order (None if there is none)."""
+        for summary in self.recorder.list():  # most recent first
+            if summary["type"] != "qualifying":
+                continue
+            doc = self.recorder.load(summary["id"])
+            results = doc.get("results") or {}
+            drivers = {d["slot"]: d for d in results.get("drivers") or doc["meta"].get("drivers") or []}
+            order = [{"name": drivers.get(c["slot"], c).get("name") or c["name"],
+                      "car": drivers.get(c["slot"], {}).get("car") or "",
+                      "color": c.get("color"), "best_ms": c.get("best_ms")}
+                     for c in results.get("classification") or [] if c.get("best_ms")]
+            if order:
+                return {"session": summary["id"], "started": summary["started"], "title": summary["title"],
+                        "order": order}
+        return None
 
     def _op_records(self, args, client):
         """Best lap per driver and layout; the virtual CU's sessions only when it is the CU in use."""
@@ -1252,6 +1270,7 @@ class RaceLabApp:
         "roster.remove": _op_roster_remove,
         "layout.set": _op_layout_set,
         "records.get": _op_records,
+        "qualifying.last": _op_last_qualifying,
         "bot.take": _op_bot_take,
         "bot.release": _op_bot_release,
         "bot.throttle": _op_bot_throttle,

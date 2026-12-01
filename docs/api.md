@@ -47,7 +47,7 @@ is `hello.client`),
 | `state` | | full state (same content as the `state` messages) |
 | `meta` | | session types, bot profiles, race brain pilots (`pilots`), drivers, safety settings, track geometry (simulator) |
 | `subscribe` | `state_hz?`, `raw?` | change the rate / subscribe to raw frames |
-| `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title}` | new session (state `grid`) |
+| `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
 | `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster` |
@@ -71,6 +71,7 @@ is `hello.client`),
 | `laps` | `slot?` | all the laps of the session |
 | `results` | | ranking + laps |
 | `sessions.list` / `sessions.get` | `session_id` | recorded sessions (also `GET /api/sessions/<id>`) |
+| `qualifying.last` | | the latest recorded qualifying: `{session, started, title, order: [{name, car, color, best_ms}]}`, best lap first (`null` if none): the Session page offers it as a race's grid |
 | `records.get` | | `{layout, layouts, records: {layout: [{name, ms, color, car, session, started}]}}`: each driver's best lap per layout, fastest first. Laps people drove only (no bot slot, no neutralized lap, no AI training, no default name); the virtual CU's sessions only while it is the CU in use |
 | `sim.drop_link` | `seconds` | simulator: cut the link (watchdog test) |
 | `firmware.images` | | available `.HMF` images (the ones you imported): `{id, name, label, tag, lines, size, sha256, source, status, issue, warning}` — `tag` and `status` (`recommended`, `stock`, `superseded`, `defective`, `unknown`) come from `firmware/manifest.json`, decided by the file's SHA-256 only (never its name) |

@@ -1,6 +1,6 @@
 // Session screen: pick a type, set its parameters, put it on the grid, then
 // manage the drivers (name, color, car).
-import { IDLE_STATES, STATE_LABEL, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
+import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Segmented, Stepper, Toggle, run, toast } from "../ui/components.js";
@@ -163,6 +163,7 @@ export class SetupView {
       this.driversPanel);
     this.built = true;
     this.loadRecords();
+    this.loadQualifying();
 
     const allowed = this.types.filter((type) => this.allowed(type));
     const wanted = this.types.find((type) => type.key === last.type && this.allowed(type)) || allowed[0] || this.types[0];
@@ -299,7 +300,18 @@ export class SetupView {
     this.titleInput.addEventListener("input", () => { this.v.title = this.titleInput.value; });
     f.title = h("label.field.wide", {}, h("span", { text: t("setup.title_field") }), this.titleInput);
 
-    this.fieldsBox = h("div.params", {}, f.laps, f.duration, f.elim, f.episode, f.rival, f.margin, f.title);
+    // starting grid: the order of the latest qualifying, for a session that starts on the lights
+    this.v.useGrid = true;
+    this.gridUse = h("input", { type: "checkbox", checked: true, onchange: () => { this.v.useGrid = this.gridUse.checked; this.renderGrid(); } });
+    this.gridUseText = h("span");
+    this.gridList = h("ol.grid-list");
+    this.gridHint = h("p.dim.small", { text: t("setup.grid_hint") });
+    f.grid = h("div.field.wide.grid-field.hidden", {},
+      h("span", { text: t("setup.grid") }),
+      h("label.switch-row.grid-use", {}, this.gridUse, this.gridUseText),
+      this.gridList, this.gridHint);
+
+    this.fieldsBox = h("div.params", {}, f.laps, f.duration, f.elim, f.episode, f.rival, f.margin, f.grid, f.title);
 
     this.hint = h("p.setup-hint");
     this.busyText = h("span");
@@ -354,6 +366,7 @@ export class SetupView {
       this.paintDuration();
     }
     this.titleInput.placeholder = defaultTitle(type, this.v, this.durationSeconds(type));
+    this.renderGrid();
     setText(this.hint, this.hintText(type));
   }
 
@@ -410,6 +423,7 @@ export class SetupView {
       episode_laps: v.episode_laps,
       rival_slot: this.enabledSlots().includes(v.rival_slot) ? v.rival_slot : (this.enabledSlots()[0] ?? null),
       rival_margin_pct: v.rival_margin_pct,
+      ...this.gridSettings(type),
       // empty: send the automatic title in the UI language (the server's default is English)
       title: v.title.trim() || this.titleInput.placeholder,
     };
@@ -579,6 +593,53 @@ export class SetupView {
     if (this.v.rival_slot != null) this.rivalSelect.value = String(this.v.rival_slot);
     this.rivalSelect.disabled = slots.length === 0;
     if (this.currentType()) this.applyParams();
+  }
+
+  // ---- starting grid
+
+  async loadQualifying() {
+    try {
+      this.quali = await request("qualifying.last");
+    } catch {
+      this.quali = null; // no grid offered: the race starts as before
+    }
+    if (this.currentType()) this.applyParams();
+  }
+
+  // the qualifying's drivers, found again on today's controllers by name (they may have swapped),
+  // then the drivers who were not in it, by controller number
+  gridOrder() {
+    const rows = this.rows.filter((r) => r && r.slot < 6 && r.model.enabled);
+    const used = new Set();
+    const order = [];
+    for (const q of this.quali?.order || []) {
+      const row = rows.find((r) => !used.has(r) && nameKey(r.model.name) === nameKey(q.name));
+      if (row) { used.add(row); order.push({ row, best: q.best_ms }); }
+    }
+    for (const row of rows) if (!used.has(row)) order.push({ row, best: null });
+    return order;
+  }
+
+  renderGrid() {
+    const type = this.currentType();
+    const shown = !!(type?.uses_lights && this.quali?.order?.length);
+    toggle(this.fields.grid, "hidden", !shown);
+    if (!shown) return;
+    const started = typeof this.quali.started === "number" ? this.quali.started : Date.parse(this.quali.started) / 1000;
+    setText(this.gridUseText, t("setup.grid_use", { when: dateTime(started) }));
+    toggle(this.gridList, "hidden", !this.v.useGrid);
+    toggle(this.gridHint, "hidden", !this.v.useGrid);
+    if (!this.v.useGrid) return;
+    this.gridList.replaceChildren(...this.gridOrder().map(({ row, best }) => h("li.grid-item", {},
+      h("span.swatch", { style: { background: row.model.color } }),
+      h("span.grid-name", { text: row.model.name }),
+      row.model.car ? h("span.faint", { text: row.model.car }) : null,
+      h("span.grid-best.num", { text: best ? lapTime(best) : t("setup.grid_not_qualified") }))));
+  }
+
+  gridSettings(type) {
+    if (!type.uses_lights || !this.v.useGrid || !this.quali?.order?.length) return { grid: null, grid_from: null };
+    return { grid: this.gridOrder().map(({ row }) => row.slot), grid_from: this.quali.session };
   }
 
   touch(row) {

@@ -115,6 +115,8 @@ class SessionSettings:
     rival_slot: int | None = None
     rival_margin_pct: float = 3.0
     title: str = ""  # fuel is not a session setting: the fuel switch on the CU sets it
+    grid: list[int] | None = None  # starting order (slots, pole first), e.g. from a qualifying; None = no order
+    grid_from: str | None = None  # the recorded session the grid comes from (its id), kept in the history
 
     def validate(self) -> None:
         """Raise ValueError if a setting is out of range."""
@@ -132,6 +134,13 @@ class SessionSettings:
         # negative margin = the bot aims faster than the rival
         if not (_is_number(self.rival_margin_pct) and -20 <= self.rival_margin_pct <= 50):
             raise ValueError("Rival margin: must be a percentage between -20 and 50")
+        if self.grid is not None:
+            if not isinstance(self.grid, list) or len(set(self.grid)) != len(self.grid) or len(self.grid) > 8:
+                raise ValueError("Grid: a list of distinct slots")
+            for slot in self.grid:
+                _check_int("Grid slot", slot, 0, 7)
+        if self.grid_from is not None and not (isinstance(self.grid_from, str) and len(self.grid_from) <= 80):
+            raise ValueError("Grid source: a session id")
         if not isinstance(self.title, str) or len(self.title) > 80:
             raise ValueError("Title: must be text of at most 80 characters")
 

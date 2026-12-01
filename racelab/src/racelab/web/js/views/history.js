@@ -141,6 +141,7 @@ export class HistoryView {
       list.append(h("a.hrow.link", { href: `#/history/${encodeURIComponent(r.id)}` },
         h("div.dim.num", { text: r.epoch != null ? dateTime(r.epoch) : "—" }),
         h("div.h-title", {}, h("span.name", { text: r.title || typeLabel(type) }), r.title ? h("span.faint", { text: typeLabel(type) }) : null,
+          r.grid_from ? h("span.faint", { text: gridFrom(r.grid_from) }) : null,
           r.winner ? h("span.faint.h-winner-m", { text: t("history.winner", { name: r.winner }) }) : null),
         h("div.r.num", { text: r.duration_s != null ? clock(r.duration_s) : "—" }),
         winner,
@@ -237,6 +238,7 @@ export class HistoryView {
     const head = h("header.hist-head", {},
       h("div", {}, h("div.eyebrow", { text: typeLabel(data.type) }),
         h("h1.page", { text: data.title }),
+        data.gridFrom ? h("a.grid-from", { href: `#/history/${encodeURIComponent(data.gridFrom)}` }, gridFrom(data.gridFrom)) : null,
         data.partial ? h("span.chip.caution", { text: t("history.partial") }) : null),
       exportLink);
 
@@ -301,6 +303,12 @@ async function exportJson(ev, id) {
 
 // The file is {meta, events, results}. `results` is null until the session is
 // finished (autosave): laps and standings are then rebuilt from the `lap` events.
+// "20261201-150000-qualifying" -> "Grid from the qualifying of 01 Dec, 15:00"
+function gridFrom(sessionId) {
+  const epoch = parseId(sessionId).epoch;
+  return t("history.grid_from", { when: epoch != null ? dateTime(epoch) : sessionId });
+}
+
 function normalize(doc, id) {
   const meta = doc?.meta || {};
   const results = doc?.results || null;
@@ -383,6 +391,7 @@ function normalize(doc, id) {
   }));
 
   return {
+    gridFrom: meta.session?.grid_from || null,
     id, type, title, partial, bestMode, cars, series, best,
     epoch: epochOf(meta.started, id),
     duration_s: num(session.elapsed_s),

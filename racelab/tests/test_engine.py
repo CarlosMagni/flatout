@@ -1340,7 +1340,7 @@ def test_snapshot_matches_the_architecture_example_shape():
     assert snap["session"]["leader_lap"] == 1 and snap["session"]["flag"] == "green"
     assert snap["session"]["best"] == {"slot": 0, "ms": 5000, "lap": 1}
     assert snap["cars"][0] == {
-        "slot": 0, "name": "P0", "color": "#000000", "enabled": True, "position": 1,
+        "slot": 0, "name": "P0", "color": "#000000", "enabled": True, "position": 1, "grid": None,
         "laps": 1, "last_ms": 5000, "best_ms": 5000, "best_lap": 1,
         "gap_ms": None, "gap_laps": 0, "interval_ms": None, "interval_laps": 0,
         "since_cross_ms": 5000, "sectors": [None, None, None],
@@ -1432,8 +1432,15 @@ def test_settings_defaults_roundtrip_and_unknown_keys():
     s = SessionSettings()
     assert s.to_dict() == {
         "type": "practice", "laps": 20, "duration_s": None, "elim_every": 3, "episode_laps": 5,
-        "rival_slot": None, "rival_margin_pct": 3.0, "title": "",
+        "rival_slot": None, "rival_margin_pct": 3.0, "title": "", "grid": None, "grid_from": None,
     }  # fmt: skip
+    assert SessionSettings.from_dict({"type": "race", "grid": [2, 0], "grid_from": "20261201-1520-qualifying"}).grid == [2, 0]
+    for bad in ([0, 0], [8], "0,1"):
+        try:
+            SessionSettings.from_dict({"type": "race", "grid": bad})
+        except ValueError:
+            continue
+        raise AssertionError(f"grid {bad!r} should be refused")
     again = SessionSettings.from_dict({**s.to_dict(), "type": "race", "laps": 12, "bogus": 1})
     assert (again.type, again.laps) == ("race", 12)
     assert SessionSettings.from_dict(again.to_dict()) == again
@@ -1611,3 +1618,13 @@ def test_short_circuit_phases_emit_one_event_per_show():
     h.status(10, at=20.0)
     shows = [e for e in h.events if e[0] == "short_circuit"]
     assert len(shows) == 2
+
+
+def test_a_grid_orders_the_cars_until_they_are_classified():
+    h = Harness(3)
+    h.configure(type="race", laps=5, grid=[2, 0, 1])
+    snap = h.snap()
+    assert [(c["slot"], c["grid"], c["position"]) for c in snap["cars"]] == [(2, 1, None), (0, 2, None), (1, 3, None)]
+    h.light_start()
+    h.cross(1, B)  # the first car over the line is classified ahead of the grid
+    assert [c["slot"] for c in h.snap()["cars"]] == [1, 2, 0]

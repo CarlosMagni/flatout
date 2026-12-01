@@ -121,6 +121,21 @@ h1.page .count { margin-left: 12px; font-size: 13px; font-weight: 500; letter-sp
 .drv-note { margin: 0; padding: 0 16px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .drv-note.locked { color: var(--caution); }
 
+/* starting grid: the latest qualifying's order, one numbered line per car */
+.grid-field { display: flex; flex-direction: column; gap: 8px; }
+.grid-field > span:first-child { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.grid-use { align-items: center; font-weight: 550; cursor: pointer; }
+.grid-use input { width: 18px; height: 18px; margin: 0; accent-color: var(--go); }
+.grid-list { margin: 0; padding: 0; list-style: none; counter-reset: grid; border: 1px solid var(--line); border-radius: var(--r); }
+.grid-item { counter-increment: grid; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-top: 1px solid var(--line); }
+.grid-item:first-child { border-top: 0; }
+.grid-item::before { content: counter(grid); width: 20px; color: var(--text-3); font-weight: 650; font-variant-numeric: tabular-nums; }
+.grid-name { font-weight: 600; }
+.grid-best { margin-left: auto; font-size: 12.5px; color: var(--text-2); }
+.grid-field .dim.small { margin: 0; }
+.grid-from { display: inline-block; margin-bottom: 8px; font-size: 13px; color: var(--text-2); }
+.grid-from:hover { color: var(--text); }
+
 /* track layout: one line above the session, records are kept per layout */
 .layout-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 16px; margin-bottom: var(--gap); }
 .layout-field { display: flex; align-items: center; gap: 12px; flex: 1 1 320px; max-width: 460px; }

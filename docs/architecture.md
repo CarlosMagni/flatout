@@ -324,7 +324,7 @@ can change it (the status reports it, `cu.fuel_mode`). `SESSION_TYPES`: metadata
          "real_mode": false, "pit_lane": true, "lap_counter": false, "display": 6},
   "cars": [
     {"slot": 0, "name": "Carlos", "color": "#e5383b", "enabled": true,
-     "position": 1, "laps": 7, "last_ms": 5321, "best_ms": 5123, "best_lap": 4,
+     "position": 1, "grid": 2, "laps": 7, "last_ms": 5321, "best_ms": 5123, "best_lap": 4,
      "gap_ms": null, "gap_laps": 0, "interval_ms": null, "interval_laps": 0,
      "since_cross_ms": 1830, "sectors": [null, null, null],
      "last_pb": true, "last_sb": false, "recent": [5400, 5390, 5321],
