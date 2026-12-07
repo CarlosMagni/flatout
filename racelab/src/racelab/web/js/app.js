@@ -10,9 +10,10 @@ import { SystemView } from "./views/system.js";
 import { SettingsView } from "./views/settings.js";
 import { hub } from "./input.js";
 import { ScreenView } from "./views/screen.js";
+import { TrackView } from "./views/track.js";
 
 // `ecran` is the former (French) name of the big-screen route, kept for old bookmarks
-const ROUTES = { race: RaceView, setup: SetupView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };
+const ROUTES = { race: RaceView, setup: SetupView, track: TrackView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };
 const viewRoot = document.getElementById("view");
 translateStatic(); // static texts of index.html
 let current = null;

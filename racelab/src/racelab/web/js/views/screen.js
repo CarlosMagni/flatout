@@ -1,11 +1,28 @@
 // Big screen: readable from several meters away (TV or laptop next to the track).
-// Everything is sized on the screen height; F = fullscreen.
+// Everything is sized on the screen height; F = fullscreen, T = timing column (gaps / best laps / both).
 import { STATE_LABEL, clock, gap, h, inkOn, lapTime, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { onEvent, rankedByBestLap, request, sessionCounter, sessionLabel, store } from "../store.js";
+import { readControllers } from "../input.js";
+import { onEvent, readJson, request, sessionCounter, sessionLabel, store, writeJson } from "../store.js";
 import { FuelGauge, estopButton, run } from "../ui/components.js";
+import { keepAwake } from "../wakelock.js";
 
 const MAX_ROWS = 8;
+// the timing column, like an F1 tower: the leader's best lap then each gap to it, everyone's
+// best lap, or both in turn. Remembered per browser; T cycles through them
+const TIMING_KEY = "racelab.screen.timing";
+const TIMING_MODES = ["gaps", "times", "alternate"];
+const ALTERNATE_MS = 5000;
+
+// restarts a CSS animation on an element that may already have it
+function replay(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+// a key a keyboard player drives with is not a screen shortcut
+const drivenKey = (code) => readControllers().some((p) => p.enabled && p.type === "keyboard" && [p.up, p.down, p.lane].includes(code));
 
 export class ScreenView {
   constructor(root) {
@@ -13,6 +30,7 @@ export class ScreenView {
     this.rows = new Map();
     this.lastLaps = new Map();
     document.body.classList.add("bigscreen");
+    keepAwake("bigscreen", true); // the screen must not go to sleep during a race
 
     this.title = h("div.bs-title");
     this.counter = h("div.bs-counter");
@@ -28,7 +46,7 @@ export class ScreenView {
     // column labels share the row grid (see .bs-row / .bs-cols in style.css)
     this.cols = h("div.bs-cols", { "aria-hidden": "true" },
       h("div.c", { text: t("race.col.pos") }), h("div"), h("div", { text: t("race.col.driver") }),
-      h("div.r", { text: t("race.col.laps") }), h("div.r", { text: t("race.col.last") }), h("div.r", { text: t("race.col.gap") }),
+      h("div.r", { text: t("race.col.laps") }), h("div.r", { text: t("race.col.last") }), this.gapCol = h("div.r"),
       this.fuelCol = h("div.r", { text: t("race.col.fuel") }));
     this.list = h("div.bs-list");
     this.board = h("div.bs-board", {}, this.cols, this.list);
@@ -46,7 +64,11 @@ export class ScreenView {
     // click can never release it), and a button with the controls (same op as the top bar: engage or release)
     this.stopPill = h("button.bs-stop.hidden", { type: "button", onclick: () => this.engageStop() });
     this.stopBtn = h("button.btn.danger.hidden", { type: "button", onclick: () => this.toggleStop() });
-    this.exit = h("div.bs-controls", {}, this.stopBtn,
+    const saved = readJson(TIMING_KEY);
+    this.timing = TIMING_MODES.includes(saved) ? saved : "gaps";
+    this.timingBtns = TIMING_MODES.map((mode) => h("button", { type: "button", onclick: () => this.setTiming(mode) }, t(`screen.timing.${mode}`)));
+    this.paintTiming();
+    this.exit = h("div.bs-controls", {}, h("div.seg", { role: "group", "aria-label": t("screen.timing"), title: t("screen.timing") }, this.timingBtns), this.stopBtn,
       h("button.btn", { onclick: () => this.fullscreen() }, t("screen.fullscreen")),
       h("a.btn", { href: "#/race" }, t("screen.exit")));
     this.el = h("div.bs", {}, this.header, this.board, this.empty, this.podium, this.overlay, this.stopPill, this.exit);
@@ -59,7 +81,14 @@ export class ScreenView {
       this.hideTimer = setTimeout(() => this.el.classList.remove("show-controls"), 2500);
     };
     this.onKey = (ev) => {
-      if ((ev.key === "f" || ev.key === "F") && !ev.target.closest("input, textarea")) this.fullscreen();
+      const key = ev.key.toLowerCase();
+      if ((key !== "f" && key !== "t") || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey
+        || ev.target.closest("input, textarea") || drivenKey(ev.code)) return;
+      if (key === "f") this.fullscreen();
+      else {
+        this.setTiming(TIMING_MODES[(TIMING_MODES.indexOf(this.timing) + 1) % TIMING_MODES.length]);
+        this.onMove(); // the controls show which mode is on
+      }
     };
     document.addEventListener("mousemove", this.onMove);
     document.addEventListener("keydown", this.onKey);
@@ -68,6 +97,7 @@ export class ScreenView {
 
   destroy() {
     document.body.classList.remove("bigscreen");
+    keepAwake("bigscreen", false);
     document.removeEventListener("mousemove", this.onMove);
     document.removeEventListener("keydown", this.onKey);
     clearTimeout(this.hideTimer);
@@ -96,6 +126,21 @@ export class ScreenView {
     toggle(this.stopBtn, "hidden", !advanced);
     setText(this.stopBtn, engaged ? t("hw.release_stop") : t("estop.stop"));
     this.stopBtn.setAttribute("aria-pressed", engaged ? "true" : "false");
+  }
+
+  setTiming(mode) {
+    document.activeElement?.blur?.(); // as fullscreen(): Space stays the session shortcut
+    this.timing = mode;
+    writeJson(TIMING_KEY, mode);
+    this.paintTiming();
+    if (store.state) this.update(store.state);
+  }
+
+  paintTiming() {
+    this.timingBtns.forEach((btn, i) => {
+      toggle(btn, "on", TIMING_MODES[i] === this.timing);
+      btn.setAttribute("aria-pressed", TIMING_MODES[i] === this.timing ? "true" : "false");
+    });
   }
 
   fullscreen() {
@@ -170,7 +215,13 @@ export class ScreenView {
     this.board.style.setProperty("--n", Math.max(cars.length, 4));
     const fuel = state.cu.pit_lane || state.cu.fuel_mode;
     toggle(this.fuelCol, "invisible", !fuel);
-    const order = cars.map((car) => this.fillRow(car, sess, fuel));
+    // alternate: the clock picks the phase, so every row flips on the same tick (the state comes at 10 Hz)
+    const gaps = this.timing === "gaps" || (this.timing === "alternate" && Math.floor(Date.now() / ALTERNATE_MS) % 2 === 0);
+    const swap = this.gaps != null && gaps !== this.gaps;
+    this.gaps = gaps;
+    setText(this.gapCol, gaps ? t("race.col.gap") : t("race.col.best"));
+    if (swap) replay(this.gapCol, "swap");
+    const order = cars.map((car) => this.fillRow(car, sess, fuel, gaps, swap));
     for (const [slot, row] of this.rows) {
       if (!cars.some((c) => c.slot === slot)) { row.el.remove(); this.rows.delete(slot); }
     }
@@ -186,7 +237,7 @@ export class ScreenView {
     }
   }
 
-  fillRow(car, sess, fuelShown) {
+  fillRow(car, sess, fuelShown, gaps, swap) {
     let r = this.rows.get(car.slot);
     if (!r) {
       r = {
@@ -205,16 +256,29 @@ export class ScreenView {
     setText(r.name, car.name);
     // on the grid, the car model: who puts which car on which place, read from across the room
     const model = sess.state === "grid" && car.grid ? store.meta?.drivers?.find((d) => d.slot === car.slot)?.car : "";
-    const tag = car.eliminated ? t("car.eliminated") : car.finished ? t("car.finished") : car.pit ? t("car.pit")
-      : model || (car.controller === "api" ? t("bot.driver.api") : car.controller === "bot" ? t("bot.tag") : "");
+    const status = car.eliminated ? t("car.eliminated") : car.finished ? t("car.finished") : car.pit ? t("car.pit") : model;
+    // purple = the session's fastest lap, green = a personal best (F1 colours), always said in words
+    // here too: the colour alone is not enough
+    const fastest = sess.best?.slot === car.slot;
+    const best = fastest ? "sb" : car.last_pb ? "pb" : "";
+    const who = car.controller === "api" ? t("bot.driver.api") : car.controller === "bot" ? t("bot.tag") : "";
+    const tag = status || [best && t(`screen.mark.${best}`), who].filter(Boolean).join(" · ");
     setText(r.tag, tag.toUpperCase());
-    r.tag.className = `bs-tag ${car.eliminated ? "stop" : car.pit ? "caution" : car.finished ? "done" : ""}`;
+    r.tag.className = `bs-tag ${car.eliminated ? "stop" : car.pit ? "caution" : car.finished ? "done" : status ? "" : best}`;
     toggle(r.el, "out", car.eliminated);
     setText(r.laps, car.laps);
     setText(r.last, lapTime(car.last_ms));
-    toggle(r.last, "sb", car.last_sb);
-    toggle(r.last, "pb", car.last_pb && !car.last_sb);
-    setText(r.gap, car.position === 1 ? (rankedByBestLap(sess.type) ? lapTime(car.best_ms) : "") : gap(car.gap_ms, car.gap_laps));
+    const lastSb = car.last_sb && fastest && car.last_ms === sess.best.ms; // purple only while it is still the fastest
+    toggle(r.last, "sb", lastSb);
+    toggle(r.last, "pb", car.last_pb && !lastSb);
+    // the leader shows its best lap, the others their gap to it (best-lap sessions: the server
+    // already compares best laps) or their own best lap
+    const own = !gaps || car.position === 1;
+    const text = own ? lapTime(car.best_ms) : gap(car.gap_ms, car.gap_laps);
+    if (swap && r.gap.textContent !== text) replay(r.gap, "swap");
+    setText(r.gap, text);
+    toggle(r.gap, "sb", own && fastest);
+    toggle(r.gap, "laps", !own && !!car.gap_laps);
     toggle(r.fuel.el, "hidden", !fuelShown || car.fuel == null);
     r.fuel.update(car.fuel, false); // the tag column already says PIT
     return r.el;
@@ -222,10 +286,7 @@ export class ScreenView {
 
   flash(slot) {
     const r = this.rows.get(slot);
-    if (!r) return;
-    r.el.classList.remove("flash");
-    void r.el.offsetWidth;
-    r.el.classList.add("flash");
+    if (r) replay(r.el, "flash");
   }
 
   // while waiting: the top 5 of the track in use, readable from the track like the rest

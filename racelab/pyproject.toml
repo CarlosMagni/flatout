@@ -44,7 +44,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-racelab = ["web/**/*"]
+racelab = ["web/**/*", "data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

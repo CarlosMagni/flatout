@@ -1628,3 +1628,24 @@ def test_a_grid_orders_the_cars_until_they_are_classified():
     h.light_start()
     h.cross(1, B)  # the first car over the line is classified ahead of the grid
     assert [c["slot"] for c in h.snap()["cars"]] == [1, 2, 0]
+
+
+def test_too_fast_lap_counts_without_its_time_or_is_ignored():
+    h = Harness(1)
+    h.engine.too_fast = (4000, "time")
+    h.configure(type="practice")
+    h.plain_start()
+    h.cross(0, B)
+    h.cross(0, B + 5000)
+    h.cross(0, B + 8000)  # 3000 ms: a car put back past the line
+    lap = h.named("lap")[-1]
+    assert lap["too_fast"] and lap["neutralized"] and not lap["personal_best"]
+    assert h.car(0)["laps"] == 2 and h.car(0)["best_ms"] == 5000
+    assert h.named("too_fast") == [{"slot": 0, "ms": 3000, "counted": True}]
+
+    h.engine.too_fast = (4000, "lap")
+    h.cross(0, B + 10000)  # 2000 ms: ignored, the next lap is timed from the last counted pass
+    assert h.car(0)["laps"] == 2
+    h.cross(0, B + 13500)
+    assert h.named("lap")[-1]["ms"] == 5500 and h.car(0)["laps"] == 3
+    assert h.named("too_fast")[-1] == {"slot": 0, "ms": 2000, "counted": False}

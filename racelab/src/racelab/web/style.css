@@ -793,6 +793,7 @@ body.bigscreen { background: #000; overflow: hidden; }
   background: #000;
   color: #fff;
   font-variant-numeric: tabular-nums;
+  --bs-dim: #c9cbd0; /* secondary text: 12:1 on black (a mid grey is lost from across the room) */
 }
 .bs-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 3vw; }
 .bs-title { font-size: 4.2vh; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -803,8 +804,8 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-state.finishing { background: rgba(191, 90, 242, .22); color: #d29bff; }
 .bs-head-center { text-align: center; }
 .bs-counter { font-size: 11vh; line-height: 1; font-weight: 800; letter-spacing: -.04em; }
-.bs-counter span { font-size: 5.5vh; color: #8a8d94; font-weight: 700; margin-left: .3vw; }
-.bs-label { margin-top: .6vh; font-size: 2.2vh; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8a8d94; }
+.bs-counter span { font-size: 5.5vh; color: var(--bs-dim); font-weight: 700; margin-left: .3vw; }
+.bs-label { margin-top: .6vh; font-size: 2.2vh; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--bs-dim); }
 .bs-head-right { display: flex; align-items: center; justify-content: flex-end; gap: 2.5vw; }
 .bs-clock { font-size: 5.5vh; font-weight: 700; }
 
@@ -821,7 +822,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-board {
   --rows-h: 71vh;
   --rowh: calc((var(--rows-h) - (var(--n) - 1) * 1.2vh) / var(--n));
-  --bs-cols: 6vw min(calc(var(--rowh) * .8), 7vw) minmax(0, 1fr) 7vw 13vw 12vw 10vw;
+  --bs-cols: 6vw min(calc(var(--rowh) * .8), 7vw) minmax(0, 1fr) 7vw 13vw 15vw 10vw; /* the gap column fits "+0.330" at full size */
   display: flex;
   flex-direction: column;
   gap: 1vh;
@@ -837,7 +838,7 @@ body.bigscreen { background: #000; overflow: hidden; }
   font-weight: 700;
   letter-spacing: .12em;
   text-transform: uppercase;
-  color: #8a8d94;
+  color: var(--bs-dim);
 }
 .bs-cols .r { text-align: right; }
 .bs-cols .c { text-align: center; }
@@ -860,7 +861,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 }
 .bs-row.flash { animation: bsflash 1s ease-out; }
 @keyframes bsflash { from { background: #2a2d33; } to { background: #0f1013; } }
-.bs-row.out { opacity: .35; }
+.bs-row.out { opacity: .6; } /* dimmed, still 5:1: the ELIMINATED tag says why */
 .bs-pos { text-align: center; font-size: min(calc(var(--rowh) * .62), 6.5vw); font-weight: 800; }
 .bs-no {
   display: grid;
@@ -878,11 +879,19 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-tag.stop { color: #ff6b61; }
 .bs-tag.caution { color: #ffc15e; }
 .bs-tag.done { color: #d9d9d9; }
+.bs-tag.sb { color: #d29bff; }
+.bs-tag.pb { color: #3ddc84; }
 .bs-laps { text-align: right; font-size: min(calc(var(--rowh) * .58), 5.5vw); font-weight: 800; }
-.bs-last { text-align: right; font-size: min(calc(var(--rowh) * .46), 4.4vw); font-weight: 700; }
+.bs-last, .bs-gap { text-align: right; font-size: min(calc(var(--rowh) * .46), 4.4vw); font-weight: 800; white-space: nowrap; }
+.bs-gap { font-size: min(calc(var(--rowh) * .46), 4vw); } /* "+0.330" is one character longer than "8.150" */
+.bs-gap.laps { font-size: min(calc(var(--rowh) * .4), 3.4vw); } /* "+2 tours" is longer than a time */
 .bs-last.pb { color: #3ddc84; }
-.bs-last.sb { color: #d29bff; }
-.bs-gap { text-align: right; font-size: min(calc(var(--rowh) * .34), 3vw); font-weight: 600; color: #a7aab1; }
+/* the session's fastest lap: a purple block (dark text: white on --sb is only 3.5:1), the text stays aligned */
+.bs-last.sb, .bs-gap.sb { justify-self: end; margin-right: -.2em; padding: 0 .2em; border-radius: .15em; background: var(--sb); color: #0b0c0e; }
+/* alternate mode: the timing column flips in, like the F1 tower */
+.bs-gap.swap, .bs-cols .swap { animation: bsswap .35s ease-out; }
+@keyframes bsswap { from { opacity: 0; transform: translateY(-.3em); } }
+@media (prefers-reduced-motion: reduce) { .bs-gap.swap, .bs-cols .swap { animation: none; } }
 /* the shared FuelGauge, scaled to the screen: the tag column already says PIT */
 .bs-fuel .pit-tag { display: none; }
 .bs-fuel .fuel-bar { width: 100%; height: calc(var(--rowh) * .22); gap: .3vw; }
@@ -892,11 +901,11 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-fuel .fuel-bar.crit i.on { background: #ff453a; }
 
 .bs-empty { display: grid; place-content: center; text-align: center; font-size: 6vh; font-weight: 700; }
-.bs-empty-sub { margin-top: 1.5vh; font-size: 3vh; font-weight: 500; color: #8a8d94; }
+.bs-empty-sub { margin-top: 1.5vh; font-size: 3vh; font-weight: 500; color: var(--bs-dim); }
 .bs-records { display: grid; gap: 1.2vh; width: min(70vw, 110vh); margin: 6vh auto 0; text-align: left; }
-.bs-records-title { margin-bottom: .6vh; font-size: 2.4vh; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #8a8d94; text-align: center; }
+.bs-records-title { margin-bottom: .6vh; font-size: 2.4vh; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--bs-dim); text-align: center; }
 .bs-record { display: grid; grid-template-columns: 6vh minmax(0, 1fr) auto; align-items: center; gap: 2vw; padding: 1.4vh 2.5vh; border-radius: 1.2vh; background: #0f1013; font-size: 4.2vh; font-weight: 700; }
-.bs-record-pos { color: #8a8d94; text-align: center; }
+.bs-record-pos { color: var(--bs-dim); text-align: center; }
 .bs-record-name { display: flex; align-items: center; gap: 1.5vh; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bs-record-name i { flex: none; width: 2.2vh; height: 2.2vh; border-radius: 50%; }
 .bs-record-time { font-variant-numeric: tabular-nums; }
@@ -918,8 +927,8 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-step { display: flex; flex-direction: column; align-items: center; gap: 1.5vh; }
 .bs-step-no { display: grid; place-items: center; width: 10vh; height: 10vh; border-radius: 2vh; font-size: 6vh; font-weight: 800; }
 .bs-step-name { font-size: 5vh; font-weight: 800; text-align: center; max-width: 26vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bs-step-best { font-size: 2.6vh; color: #a7aab1; }
-.bs-step-block { width: 100%; display: grid; place-items: center; border-radius: 1.5vh 1.5vh 0 0; background: #17181c; font-size: 9vh; font-weight: 900; color: #6d7078; }
+.bs-step-best { font-size: 2.6vh; color: var(--bs-dim); }
+.bs-step-block { width: 100%; display: grid; place-items: center; border-radius: 1.5vh 1.5vh 0 0; background: #17181c; font-size: 9vh; font-weight: 900; color: var(--bs-dim); }
 .bs-step.p1 .bs-step-block { height: 30vh; background: #2a2412; color: #ffd76a; }
 .bs-step.p2 .bs-step-block { height: 22vh; }
 .bs-step.p3 .bs-step-block { height: 16vh; }
@@ -943,7 +952,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 /* the pill sits under the board: the rows make room for it instead of running under it */
 .bs:has(.bs-stop:not(.hidden)) .bs-board { --rows-h: 66vh; }
 .bs-stop.engaged, .bs-stop:disabled { background: var(--stop-solid); border-color: #fff; color: #fff; opacity: 1; cursor: default; animation: pulse 1.2s infinite; }
-.bs-controls { position: fixed; right: 2vw; bottom: 2vh; display: flex; gap: 8px; opacity: 0; transition: opacity .2s; }
+.bs-controls { position: fixed; right: 2vw; bottom: 2vh; display: flex; align-items: center; gap: 8px; opacity: 0; transition: opacity .2s; }
 .bs.show-controls .bs-controls, .bs-controls:focus-within { opacity: 1; }
 
 /* ------------------------------------------------------------ touch screens: 44 px targets */

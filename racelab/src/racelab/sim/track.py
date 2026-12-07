@@ -29,6 +29,7 @@ LAP_LENGTH = 18.0  # m, length of lane 0
 A_MAX = 20.0  # m/s², max lateral acceleration before breaking away
 N_SAMPLES = 3600  # centerline samples (≈ 5 mm)
 GEOMETRY_POINTS = 200  # points returned to the UI
+PLAN_CHORD_M = 0.03  # tangent window on an assembled plan (assembler.STEP_MM chords)
 SMOOTH_M = 0.10  # half-window for curvature smoothing (m)
 V_C_MAX = 99.0  # critical speed of a straight
 
@@ -182,19 +183,36 @@ class Track:
     """Precomputed geometry: two lanes, lane changers, pit lane zone.
 
     `shape_seed=None` builds the default layout; an int builds the generated
-    layout of that seed (see the module docstring)."""
+    layout of that seed (see the module docstring). `plan` = an assembled layout's shape
+    (`assembler.build()["geometry"]`, metres) instead: the track as built, its finish line moved
+    to sample 0, its own lane gap, changers and pit zone."""
 
-    def __init__(self, shape_seed: int | None = None) -> None:
+    def __init__(self, shape_seed: int | None = None, plan: dict | None = None) -> None:
         n = N_SAMPLES
-        raw = _control_points() if shape_seed is None else _generated_control_points(shape_seed)
-        xs, ys, length = _resample(_catmull_rom(raw), n)
-        # scaling: lane 0 (inner, total turning of 2π) measures LAP_LENGTH
-        k = (LAP_LENGTH + 2 * math.pi * LANE_OFFSET) / length
-        xs, ys, h = [x * k for x in xs], [y * k for y in ys], length * k / n
+        self.lane_offset = LANE_OFFSET
+        self.pit = PIT
+        if plan:
+            xs, ys, length = _resample([(float(x), float(y)) for x, y in plan["points"]], n)
+            finish = float(plan.get("finish") or 0.0)
+            shift = round(finish * n) % n
+            xs, ys, h = xs[shift:] + xs[:shift], ys[shift:] + ys[:shift], length / n
+            self.lane_offset = float(plan["lane_offset"])
+            pit = [(u - finish) % 1.0 for u in plan.get("pit") or ()]
+            # ponytail: a pit zone across the finish line keeps the default zone (no wrap in the physics)
+            if len(pit) == 2 and pit[0] < pit[1]:
+                self.pit = tuple(pit)
+        else:
+            raw = _control_points() if shape_seed is None else _generated_control_points(shape_seed)
+            xs, ys, length = _resample(_catmull_rom(raw), n)
+            # scaling: lane 0 (inner, total turning of 2π) measures LAP_LENGTH
+            k = (LAP_LENGTH + 2 * math.pi * LANE_OFFSET) / length
+            xs, ys, h = [x * k for x in xs], [y * k for y in ys], length * k / n
 
         tx, ty = [], []
+        # a plan is a polyline (25 mm chords in the curves): tangents over a chord, or the inner lane zigzags
+        w = max(1, round(PLAN_CHORD_M / h)) if plan else 1
         for i in range(n):
-            dx, dy = xs[(i + 1) % n] - xs[i - 1], ys[(i + 1) % n] - ys[i - 1]
+            dx, dy = xs[(i + w) % n] - xs[i - w], ys[(i + w) % n] - ys[i - w]
             m = math.hypot(dx, dy)
             tx.append(dx / m)
             ty.append(dy / m)
@@ -207,10 +225,12 @@ class Track:
 
         self.n = n
         self.shape_seed = shape_seed
-        self.changers = CHANGERS if shape_seed is None else _straightest_fractions(kappa, n)
-        self.pit = PIT
+        if plan:
+            self.changers = tuple(sorted((u - finish) % 1.0 for u in plan.get("changers") or ()))
+        else:
+            self.changers = CHANGERS if shape_seed is None else _straightest_fractions(kappa, n)
         self.lanes = tuple(
-            self._lane(xs, ys, tx, ty, kappa, offset) for offset in (LANE_OFFSET, -LANE_OFFSET)
+            self._lane(xs, ys, tx, ty, kappa, offset) for offset in (self.lane_offset, -self.lane_offset)
         )
         self._xs, self._ys = xs, ys
         self._geometry: dict | None = None
@@ -233,8 +253,8 @@ class Track:
             return s[i] + (u * n - i) * (s[i + 1] - s[i])
 
         lane.changer_s = [at(u) for u in self.changers]
-        lane.pit_in, lane.pit_out = at(PIT[0]), at(PIT[1])
-        lane.pit_stop = at((PIT[0] + PIT[1]) / 2)
+        lane.pit_in, lane.pit_out = at(self.pit[0]), at(self.pit[1])
+        lane.pit_stop = at((self.pit[0] + self.pit[1]) / 2)
         return lane
 
     def locate(self, lane: int, s: float) -> int:
@@ -268,7 +288,7 @@ class Track:
             "length_m": [round(ln.length, 3) for ln in self.lanes],
             "points": [[round((xs[i] - x0) / size, 4), round((ys[i] - y0) / size, 4)]
                        for i in range(0, self.n, step)],
-            "lane_offset": round(LANE_OFFSET / size, 5),
+            "lane_offset": round(self.lane_offset / size, 5),
             "changers": list(self.changers),
             "pit": list(self.pit),
             "finish": 0.0,

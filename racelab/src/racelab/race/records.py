@@ -1,9 +1,13 @@
-"""All-time records: each driver's best lap per track layout, read from the recorded sessions.
+"""All-time records: the best lap per track layout of each driver and of each car, read from the
+recorded sessions.
 
 A lap counts when a person drove it: not a neutralized lap, not a car the computer drove, not a
 driver left on a default name ("Driver 3"), not an AI training session. Sessions on the virtual
-CU and on a real one never mix (`sim`). Drivers are matched by name, ignoring case and spaces
-around it: renaming a driver starts a new line of records.
+CU and on a real one never mix (`sim`). Drivers (and cars) are matched by name, ignoring case and
+spaces around it: renaming a driver starts a new line of records.
+
+A wrong lap (a car put back past the line, a sensor that fired twice) can be struck off: its
+(session, slot, lap) goes to `records-excluded.json` next to the sessions folder and is skipped.
 """
 
 from __future__ import annotations
@@ -22,17 +26,52 @@ def name_key(name: str) -> str:
     return name.strip().casefold()
 
 
-def records(directory: Path, *, sim: bool) -> dict[str, list[dict[str, Any]]]:
-    """{layout: [best lap per driver, fastest first]}; "" is the layout of sessions without one.
+def excluded_path(directory: Path) -> Path:
+    return Path(directory).parent / "records-excluded.json"
+
+
+def excluded(directory: Path) -> set[tuple[str, int, int]]:
+    """The struck-off laps: (session, slot, lap)."""
+    try:
+        rows = json.loads(excluded_path(directory).read_text(encoding="utf-8"))
+        return {(str(r["session"]), int(r["slot"]), int(r["lap"])) for r in rows}
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.warning("records-excluded.json unreadable: nothing struck off")
+        return set()
+
+
+def exclude(directory: Path, session: str, slot: int, lap: int, note: dict[str, Any] | None = None) -> None:
+    """Strike a lap off the records (kept in the session file: only the records skip it)."""
+    path = excluded_path(directory)
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    if (str(session), int(slot), int(lap)) not in {(str(r["session"]), int(r["slot"]), int(r["lap"])) for r in rows}:
+        rows.append({"session": str(session), "slot": int(slot), "lap": int(lap), **(note or {})})
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def records(directory: Path, *, sim: bool, by: str = "driver") -> dict[str, list[dict[str, Any]]]:
+    """{layout: [best lap per driver (by="driver") or per car (by="car"), fastest first]}; "" is the
+    layout of sessions without one. Laps without a car name have no car record.
 
     Every session file is read on each call: fine for a home track's few hundred sessions, a
     cache keyed on the files' mtime is the next step if it ever gets slow."""
     best: dict[tuple[str, str], dict[str, Any]] = {}
+    skip = excluded(directory)
     for path in sorted(Path(directory).glob("*.json")):
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
             for lap in _human_laps(doc, sim=sim):
-                key = (lap["layout"], name_key(lap["name"]))
+                who = name_key(lap["car"] if by == "car" else lap["name"])
+                if not who or (str(lap["session"]), lap["slot"], lap["lap"]) in skip:
+                    continue
+                key = (lap["layout"], who)
                 if key not in best or lap["ms"] < best[key]["ms"]:
                     best[key] = lap
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -72,4 +111,5 @@ def _human_laps(doc: dict[str, Any], *, sim: bool):
         yield {
             "name": name, "ms": ms, "color": driver.get("color"), "car": driver.get("car") or "",
             "layout": layout, "session": meta.get("id"), "started": meta.get("started"),
+            "slot": slot, "lap": lap.get("lap"),
         }

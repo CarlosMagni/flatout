@@ -259,7 +259,9 @@ def create_web_app(app: RaceLabApp) -> web.Application:
                     if "state_hz" in req:
                         client.state_every = 1.0 / max(0.5, min(MAX_STATE_HZ, float(req["state_hz"])))
                     if req.get("raw") and len(unsubscribe) == 1:
-                        unsubscribe.append(app.subscribe(client.push, raw=True))
+                        # polls only when the console asked for them (the debug log may trace them anyway)
+                        unsubscribe.append(app.subscribe(
+                            lambda m: None if m.get("poll") and not app.console_polls else client.push(m), raw=True))
                     elif req.get("raw") is False and len(unsubscribe) == 2:
                         unsubscribe.pop()()
                     client.push({"type": "reply", "id": rid, "ok": True, "result": None})

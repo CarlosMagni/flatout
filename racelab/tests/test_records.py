@@ -119,3 +119,43 @@ def test_the_latest_qualifying_gives_its_order(tmp_path):
             await stopped(app, client)
 
     run(main())
+
+
+def test_records_per_car_and_struck_off_laps(tmp_path):
+    from racelab.race.records import exclude
+
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    drivers = [{"slot": 0, "name": "Léo", "color": "#e5383b", "car": "Porsche 911"},
+               {"slot": 1, "name": "Papa", "color": "#2f80ed", "car": " porsche 911 "},
+               {"slot": 2, "name": "Zoé", "color": "#27ae60", "car": ""}]
+    session(folder, "s1", [(0, 7000, False), (1, 6800, False), (2, 6000, False), (0, 3000, False)], drivers=drivers)
+    cars = records(folder, sim=False, by="car")["Grand 8"]
+    assert [(r["car"], r["name"], r["ms"]) for r in cars] == [("Porsche 911", "Léo", 3000)]  # one car, no-car laps skipped
+    exclude(folder, "s1", 0, 4, {"ms": 3000})  # the 3.000 was a car put back past the line
+    cars = records(folder, sim=False, by="car")["Grand 8"]
+    assert [(r["name"], r["ms"]) for r in cars] == [("Papa", 6800)]
+    assert [(r["name"], r["ms"]) for r in records(folder, sim=False)["Grand 8"]] == [("Zoé", 6000), ("Papa", 6800), ("Léo", 7000)]
+
+
+def test_layout_too_fast_rule_and_record_strike_ops(tmp_path):
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            assert not (await post(client, "layout.rule", min_lap_ms=3000, mode="time"))["ok"]  # no layout yet
+            await post(client, "layout.set", name="Grand 8")
+            r = await post(client, "layout.rule", min_lap_ms=3000, mode="lap")
+            assert r["result"] == {"min_lap_ms": 3000, "mode": "lap"} and app.engine.too_fast == (3000, "lap")
+            assert not (await post(client, "layout.rule", min_lap_ms=10, mode="lap"))["ok"]
+            await post(client, "layout.set", name="Ovale")
+            assert app.engine.too_fast is None
+            await post(client, "layout.set", name="grand 8")
+            assert app.engine.too_fast == (3000, "lap")
+            assert (await op(client, "meta"))["result"]["layout_rule"]["mode"] == "lap"
+            assert not (await post(client, "records.exclude", session="../settings", slot=0, lap=1))["ok"]
+            assert (await post(client, "layout.rule", rule=None))["result"] is None
+        finally:
+            await stopped(app, client)
+        assert load_config(None, data_dir=str(tmp_path)).layout_rules == {}
+
+    run(main())

@@ -110,8 +110,8 @@ export class SetupView {
   }
 
   destroy() {
-    // an edit waiting to be saved must not be lost when leaving the screen
-    if (this.timer) this.flush();
+    // an edit waiting to be saved must not be lost when leaving the screen (a name still being typed too)
+    if (this.timer || this.dirty.size) this.flush();
   }
 
   hello() {
@@ -186,10 +186,40 @@ export class SetupView {
     });
     this.layoutInput.value = store.meta.layout || "";
     this.layoutInput.addEventListener("change", () => this.saveLayout());
+    // the track's too-fast lap rule: a lap under the threshold is a wrong one (car put back past the line)
+    this.fastMode = h("select.input.fast-mode", { "aria-label": t("setup.too_fast_mode") },
+      ...["off", "time", "lap"].map((v) => h("option", { value: v, text: t(`setup.too_fast.${v}`) })));
+    this.fastSecs = h("input.input.num.fast-secs", { type: "number", min: 0.5, max: 600, step: 0.1, "aria-label": t("setup.too_fast_secs") });
+    this.fastMode.addEventListener("change", () => this.saveRule());
+    this.fastSecs.addEventListener("change", () => this.saveRule());
     this.layoutPanel = h("section.panel.layout-bar", {},
       h("label.layout-field", {}, h("span.layout-label", { text: t("setup.layout") }), this.layoutInput),
       h("p.dim.small", { id: "layout-hint", text: t("setup.layout_hint") }),
+      h("div.fast-rule", {}, h("span.layout-label", { text: t("setup.too_fast_label") }), this.fastSecs,
+        h("span.dim", { text: "s" }), this.fastMode),
       this.layoutNames);
+    this.paintRule();
+  }
+
+  paintRule() {
+    const rule = store.meta.layout_rule;
+    const named = !!(store.meta.layout || "").trim();
+    this.fastMode.value = rule ? rule.mode : "off";
+    this.fastSecs.value = ((rule?.min_lap_ms ?? 3000) / 1000).toFixed(1);
+    this.fastSecs.disabled = !named || !rule;
+    this.fastMode.disabled = !named;
+    this.fastMode.title = named ? "" : t("setup.too_fast_needs_name");
+  }
+
+  async saveRule() {
+    const mode = this.fastMode.value;
+    const ms = Math.round(Number(this.fastSecs.value) * 1000);
+    try {
+      await run("layout.rule", mode === "off" ? { rule: null } : { min_lap_ms: ms, mode },
+        mode === "off" ? t("setup.too_fast_off_toast") : t("setup.too_fast_toast", { s: (ms / 1000).toFixed(1) }));
+    } catch { /* toast shown */ }
+    await refreshMeta().catch(() => {});
+    this.paintRule();
   }
 
   async saveLayout() {
@@ -198,6 +228,7 @@ export class SetupView {
     try {
       await run("layout.set", { name }, name ? t("setup.layout_saved", { name }) : t("setup.layout_cleared"));
       await refreshMeta().catch(() => {});
+      this.paintRule();
       this.loadRecords();
     } catch {
       this.layoutInput.value = store.meta.layout || "";
@@ -467,6 +498,8 @@ export class SetupView {
     // a car's laps belong to the driver on its controller: no reassigning during a race (the server refuses too)
     this.rows.forEach((r) => r?.setLocked(busy));
     this.layoutInput.disabled = busy;
+    if (busy) this.fastMode.disabled = this.fastSecs.disabled = true;
+    else if (this.fastMode.disabled !== !(store.meta.layout || "").trim()) this.paintRule();
     toggle(this.lockedNote, "hidden", !busy);
     setText(this.busyText, t("setup.busy", {
       title: sess.title || t("setup.untitled"),
@@ -491,7 +524,7 @@ export class SetupView {
     const main = h("div.drv-list");
     const extra = h("div.drv-list");
     for (const d of drivers) {
-      const row = new DriverRow(d, (r) => this.touch(r), (r, before) => this.pick(r, before));
+      const row = new DriverRow(d, (r, save) => this.touch(r, save), (r, before) => this.pick(r, before));
       this.rows[d.slot] = row;
       (d.slot < 6 ? main : extra).append(row.el);
     }
@@ -642,12 +675,15 @@ export class SetupView {
     return { grid: this.gridOrder().map(({ row }) => row.slot), grid_from: this.quali.session };
   }
 
-  touch(row) {
+  // save = false: shown at once, sent once the field is left (a name typed letter by letter must not
+  // reach the server, which saves every new name as a driver profile)
+  touch(row, save = true) {
     this.dirty.add(row.slot);
     this.setSave(row.valid() ? "pending" : "invalid");
     this.refreshRival();
     this.sig = null;
     if (store.state) this.patch(store.state);
+    if (!save) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), SAVE_DELAY_MS);
   }
@@ -722,7 +758,7 @@ class DriverRow {
     this.name.addEventListener("input", () => {
       this.model.name = this.name.value;
       this.paintName();
-      this.onChange(this);
+      this.onChange(this, false); // saved on "change", once the name is complete
     });
     this.name.addEventListener("focus", () => { this.before = { ...this.model }; });
     this.name.addEventListener("change", () => {
@@ -736,8 +772,10 @@ class DriverRow {
         onPick(this, this.before || this.saved);
       }
       this.before = { ...this.model };
+      this.onChange(this);
     });
-    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.onChange(this); });
+    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.onChange(this, false); });
+    this.car.addEventListener("change", () => this.onChange(this));
 
     this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, this.car, this.swatches);
     this.load(driver);
@@ -825,9 +863,12 @@ class DriverRow {
   }
 
   payload() {
+    const name = this.model.name.trim().slice(0, NAME_MAX);
     return {
       slot: this.slot,
-      name: this.model.name.trim().slice(0, NAME_MAX),
+      // the default name is shown translated ("Pilote 3"): sent back as the server's own ("Driver 3"),
+      // which is not saved as a driver profile
+      name: name === t("driver.n", { n: this.slot + 1 }) ? `Driver ${this.slot + 1}` : name,
       color: this.model.color,
       enabled: this.model.enabled,
       car: this.model.car.trim(),
@@ -835,6 +876,7 @@ class DriverRow {
   }
 
   markSaved(payload) {
-    this.saved = { name: payload.name, color: payload.color, enabled: payload.enabled, car: payload.car };
+    const name = payload.name === `Driver ${this.slot + 1}` ? t("driver.n", { n: this.slot + 1 }) : payload.name;
+    this.saved = { name, color: payload.color, enabled: payload.enabled, car: payload.car };
   }
 }

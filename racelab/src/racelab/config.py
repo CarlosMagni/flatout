@@ -152,6 +152,10 @@ class Config:
     # saved drivers ({name, color, car}): who can be put on a controller, kept when not racing
     roster: list[dict[str, str]] = field(default_factory=list)
     layout: str = ""  # name of the track layout in use: records are kept per layout
+    debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
+    # per layout (key: name, case aside): {"min_lap_ms", "mode": "time" | "lap"}, a lap faster than
+    # that is a wrong one (car put back past the line, sensor fired twice)
+    layout_rules: dict[str, dict[str, Any]] = field(default_factory=dict)
     source: str | None = None  # loaded TOML file
     # last CU chosen in the UI ({"transport", "device", "stock"}): only this
     # value is saved, never a command-line option
@@ -170,6 +174,16 @@ class Config:
         d.pop("mode_choice", None)
         d.pop("interface_choice", None)
         return d
+
+
+def check_layout_rule(rule: Any) -> dict[str, Any]:
+    """A layout's too-fast lap rule, checked: {"min_lap_ms": 500..600000, "mode": "time" | "lap"}."""
+    if not isinstance(rule, dict) or rule.get("mode") not in ("time", "lap"):
+        raise ConfigError("too-fast lap rule: mode 'time' or 'lap' expected")
+    ms = rule.get("min_lap_ms")
+    if not isinstance(ms, int) or isinstance(ms, bool) or not 500 <= ms <= 600_000:
+        raise ConfigError("too-fast lap rule: min_lap_ms between 500 and 600000")
+    return {"min_lap_ms": ms, "mode": rule["mode"]}
 
 
 class ConfigError(ValueError):
@@ -212,6 +226,14 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, str):
                 raise ConfigError(f"invalid track layout: {value!r}")
             cfg.layout = value
+        elif key == "layout_rules":
+            if not isinstance(value, dict):
+                raise ConfigError("invalid layout_rules")
+            cfg.layout_rules = {str(k): check_layout_rule(v) for k, v in value.items()}
+        elif key == "debug_log":
+            if not isinstance(value, bool):
+                raise ConfigError(f"invalid debug_log: {value!r}")
+            cfg.debug_log = value
         elif key == "connection_choice":
             if value:
                 apply_connection_choice(cfg, value)
@@ -306,6 +328,8 @@ def save_overrides(cfg: Config) -> Path:
         "bots": cfg.bots,
         "roster": cfg.roster,
         "layout": cfg.layout,
+        "debug_log": cfg.debug_log,
+        "layout_rules": cfg.layout_rules,
     }
     if cfg.interface_choice is not None:
         data["interface_choice"] = cfg.interface_choice

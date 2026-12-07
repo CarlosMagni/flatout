@@ -14,7 +14,7 @@ from carreralib import connection as cn
 from racelab.config import SimConfig
 
 from .physics import Car, Human
-from .track import default_track, track_for
+from .track import Track, default_track, track_for
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +49,9 @@ CTL_EXPIRE_S = 10 * 0.075  # stock C table: cleared 60 controller words (10 cycl
 class Simulator:
     """The virtual CU and the track; the state (firmware, cars) survives reconnections."""
 
-    def __init__(self, cfg: SimConfig, *, realtime: bool = True) -> None:
+    def __init__(self, cfg: SimConfig, *, realtime: bool = True, track: Track | None = None) -> None:
         self.cfg = cfg
-        self.track = default_track() if cfg.track_seed is None else track_for(cfg.track_seed)
+        self.track = track or (default_track() if cfg.track_seed is None else track_for(cfg.track_seed))
         self._lock = threading.RLock()
         rng = random.Random(cfg.seed)
         self._rng = rng

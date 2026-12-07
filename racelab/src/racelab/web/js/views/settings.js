@@ -3,8 +3,8 @@
 // manual path, exactly like the fader.
 import { IDLE_STATES, h, setText } from "../dom.js";
 import { t } from "../i18n.js";
-import { botsUnavailable, readJson, store, writeJson } from "../store.js";
-import { Segmented, Toggle, panel, run, toast } from "../ui/components.js";
+import { botsUnavailable, onEvent, readJson, request, store, writeJson } from "../store.js";
+import { Segmented, Toggle, copyText, panel, run, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -55,7 +55,7 @@ export class SettingsView {
       h("h1.page", { text: t("nav.settings") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, carPanel),
-        h("div.sys-col", {}, ctlPanel))));
+        h("div.sys-col", {}, ctlPanel, this.buildDebug()))));
     this.ctlPlayers.forEach((_, i) => this.refreshPlayer(i));
     this._meter = setInterval(() => this.paintMeters(), 80);
   }
@@ -63,6 +63,36 @@ export class SettingsView {
   destroy() {
     clearInterval(this._meter);
     this._capture = null;
+  }
+
+  // ------------------------------------------------------------ full debug log (debuglog.py)
+
+  buildDebug() {
+    this.debugInfo = h("p.dim.small.mono", { role: "status" });
+    this.debugCopy = h("button.btn.sm", { type: "button", text: t("debug.copy_path"), hidden: true,
+      onclick: () => copyText(this.debugPath || "", this.debugCopy) });
+    this.debugToggle = Toggle(false, async (on) => {
+      try {
+        this.paintDebug(await run("debug.set", { on }, on ? t("debug.on_toast") : t("debug.off_toast")));
+      } catch {
+        this.debugToggle.input.checked = !on;
+      }
+    }, t("debug.toggle"));
+    const load = () => request("debug.status").then((st) => this.paintDebug(st)).catch(() => {});
+    if (store.online) load();
+    else { const off = onEvent("hello", () => { off(); load(); }); }
+    return panel(t("debug.panel"), h("div.debug-log", {},
+      h("label.debug-row", {}, this.debugToggle.el, h("span", { text: t("debug.toggle") })),
+      h("p.note", { text: t("debug.note") }),
+      this.debugInfo, this.debugCopy));
+  }
+
+  paintDebug(st) {
+    this.debugToggle.input.checked = !!st.on;
+    this.debugPath = st.path || st.folder;
+    const size = st.bytes ? ` · ${(st.bytes / 1048576).toFixed(1)} MB` : "";
+    setText(this.debugInfo, st.on ? t("debug.writing", { path: st.path, size }) : t("debug.folder", { path: st.folder }));
+    this.debugCopy.hidden = !this.debugPath;
   }
 
   // ------------------------------------------------------------ car setup (CU keys)

@@ -108,6 +108,9 @@ class RaceEngine:
         self._clock = clock
         self._wall_clock = wall_clock
         self.state = "idle"
+        # the track's too-fast rule: (min lap ms, "time" = the lap counts but not its time, "lap" =
+        # the pass is ignored), or None; set by the app from the layout in use
+        self.too_fast: tuple[int, str] | None = None
         self.settings = SessionSettings()
         self._drivers = self._index(drivers)
         # CU state (survives sessions)
@@ -520,6 +523,11 @@ class RaceEngine:
         lap_ms = None if car.last_ts is None else _signed_delta(msg.timestamp, car.last_ts)
         if lap_ms is not None and lap_ms < cfg.min_lap_ms:
             return  # bounce, or event older than the previous one
+        rule = self.too_fast
+        too_fast = lap_ms is not None and rule is not None and lap_ms < rule[0]
+        if too_fast and rule[1] == "lap":
+            self._emit("too_fast", {"slot": car.slot, "ms": lap_ms, "counted": False})
+            return  # not a lap: the next one is timed from the last counted pass
         cu = self._unwrap(msg.timestamp)
         car.last_ts = msg.timestamp
         self._emit("crossing", {"slot": car.slot, "sector": 1, "cu_ts": msg.timestamp})
@@ -528,13 +536,16 @@ class RaceEngine:
             car.last_host = msg.host_t
             self._refresh()
             return
-        self._count_lap(car, msg, cu, lap_ms)
+        if too_fast:
+            self._emit("too_fast", {"slot": car.slot, "ms": lap_ms, "counted": True})
+        self._count_lap(car, msg, cu, lap_ms, too_fast)
 
-    def _count_lap(self, car: _Car, msg: TimerMsg, cu: int, lap_ms: int | None) -> None:
+    def _count_lap(self, car: _Car, msg: TimerMsg, cu: int, lap_ms: int | None, too_fast: bool = False) -> None:
         host = msg.host_t
         if lap_ms is not None:
             ms = lap_ms
-            neutralized = self._covers_pause(car.last_host, host)
+            # a too-fast lap counts, but its time is neutralized (no best lap, no record)
+            neutralized = too_fast or self._covers_pause(car.last_host, host)
         else:
             # Grid in front of the line: the CU does not see the start, so we estimate
             # the 1st lap on the host clock and neutralize it (excluded from best laps).
@@ -562,6 +573,7 @@ class RaceEngine:
                 "cu_ts": msg.timestamp,
                 "t": round(self._elapsed(host), 3),
                 "neutralized": neutralized,
+                **({"too_fast": True} if too_fast else {}),
                 "personal_best": personal_best,
                 "session_best": session_best,
             }
@@ -574,6 +586,7 @@ class RaceEngine:
                 "lap": number,
                 "ms": ms,
                 "neutralized": neutralized,
+                **({"too_fast": True} if too_fast else {}),
                 "personal_best": personal_best,
                 "session_best": session_best,
                 "position": car.position,

@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import inspect
 import logging
+import re
 import subprocess
 import time
 from collections import deque
@@ -21,7 +22,7 @@ from . import __version__, update
 from .bots.manager import BotManager
 from .bots.brain import pilots_meta
 from .bots.profiles import PROFILE_LABELS, PROFILES
-from .config import DEFAULT_NAMES, Config, apply_connection_choice, save_overrides
+from .config import DEFAULT_NAMES, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
@@ -46,9 +47,11 @@ from .hwtest import HwTestBench
 from .race.engine import RaceEngine
 from .race.modes import SESSION_TYPES, SessionSettings
 from .race.recorder import SessionRecorder
-from .race.records import name_key, records
+from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
-from .track import TrackError, TrackFeed
+from .debuglog import DebugLog
+from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
+from .track import TrackError, TrackFeed, normalize_geometry
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +81,7 @@ FIRMWARE_SAFE_OPS = frozenset({
     "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get", "records.get", "qualifying.last",
     "firmware.images", "firmware.status", "firmware.abort", "firmware.build_status", "cu.scan", "interface.scan", "interface.bt_scan",
     "track.set", "track.positions", "track.clear", "connector.set", "connector.clear",
+    "debug.set", "debug.status",
 })
 FIRMWARE_CONFIRM = "FLASH"
 UPDATE_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)  # offline, no git, GitHub down...
@@ -175,6 +179,8 @@ class RaceLabApp:
         self.request_quit: Callable[[], None] | None = None  # set by the launcher
         self.restart = False  # the launcher starts RaceLab again once it has stopped (after an update)
         self.update_info: dict[str, Any] | None = None  # the last update check
+        self.layouts = LayoutStore(cfg.data_path / "layouts")  # the track assembler's saved layouts
+        self._layout_plan, self._layout_geo = self._assembled_geometry()
         self._build_link()
         self._build_interface()
         self.cu = _LinkProxy(self)
@@ -183,6 +189,7 @@ class RaceLabApp:
                                   min_interval_s=cfg.tower.min_interval_ms / 1000)
         self.engine = RaceEngine(cfg.drivers, cfg.race, self.cu, tower=self.tower,
                                  on_event=self._on_engine_event)
+        self.engine.too_fast = self._too_fast()
         self.bots = BotManager(self.drive, cfg.safety, on_event=self._on_bot_event)
         self.bots.enabled = False
         self.bots.load_profiles(cfg.bots)
@@ -198,6 +205,11 @@ class RaceLabApp:
         self._connectors: dict[str, dict[str, Any]] = {}  # agent name -> card (one per connection)
         self.hwtest = HwTestBench(self.cu, self.bots, self._hw_preconditions, safety=cfg.safety,
                                   folder=cfg.data_path / "hardware-tests", log=self._log, event=self._event)
+        self.debug = DebugLog(cfg.data_path / "debug")  # full debug log (Settings), off by default
+        self._debug_subs: list[Callable[[], None]] = []
+        self.console_polls = False  # the System console asked for the polls too (console.trace)
+        if cfg.debug_log:
+            self._debug_switch(True)
 
     # ------------------------------------------------------------ transport
 
@@ -251,7 +263,10 @@ class RaceLabApp:
         if c.transport == "sim":
             from .sim import Simulator
 
-            self.sim = Simulator(self.cfg.sim)
+            from .sim.track import Track
+
+            # the layout in use was assembled: the virtual CU drives on that plan
+            self.sim = Simulator(self.cfg.sim, track=Track(plan=self._layout_plan) if self._layout_plan else None)
             return "sim", "Virtual CU", self.sim.connect
         if c.transport == "serial":
             if not c.device:
@@ -342,6 +357,7 @@ class RaceLabApp:
             self.sim.bot_images = self.firmware_lib.bot_line_digests()
         self._bots_link_changed()
         self.link.trace = bool(self._raw_listeners)
+        self.link.trace_polls = self.console_polls or self.debug.on  # the full debug log keeps every frame
         self.link.start()
         if self.interface is not None:
             self.interface.start()
@@ -370,6 +386,7 @@ class RaceLabApp:
             logger.error("WARNING: link lost, the CU may still hold a throttle on slots %s", unsafe)
         if self.sim is not None:
             self.sim.close()
+        self._debug_switch(False)
 
     # ------------------------------------------------------------ subscriptions
 
@@ -460,8 +477,9 @@ class RaceLabApp:
                 self.recorder.record("bot_tx", {"slot": msg.slot, "value": msg.value,
                                                 "lane": msg.lane}, msg.host_t)
         elif isinstance(msg, RawFrame):
-            self._broadcast({"type": "raw", "dir": msg.direction,
-                             "data": msg.data.decode("latin-1"), "t": msg.host_t}, raw=True)
+            data = msg.data.decode("latin-1")
+            poll = data == "?" if msg.direction == "tx" else data.startswith("?:")
+            self._broadcast({"type": "raw", "dir": msg.direction, "data": data, "t": msg.host_t, "poll": poll}, raw=True)
 
     def _link_log(self, msg: LinkState) -> None:
         if msg.state == "connected":
@@ -610,7 +628,7 @@ class RaceLabApp:
         """(positions, track shape) for the software drivers: the virtual CU's or the connector's."""
         if self.sim is not None:
             return self._sim_positions(self.sim.snapshot()), self.sim.track_geometry()
-        return self.track_feed.snapshot(), self.track_feed.geometry
+        return self.track_feed.snapshot(), self.track_feed.geometry or self._layout_geo
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -625,6 +643,7 @@ class RaceLabApp:
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
             "layout": self.cfg.layout,
+            "layout_rule": self.cfg.layout_rules.get(name_key(self.cfg.layout)),
             "safety": dataclasses.asdict(self.cfg.safety),
             "api": {"state_hz": self.cfg.api.state_hz, "auth": bool(self.cfg.api.token)},
             "track": self.track_geometry(),
@@ -648,6 +667,18 @@ class RaceLabApp:
 
     async def handle(self, op: str, args: dict[str, Any], client: str) -> Any:
         """Single entry point for commands (UI, REST, agents)."""
+        t0 = time.monotonic()
+        try:
+            result = await self._handle(op, args, client)
+        except OpError as e:
+            self.debug.write("op", client=client, op=op, args=args, ok=False, error=str(e),
+                             ms=round((time.monotonic() - t0) * 1000, 2))
+            raise
+        self.debug.write("op", client=client, op=op, args=args, ok=True, result=result,
+                         ms=round((time.monotonic() - t0) * 1000, 2))
+        return result
+
+    async def _handle(self, op: str, args: dict[str, Any], client: str) -> Any:
         fn = self._ops.get(op)
         if fn is None:
             raise OpError(f"unknown command: {op}")
@@ -714,8 +745,10 @@ class RaceLabApp:
     def track_geometry(self) -> dict[str, Any] | None:
         if self.sim is not None:
             return {**self.sim.track_geometry(), "source": "sim", "name": "Virtual CU"}
-        geo = self.track_feed.geometry
-        return {**geo, "source": self.track_feed.owner} if geo else None
+        if self.track_feed.geometry:
+            return {**self.track_feed.geometry, "source": self.track_feed.owner}
+        # no connector: the assembled plan of the layout in use (its shape, lengths and changers)
+        return {**self._layout_geo, "source": "layout"} if self._layout_geo else None
 
     def track_info(self) -> dict[str, Any]:
         return {"geometry": self.track_geometry()}
@@ -826,12 +859,107 @@ class RaceLabApp:
         self._save()
         return self.cfg.roster
 
-    def _op_layout_set(self, args, client):
+    async def _op_layout_set(self, args, client):
         if self.engine.state not in IDLE_STATES:
             raise OpError("end the session before changing the track layout", "session")
         self.cfg.layout = str(args.get("name") or "").strip()[:40]
+        self.engine.too_fast = self._too_fast()
         self._save()
+        await self._layout_changed()
         return self.cfg.layout
+
+    def _too_fast(self) -> tuple[int, str] | None:
+        rule = self.cfg.layout_rules.get(name_key(self.cfg.layout))
+        return (rule["min_lap_ms"], rule["mode"]) if rule else None
+
+    def _op_layout_rule(self, args, client):
+        """The too-fast lap rule of the layout in use: {min_lap_ms, mode: "time" | "lap"}, or
+        {rule: null} to remove it. "time": such a lap counts, its time does not; "lap": ignored."""
+        if self.engine.state not in IDLE_STATES:
+            raise OpError("end the session before changing the track's rules", "session")
+        if not self.cfg.layout:
+            raise OpError("name the track layout first")
+        key = name_key(self.cfg.layout)
+        if "rule" in args and args["rule"] is None:
+            self.cfg.layout_rules.pop(key, None)
+        else:
+            try:
+                self.cfg.layout_rules[key] = check_layout_rule({"min_lap_ms": args.get("min_lap_ms"), "mode": args.get("mode")})
+            except ConfigError as e:
+                raise OpError(str(e)) from None
+        self.engine.too_fast = self._too_fast()
+        self._save()
+        return self.cfg.layout_rules.get(key)
+
+    # full debug log (debuglog.py): every command, event, state and CU frame, to a file
+    def _debug_switch(self, on: bool) -> None:
+        if on and not self.debug.on:
+            self.debug.start()
+            self._debug_subs = [self.subscribe(self.debug.broadcast), self.subscribe(self.debug.broadcast, raw=True)]
+            self.link.trace_polls = True
+            self._log("info", f"Full debug log on: {self.debug.path}", "debug_on", path=str(self.debug.path))
+        elif not on and self.debug.on:
+            self._log("info", f"Full debug log off: {self.debug.path}", "debug_off", path=str(self.debug.path))
+            for off in self._debug_subs:
+                off()
+            self._debug_subs = []
+            self.link.trace_polls = self.console_polls
+            self.debug.stop()
+
+    def _op_debug_set(self, args, client):
+        self.cfg.debug_log = bool(args.get("on"))
+        self._debug_switch(self.cfg.debug_log)
+        self._save()
+        return self.debug.status()
+
+    # track assembler: layouts built from catalog pieces (assembler.py)
+    def _assembled_geometry(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """(plan in metres, RaceLab shape) of the layout in use, if it was assembled and closes."""
+        doc = self.layouts.get(self.cfg.layout)
+        try:
+            geo = build_layout(doc["pieces"], name=doc["name"])["geometry"] if doc else None
+            return (geo, normalize_geometry(geo)) if geo else (None, None)
+        except (AssemblerError, TrackError, KeyError, TypeError, OSError, ValueError) as e:
+            self._log("warn", f"Assembled layout \"{self.cfg.layout}\" not usable: {e}", "layout_unusable",
+                      layout=self.cfg.layout, error=str(e))
+            return None, None
+
+    async def _layout_changed(self) -> None:
+        old = self._layout_plan
+        self._layout_plan, self._layout_geo = self._assembled_geometry()
+        if self.sim is not None and self._layout_plan != old and self.engine.state in IDLE_STATES and not self.fw.busy:
+            await self._relink(lambda: None)  # a new virtual CU on the new plan
+        self._event("track", self.track_info())
+
+    async def _op_assembler_save(self, args, client):
+        try:
+            doc = self.layouts.save(args.get("name"), args.get("pieces"), args.get("photo"))
+        except AssemblerError as e:
+            raise OpError(str(e)) from None
+        if doc["name"].casefold() == self.cfg.layout.casefold():
+            await self._layout_changed()
+        return {"name": doc["name"], "layouts": self.layouts.list()}
+
+    def _op_assembler_get(self, args, client):
+        doc = self.layouts.get(str(args.get("name") or ""))
+        if doc is None:
+            raise OpError("no assembled layout by this name")
+        try:
+            return {**doc, "build": build_layout(doc["pieces"], name=doc["name"])}
+        except AssemblerError as e:
+            raise OpError(str(e)) from None
+
+    def _op_assembler_build(self, args, client):
+        try:
+            return build_layout(args.get("pieces"), name=str(args.get("name") or "")[:40])
+        except AssemblerError as e:
+            raise OpError(str(e)) from None
+
+    async def _op_assembler_delete(self, args, client):
+        name = str(args.get("name") or "")
+        if self.layouts.delete(name) and name.casefold() == self.cfg.layout.casefold():
+            await self._layout_changed()
+        return {"layouts": self.layouts.list()}
 
     def _op_last_qualifying(self, args, client):
         """The latest recorded qualifying: its drivers in their final order (None if there is none)."""
@@ -852,9 +980,22 @@ class RaceLabApp:
 
     def _op_records(self, args, client):
         """Best lap per driver and layout; the virtual CU's sessions only when it is the CU in use."""
-        best = records(self.cfg.data_path / "sessions", sim=self.link_info["transport"] == "sim")
+        folder, sim = self.cfg.data_path / "sessions", self.link_info["transport"] == "sim"
+        best = records(folder, sim=sim)
+        cars = records(folder, sim=sim, by="car")
         layouts = sorted(set(best) | ({self.cfg.layout} if self.cfg.layout else set()), key=str.casefold)
-        return {"layout": self.cfg.layout, "layouts": layouts, "records": best}
+        return {"layout": self.cfg.layout, "layouts": layouts, "records": best, "cars": cars}
+
+    def _op_records_exclude(self, args, client):
+        """Strike a wrong lap off the records (sensor fired twice, car put back past the line)."""
+        session, slot, lap = str(args["session"]), int(args["slot"]), int(args["lap"])
+        if not re.fullmatch(r"[0-9A-Za-z_-]{1,80}", session) or not (self.cfg.data_path / "sessions" / f"{session}.json").is_file():
+            raise OpError("no recorded session by this id")
+        exclude(self.cfg.data_path / "sessions", session, slot, lap,
+                {k: args[k] for k in ("name", "car", "ms", "layout") if k in args})
+        self._log("info", f"Lap struck off the records: session {session}, car {slot + 1}, lap {lap}",
+                  "record_excluded", session=session, car=slot + 1, lap=lap)
+        return self._op_records({}, client)
 
     # bots (advanced mode)
     def _require_enabled(self, slot: int) -> None:
@@ -1033,7 +1174,8 @@ class RaceLabApp:
         return result.decode("latin-1") if isinstance(result, bytes) else result
 
     def _op_trace(self, args, client):
-        self.link.trace_polls = bool(args.get("polls", False))
+        self.console_polls = bool(args.get("polls", False))
+        self.link.trace_polls = self.console_polls or self.debug.on
 
     def _op_laps(self, args, client):
         slot = args.get("slot")
@@ -1269,7 +1411,17 @@ class RaceLabApp:
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
         "layout.set": _op_layout_set,
+        "layout.rule": _op_layout_rule,
+        "debug.set": _op_debug_set,
+        "debug.status": lambda self, a, c: self.debug.status(),
+        "assembler.catalog": lambda self, a, c: piece_catalog(),
+        "assembler.list": lambda self, a, c: {"layout": self.cfg.layout, "layouts": self.layouts.list()},
+        "assembler.get": _op_assembler_get,
+        "assembler.build": _op_assembler_build,
+        "assembler.save": _op_assembler_save,
+        "assembler.delete": _op_assembler_delete,
         "records.get": _op_records,
+        "records.exclude": _op_records_exclude,
         "qualifying.last": _op_last_qualifying,
         "bot.take": _op_bot_take,
         "bot.release": _op_bot_release,

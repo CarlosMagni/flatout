@@ -77,6 +77,20 @@ def normalize_geometry(data: dict[str, Any]) -> dict[str, Any]:
         "length_m": data.get("length_m"),
         "name": str(data.get("name") or "")[:60],
     }
+    moves = data.get("changer_moves")
+    if moves is not None:
+        if not isinstance(moves, list) or len(moves) != len(out["changers"]) or any(
+                m not in ("to_left", "to_right", "both") for m in moves):
+            raise TrackError("changer_moves: one of to_left, to_right, both per changer")
+        out["changer_moves"] = list(moves)
+    out["sectors"] = [_fraction(u, "sectors") for u in data.get("sectors") or []]
+    borders = data.get("borders") or []
+    if not isinstance(borders, list) or not all(
+            isinstance(b, dict) and b.get("side") in ("left", "right") and b.get("kind") in ("strip", "rail")
+            for b in borders):
+        raise TrackError("borders: list of {side: left|right, kind: strip|rail, from, to}")
+    out["borders"] = [{"side": b["side"], "kind": b["kind"], "from": _fraction(b.get("from"), "borders"),
+                       "to": _fraction(b.get("to"), "borders") or 1.0} for b in borders]
     pit = data.get("pit")
     if pit is not None:
         if not isinstance(pit, (list, tuple)) or len(pit) != 2:

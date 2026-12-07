@@ -3,7 +3,7 @@
 import { clock, dateTime, gap, h, inkOn, lapTime, s, setText } from "../dom.js";
 import { driverName, t } from "../i18n.js";
 import { authHeaders, rankedByBestLap, request, sessionLabel, store } from "../store.js";
-import { toast } from "../ui/components.js";
+import { Segmented, confirmModal, run, toast } from "../ui/components.js";
 
 const FALLBACK_COLORS = ["#e5383b", "#2f80ed", "#f2c94c", "#27ae60", "#f2994a", "#e0e0e0", "#9b51e0", "#828282"];
 
@@ -164,6 +164,7 @@ export class HistoryView {
   }
 
   renderRecords(panel, data, layout) {
+    const by = this.recBy || "driver"; // best lap per driver, or per car
     const label = (name) => name || t("records.unnamed");
     const layouts = data.layouts.includes(data.layout) ? data.layouts : [data.layout, ...data.layouts];
     // the layout in use, unless it has no record yet and another one has
@@ -176,23 +177,47 @@ export class HistoryView {
       picker.value = shown;
       picker.addEventListener("change", () => this.renderRecords(panel, data, picker.value));
     }
-    const rows = (data.records[shown] || []).slice(0, 10);
+    const seg = Segmented([{ value: "driver", label: t("records.by_driver") }, { value: "car", label: t("records.by_car") }],
+      by, (v) => { this.recBy = v; this.renderRecords(panel, data, shown); }, t("records.by"));
+    const rows = ((by === "car" ? data.cars : data.records)?.[shown] || []).slice(0, 10);
+    const who = (r) => (by === "car" ? [r.car, r.name] : [r.name, r.car]);
     const list = rows.length
       ? h("div.rec-rows", {},
-        h("div.rec-row.head", { "aria-hidden": "true" }, h("div"), h("div", { text: t("records.col.driver") }),
-          h("div.r", { text: t("records.col.best") }), h("div.rec-car", { text: t("records.col.car") }), h("div.rec-date", { text: t("records.col.date") })),
-        ...rows.map((r, i) => h("a.rec-row", { href: `#/history/${encodeURIComponent(r.session)}` },
+        h("div.rec-row.head", { "aria-hidden": "true" }, h("div"), h("div", { text: t(by === "car" ? "records.col.car" : "records.col.driver") }),
+          h("div.r", { text: t("records.col.best") }), h("div.rec-car", { text: t(by === "car" ? "records.col.driver" : "records.col.car") }),
+          h("div.rec-date", { text: t("records.col.date") }), h("div")),
+        ...rows.map((r, i) => h("div.rec-row", {},
           h("div.rec-pos.num", { text: i + 1 }),
-          h("div.h-winner", {}, h("span.swatch", { style: { background: r.color } }), h("span", { text: r.name })),
+          h("a.h-winner.rec-link", { href: `#/history/${encodeURIComponent(r.session)}`, title: t("records.open_session") },
+            h("span.swatch", { style: { background: r.color } }), h("span", { text: who(r)[0] })),
           h("div.r.num.rec-time", { text: lapTime(r.ms) }),
-          h("div.dim.rec-car", { text: r.car || "—" }),
-          h("div.dim.num.rec-date", { text: dateTime(epochOf(r.started, r.session)) ?? "—" }))))
+          h("div.dim.rec-car", { text: who(r)[1] || "—" }),
+          h("div.dim.num.rec-date", { text: dateTime(epochOf(r.started, r.session)) ?? "—" }),
+          h("button.btn.ghost.sm.rec-del", {
+            type: "button", text: "×", title: t("records.strike", { time: lapTime(r.ms) }), "aria-label": t("records.strike", { time: lapTime(r.ms) }),
+            onclick: () => this.strike(panel, r, shown),
+          }))))
       : stateBlock("empty", t("records.empty"));
     panel.replaceChildren(
-      h("div.panel-head", {}, h("h2", { text: t("records.title") }), h("span.spacer"),
+      h("div.panel-head", {}, h("h2", { text: t("records.title") }), seg.el, h("span.spacer"),
         h("label.records-pick", {}, h("span.dim.small", { text: t("records.layout") }), picker)),
       list,
       h("p.note.rec-note", { text: store.state?.link?.transport === "sim" ? t("records.sim") : t("records.note") }));
+  }
+
+  // a wrong lap (sensor fired twice, car put back past the line) leaves the records; the session keeps it
+  async strike(panel, r, layout) {
+    const ok = await confirmModal({
+      title: t("records.strike_title", { time: lapTime(r.ms) }),
+      text: t("records.strike_text", { name: r.name, car: r.car || "—", lap: r.lap }),
+      confirmLabel: t("records.strike_confirm"), danger: true,
+    });
+    if (!ok) return;
+    try {
+      const data = await run("records.exclude", { session: r.session, slot: r.slot, lap: r.lap, name: r.name, car: r.car, ms: r.ms, layout },
+        t("records.struck", { time: lapTime(r.ms) }));
+      this.renderRecords(panel, data, layout);
+    } catch { /* toast shown */ }
   }
 
   // ------------------------------------------------------------ detail

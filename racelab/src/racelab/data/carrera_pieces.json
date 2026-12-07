@@ -1,0 +1,1194 @@
+{
+  "system": "Carrera Digital 124/132",
+  "track_width_mm": 198,
+  "lane_spacing_mm": 99,
+  "sources": [
+    {
+      "id": "s1",
+      "title": "Carrera 20020509 Standard Straights (4): 'each 34.5 cm long'",
+      "url": "https://carrera-toys.com/en/products/20020509-standard-straights-4"
+    },
+    {
+      "id": "s2",
+      "title": "Carrera 20020601 Standard Straights (2): 'each 345 mm long'",
+      "url": "https://carrera-toys.com/en/products/20020601-standard-straights-2"
+    },
+    {
+      "id": "s3",
+      "title": "Carrera 20020611 1/3 Straights (2): 'each 115 mm long'",
+      "url": "https://carrera-toys.com/en/products/20020611-1-3-straights-2"
+    },
+    {
+      "id": "s4",
+      "title": "Carrera 20020612 1/4 Straights (2): '8,6 cm ... one quarter the length of a standard straight'",
+      "url": "https://carrera-toys.com/en/products/20020612-1-4-straights-2"
+    },
+    {
+      "id": "s5",
+      "title": "Carrera 20020571 Curve 1/60° (3)",
+      "url": "https://carrera-toys.com/en/products/20020571-curve-1-60-3"
+    },
+    {
+      "id": "s6",
+      "title": "Carrera 20020577 Curve 1/30° (6)",
+      "url": "https://carrera-toys.com/en/products/20020577-curve-1-30-6"
+    },
+    {
+      "id": "s7",
+      "title": "Carrera 20020572 Curve 2/30° (6): 'for expanding to 4 lanes'",
+      "url": "https://carrera-toys.com/en/products/20020572-curve-2-30-6"
+    },
+    {
+      "id": "s8",
+      "title": "Carrera 20020573 Curve 3/30° (6): 'expanding the race track to 6 lanes'",
+      "url": "https://carrera-toys.com/en/products/20020573-curve-3-30-6"
+    },
+    {
+      "id": "s9",
+      "title": "Carrera 20020578 Curve 4/15° (12): 'expanding your track to 8 lanes'",
+      "url": "https://carrera-toys.com/en/products/20020578-curve-4-15-12"
+    },
+    {
+      "id": "s10",
+      "title": "Carrera 20020574 High-Banked Curve 1/30° (6)",
+      "url": "https://carrera-toys.com/en/products/20020574-high-banked-curve-1-30-6"
+    },
+    {
+      "id": "s11",
+      "title": "Carrera 20020575 High-Banked Curve 2/30° (6)",
+      "url": "https://carrera-toys.com/en/products/20020575-high-banked-curve-2-30-6"
+    },
+    {
+      "id": "s12",
+      "title": "Carrera 20020576 High-Banked Curve 3/30° (6)",
+      "url": "https://carrera-toys.com/en/products/20020576-high-banked-curve-3-30-6"
+    },
+    {
+      "id": "s13",
+      "title": "Carrera 20020579 High-Banked Curve 4/15° (12)",
+      "url": "https://carrera-toys.com/en/products/20020579-high-banked-curve-4-15-12"
+    },
+    {
+      "id": "s14",
+      "title": "Carrera 20030343 Lane Change Section, left: '1 piece (2 track sections)' (+ top-view product render)",
+      "url": "https://carrera-toys.com/en/products/20030343-lane-change-section-left"
+    },
+    {
+      "id": "s15",
+      "title": "Carrera 20030345 Lane Change Section, right: '1 piece (2 track sections)' (+ top-view product render)",
+      "url": "https://carrera-toys.com/en/products/20030345-lane-change-section-right"
+    },
+    {
+      "id": "s16",
+      "title": "Carrera 20030347 Double Lane Change Section: '2 track sections'",
+      "url": "https://carrera-toys.com/en/products/20030347-double-lane-change-section"
+    },
+    {
+      "id": "s17",
+      "title": "Carrera 20030362 Lane Change Curve left, inside to outside (2 track pieces) (+ product render)",
+      "url": "https://carrera-toys.com/en/products/20030362-lane-change-curve-left-in-to-out"
+    },
+    {
+      "id": "s18",
+      "title": "Carrera 20030363 Lane Change Curve left, outside to inside",
+      "url": "https://carrera-toys.com/en/products/20030363-lane-change-curve-left-out-to-in"
+    },
+    {
+      "id": "s19",
+      "title": "Carrera 20030364 Lane Change Curve right, inside to outside",
+      "url": "https://carrera-toys.com/en/products/20030364-lane-change-curve-right-in-to-out"
+    },
+    {
+      "id": "s20",
+      "title": "Carrera 20030365 Lane Change Curve right, outside to inside",
+      "url": "https://carrera-toys.com/en/products/20030365-lane-change-curve-right-out-to-in"
+    },
+    {
+      "id": "s21",
+      "title": "Carrera 20020517 Lane Change Section (2): '2 track sections, 34,5 cm each', S-shaped path",
+      "url": "https://carrera-toys.com/en/products/20020517-lane-change-section-2"
+    },
+    {
+      "id": "s22",
+      "title": "Carrera 20020587 Crossing (4): 4 track sections, 8 supports, bridge",
+      "url": "https://carrera-toys.com/en/products/20020587-crossing-4"
+    },
+    {
+      "id": "s23",
+      "title": "Carrera 20030373 Chicane for Digital 124/132: three pieces, each 34,5 cm",
+      "url": "https://carrera-toys.com/en/products/20030373-chicane-for-digital-124-132"
+    },
+    {
+      "id": "s24",
+      "title": "Carrera 20030350 Digital Narrow Section, left: 4 track sections",
+      "url": "https://carrera-toys.com/en/products/20030350-digital-narrow-section-left"
+    },
+    {
+      "id": "s25",
+      "title": "Carrera 20030351 Digital Narrow Section, right: 4 track sections",
+      "url": "https://carrera-toys.com/en/products/20030351-digital-narrow-section-right"
+    },
+    {
+      "id": "s26",
+      "title": "Carrera 20030352 Control Unit",
+      "url": "https://carrera-toys.com/en/products/20030352-control-unit"
+    },
+    {
+      "id": "s27",
+      "title": "Carrera 20020515 Evolution Connecting Section: '1 connector, 34.5 cm'",
+      "url": "https://carrera-toys.com/en/products/20020515-evolution-connecting-section"
+    },
+    {
+      "id": "s28",
+      "title": "Carrera 20020518 Evolution Connecting Section (electronic)",
+      "url": "https://carrera-toys.com/en/products/20020518-evolution-connecting-section"
+    },
+    {
+      "id": "s29",
+      "title": "Carrera 20030360 Adapter Unit: 'essentially a standard straight ... (34.5 cm)'",
+      "url": "https://carrera-toys.com/en/products/20030360-adapter-unit"
+    },
+    {
+      "id": "s30",
+      "title": "Carrera 20030361 Pit Stop Adapter Unit: 34,5 cm, retrofit for Pit Stop Lane 30346",
+      "url": "https://carrera-toys.com/en/products/20030361-pit-stop-adapter-unit"
+    },
+    {
+      "id": "s31",
+      "title": "Carrera 20030368 Single-Lane Adapter Unit: '34,5 cm single-lane connection track section'",
+      "url": "https://carrera-toys.com/en/products/20030368-single-lane-adapter-unit"
+    },
+    {
+      "id": "s32",
+      "title": "Carrera 20030341 Single-Lane Track Section for Pit Stop Extension",
+      "url": "https://carrera-toys.com/en/products/20030341-single-lane-track-section-for-pit-stop-extension"
+    },
+    {
+      "id": "s33",
+      "title": "Carrera 20030356 Pit Lane: entrance switch, exit switch, standard straight, 2 single-lane straights, Pit Stop Adapter Unit; integrated lap counting",
+      "url": "https://carrera-toys.com/en/products/20030356-pit-lane"
+    },
+    {
+      "id": "s34",
+      "title": "Carrera 20030374 Pit Lane with Shoulder (same track content + shoulders)",
+      "url": "https://carrera-toys.com/en/products/20030374-pit-lane-with-shoulder"
+    },
+    {
+      "id": "s35",
+      "title": "Carrera 20030370 Multistart Lane: lap counting and timing at the start/finish line for 4-8 lanes",
+      "url": "https://carrera-toys.com/en/products/20030370-multistart-lane"
+    },
+    {
+      "id": "s36",
+      "title": "Carrera 20030371 Check Lane: sector / split timing",
+      "url": "https://carrera-toys.com/en/products/20030371-check-lane"
+    },
+    {
+      "id": "s37",
+      "title": "Carrera 20030357 Position Tower (comes with an Adapter Unit)",
+      "url": "https://carrera-toys.com/en/products/20030357-position-tower"
+    },
+    {
+      "id": "s38",
+      "title": "Carrera manual 20030352 Control Unit (lap counting functions, pit-lane lap counting switch)",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030352_1.pdf"
+    },
+    {
+      "id": "s39",
+      "title": "Carrera manual 20030356 Pit Lane (assembly figure, IR sensor on entry switch)",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030356_1.pdf"
+    },
+    {
+      "id": "s40",
+      "title": "Carrera manual 20030355 Lap Counter ('no separate rail needed', plugs into the CU)",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030355_1.pdf"
+    },
+    {
+      "id": "s41",
+      "title": "Carrera manual 20030370 Multistart Lane",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030370_0.pdf"
+    },
+    {
+      "id": "s42",
+      "title": "Carrera manual 20030371 Check Lane ('start/finish line forms a sector point')",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030371_0.pdf"
+    },
+    {
+      "id": "s43",
+      "title": "Carrera manual 30350/30351 Narrow section (4 track sections each)",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030350_0.pdf"
+    },
+    {
+      "id": "s44",
+      "title": "Carrera manual 20020613 Hairpin curve",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20020613_0.pdf"
+    },
+    {
+      "id": "s45",
+      "title": "Carrera manual 20030002 DRM Retro Race set: layout drawing with double lane change input/output, IR sensor, CU section with START/FINISH",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030002_0.pdf"
+    },
+    {
+      "id": "s46",
+      "title": "Carrera manual 20030012 GT Face Off set: contents + 'Streckenlänge 8,0 m', lane change curve input/output",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030012_0.pdf"
+    },
+    {
+      "id": "s47",
+      "title": "Carrera manual 20030022 DTM Bull and Horse set: contents + 'Streckenlänge 7,6 m'",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030022_0.pdf"
+    },
+    {
+      "id": "s48",
+      "title": "Carrera manual 20030027 Peak Performance set: contents + 'Streckenlänge 8,4 m'",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030027_0.pdf"
+    },
+    {
+      "id": "s49",
+      "title": "Carrera manual 20030361 Pit Stop Adapter Unit",
+      "url": "https://downloads.revell.com/Manuals-Carrera/IM_20030361_0.pdf"
+    },
+    {
+      "id": "s50",
+      "title": "Carrera-Track-Planner (RaceHubOS shared code): trackPlan.js, Autorennbahnplaner-2022 profile (R 299/497/695/893, quarter 87, lanes ±49.5)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/trackPlan.js"
+    },
+    {
+      "id": "s51",
+      "title": "Carrera-Track-Planner: softyRoyal.js ('Softyroyal uses native R297/495/693/891 and a86.25mm quarter')",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/softyRoyal.js"
+    },
+    {
+      "id": "s52",
+      "title": "Carrera-Track-Planner: softyNativeCatalog.js (Softyroyal catalogue radii 297/495/693/891, part numbers)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/softyNativeCatalog.js"
+    },
+    {
+      "id": "s53",
+      "title": "Carrera-Track-Planner: carreraTrackCatalog.js (article mapping, special pieces, narrow-section length conflict)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/carreraTrackCatalog.js"
+    },
+    {
+      "id": "s54",
+      "title": "Carrera-Track-Planner: trackUnitGeometry.js (lane-changer crossover paths, CU housing side)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/trackUnitGeometry.js"
+    },
+    {
+      "id": "s55",
+      "title": "Carrera-Track-Planner: softyExtraGeometry.js (pit entry/exit S-paths, single-lane width 99 mm)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/softyExtraGeometry.js"
+    },
+    {
+      "id": "s56",
+      "title": "Carrera-Track-Planner: specialTrackGeometry.js (20517 lane swap, narrow section, chicane models)",
+      "url": "https://github.com/WillibaldSoft/Carrera-Track-Planner/blob/6d9607e3ea54bf0c4bcb2480476ede147f5f0299/vendor/racehubos/shared/src/specialTrackGeometry.js"
+    },
+    {
+      "id": "s57",
+      "title": "Carrera Track Layout Turns Explained (retailer PDF): part numbers per radius, nesting R1<R2<R3<R4",
+      "url": "https://cdn.shopify.com/s/files/1/1173/3096/files/Carrera_Track_Layout_Turns_Explained.pdf"
+    },
+    {
+      "id": "s58",
+      "title": "freeslotter.de forum 'Frage zu Kurvenradien' (outer radii K1-K4 ~40/60/80/100 cm; seen only as a search excerpt, page blocked)",
+      "url": "https://www.freeslotter.de/index.php?thread/22424-frage-zu-kurvenradien/"
+    },
+    {
+      "id": "s59",
+      "title": "LEB Hobbies 20574 R1 banked curve listing (inside edge 20 cm, outside edge 40 cm; seen only as a search excerpt, page blocked)",
+      "url": "https://www.lebhobbies.com/20574-carrera-r1-high-banked-curve-130-6pk-p-1102.html"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "straight",
+      "parts": [
+        "20509",
+        "20601"
+      ],
+      "name": {
+        "en": "Standard straight",
+        "fr": "Droite standard"
+      },
+      "kind": "straight",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s1",
+        "s2",
+        "s50",
+        "s52"
+      ],
+      "confidence": "high",
+      "notes": "Carrera: 34.5 cm / 345 mm. 20509 is the 4-pack, 20601 the 2-pack of the same piece."
+    },
+    {
+      "id": "straight-third",
+      "parts": [
+        "20611"
+      ],
+      "name": {
+        "en": "1/3 straight",
+        "fr": "Droite 1/3"
+      },
+      "kind": "straight",
+      "length_mm": 115,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s3",
+        "s50",
+        "s52"
+      ],
+      "confidence": "high",
+      "notes": "Carrera: 11.5 cm / 115 mm (= 345/3)."
+    },
+    {
+      "id": "straight-quarter",
+      "parts": [
+        "20612"
+      ],
+      "name": {
+        "en": "1/4 straight",
+        "fr": "Droite 1/4"
+      },
+      "kind": "straight",
+      "length_mm": 86.25,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s4",
+        "s51",
+        "s50"
+      ],
+      "confidence": "high",
+      "notes": "Carrera: '8,6 cm', 'one quarter the length of a standard straight' -> 86.25 mm. Softyroyal uses 86.25; the Autorennbahnplaner-2022 profile rounds to 87 mm (disagreement < 1 mm)."
+    },
+    {
+      "id": "cu-connecting-section",
+      "parts": [
+        "30352"
+      ],
+      "name": {
+        "en": "Control Unit connecting section (start/finish)",
+        "fr": "Rail de raccordement Control Unit (départ/arrivée)"
+      },
+      "kind": "sensor",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": 172.5,
+      "sources": [
+        "s26",
+        "s38",
+        "s40",
+        "s42",
+        "s41",
+        "s45",
+        "s50",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "The Control Unit sits beside its own two-lane connecting section (Anschlussschiene); the start/finish lap counting and timing happen on this section: the Lap Counter 30355 'needs no separate rail' and plugs into the CU, the Check Lane manual says the start/finish line is a sector point, and the Multistart Lane exists to give start/finish counting to additional 2-lane tracks. Length 345 mm from both planners and Carrera's drawings (same length as the neighbouring straights); Carrera's text does not state it. sensor_at_mm = 172.5 is where Carrera's drawings print START/FINISH (mid-piece); the IR sensor's exact position is NOT documented (low). The CU housing is on the LEFT of the driving direction (Carrera layout drawings; planner housing polygon reaches ~139 mm beyond the track edge). Older Black Box 30344 also came with a connecting section; not verified, not listed.",
+      "role": "finish"
+    },
+    {
+      "id": "adapter-unit",
+      "parts": [
+        "30360"
+      ],
+      "name": {
+        "en": "Adapter Unit (accessory connector straight)",
+        "fr": "Adapter Unit (droite de raccordement accessoires)"
+      },
+      "kind": "straight",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s29",
+        "s37",
+        "s53"
+      ],
+      "confidence": "high",
+      "notes": "Carrera: 'essentially a standard straight ... (34.5 cm)' with sockets for Driver Display 30353, Startlight 30354 and Position Tower 30357 (the Position Tower ships with one). Arrow on the side must point in the driving direction. No sensor documented on it."
+    },
+    {
+      "id": "evolution-connecting-section",
+      "parts": [
+        "20515",
+        "20518"
+      ],
+      "name": {
+        "en": "Evolution connecting section (analog)",
+        "fr": "Rail de raccordement Evolution (analogique)"
+      },
+      "kind": "straight",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s27",
+        "s28",
+        "s38"
+      ],
+      "confidence": "high",
+      "notes": "Analog Evolution power/controller connection, 34.5 cm (Carrera, 20515). Same footprint as a standard straight; no lap sensor. Carrera: never put an Evolution connecting section and a Digital 124/132 connecting section in the same track."
+    },
+    {
+      "id": "multistart-lane",
+      "parts": [
+        "30370"
+      ],
+      "name": {
+        "en": "Multistart Lane",
+        "fr": "Multistart Lane (comptage multivoies)"
+      },
+      "kind": "sensor",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s35",
+        "s41",
+        "s53"
+      ],
+      "confidence": "medium",
+      "notes": "Two-lane section giving start/finish lap counting and timing to each additional 2-lane track of a 4/6/8-lane build (1/2/3 units). Needs CU 30352 + Lap Counter 30355 or App Connect 30369. Length 345 mm from the planner only (Carrera text gives none); sensor position not documented.",
+      "role": "finish"
+    },
+    {
+      "id": "check-lane",
+      "parts": [
+        "30371"
+      ],
+      "name": {
+        "en": "Check Lane (sector timing)",
+        "fr": "Check Lane (chronométrage par secteur)"
+      },
+      "kind": "sensor",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s36",
+        "s42",
+        "s53"
+      ],
+      "confidence": "medium",
+      "notes": "Sector/split timing with App Connect 30369 + Carrera Race App, CU firmware >= 3.37. Place anywhere; 1 Check Lane gives 2 sectors, 2 give 3 (the start/finish line is the other sector point). Each is assigned 'sector 1' or 'sector 2' in CU setup by driving a car over its sensor. Length 345 mm from the planner only; sensor position not documented.",
+      "role": "sector"
+    },
+    {
+      "id": "curve-r1-60",
+      "parts": [
+        "20571"
+      ],
+      "name": {
+        "en": "Curve 1/60°",
+        "fr": "Virage 1/60°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "sensor_at_mm": null,
+      "sources": [
+        "s5",
+        "s57",
+        "s51",
+        "s52",
+        "s50",
+        "s58",
+        "s47",
+        "s48"
+      ],
+      "confidence": "medium",
+      "notes": "Centreline radius 297 mm (Autorennbahnplaner-2022 profile: 299). Lanes at 247.5 mm and 346.5 mm; track edges 198 / 396 mm. Arc lengths: centreline 311.0 mm, inner lane 259.2 mm, outer lane 362.9 mm. In a left turn the left lane is the inner lane. Basic-set curve."
+    },
+    {
+      "id": "curve-r1-30",
+      "parts": [
+        "20577"
+      ],
+      "name": {
+        "en": "Curve 1/30°",
+        "fr": "Virage 1/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 297,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s6",
+        "s57",
+        "s51",
+        "s52",
+        "s50",
+        "s58",
+        "s47",
+        "s48"
+      ],
+      "confidence": "medium",
+      "notes": "Centreline radius 297 mm (Autorennbahnplaner-2022 profile: 299). Lanes at 247.5 mm and 346.5 mm; track edges 198 / 396 mm. Arc lengths: centreline 155.5 mm, inner lane 129.6 mm, outer lane 181.4 mm. In a left turn the left lane is the inner lane. Basic-set curve."
+    },
+    {
+      "id": "curve-r2-30",
+      "parts": [
+        "20572"
+      ],
+      "name": {
+        "en": "Curve 2/30°",
+        "fr": "Virage 2/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 495,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s7",
+        "s57",
+        "s51",
+        "s52",
+        "s50",
+        "s58"
+      ],
+      "confidence": "medium",
+      "notes": "Centreline radius 495 mm (Autorennbahnplaner-2022 profile: 497). Lanes at 445.5 mm and 544.5 mm; track edges 396 / 594 mm. Arc lengths: centreline 259.2 mm, inner lane 233.3 mm, outer lane 285.1 mm. In a left turn the left lane is the inner lane. Fits outside radius 1 (4 lanes) -> R2 = R1 + 198."
+    },
+    {
+      "id": "curve-r3-30",
+      "parts": [
+        "20573"
+      ],
+      "name": {
+        "en": "Curve 3/30°",
+        "fr": "Virage 3/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 693,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s8",
+        "s57",
+        "s51",
+        "s52",
+        "s50",
+        "s58"
+      ],
+      "confidence": "medium",
+      "notes": "Centreline radius 693 mm (Autorennbahnplaner-2022 profile: 695). Lanes at 643.5 mm and 742.5 mm; track edges 594 / 792 mm. Arc lengths: centreline 362.9 mm, inner lane 336.9 mm, outer lane 388.8 mm. In a left turn the left lane is the inner lane. Fits outside radius 2 (6 lanes)."
+    },
+    {
+      "id": "curve-r4-15",
+      "parts": [
+        "20578"
+      ],
+      "name": {
+        "en": "Curve 4/15°",
+        "fr": "Virage 4/15°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 891,
+      "angle_deg": 15,
+      "sensor_at_mm": null,
+      "sources": [
+        "s9",
+        "s57",
+        "s51",
+        "s52",
+        "s50",
+        "s58"
+      ],
+      "confidence": "medium",
+      "notes": "Centreline radius 891 mm (Autorennbahnplaner-2022 profile: 893). Lanes at 841.5 mm and 940.5 mm; track edges 792 / 990 mm. Arc lengths: centreline 233.3 mm, inner lane 220.3 mm, outer lane 246.2 mm. In a left turn the left lane is the inner lane. Fits outside radius 3 (8 lanes)."
+    },
+    {
+      "id": "banked-r1-30",
+      "parts": [
+        "20574"
+      ],
+      "name": {
+        "en": "High-banked curve 1/30°",
+        "fr": "Virage relevé 1/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 297,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s10",
+        "s53",
+        "s59"
+      ],
+      "confidence": "low",
+      "notes": "Plan-view radius ASSUMED equal to the flat curve of the same number (the planner uses a flat projection, 'not surveyed 3D lengths'). On the banked surface the travelled lane length is slightly longer and the plan-view lane offset slightly smaller than ±49.5 mm; bank angle and lane radii are not documented. Supports included. A retailer listing gives inside edge 20 cm / outside edge 40 cm (consistent with ~297 mm centreline)."
+    },
+    {
+      "id": "banked-r2-30",
+      "parts": [
+        "20575"
+      ],
+      "name": {
+        "en": "High-banked curve 2/30°",
+        "fr": "Virage relevé 2/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 495,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s11",
+        "s53"
+      ],
+      "confidence": "low",
+      "notes": "Plan-view radius ASSUMED equal to the flat curve of the same number (the planner uses a flat projection, 'not surveyed 3D lengths'). On the banked surface the travelled lane length is slightly longer and the plan-view lane offset slightly smaller than ±49.5 mm; bank angle and lane radii are not documented. Supports included."
+    },
+    {
+      "id": "banked-r3-30",
+      "parts": [
+        "20576"
+      ],
+      "name": {
+        "en": "High-banked curve 3/30°",
+        "fr": "Virage relevé 3/30°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 693,
+      "angle_deg": 30,
+      "sensor_at_mm": null,
+      "sources": [
+        "s12",
+        "s53"
+      ],
+      "confidence": "low",
+      "notes": "Plan-view radius ASSUMED equal to the flat curve of the same number (the planner uses a flat projection, 'not surveyed 3D lengths'). On the banked surface the travelled lane length is slightly longer and the plan-view lane offset slightly smaller than ±49.5 mm; bank angle and lane radii are not documented. Supports included."
+    },
+    {
+      "id": "banked-r4-15",
+      "parts": [
+        "20579"
+      ],
+      "name": {
+        "en": "High-banked curve 4/15°",
+        "fr": "Virage relevé 4/15°"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 891,
+      "angle_deg": 15,
+      "sensor_at_mm": null,
+      "sources": [
+        "s13",
+        "s53"
+      ],
+      "confidence": "low",
+      "notes": "Plan-view radius ASSUMED equal to the flat curve of the same number (the planner uses a flat projection, 'not surveyed 3D lengths'). On the banked surface the travelled lane length is slightly longer and the plan-view lane offset slightly smaller than ±49.5 mm; bank angle and lane radii are not documented. Supports included."
+    },
+    {
+      "id": "hairpin-r1-60",
+      "parts": [
+        "20613"
+      ],
+      "name": {
+        "en": "Hairpin curve section (1/60°)",
+        "fr": "Virage en épingle (1/60°)"
+      },
+      "kind": "curve",
+      "length_mm": null,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "sensor_at_mm": null,
+      "sources": [
+        "s44"
+      ],
+      "confidence": "low",
+      "notes": "Hairpin set: 3 hairpin curve sections + 2 '3/4 standard straights' (presumably 258.75 mm, not verified) + shoulders with tyre stacks. It uses the 1/60° inside/outside shoulders, so each section is assumed to have R1/60° plan geometry. Not measured; check before relying on it."
+    },
+    {
+      "id": "changer-left",
+      "parts": [
+        "30343"
+      ],
+      "name": {
+        "en": "Lane change section, left",
+        "fr": "Changement de voie, gauche"
+      },
+      "kind": "changer",
+      "length_mm": 690,
+      "radius_mm": null,
+      "angle_deg": null,
+      "changer": {
+        "from_lane": "right",
+        "to_lane": "left",
+        "hand": "left",
+        "switch_at_mm": 120,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "lane_lengths_mm": {
+        "left": 690,
+        "right": 690,
+        "switched": 700
+      },
+      "sources": [
+        "s14",
+        "s45",
+        "s54",
+        "s53"
+      ],
+      "confidence": "medium",
+      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the right lane can switch; cars on the left lane pass the merge. Hand: the crossover slot in Carrera's render runs '/', which moves a car to the left whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on."
+    },
+    {
+      "id": "changer-right",
+      "parts": [
+        "30345"
+      ],
+      "name": {
+        "en": "Lane change section, right",
+        "fr": "Changement de voie, droite"
+      },
+      "kind": "changer",
+      "length_mm": 690,
+      "radius_mm": null,
+      "angle_deg": null,
+      "changer": {
+        "from_lane": "left",
+        "to_lane": "right",
+        "hand": "right",
+        "switch_at_mm": 120,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "lane_lengths_mm": {
+        "left": 690,
+        "right": 690,
+        "switched": 700
+      },
+      "sources": [
+        "s15",
+        "s45",
+        "s54",
+        "s53"
+      ],
+      "confidence": "medium",
+      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the left lane can switch; cars on the right lane pass the merge. Hand: the crossover slot in Carrera's render runs '\\', which moves a car to the right whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on."
+    },
+    {
+      "id": "changer-double",
+      "parts": [
+        "30347"
+      ],
+      "name": {
+        "en": "Double lane change section",
+        "fr": "Double changement de voie"
+      },
+      "kind": "changer",
+      "length_mm": 690,
+      "radius_mm": null,
+      "angle_deg": null,
+      "changer": {
+        "from_lane": "both",
+        "to_lane": "both",
+        "hand": "both",
+        "switch_at_mm": 120,
+        "sensor_at_mm": 80
+      },
+      "sensor_at_mm": null,
+      "lane_lengths_mm": {
+        "left": 690,
+        "right": 690,
+        "switched": 700
+      },
+      "sources": [
+        "s16",
+        "s45",
+        "s46",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "Input + output section, 690 mm. Both lanes have a crossover (X) and an IR sensor; Carrera: 'the infrared sensor MUST be located on the switch that functions as the entry rail'. Carrera's set-manual drawing (schematic, LOW): sensors ~80 mm into the input section, crossovers leave the lanes ~120 mm, cross ~390 mm, rejoin ~640 mm. Carrera warns both cars should not switch at the same time. In basic sets."
+    },
+    {
+      "id": "changer-curve-left-in-out",
+      "parts": [
+        "30362"
+      ],
+      "name": {
+        "en": "Lane change curve, left, inside to outside",
+        "fr": "Virage de changement de voie à gauche, intérieur vers extérieur"
+      },
+      "kind": "changer",
+      "length_mm": 345,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "changer": {
+        "from_lane": "left",
+        "to_lane": "right",
+        "hand": "right",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "turn": "left",
+      "sources": [
+        "s17",
+        "s46",
+        "s50",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a left turn the inner lane is the left lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+    },
+    {
+      "id": "changer-curve-left-out-in",
+      "parts": [
+        "30363"
+      ],
+      "name": {
+        "en": "Lane change curve, left, outside to inside",
+        "fr": "Virage de changement de voie à gauche, extérieur vers intérieur"
+      },
+      "kind": "changer",
+      "length_mm": 345,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "changer": {
+        "from_lane": "right",
+        "to_lane": "left",
+        "hand": "left",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "turn": "left",
+      "sources": [
+        "s18",
+        "s46",
+        "s50",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a left turn the inner lane is the left lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+    },
+    {
+      "id": "changer-curve-right-in-out",
+      "parts": [
+        "30364"
+      ],
+      "name": {
+        "en": "Lane change curve, right, inside to outside",
+        "fr": "Virage de changement de voie à droite, intérieur vers extérieur"
+      },
+      "kind": "changer",
+      "length_mm": 345,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "changer": {
+        "from_lane": "right",
+        "to_lane": "left",
+        "hand": "left",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "turn": "right",
+      "sources": [
+        "s19",
+        "s46",
+        "s50",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a right turn the inner lane is the right lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+    },
+    {
+      "id": "changer-curve-right-out-in",
+      "parts": [
+        "30365"
+      ],
+      "name": {
+        "en": "Lane change curve, right, outside to inside",
+        "fr": "Virage de changement de voie à droite, extérieur vers intérieur"
+      },
+      "kind": "changer",
+      "length_mm": 345,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "changer": {
+        "from_lane": "left",
+        "to_lane": "right",
+        "hand": "right",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "turn": "right",
+      "sources": [
+        "s20",
+        "s46",
+        "s50",
+        "s54"
+      ],
+      "confidence": "medium",
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a right turn the inner lane is the right lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+    },
+    {
+      "id": "crossover-lane-swap",
+      "parts": [
+        "20517"
+      ],
+      "name": {
+        "en": "Lane change section (lanes cross, mechanical)",
+        "fr": "Croisement de voies (changement de voie mécanique)"
+      },
+      "kind": "crossing",
+      "length_mm": 690,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "swaps_lanes": true,
+      "lane_lengths_mm": {
+        "left": 698,
+        "right": 698
+      },
+      "sources": [
+        "s21",
+        "s56",
+        "s53"
+      ],
+      "confidence": "medium",
+      "notes": "Fixed X crossover in 2 x 345 mm (Carrera): each lane follows an S path to the other side, so the left lane leaves as the right lane and vice versa. No switching, works on analog Evolution too. Lane path ~698 mm is the planner's smooth-S approximation (LOW); crossing angle not documented."
+    },
+    {
+      "id": "bridge-crossing",
+      "parts": [
+        "20587"
+      ],
+      "name": {
+        "en": "Crossing / bridge (Überfahrt)",
+        "fr": "Passage supérieur (pont)"
+      },
+      "kind": "other",
+      "length_mm": null,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s22",
+        "s38",
+        "s53"
+      ],
+      "confidence": "low",
+      "notes": "Carrera 'Crossing (4)': a bridge over-pass kit, 4 track sections + 8 supports. Ramp lengths, height and plan geometry are not documented (the planner marks it non-placeable). No flat 90° crossing was found in the current Digital 124/132 / Evolution range (flat crossings belong to GO!!!/Digital 143)."
+    },
+    {
+      "id": "chicane",
+      "parts": [
+        "30373"
+      ],
+      "name": {
+        "en": "Chicane",
+        "fr": "Chicane"
+      },
+      "kind": "other",
+      "length_mm": 1035,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s23",
+        "s56"
+      ],
+      "confidence": "medium",
+      "notes": "Carrera: three-piece narrow-section set, each 34,5 cm -> 1035 mm (length: high). How close the lanes come and the lane path lengths are not dimensioned by Carrera (the planner's 33 mm spacing is its own approximation); lane length ~1035 mm + a few mm."
+    },
+    {
+      "id": "narrow-left",
+      "parts": [
+        "30350"
+      ],
+      "name": {
+        "en": "Digital narrow section, left",
+        "fr": "Rétrécissement à gauche"
+      },
+      "kind": "other",
+      "length_mm": 1380,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s24",
+        "s43",
+        "s53",
+        "s56"
+      ],
+      "confidence": "low",
+      "notes": "Digital bottleneck (Engstelle), 4 track sections (Carrera manual). In the planner's model the right lane is led into the left lane, both share one slot over roughly 460-920 mm, then split again. Total 1380 mm (4 x 345) is the planner's value; it notes a 2018 Carrera catalogue figure of 690 mm (disagreement). How cars are returned to their lane at the split is not documented."
+    },
+    {
+      "id": "narrow-right",
+      "parts": [
+        "30351"
+      ],
+      "name": {
+        "en": "Digital narrow section, right",
+        "fr": "Rétrécissement à droite"
+      },
+      "kind": "other",
+      "length_mm": 1380,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s25",
+        "s43",
+        "s53",
+        "s56"
+      ],
+      "confidence": "low",
+      "notes": "Digital bottleneck (Engstelle), 4 track sections (Carrera manual). In the planner's model the left lane is led into the right lane, both share one slot over roughly 460-920 mm, then split again. Total 1380 mm (4 x 345) is the planner's value; it notes a 2018 Carrera catalogue figure of 690 mm (disagreement). How cars are returned to their lane at the split is not documented."
+    },
+    {
+      "id": "pit-entry",
+      "parts": [
+        "30356",
+        "30374"
+      ],
+      "name": {
+        "en": "Pit lane entry switch",
+        "fr": "Aiguillage d'entrée de voie des stands"
+      },
+      "kind": "pit_entry",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "changer": {
+        "from_lane": "right",
+        "to_lane": "pit",
+        "hand": "right",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "lane_lengths_mm": {
+        "left": 345,
+        "right": 345,
+        "pit": 364
+      },
+      "sources": [
+        "s33",
+        "s34",
+        "s39",
+        "s55",
+        "s51"
+      ],
+      "confidence": "medium",
+      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. The IR sensor MUST be on the entry switch (Carrera). By the end of this 345 mm section the pit slot is one lane spacing (99 mm) right of the right lane, i.e. 148.5 mm right of the main centreline; a single-lane straight from the set runs beside the switch for the outer edge (planner model + product photo). Pit branch path ~364 mm is the planner's S-curve (LOW). Carrera: always put a standard straight between entry and exit switch; no pit lane inside a pit lane; pace car + refuelling together need two pit lanes. Predecessor Pit Stop Lane 30346 not verified."
+    },
+    {
+      "id": "pit-exit",
+      "parts": [
+        "30356",
+        "30374"
+      ],
+      "name": {
+        "en": "Pit lane exit switch",
+        "fr": "Aiguillage de sortie de voie des stands"
+      },
+      "kind": "pit_exit",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "changer": {
+        "from_lane": "pit",
+        "to_lane": "right",
+        "hand": "left",
+        "switch_at_mm": null,
+        "sensor_at_mm": null
+      },
+      "sensor_at_mm": null,
+      "lane_lengths_mm": {
+        "left": 345,
+        "right": 345,
+        "pit": 364
+      },
+      "sources": [
+        "s33",
+        "s39",
+        "s55"
+      ],
+      "confidence": "medium",
+      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. Mirror of the entry: the pit slot (148.5 mm right of the main centreline) merges back into the right lane within 345 mm. Minimum pit module along the main track: entry + 1 straight + exit = 1035 mm; pit path ~364 + 345 + 364 = 1073 mm. Each single-lane extension (30341) adds 345 mm to both the pit and the parallel main straight."
+    },
+    {
+      "id": "pit-stop-adapter-unit",
+      "parts": [
+        "30361"
+      ],
+      "name": {
+        "en": "Pit Stop Adapter Unit (pit sensor)",
+        "fr": "Pit Stop Adapter Unit (capteur des stands)"
+      },
+      "kind": "sensor",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "lanes": 1,
+      "sources": [
+        "s30",
+        "s49",
+        "s39",
+        "s33"
+      ],
+      "confidence": "medium",
+      "notes": "Single-lane 345 mm section in the pit lane with the refuelling ('FUEL', must read in the driving direction) sensor and the Driver Display link; included in 30356, sold alone to retrofit the old Pit Stop Lane 30346. Pit-lane lap counting (switchable in the CU) happens in the pit lane because pitting cars bypass the CU section in Carrera's layout; Carrera does not say which sensor counts - this piece is the likely one (LOW). Sensor position not documented.",
+      "role": "pit"
+    },
+    {
+      "id": "single-lane-straight",
+      "parts": [
+        "30341",
+        "30368"
+      ],
+      "name": {
+        "en": "Single-lane straight (pit lane)",
+        "fr": "Droite une voie (voie des stands)"
+      },
+      "kind": "straight",
+      "length_mm": 345,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "lanes": 1,
+      "sources": [
+        "s32",
+        "s31",
+        "s39",
+        "s52",
+        "s55"
+      ],
+      "confidence": "medium",
+      "notes": "Half-width (99 mm) single-lane straight used to build/extend the pit lane. 30368 (Carrera: '34,5 cm single-lane') is the same footprint with accessory sockets (Driver Display, Startlight, Position Tower, WIRELESS+ cradles) for layouts with a pit lane. 345 mm for 30341 comes from the planners. Not part of the 2-lane main loop."
+    }
+  ],
+  "notes": "CONVENTIONS: millimetres and degrees. length_mm = centreline length (for 'lanes': 1 pieces, the single slot). radius_mm = centreline radius; the two lane slots run at ±49.5 mm from the centreline (lane_spacing_mm 99), so a lane radius is radius_mm ± 49.5 and in a left turn the left lane is the inner one. Lanes are named left/right relative to the driving direction. Curves (except the changer curves) can be laid turning either way. KEYS: length_mm, radius_mm, angle_deg and sensor_at_mm are on every piece; null means not applicable or not documented (see the piece notes); 'changer' is only on changer and pit pieces. EXTRA FIELDS (only where needed): 'lanes' (1 = single-lane pit piece, default 2); 'turn' (fixed turn direction of a lane change curve, which is a compound piece: length_mm straight input section followed by an arc radius_mm/angle_deg); 'lane_lengths_mm' (per-lane path lengths where they cannot be derived from length/radius: 'switched' = path of a car that changes lane, 'pit' = path into/out of the pit); 'swaps_lanes' (true when the left lane leaves as the right lane). changer.hand and from/to_lane also take 'both' (double changer) and 'pit' (pit entry/exit). WIDTH / SPACING: 198 mm track width and 99 mm lane spacing (not 100) come from both planners (polygons ±99, lanes ±49.5, single-lane pieces 99 wide, parallel pit lane 99 mm out) and from Carrera's top-view render of 30343 (aspect 3.48:1 = 690:198; lane slots measured at 0.50 of the track width apart, i.e. ~99 mm). 100 mm is a common rounding. RADII - main disagreement: Softyroyal's catalogue uses 297/495/693/891 mm, the Autorennbahnplaner-2022 profile 299/497/695/893 mm. Both step by exactly the track width (Carrera: 2/30 fits outside 1/30 for 4 lanes, etc.). 297 is chosen because it is the clean modular value (k + 0.5) x 198 with edges at 198/396 mm, matching the '20/40 cm' retailer figure and the forum's 40/60/80/100 cm outer radii. A circle fit on Carrera's R1/60 render gives 296-300 mm; Carrera set 'Streckenlänge' figures (7.6 m DTM Bull and Horse, 8.0 m GT Face Off, 8.4 m Peak Performance) are best fit by ~298-301 mm, but two starter sets with identical contents list 5.7 and 6.3 m, so those figures are noisy. Treat +2 mm (0.7 % of curve length) as a calibration knob; real joints add play, so calibrate lap length against a measured lap. LANE CHANGERS: Carrera's 'left'/'right' = the direction the car moves (30343: right lane -> left lane). All digital changers are an input section (IR sensor) + output section; their switch/sensor positions are schematic estimates (LOW). LAP COUNTING: start/finish = the CU connecting section (START/FINISH printed mid-piece in Carrera drawings; exact sensor position undocumented). With a Pit Lane, pitting cars bypass that section and lap counting in the pit lane can be switched on in the CU. Multistart Lane = start/finish for extra 2-lane tracks; Check Lane = sector points. Lap Counter 30355, Position Tower 30357 and App Connect 30369 are displays/interfaces, not track sensors. SIDES: the CU housing is on the left of the driving direction and the pit lane on the right (Carrera assembly figures; the planner's geometry agrees). LANE 1: no Carrera document consulted defines which lane is 'lane 1'; digital cars are not bound to a lane and the CU reports cars, not lanes. COVERAGE: checked against the full carrera-toys.com product listing (6031 products, fetched 2026-12-07): every DIGITAL 124/132 / EVOLUTION track piece sold there is in this file; the Digital Extension Set 30367 (4 straights, left changer, double changer, lane change curve right out->in) adds no new geometry. Loopings and jumps on the store are GO!!!/Hybrid, not this system. NOT LISTED: shoulders/borders, guard rails, supports and end pieces (no track geometry; e.g. 30359 shoulder complement 172.5 mm); older references whose geometry was not verified: Black Box 30344 connecting section, Pit Stop Lane 30346, lap counter 30342. No flat 90° crossing or Y-switch other than the pit lane exists in this range as far as found. CONFIDENCE: high = stated by Carrera (or Carrera + a planner); medium = planners agree / derived from Carrera drawings; low = assumption or a single schematic. Planner values come via the open-source Carrera-Track-Planner (RaceHubOS) code, which encodes the Softyroyal and Autorennbahnplaner-2022 catalogues; the planners themselves were not inspected directly. | role (added by RaceLab): what a sensor piece's sensor is for: 'finish' (lap line), 'sector' (Check Lane: CU sectors 2, 3), 'pit'."
+}
