@@ -69,6 +69,29 @@ _DEFECTIVE = {
 STATUS_ORDER = {"recommended": 0, "stock": 1, "superseded": 2, "unknown": 3, "defective": 4}
 
 
+HW8_APP_START = 0x2000  # firmware/hw8: application right after the 8 KB bootloader
+CUSTOM_HW8_FROM = 400  # firmware/hw8 answers 8400 and up; the stock hardware 8 firmware is 8339
+
+
+def custom_hw8(version: str | None) -> bool:
+    """A hardware 8 CU running firmware/hw8 (version 8400 and up), not the stock 8339."""
+    return (bool(version) and version[:1] == "8" and version[1:4].isdigit()
+            and int(version[1:4]) >= CUSTOM_HW8_FROM)
+_HMF_MUL, _HMF_K0 = 0xC5, 0x38
+_HMF_MUL_INV = pow(_HMF_MUL, -1, 0x10000)
+
+
+def hmf_first_address(lines: list[bytes]) -> int | None:
+    """Address of the first Intel HEX record of an .HMF (firmware/tools/hmf.py encoding), None if
+    the first line does not decode."""
+    try:
+        words = [int(lines[0][i:i + 4], 16) for i in range(0, 16, 4)]
+    except (IndexError, ValueError):
+        return None
+    rec = [((w - ((_HMF_K0 + n) & 0xFF)) * _HMF_MUL_INV) & 0xFFFF for n, w in enumerate(words)]
+    return rec[1] << 8 | rec[2] if all(b <= 0xFF for b in rec) else None
+
+
 def load_known_images(manifest: Path) -> dict[str, KnownImage]:
     """SHA-256 -> verdict, from firmware/manifest.json plus the built-in defective list."""
     try:
@@ -134,6 +157,12 @@ class FirmwareImage:
         return hashlib.sha256(b"\n".join(self.lines)).hexdigest()
 
     @property
+    def hardware(self) -> str:
+        """CU hardware the image is for: "8" (firmware/hw8, the custom hardware 8 firmware: first
+        record at the STM32 application start 0x2000) or "5" (the ATmega images, which start at 0)."""
+        return "8" if hmf_first_address(self.lines) == HW8_APP_START else "5"
+
+    @property
     def known(self) -> KnownImage | None:
         return KNOWN_IMAGES.get(self.sha256)
 
@@ -144,7 +173,7 @@ class FirmwareImage:
     def info(self) -> dict:
         known = self.known
         return {"id": self.id, "name": self.name, "label": self.label, "sha256": self.sha256,
-                "size": self.size, "lines": len(self.lines), "source": self.source,
+                "size": self.size, "lines": len(self.lines), "source": self.source, "hardware": self.hardware,
                 "tag": known.tag if known else None,
                 "status": known.status if known else "unknown",
                 "issue": known.issue if known else None,
@@ -282,13 +311,19 @@ class FirmwareUpdate:
         version = version or ""
         if not recovery and link_state != "connected":
             raise OpError("CU not connected (if it stayed in update mode: recovery mode)")
-        if not recovery and not version.startswith("5"):  # "8339": hardware 8 (STM32), firmware 339
-            raise OpError(f"this CU is hardware {version[:1] or '?'} (version {version or 'unknown'}): "
-                          "the images are for hardware 5 only")
         try:
             image = self._library.get(image_id)
         except ImageError as e:
             raise OpError(str(e)) from None
+        # "8339" (stock hardware 8) has no known update path: only a CU already running firmware/hw8
+        # (8400+) takes its images; a hardware 5 image on it (or the reverse) would land on the wrong
+        # memory map
+        fits = custom_hw8(version) if image.hardware == "8" else version.startswith("5")
+        if not recovery and not fits:
+            target = ("the custom hardware 8 firmware (version 8400 and up)" if image.hardware == "8"
+                      else "hardware 5")
+            raise OpError(f"this CU is hardware {version[:1] or '?'} (version {version or 'unknown'}): "
+                          f"this image is for {target} only")
         if image.known and image.known.status == "defective":
             raise OpError(f"image {image.sha256[:8]}… refused: {image.known.warning}")
         self._flash(image.lines, recovery)

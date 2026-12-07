@@ -40,6 +40,7 @@ from ..events import (
     TimerMsg,
 )
 from .bench import C_PROBES, Bench
+from .firmware import HW8_APP_START, custom_hw8, hmf_first_address
 from .unit import FORBIDDEN_LETTERS, CommandRejected, Parsed, RaceControlUnit
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,9 @@ CTL_FIRMWARES = ("338", "339")
 # the loop would starve the app; bot commands, E-STOP and queued commands wake it immediately
 POLL_PAUSE_S = 0.004
 BOOTLOADER_WAIT_S = 2.0  # after `GB`, time for the bootloader to start (carreralib.fw)
+# recovery of a CU on firmware/hw8 (8400+): its bootloader listens ~1.2 s after every reset, so
+# `GB` is repeated (one try per reply timeout) while the user power-cycles the CU
+RECOVERY_CATCH_S = 60.0
 REBOOT_WAIT_S = 3.0  # after the last line, before looking for the rebooted CU
 
 
@@ -498,9 +502,11 @@ class CULink:
                     logger.warning("lane change refused (slot %d)", slot)
 
     def _choose_transport(self, version: str | None, module: bool) -> str | None:
-        """C on a V338/V339 CU (stock or ours: no custom firmware needed), else B if the module answers."""
-        ctl = (bool(version) and version[1:4] in CTL_FIRMWARES
-               and version[0] == "5")  # hw8 (v8xxx) is mute to C, A and B (probed 2026-10-18)
+        """C on a V338/V339 CU (stock or ours: no custom firmware needed) or on the custom hardware 8
+        firmware (8400+, firmware/hw8), else B if the module answers. The stock hardware 8 firmware
+        (8339) is mute to C, A and B (probed 2026-10-18)."""
+        ctl = bool(version) and ((version[0] == "5" and version[1:4] in CTL_FIRMWARES)
+                                 or custom_hw8(version))
         pref = self._cfg.bot_transport
         if pref == "C":
             return "C" if ctl else None
@@ -625,6 +631,9 @@ class CULink:
                 cu.fwu_start()
                 if self._stop.wait(BOOTLOADER_WAIT_S):
                     raise FirmwareFailed("app shut down during the update")
+            elif hmf_first_address(job.lines) == HW8_APP_START:
+                progress("bootloader")
+                self._catch_bootloader(cu, job)
             last = 0.0
             for done, line in enumerate(job.lines, 1):
                 if job.abort.is_set() or self._stop.is_set():
@@ -655,6 +664,21 @@ class CULink:
         self.version, self.bots_supported = None, None
         self.bot_transport, self.bot_module = None, None
         raise FirmwareFlashed()
+
+    def _catch_bootloader(self, cu: RaceControlUnit, job: _FirmwareJob) -> None:
+        """Hardware 9 recovery: a hung application never answers `GB`, so keep asking until the
+        bootloader does, in its listening window after the power cycle the user does now."""
+        deadline = time.monotonic() + RECOVERY_CATCH_S
+        logger.warning("recovery: power-cycle the CU now (waiting for its bootloader)")
+        while time.monotonic() < deadline:
+            if job.abort.is_set() or self._stop.is_set():
+                raise FirmwareFailed("update interrupted before the bootloader answered")
+            try:
+                cu.fwu_catch(self._cfg.timeout)
+                return
+            except (CommandRejected, CUTimeoutError):
+                continue
+        raise FirmwareFailed("the bootloader did not answer: power-cycle the CU during the recovery")
 
     def unsafe_slots(self) -> list[int]:
         """Slots whose last throttle acknowledged by the CU was not 0 (link lost at shutdown).

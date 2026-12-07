@@ -70,7 +70,12 @@ class RaceControlUnit(ControlUnit):
         """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339)."""
         return self.request(self.ctl_frame(throttles, lanes), _ctl=True)
 
-    def request(self, buf, maxlength=None, *, _ctl=False):
+    def fwu_catch(self, timeout: float) -> None:
+        """`GB` with a short wait: recovery of a CU on firmware/hw8 (8400+), whose bootloader
+        only listens ~1.2 s after a reset. Raises TimeoutError or CommandRejected if missed."""
+        self.request(protocol.pack("ccC", b"G", b"B"), timeout=timeout)
+
+    def request(self, buf, maxlength=None, *, _ctl=False, timeout: float | None = None):
         """Send `buf` and return the response that starts with its letter.
 
         Raises CommandRejected on `#` / empty response, TimeoutError if nothing
@@ -81,7 +86,9 @@ class RaceControlUnit(ControlUnit):
             raise ValueError(f"command forbidden from the app: {buf[:1]!r}")
         letter = buf[0:1]
         t0 = time.monotonic()
-        deadline = t0 + (FIRMWARE_TIMEOUT_S if self.firmware_mode else self._response_timeout)
+        if timeout is None:
+            timeout = FIRMWARE_TIMEOUT_S if self.firmware_mode else self._response_timeout
+        deadline = t0 + timeout
         self._on_raw("tx", bytes(buf))
         self._conn.send(buf)
         while True:

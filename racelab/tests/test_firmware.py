@@ -242,6 +242,42 @@ def test_start_refused_before_anything_is_sent(update, kw, message):
     assert update.flashed == [] and update.logs == [] and update.events == [] and update.fw.state == "idle"
 
 
+def hw8_image(records=40):
+    """An .HMF shaped like firmware/hw8's: 16-byte data records from 0x2000, then EOF."""
+    recs = []
+    for i in range(records):
+        addr = 0x2000 + 16 * i
+        rec = [16, addr >> 8, addr & 0xFF, 0] + [i & 0xFF] * 16
+        recs.append(rec + [-sum(rec) & 0xFF])
+    recs.append([0, 0, 0, 1, 0xFF])
+    n, lines = 0, []
+    for rec in recs:
+        words = []
+        for b in rec:
+            words.append(b"%04X" % ((b * 0xC5 + ((0x38 + n) & 0xFF)) & 0xFFFF))
+            n += 1
+        lines.append(b"".join(words))
+    return hmf(lines)
+
+
+def test_images_only_go_to_the_hardware_they_are_for(update):
+    """Only a CU already on firmware/hw8 (8400+) takes its images, hardware 5 the AVR ones; the
+    stock hardware 8 firmware (8339) takes neither."""
+    hw8 = update.library.add(hw8_image(), "cu-hw8.HMF")
+    assert hw8.hardware == "8" and update.image.hardware == "5" and hw8.info()["hardware"] == "8"
+    with pytest.raises(OpError, match="hardware 5 only"):
+        update.start(version="8400")
+    with pytest.raises(OpError, match="custom hardware 8 firmware"):
+        update.start(hw8.id, version="5339")
+    with pytest.raises(OpError, match="custom hardware 8 firmware"):
+        update.start(hw8.id, version="8339")
+    with pytest.raises(OpError, match="hardware 5 only"):
+        update.start(version="8339")
+    assert update.flashed == []
+    update.start(hw8.id, version="8400")
+    assert update.flashed == [(41, False)]
+
+
 def test_recovery_asks_nothing_of_the_cu(update):
     update.start(recovery=True, link_state="lost", version=None)
     assert update.flashed == [(897, True)] and update.logs == [("warn", "fw_start_recovery")]

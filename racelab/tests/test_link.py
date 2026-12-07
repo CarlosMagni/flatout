@@ -18,8 +18,9 @@ from racelab.events import BotSent, LinkState, StatusMsg, TimerMsg
 class FakeCU:
     """Minimal CU shared between connections (the firmware state survives outages)."""
 
-    def __init__(self, bots=True, version=b"5339", ctl=True):
+    def __init__(self, bots=True, version=b"5339", ctl=True, g_misses=0):
         self.bots = bots
+        self.g_misses = g_misses  # `GB` frames lost before one is answered (hw8 recovery)
         self.version = version
         self.ctl = ctl  # the CU (and its adapter) accepts the C table
         self.frames: list[bytes] = []
@@ -75,6 +76,8 @@ class FakeConnection(Connection):
             self.reply = b"B" if self.cu.bots else b""
         elif letter == b"C":
             self.reply = b"C" if self.cu.ctl else b""
+        elif letter == b"G" and self.cu.g_misses > 0:
+            self.cu.g_misses -= 1        # a hung application: silence
         else:
             self.reply = letter
         time.sleep(0.001)
@@ -352,6 +355,33 @@ def test_auto_transport_without_c(make_link):
 def test_auto_transport_uses_c_on_v338(make_link):
     link, _ = make_link(FakeCU(bots=False, version=b"5338"), bot_transport="auto")
     assert link.bot_transport == "C" and link.bots_supported is True
+
+
+def test_auto_transport_uses_c_on_the_hw8_custom_firmware(make_link):
+    """firmware/hw8 answers 8400+ and implements the C table; the stock hw8 (8339) stays without bots."""
+    link, _ = make_link(FakeCU(bots=False, version=b"8400"), bot_transport="auto")
+    assert link.bot_transport == "C" and link.bots_supported is True
+    link2, _ = make_link(FakeCU(bots=False, version=b"8339"), bot_transport="auto")
+    assert link2.bot_transport is None
+
+
+def test_hw8_recovery_repeats_gb_until_the_bootloader_answers(make_link):
+    """A hung firmware/hw8 application never answers: GB is repeated until the bootloader, listening
+    after the power cycle, does; only then the lines go out. A hardware 5 recovery sends no GB."""
+    from racelab.cu.firmware import parse_hmf
+
+    from .test_firmware import hw8_image
+
+    lines = parse_hmf(hw8_image()).lines
+    cu = FakeCU(g_misses=3)
+    link, _ = make_link(cu)
+    link.firmware_update(lines, recovery=True)
+    assert wait_for(lambda: sum(f[:1] == b"E" for f in cu.frames) == len(lines), timeout=10)
+    with cu.lock:
+        frames = list(cu.frames)
+    gb = [i for i, f in enumerate(frames) if f[:2] == b"GB"]
+    first_e = next(i for i, f in enumerate(frames) if f[:1] == b"E")
+    assert len(gb) == 4 and gb[-1] < first_e
 
 
 def test_c_rejected_falls_back(make_link):
