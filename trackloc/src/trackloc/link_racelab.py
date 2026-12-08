@@ -39,6 +39,7 @@ class RaceLabLink:
         # fusion_url (e.g. http://127.0.0.1:8140/camera): the positions go to a fusion add-on as one
         # measurement among others; it publishes the fused positions, and RaceLab keeps its own map
         self.fusion_url = fusion_url
+        self._was_human: set[int] = set()  # slots set to bot only for a claim
         self._fusion_err = 0.0
         self.url, self.name, self.token = url, name, token
         self.client: SyncClient | None = None
@@ -153,10 +154,17 @@ class RaceLabLink:
     def stop_session(self) -> None:
         assert self.client is not None
         self.client.stop()
+        self._hand_back()
 
     def claim(self, slot: int, free: bool = False) -> None:
-        """`free=True`: allowed to drive outside a session (the roll call, which refuses while one runs)."""
+        """`free=True`: allowed to drive outside a session (the roll call, which refuses while one runs).
+        RaceLab only lets software drive a slot set to bot (`driven_by`): a human slot is set to bot
+        for the claim and handed back as human by `unclaim`."""
         assert self.client is not None
+        state = self.client.request("state") or {}
+        if (state.get("driven_by") or ["human"] * 8)[slot] != "bot":
+            self.client.request("drivers.update", drivers=[{"slot": slot, "driven_by": "bot"}])
+            self._was_human.add(slot)
         self.client.claim(slot, free)
 
     def status(self) -> dict[str, Any]:
@@ -174,6 +182,20 @@ class RaceLabLink:
     def unclaim(self, slot: int) -> None:
         assert self.client is not None
         self.client.unclaim(slot)
+        self._hand_back()
+
+    def _hand_back(self) -> None:
+        """Slots set to bot only for a claim go back to their controller (once no session runs:
+        RaceLab locks who drives what during one; stop_session tries again). Never under E-STOP: the
+        slot then stays a bot at throttle 0, handing it back is a human decision (bot-protocol.md)."""
+        if self._was_human and (self.client.request("state") or {}).get("estop"):
+            return
+        for slot in sorted(self._was_human):
+            try:
+                self.client.request("drivers.update", drivers=[{"slot": slot, "driven_by": "human"}])
+                self._was_human.discard(slot)
+            except RaceLabError:
+                pass
 
     def estop(self) -> None:
         assert self.client is not None

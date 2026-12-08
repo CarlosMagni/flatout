@@ -5,6 +5,7 @@ import { t } from "../i18n.js";
 import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Segmented, Stepper, Toggle, run, toast } from "../ui/components.js";
 import { GaragePanel, carThumb } from "./garage.js";
+import { openProfileDrawer, profileText } from "./race.js";
 
 const DEFAULT_MINUTES = { practice: 10, qualifying: 5, endurance: 30 };
 const SAVE_DELAY_MS = 400;
@@ -479,9 +480,14 @@ export class SetupView {
     const sess = state.session || {};
     const busy = !IDLE_STATES.has(sess.state);
     const advanced = state.mode === "advanced";
-    const sig = `${sess.state}|${advanced}|${state.link?.state}|${this.enabledSlots().length}`;
+    // who drives each car (`driven_by`, the Race view's toggle too) and the bots' profile summaries
+    const driven = state.driven_by || [];
+    const profiles = (state.bots || []).map((b) => b.profile);
+    const sig = `${sess.state}|${advanced}|${state.link?.state}|${this.enabledSlots().length}|${driven}|${JSON.stringify(profiles)}`;
     if (sig === this.sig) return;
     this.sig = sig;
+    toggle(this.driversPanel, "adv", advanced);
+    this.rows.forEach((r) => r?.setDrive(r.slot < 6 && driven[r.slot] === "bot", profiles[r.slot]));
 
     for (const type of this.types) {
       const { item, chip } = this.typeItems.get(type.key);
@@ -547,7 +553,7 @@ export class SetupView {
       this.rosterNames,
       this.garage.names,
       h("div.drv-head", { "aria-hidden": "true" },
-        h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span", { text: t("setup.col.color") })),
+        h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span.drv-drive-h", { text: t("setup.col.drive") }), h("span", { text: t("setup.col.color") })),
       main,
       extra.childElementCount
         ? h("details.drv-extra", { open: specialOn },
@@ -765,7 +771,8 @@ class DriverRow {
       this.paintName();
       this.onChange(this, false); // saved on "change", once the name is complete
     });
-    this.name.addEventListener("focus", () => { this.before = { ...this.model }; });
+    this.name.addEventListener("focus", () => { this.before = { ...this.model }; this.paintNameText(); });
+    this.name.addEventListener("blur", () => this.paintNameText());
     this.name.addEventListener("change", () => {
       // field left empty: go back to the last saved name
       if (!this.name.value.trim()) {
@@ -779,10 +786,24 @@ class DriverRow {
       this.before = { ...this.model };
       this.onChange(this);
     });
-    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.paintThumb(); this.onChange(this, false); });
+    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.paintThumb(); this.paintNameText(); this.onChange(this, false); });
     this.car.addEventListener("change", () => this.onChange(this));
 
-    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.swatches);
+    // who drives it (slots 1..6, advanced mode): the same `driven_by` as the Race view's toggle, saved at once
+    this.bot = false;
+    this.profile = null;
+    this.drive = h("div.drv-drive");
+    if (driver.slot < 6) {
+      this.seg = Segmented([{ value: "human", label: t("drive.human") }, { value: "bot", label: t("drive.bot") }], "human",
+        (who) => run("drivers.update", { drivers: [{ slot: this.slot, driven_by: who }] }).catch(() => {}),
+        t("drive.aria", { label }));
+      this.botSummary = h("span.faint");
+      this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => openProfileDrawer(this.slot, this.profile) }, t("bot.settings"));
+      this.botInfo = h("div.drv-bot.hidden", {}, this.botSummary, this.botBtn);
+      this.drive.append(this.seg.el, this.botInfo);
+    }
+
+    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.drive, this.swatches);
     this.load(driver);
   }
 
@@ -790,12 +811,30 @@ class DriverRow {
   assign({ name, color, car }) {
     Object.assign(this.model, { name, color, car });
     this.customColor = PALETTE.some((p) => p.hex === color) ? null : color;
-    this.name.value = name;
     this.car.value = car;
+    this.paintNameText();
     this.paintThumb();
     this.renderSwatches();
     this.paintName();
     this.paint();
+  }
+
+  // a bot slot still on its default name shows "Bot · <car>" (display only: the name saved stays the
+  // default, and the field shows it again as soon as it is edited)
+  paintNameText() {
+    const shown = this.bot && this.model.name === t("driver.n", { n: this.slot + 1 }) && document.activeElement !== this.name;
+    this.name.value = shown ? t("drive.bot_name", { car: this.model.car.trim() || this.label }) : this.model.name;
+  }
+
+  setDrive(bot, profile) {
+    this.bot = bot;
+    this.profile = profile;
+    this.seg?.set(bot ? "bot" : "human");
+    if (this.botInfo) {
+      toggle(this.botInfo, "hidden", !bot);
+      setText(this.botSummary, profileText(profile));
+    }
+    this.paintNameText();
   }
 
   // the garage car of that name, if there is one
@@ -808,6 +847,7 @@ class DriverRow {
     if (this.locked === locked) return;
     this.locked = locked;
     this.name.disabled = this.car.disabled = this.toggle.input.disabled = locked;
+    this.seg?.buttons.forEach((b) => (b.disabled = locked)); // the setting is locked during a session, like the rest
     for (const btn of this.swatches.children) btn.disabled = locked;
   }
 
@@ -815,8 +855,8 @@ class DriverRow {
     this.saved = { name: driver.name, color: driver.color, enabled: !!driver.enabled, car: driver.car || "" };
     this.model = { ...this.saved };
     this.toggle.input.checked = this.model.enabled;
-    this.name.value = this.model.name;
     this.car.value = this.model.car;
+    this.paintNameText();
     this.paintThumb();
     this.renderSwatches();
     this.paintName();

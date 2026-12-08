@@ -66,8 +66,8 @@ def test_crossings_and_throttles_arrive_as_plain_input_dicts(racelab_factory):
     link.raw = lambda kind, name, data, t: raw.append((kind, name))
     link.start_inputs(got.append)
     try:
+        link.claim(0)  # before the session: who drives what is locked during one
         assert link.ensure_session() is True  # crossings only count in a running session: practice has no lights
-        link.claim(0)
 
         def driving():  # an agent must keep acting: one lone `act` is cut by the dead-man switch after ~1 s
             link.act(0, throttle=9)

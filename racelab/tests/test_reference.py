@@ -122,7 +122,7 @@ def test_the_laps_bots_drive_are_never_recorded(tmp_path):
         cfg.sim.humans, cfg.sim.time_scale = [1], 6
         app, client = await started(cfg)
         try:
-            await op(client, "drivers.update", drivers=[{"slot": 0, "name": "Bob"}, {"slot": 1, "name": "Alice"}])
+            await op(client, "drivers.update", drivers=[{"slot": 0, "name": "Bob", "driven_by": "bot"}, {"slot": 1, "name": "Alice"}])
             assert (await op(client, "bot.take", slot=0, driver="profile"))["ok"]  # a bot: constant throttle
             await op(client, "race.setup", settings={"type": "practice"})
             await op(client, "race.start")

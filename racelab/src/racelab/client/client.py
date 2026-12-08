@@ -297,7 +297,8 @@ class RaceLabClient:
         return reply.get("result")
 
     async def claim(self, slot: int, free: bool = False) -> None:
-        """Claim the slot (0..5): it becomes a bot, throttle 0. `free=True` allows driving outside
+        """Claim the slot (0..5): throttle 0. The slot must be set to bot first (`drivers.update` with
+        `driven_by: "bot"`), else RaceLab refuses (`slot_human`). `free=True` allows driving outside
         a session (test bench); otherwise the throttle stays at 0 until a session is running."""
         await self.request("bot.claim", slot=slot, free=free)
         self._claimed.add(slot)

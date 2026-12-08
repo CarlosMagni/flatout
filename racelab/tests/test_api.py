@@ -75,7 +75,7 @@ def test_rest_state_meta_and_errors(tmp_path):
             assert bad["ok"] is False and "manual" in bad["error"]
             unknown = await op(client, "nope")
             assert unknown["ok"] is False
-            await op(client, "drivers.update", drivers=[{"slot": 5, "enabled": False}])
+            await op(client, "drivers.update", drivers=[{"slot": 5, "enabled": False, "driven_by": "bot"}])
             off = await op(client, "bot.take", slot=5, driver="manual")
             assert off["ok"] is False and "disabled" in off["error"]
             index = await client.get("/")
@@ -140,6 +140,7 @@ def test_ws_agent_drives_a_car_and_deadman(tmp_path):
                     await asyncio.sleep(0.05)
                 return False
 
+            await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "bot"}])
             assert (await call(1, "bot.claim", slot=0, free=True))["ok"]
             assert await drive(2, 7)
             # the agent goes silent: dead-man -> throttle 0 on the CU
@@ -169,6 +170,7 @@ def test_practice_session_counts_bot_laps(tmp_path):
     async def main():
         app, client = await started(make_config(tmp_path))
         try:
+            await op(client, "drivers.update", drivers=[{"slot": 1, "driven_by": "bot"}])
             assert (await op(client, "race.setup", settings={"type": "practice"}))["ok"]
             assert (await op(client, "race.start"))["ok"]
             assert (await op(client, "bot.profile", slot=1, profile={"kind": "constant", "value": 10, "ramp_s": 0}))["ok"]
@@ -192,6 +194,7 @@ def test_link_drop_forces_zero_after_reconnect(tmp_path):
         cfg.connection.timeout = 0.3
         app, client = await started(cfg)
         try:
+            await op(client, "drivers.update", drivers=[{"slot": 2, "driven_by": "bot"}])
             await op(client, "bot.take", slot=2, driver="manual")
             await op(client, "bot.throttle", slot=2, value=8)
             assert await wait_until(lambda: app.sim.host_throttle(2) == 8)

@@ -459,6 +459,7 @@ def test_flash_stock_to_bot_firmware(tmp_path):
             assert app.link_info["bot_module"] is True and app.sim.flashed["lines"] == 897
             assert any(e["stage"] == "write" for e in events)
             # the CU answers normally again, bots included
+            await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "bot"}])
             assert (await op(client, "bot.take", slot=0, driver="manual"))["ok"]
         finally:
             await app.stop()

@@ -83,9 +83,11 @@ class DiscoveryDriver:
         cfg = self.cfg
         outcome = "unknown"
         try:
-            self.session_started = self.control.ensure_session()
+            # claimed before the session starts: RaceLab hands a slot to software (driven_by: bot)
+            # only between sessions; the throttle stays at 0 until the session runs
             self.control.claim(self.slot)
             self.claimed = True
+            self.session_started = self.control.ensure_session()
             self.control.act(self.slot, throttle=self.throttle)
             t0 = last_refresh = last_move = self.clock()
             last_progress = self.progress()

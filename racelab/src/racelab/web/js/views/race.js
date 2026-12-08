@@ -1,6 +1,6 @@
 // Race screen: session, live timing, track map (simulator), software drivers.
 import {
-  GATE_LABEL, STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime,
+  GATE_LABEL, IDLE_STATES, STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime,
 } from "../dom.js";
 import { logText, t, tOr } from "../i18n.js";
 import { botsUnavailable, onEvent, profileLabel as profileKindLabel, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
@@ -467,9 +467,9 @@ function setMode(mode) {
 
 // ------------------------------------------------------------ bot card
 
-// Switching a car on takes it in "manual" (throttle 0: nothing moves until the slider is pushed);
-// Auto is one tap away
-const DEFAULT_DRIVER = "manual";
+// A car is the computer's when its slot is set to Bot (`driven_by`, the same setting as Session → Drivers):
+// the toggle is that setting. A bot slot starts on Auto (its saved profile); the three choices below
+// are how it is driven.
 const DRIVER_OPTS = [
   { value: "profile", label: t("bot.driver.profile"), title: t("bot.driver.profile_title") },
   { value: "manual", label: t("bot.driver.manual"), title: t("bot.driver.manual_title") },
@@ -483,12 +483,10 @@ class BotCard {
     this.slot = slot;
     this.inflight = false;
     this.queued = null;
-    this.choice = DEFAULT_DRIVER;
     this.carno = h("span.carno");
     this.name = h("span.name");
-    this.toggle = Toggle(false, (on) => (on ? this.setDriver(this.choice) : this.setDriver(null)));
-    this.toggle.el.title = t("bot.toggle_title");
-    this.seg = Segmented(DRIVER_OPTS, this.choice, (v) => this.setDriver(v));
+    this.toggle = Toggle(false, (on) => run("drivers.update", { drivers: [{ slot, driven_by: on ? "bot" : "human" }] }).catch(() => {}));
+    this.seg = Segmented(DRIVER_OPTS, "profile", (v) => this.setDriver(v));
     this.fader = Fader({ onChange: (v) => this.sendThrottle(v), limit: store.meta?.safety?.confirm_throttle_above ?? 12 });
     this.gasValue = document.createTextNode("–");
     this.gasLabel = h("small");
@@ -525,13 +523,15 @@ class BotCard {
     this.seg.el.setAttribute("aria-label", t("bot.driver_aria", { name: who }));
     const connected = state.link.state === "connected";
     const driver = bot.driver;
-    this.choice = driver || DEFAULT_DRIVER; // a released car comes back in manual, whatever it ran before
-    this.seg.set(this.choice);
+    const isBot = state.driven_by?.[this.slot] === "bot";
+    const locked = !IDLE_STATES.has(state.session?.state); // the setting is locked while a session runs
+    this.seg.set(driver || "profile");
     toggle(this.seg.el, "dim-off", !driver);
-    this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || (!driver && car?.enabled === false)));
+    this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || !isBot));
     const enabled = car?.enabled !== false;
-    this.toggle.input.checked = !!driver;
-    this.toggle.input.disabled = !usable || (!driver && (!connected || !enabled));
+    this.toggle.input.checked = isBot;
+    this.toggle.input.disabled = !usable || locked || (!isBot && (!connected || !enabled));
+    this.toggle.el.title = locked ? t("bot.toggle_locked") : t("bot.toggle_title");
     toggle(this.el, "idle", !driver);
 
     const shown = driver ? bot.throttle ?? 0 : 0;
@@ -544,6 +544,7 @@ class BotCard {
       this.fader.setMode(driver ? "readonly" : "disabled");
       this.fader.set(shown);
     }
+    if (driver !== "manual" && this.fader.unlocked) this.fader.setUnlocked(false);
     toggle(this.unlock, "hidden", driver !== "manual");
     toggle(this.unlock, "on", this.fader.unlocked);
     this.unlock.setAttribute("aria-pressed", this.fader.unlocked ? "true" : "false");
@@ -579,11 +580,7 @@ class BotCard {
 
   async setDriver(value) {
     try {
-      if (!value) await run("bot.release", { slot: this.slot });
-      else {
-        this.choice = value;
-        await run("bot.take", { slot: this.slot, driver: value });
-      }
+      await run("bot.take", { slot: this.slot, driver: value });
       if (value !== "manual") this.fader.setUnlocked(false);
     } catch { /* toast already shown */ }
   }
@@ -619,7 +616,7 @@ class BotCard {
   }
 }
 
-function profileText(p) {
+export function profileText(p) {
   if (!p) return "";
   const label = profileKindLabel(p.kind);
   if (p.kind === "constant") return `${label} · ${p.value}`;
@@ -645,7 +642,7 @@ function brainIntent(b, state) {
 
 // ------------------------------------------------------------ profile settings
 
-function openProfileDrawer(slot, current) {
+export function openProfileDrawer(slot, current) {
   const profiles = store.meta?.profiles || {};
   let kind = current?.kind || "constant";
   const values = {};

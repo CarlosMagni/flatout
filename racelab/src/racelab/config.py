@@ -31,6 +31,7 @@ DEFAULT_COLORS = [
     "#9b51e0",  # ghost
     "#828282",  # pace car
 ]
+DRIVEN_BY = ("human", "bot")
 DEFAULT_NAMES = [f"Driver {i}" for i in range(1, 7)] + ["Ghost", "Pace car"]
 
 
@@ -128,6 +129,7 @@ class DriverConfig:
     color: str
     enabled: bool = True
     car: str = ""  # car model, free text
+    driven_by: str = "human"  # "human" (a controller) | "bot" (the computer; slots 0..5, advanced mode only)
 
 
 def default_drivers() -> list[DriverConfig]:
@@ -214,6 +216,8 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
                 slot = int(item.get("slot", -1))
                 if slot not in by_slot:
                     raise ConfigError(f"[[drivers]] invalid slot: {slot}")
+                if item.get("driven_by", "human") not in DRIVEN_BY or (item.get("driven_by") == "bot" and slot >= 6):
+                    raise ConfigError(f"drivers.{slot}: driven_by is human, or bot on slots 0..5")
                 _merge_section(by_slot[slot], item, f"drivers.{slot}")
         elif key == "bots":
             cfg.bots.update({str(k): v for k, v in value.items()})

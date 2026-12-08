@@ -479,6 +479,7 @@ def test_app_drives_a_real_cu_through_the_interface(tmp_path, monkeypatch):
             assert await wait_until(lambda: app.link_info["interface"] == "connected")
             assert app.link_info["bot_transport"] == "I" and app.mode == "advanced"
             assert app.link_info["state"] == "connected"               # the CU link carried on
+            await op(client, "drivers.update", drivers=[{"slot": 3, "driven_by": "bot"}])
             assert (await op(client, "bot.take", slot=3, driver="manual"))["ok"]
             assert (await op(client, "bot.throttle", slot=3, value=6))["ok"]
             assert await wait_until(lambda: port.frames and port.slots()[3] == (6, False))

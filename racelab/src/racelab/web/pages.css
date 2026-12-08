@@ -94,6 +94,11 @@ h1.page .count { margin-left: 12px; font-size: 13px; font-weight: 500; letter-sp
   gap: 0 14px;
   padding: 0 16px;
 }
+.drv-drive, .drv-drive-h { display: none; }
+.drivers.adv .drv-drive, .drivers.adv .drv-drive-h { display: flex; }
+.drivers.adv .drv-head, .drivers.adv .drv-row { grid-template-columns: 40px 28px minmax(130px, 1.1fr) minmax(110px, 1fr) 170px 304px; }
+.drv-drive { flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.drv-bot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .drv-head { height: 32px; color: var(--text-3); font: 600 11px/1 var(--font); letter-spacing: .06em; text-transform: uppercase; }
 .drv-row { padding-top: 10px; padding-bottom: 10px; border-top: 1px solid var(--line); }
 .drv-row.off > :not(.toggle) { opacity: .5; }

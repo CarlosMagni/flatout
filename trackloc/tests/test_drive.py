@@ -193,12 +193,14 @@ def test_lost_link_aborts_cleanly():
     assert ctl.calls[-1] == ("stop_session",) and ("claim", 2) in ctl.calls
 
 
-def test_failed_claim_still_ends_the_session_we_started():
+def test_failed_claim_starts_no_session_and_moves_nothing():
+    # the claim comes before the session (RaceLab locks who drives what during one): a refused claim
+    # leaves no session behind, and the slot is given back in case the claim half-succeeded
     ctl = FakeControl(fail_claim=True)
     drv, _, _ = make(ctl)
     with pytest.raises(MapAborted, match="already claimed"):
         drv.run()
-    assert ctl.calls[-1] == ("stop_session",) and not any(c[0] == "act" for c in ctl.calls)
+    assert not any(c[0] in ("act", "ensure_session") for c in ctl.calls) and ctl.calls[-1][0] == "unclaim"
 
 
 def test_cleanup_failures_do_not_skip_the_other_steps():

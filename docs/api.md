@@ -50,7 +50,7 @@ is `hello.client`),
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
-| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster` |
+| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
 | `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated}]` (no photos; same as `meta.garage`) |
 | `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) |
@@ -61,7 +61,7 @@ is `hello.client`),
 | `bot.act` | `slot`, `throttle?` (0..15), `lane?` (bool) — or `actions: [{slot, throttle?, lane?}, …]` | agent action; refreshes the dead-man switch (without `throttle` it only refreshes: the throttle is unchanged) |
 | `episode.reset` | `slot` | `training` session (AI training): new episode for this slot; the lap in progress (the one containing the stop) does not count. Returns the episode number |
 | `bot.unclaim` | `slot` | give the slot back to the physical controller |
-| `bot.take` | `slot`, `driver: manual\|profile\|api` | (UI) turn a slot into a bot; `manual` = Manual, `profile` = Auto, `api` = AI |
+| `bot.take` | `slot`, `driver: manual\|profile\|api` | (UI) how a bot slot is driven; `manual` = Manual, `profile` = Auto, `api` = AI. Refused (`slot_human`) on a slot that is not `driven_by: bot` (also `bot.claim`); `bot.release` sets the slot back to `human` (locked during a session, like `drivers.update`) |
 | `bot.release` | `slot` | give the slot back to the physical controller |
 | `bot.throttle` | `slot`, `value` | (UI) throttle of the manual driver |
 | `bot.lane` | `slot` | one-shot lane change |
@@ -361,7 +361,7 @@ curl -X POST localhost:8130/api/estop
 Reply: `{"ok": true, "result": …}` or `{"ok": false, "error": "…"}` (HTTP 400). `error` is English
 text. When the refusal has a stable reason, the reply also has `code` and `params` (the hardware tests'
 refusals: `link`, `bots`, `session`, `mode`, `estop`, `transport`, `bots_active`, `busy`, `slot_api`,
-`slot_bot`, `slot_disabled` (also from `bot.take` / `bot.claim`), `no_throttle`): a page words the
+`slot_bot`, `slot_disabled` and `slot_human` (also from `bot.take` / `bot.claim`), `no_throttle`): a page words the
 code in its own language, an agent can branch on it.
 With REST the agent's identity is the `X-Agent` header; the dead-man switch
 applies in the same way (send `bot.act` again at least every 600 ms).

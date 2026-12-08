@@ -23,7 +23,7 @@ from .bots.manager import BotManager
 from .bots.brain import pilots_meta
 from .bots.reference import ReferenceRecorder, ReferenceStore
 from .bots.profiles import PROFILE_LABELS, PROFILES
-from .config import DEFAULT_NAMES, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
+from .config import DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
@@ -263,6 +263,7 @@ class RaceLabApp:
         self.bots.on_link(LinkState(self.link_info["state"], self.link_info["transport"] or "none",
                                     bots_supported=self.link_info["bots_supported"]))
         self._apply_mode()
+        self._sync_driven_by()
 
     def _make_opener(self):
         c = self.cfg.connection
@@ -461,6 +462,7 @@ class RaceLabApp:
                 msg = dataclasses.replace(msg, bots_supported=True, bot_transport="I")
             self.bots.on_link(msg)
             self._apply_mode()
+            self._sync_driven_by()
             self.fw.on_link(msg)
             if msg.state != prev:
                 self._link_log(msg)
@@ -640,6 +642,7 @@ class RaceLabApp:
         snap["advanced_unavailable"] = self.advanced_unavailable()
         snap["link"] = dict(self.link_info)
         snap["estop"] = self.bots.estopped
+        snap["driven_by"] = [self.driven_by(d.slot) for d in self.cfg.drivers]  # per slot, as in effect
         snap["firmware"] = self.fw.status()
         snap["firmware_build"] = self._fw_build_info()
         snap["hwtest"] = self.hwtest.snapshot()
@@ -881,7 +884,10 @@ class RaceLabApp:
         by_slot = {d.slot: d for d in self.cfg.drivers}
         for item in args["drivers"]:
             d = by_slot[int(item["slot"])]
-            for key in ("name", "color", "enabled", "car"):
+            who = item.get("driven_by", d.driven_by)
+            if who not in DRIVEN_BY or (who == "bot" and d.slot >= 6):
+                raise OpError("driven_by: human, or bot on slots 1..6")
+            for key in ("name", "color", "enabled", "car", "driven_by"):
                 if key in item:
                     setattr(d, key, item[key])
             d.name = str(d.name).strip()[:24] or f"Driver {d.slot + 1}"
@@ -892,7 +898,30 @@ class RaceLabApp:
             if d.slot < 6 and d.name not in DEFAULT_NAMES:
                 self._remember_driver(d.name, d.color, d.car)
         self._save()
+        self._sync_driven_by()
         return [dataclasses.asdict(d) for d in self.cfg.drivers]
+
+    def driven_by(self, slot: int) -> str:
+        """Who drives the slot, as in effect: the saved choice in advanced mode, always a human in classic."""
+        d = next((d for d in self.cfg.drivers if d.slot == slot), None)
+        return "bot" if d and d.driven_by == "bot" and self.mode == "advanced" else "human"
+
+    def _sync_driven_by(self) -> None:
+        """The bot manager follows `driven_by` (the one setting): a bot slot is taken with its saved profile,
+        a human one released. Only in advanced mode with the CU connected (it takes bots, as `bot.take` checks); never during a firmware
+        update or a hardware test, which drive the slots themselves."""
+        if self.mode != "advanced" or self.link_info["state"] != "connected" or self.fw.busy or self.hwtest.busy:
+            return
+        for d in self.cfg.drivers[:6]:
+            driven = self.bots.slots[d.slot].driver is not None
+            want = d.driven_by == "bot" and d.enabled  # a disabled driver is not timed: no bot there
+            try:
+                if want and not driven:
+                    self.bots.take(d.slot, "profile")
+                elif driven and not want:
+                    self.bots.release(d.slot)
+            except ValueError as e:
+                logger.warning("slot %d: %s", d.slot + 1, e)
 
     def _remember_driver(self, name: str, color: str, car: str) -> None:
         """Add or update a saved driver (matched by name, case aside)."""
@@ -1079,12 +1108,22 @@ class RaceLabApp:
                 raise OpError(f"{d.name} (slot {slot + 1}) is disabled: enable it in Session → Drivers",
                               "slot_disabled", name=d.name, car=slot + 1)
 
+    def _require_bot(self, slot: int) -> None:
+        """A car is the computer's only when its slot is set to "bot" (`drivers.update driven_by`)."""
+        if slot in range(6) and self.driven_by(slot) != "bot":
+            raise OpError(f"slot {slot + 1} is driven by a human: set it to bot first "
+                          "(drivers.update driven_by, or Session → Drivers)", "slot_human", car=slot + 1)
+
     def _op_bot_take(self, args, client):
-        self._require_enabled(int(args["slot"]))
-        self.bots.take(int(args["slot"]), args.get("driver", "manual"))
+        """Pick how a bot slot is driven: `profile` (the computer), `manual` (the fader) or `api` (a program)."""
+        slot = int(args["slot"])
+        self._require_bot(slot)
+        self._require_enabled(slot)
+        self.bots.take(slot, args.get("driver", "manual"))
 
     def _op_bot_release(self, args, client):
-        self.bots.release(int(args["slot"]))
+        """Hand the slot back to its controller: it is set to human, which is locked during a session."""
+        self._op_drivers({"drivers": [{"slot": int(args["slot"]), "driven_by": "human"}]}, client)
 
     def _op_bot_throttle(self, args, client):
         self.bots.set_manual(int(args["slot"]), args["value"])
@@ -1105,6 +1144,7 @@ class RaceLabApp:
         return result
 
     def _op_bot_claim(self, args, client):
+        self._require_bot(int(args["slot"]))
         self._require_enabled(int(args["slot"]))
         self.bots.api_claim(int(args["slot"]), client, free=bool(args.get("free", False)))
 
@@ -1122,6 +1162,7 @@ class RaceLabApp:
 
     def _op_bot_unclaim(self, args, client):
         self.bots.api_release(int(args["slot"]), client)
+        self._sync_driven_by()  # the slot stays a bot: back to its profile
 
     def _op_estop(self, args, client):
         self.bots.estop()
@@ -1174,6 +1215,7 @@ class RaceLabApp:
         self.cfg.mode_choice = mode
         self._save()
         self._apply_mode()
+        self._sync_driven_by()
         if mode == self.mode == "classic":  # turning bots on already logs "Bots on"
             self._log("info", "Normal mode", "normal_mode")
         return self.mode

@@ -243,7 +243,7 @@ def test_refusals_travel_with_their_reason_code(tmp_path):
             state = await (await client.get("/api/state")).json()
             assert state["hwtest_why"] == {"latency": None, "move": "estop", "handback": "estop"}
             await app.handle("estop.clear", {}, "ui")
-            await app.handle("drivers.update", {"drivers": [{"slot": 4, "enabled": False}]}, "ui")
+            await app.handle("drivers.update", {"drivers": [{"slot": 4, "enabled": False, "driven_by": "bot"}]}, "ui")
             r = await op(client, "test.pulse", **{**args, "slot": 4})
             assert r["code"] == "slot_disabled" and r["params"]["car"] == 5 and r["params"]["name"]
             ws = await client.ws_connect("/ws?agent=ui&state_hz=5")
