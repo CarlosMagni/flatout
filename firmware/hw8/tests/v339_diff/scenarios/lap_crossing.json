@@ -1,0 +1,5 @@
+{"what": "car 1 (IR period 128 us, 10 ms per pass) over lap sensor A twice, 600 ms apart, ? polled every 100 ms: ring events, lap words, beeps",
+ "until_ms": 2600, "inputs": [
+  {"at_ms": 1200, "lap": "A", "car": 1, "pass_ms": 10},
+  {"at_ms": 1800, "lap": "A", "car": 1, "pass_ms": 10},
+  {"at_ms": 1000, "every_ms": 100, "until_ms": 2500, "uart": "\"?$"}]}

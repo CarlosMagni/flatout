@@ -1,0 +1,5 @@
+{"what": "the three no-parameter queries: version \"0$, status \"?$, \"I$ (replies, checksums, echo timing)",
+ "until_ms": 1200, "inputs": [
+  {"at_ms": 1000, "uart": "\"0$"},
+  {"at_ms": 1050, "uart": "\"?$"},
+  {"at_ms": 1100, "uart": "\"I$"}]}

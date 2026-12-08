@@ -1,0 +1,5 @@
+{"what": "START twice from idle (arm, then countdown to lights out), status polled every 100 ms",
+ "until_ms": 8500, "inputs": [
+  {"at_ms": 1000, "key": "START", "hold_ms": 150},
+  {"at_ms": 1500, "key": "START", "hold_ms": 150},
+  {"at_ms": 1000, "every_ms": 100, "until_ms": 8400, "uart": "\"?$"}]}

@@ -1,0 +1,13 @@
+--target=arm-none-eabi
+-mcpu=cortex-m0plus
+-mthumb
+-ffreestanding
+-std=c11
+-DSTM32G031xx
+-Iinclude
+-Iapp
+-Idrivers
+-Iboot
+-Istartup
+-Ithird_party/cmsis_device_g0
+-Ithird_party/cmsis_core

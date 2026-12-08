@@ -1,0 +1,3 @@
+{"what": "bot table C008150<0P0?0 (docs/bot-protocol.md example) + checksum 9: controller words of slots 1-5, then the 751 ms expiry",
+ "until_ms": 2200, "inputs": [
+  {"at_ms": 1000, "uart": "\"C008150<0P0?09$"}]}

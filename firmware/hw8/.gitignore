@@ -1,0 +1,4 @@
+build/
+# photos of the board: kept outside the public repo
+docs/pins/
+docs/pins2/

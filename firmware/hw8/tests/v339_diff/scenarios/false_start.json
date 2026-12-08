@@ -1,0 +1,7 @@
+{"what": "START twice, then controller 0 at throttle 5 during the countdown (3.0-3.3 s): false start, offender blink; status polled every 100 ms",
+ "until_ms": 5500, "inputs": [
+  {"at_ms": 1000, "key": "START", "hold_ms": 150},
+  {"at_ms": 1500, "key": "START", "hold_ms": 150},
+  {"at_ms": 3000, "throttle": [0, 5]},
+  {"at_ms": 3300, "throttle": [0, 0]},
+  {"at_ms": 1000, "every_ms": 100, "until_ms": 5400, "uart": "\"?$"}]}

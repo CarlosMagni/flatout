@@ -1,0 +1,536 @@
+/* Host check of the drivers' logic: the real driver sources and the real CMSIS register layouts,
+ * peripheral instances moved to RAM, NVIC/PRIMASK and the GPIO helpers mocked, the TIM3 compare
+ * events fired by hand at their scheduled times (run_to). Checks the V339 line code (start bit,
+ * halves, per-word gaps, 75 099 us cycle), nothing loaded, track off, back-channel windows and
+ * frames, sync burst and presence filter, receiver words, lap sensor bins / 2 periods / 5 ms
+ * re-arm, settings log on a fake flash, overcurrent latch, throttle law.
+ * make drivers-test (board: tests/drivers/board_mapped.h) */
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define __disable_irq cmsis_disable_irq     /* the real ones are inline asm: renamed away */
+#define __enable_irq cmsis_enable_irq
+#define __get_PRIMASK cmsis_get_PRIMASK
+#define __set_PRIMASK cmsis_set_PRIMASK
+#include "stm32g0xx.h"
+#undef __disable_irq
+#undef __enable_irq
+#undef __get_PRIMASK
+#undef __set_PRIMASK
+static uint32_t primask;
+static void __disable_irq(void) { primask = 1; }
+static uint32_t __get_PRIMASK(void) { return primask; }
+static void __set_PRIMASK(uint32_t v) { primask = v; }
+
+static TIM_TypeDef tim2, tim3, tim14;
+static EXTI_TypeDef exti;
+static RCC_TypeDef rcc;
+static ADC_TypeDef adc1;
+static DMA_Channel_TypeDef dma1;
+static DMAMUX_Channel_TypeDef dmamux0;
+#undef TIM2
+#undef TIM3
+#undef TIM14
+#undef EXTI
+#undef RCC
+#undef ADC1
+#undef DMA1_Channel1
+#undef DMAMUX1_Channel0
+#define TIM2 (&tim2)
+#define TIM3 (&tim3)
+#define TIM14 (&tim14)
+#define EXTI (&exti)
+#define RCC (&rcc)
+#define ADC1 (&adc1)
+#define DMA1_Channel1 (&dma1)
+#define DMAMUX1_Channel0 (&dmamux0)
+
+static bool irq_on[32], irq_pend[32];
+#undef NVIC_EnableIRQ
+#undef NVIC_DisableIRQ
+#undef NVIC_SetPriority
+#undef NVIC_ClearPendingIRQ
+#undef NVIC_SetPendingIRQ
+#define NVIC_EnableIRQ(i) (irq_on[i] = true)
+#define NVIC_DisableIRQ(i) (irq_on[i] = false)
+#define NVIC_SetPriority(i, p) ((void)(i), (void)(p))
+#define NVIC_ClearPendingIRQ(i) (irq_pend[i] = false)
+#define NVIC_SetPendingIRQ(i) (irq_pend[i] = true)
+
+/* gpio.h replaced: levels in RAM, rail pin edges logged with the harness time */
+#define GPIO_H
+enum { GPIO_IN = 0, GPIO_OUT = 1, GPIO_AF = 2, GPIO_ANALOG = 3 };
+enum { GPIO_NOPULL = 0, GPIO_PULLUP = 1, GPIO_PULLDOWN = 2 };
+static uint32_t now_us;
+static uint8_t pin_level[256];
+static uint32_t edge_t[4096];
+static uint8_t edge_lv[4096];
+static int n_edges;
+static bool gpio_valid(uint8_t pin) { return pin != BOARD_TODO; }
+static bool gpio_read(uint8_t pin) { return pin_level[pin]; }
+static void gpio_setup(uint8_t pin, uint32_t m, uint32_t p, uint32_t af) { (void)pin; (void)m; (void)p; (void)af; }
+static void gpio_write(uint8_t pin, bool high)
+{
+    if (pin == BOARD_RAIL_DATA && pin_level[pin] != high && n_edges < 4096) {
+        edge_t[n_edges] = now_us;
+        edge_lv[n_edges++] = high;
+    }
+    pin_level[pin] = high;
+}
+
+#include "periph.h"
+
+uint32_t hal_millis(void) { return now_us / 1000u; }
+
+/* back-channel samples: scripted bits, probe times logged */
+static uint8_t probe_script[16], n_script, i_script;
+static uint32_t probe_at[16];
+static uint8_t probe_lv[16], n_probes;
+#define adc_probe_start adc_probe_start_real
+#define adc_probe_end adc_probe_end_real
+#include "../../drivers/track.c"
+#undef adc_probe_start
+#undef adc_probe_end
+void adc_probe_start(void)
+{
+    if (n_probes < 16) {
+        probe_at[n_probes] = now_us;
+        probe_lv[n_probes++] = pin_level[BOARD_RAIL_DATA];
+    }
+}
+bool adc_probe_end(void) { return i_script < n_script && probe_script[i_script++]; }
+
+#include "../../drivers/rails.c"
+#include "../../drivers/controllers.c"
+#include "../../drivers/sensors.c"
+
+/* fake settings flash */
+#define FBASE 0x0800F800u
+static uint8_t fpage[2048];
+static bool fpoison[256];                  /* per double word: ECC error on read */
+static int f_erases, f_programs;
+uint32_t settings_base(void) { return FBASE; }
+bool flash_read(uint32_t addr, void *dst, uint32_t n)
+{
+    memcpy(dst, fpage + (addr - FBASE), n);
+    for (uint32_t d = (addr - FBASE) / 8u; d <= (addr - FBASE + n - 1u) / 8u; d++)
+        if (fpoison[d])
+            return false;
+    return true;
+}
+bool flash_page_erase(uint32_t addr)
+{
+    assert(addr == FBASE && !(tim3.DIER & TIM_DIER_CC1IE));       /* rail timing held */
+    memset(fpage, 0xFF, sizeof fpage);
+    memset(fpoison, 0, sizeof fpoison);
+    f_erases++;
+    return true;
+}
+bool flash_dword_program(uint32_t addr, uint32_t lo, uint32_t hi)
+{
+    uint8_t *p = fpage + (addr - FBASE);
+    for (int i = 0; i < 8; i++)
+        if (p[i] != 0xFF)
+            return false;                  /* real flash: erased double words only */
+    memcpy(p, &lo, 4);
+    memcpy(p + 4, &hi, 4);
+    f_programs++;
+    return true;
+}
+#include "../../drivers/settings.c"
+
+/* ---- helpers ---- */
+
+static void run_to(uint32_t t)             /* fire every TIM3 event up to t */
+{
+    for (;;) {
+        uint16_t dt = (uint16_t)(tim3.CCR1 - (uint16_t)now_us);
+        if (!(tim3.DIER & TIM_DIER_CC1IE) || now_us + dt > t)
+            break;
+        now_us += dt;
+        tim3.CNT = (uint16_t)now_us;
+        TIM3_IRQHandler();
+    }
+    now_us = t;
+    tim3.CNT = (uint16_t)t;
+}
+
+static uint32_t run_to_sent(uint8_t *id)   /* until a word is reported: its T0 */
+{
+    uint32_t ms;
+    while (!hal_rail_sent(id, &ms))
+        run_to(now_us + 1u);
+    assert(ms == now_us / 1000u);
+    return now_us;
+}
+
+static void load(uint16_t bits, uint8_t n, uint8_t id, uint16_t gap, uint8_t listen)
+{
+    rail_word_t w = { bits, n, id, gap, listen };
+    hal_rail_load(&w);
+}
+
+/* reference line code: pin level at t for a word whose start edge is S */
+static int ref_level(uint32_t S, uint16_t bits, uint8_t n, uint32_t t)
+{
+    if (t < S || t >= S + 50u + 101u * n)
+        return 1;
+    if (t < S + 50u)
+        return 0;
+    uint32_t k = (t - S - 50u) / 101u, r = (t - S - 50u) % 101u, b = bits >> k & 1u;
+    return r < 51u ? (int)b : (int)!b;
+}
+
+/* the logged edges in (from, to] equal the reference edges of that word */
+static void check_word(int first_edge, uint32_t S, uint16_t bits, uint8_t n)
+{
+    int e = first_edge;
+    for (uint32_t t = S; t <= S + 50u + 101u * n; t++) {
+        int lv = ref_level(S, bits, n, t);
+        if (lv != ref_level(S, bits, n, t - 1u)) {
+            assert(e < n_edges && edge_t[e] == t && edge_lv[e] == lv);
+            e++;
+        }
+    }
+    assert(e == n_edges);
+}
+
+static int first_edge_after(uint32_t t)
+{
+    for (int i = 0; i < n_edges; i++)
+        if (edge_t[i] > t)
+            return i;
+    return n_edges;
+}
+
+static void burst_run(bool edge_a)         /* one complete burst, optional edge on line A during it */
+{
+    ctrl_sync_start();
+    uint8_t lv[161];
+    for (int n = 1; n <= 160; n++) {
+        if (n == 80 && edge_a)
+            ctrl_edges(1u << (BOARD_CTRL_DATA_A & 15), now_us);
+        TIM14_IRQHandler();
+        lv[n] = pin_level[BOARD_CTRL_SYNC];
+    }
+    for (int n = 1; n <= 160; n++)
+        assert(lv[n] == ((n & 1) && (n <= 60 || n > 120)));       /* 30 on, 30 off, 20 on */
+    assert(!(tim14.CR1 & TIM_CR1_CEN) && burst_on && irq_pend[TIM2_IRQn]);
+    irq_pend[TIM2_IRQn] = false;
+    TIM2_IRQHandler();
+    assert(!burst_on);
+}
+
+static void rx_at(uint8_t l, bool level, uint32_t t)   /* data line l goes to `level` at t */
+{
+    if ((tim2.DIER & TIM_DIER_CC1IE) && (int32_t)(tim2.CCR1 - t) <= 0) {
+        tim2.SR |= TIM_SR_CC1IF;
+        TIM2_IRQHandler();
+    }
+    pin_level[data_pin[l]] = level;
+    ctrl_edges(1u << (data_pin[l] & 15), t);
+}
+
+/* receiver word at slotbaer/Pico timing: start low 500 us, first mid edge 1000 us after the
+ * rise, 500 us per bit, boundary edges 250 us before a mid edge when needed */
+static uint32_t rx_send(uint8_t l, const uint8_t *b, int n, uint32_t t)
+{
+    rx_at(l, 0, t);
+    uint32_t rise = t + 500u;
+    rx_at(l, 1, rise);
+    bool cur = 1;
+    uint32_t mid = 0;
+    for (int i = 0; i < n; i++) {
+        mid = rise + 1000u + 500u * (uint32_t)i;
+        if (cur == b[i])
+            rx_at(l, !b[i], mid - 250u);
+        rx_at(l, b[i], mid);
+        cur = b[i];
+    }
+    if (!cur)
+        rx_at(l, 1, mid + 250u);
+    rx_at(l, 1, mid + 800u);                /* timeout passed (no edge: level unchanged) */
+    return mid + 800u;
+}
+
+int main(void)
+{
+    /* ---- track: off at init, ADC slots in ascending channel order (0 1 4 5 6 7 8) ---- */
+    pin_level[BOARD_TRACK_POWER] = 1;
+    track_init();
+    assert(pin_level[BOARD_TRACK_POWER] == !BOARD_TRACK_POWER_ACTIVE_HIGH && !track_on);
+    assert(adc_n == 7 && adc1.CHSELR == 0x1F3);
+    adc_buf[0] = 1000;
+    adc_buf[2] = 42;
+    assert(adc_raw(4) == 42 && adc_raw(2) == 0xFFFF && adc_raw(BOARD_TODO) == 0xFFFF);
+    assert(ma_to_raw(1600) == 1000 && ma_to_raw(100000) == 0xFFE);
+    assert(adc1.SMPR >> ADC_SMPR_SMPSEL0_Pos == 1u << BOARD_RAIL_SENSE_ADC_CH);
+
+    /* back-channel samples, real code: 9 conversions of the sense channel, majority of 5 */
+    adc_probe_start_real();
+    assert(adc1.CHSELR == 1u << BOARD_RAIL_SENSE_ADC_CH && dma1.CNDTR == 9 && dma1.CMAR == (uint32_t)(uintptr_t)probe_buf);
+    assert((adc1.CFGR1 & ADC_CFGR1_DMACFG) && !(dma1.CCR & DMA_CCR_CIRC));   /* CFGR1 never rewritten */
+    for (int i = 0; i < 9; i++)
+        probe_buf[i] = i < 5 ? BOARD_RAIL_REPLY_THRESHOLD : BOARD_RAIL_REPLY_THRESHOLD - 1;
+    assert(adc_probe_end_real());
+    assert(adc1.CHSELR == 0x1F3 && (adc1.CFGR1 & ADC_CFGR1_DMACFG) && (dma1.CCR & DMA_CCR_CIRC) && dma1.CNDTR == 7);
+    adc_probe_start_real();
+    for (int i = 0; i < 9; i++)
+        probe_buf[i] = i < 4 ? 4095 : 0;
+    assert(!adc_probe_end_real());
+
+    railtx_init();
+    tim2.CNT = 0;
+    sensors_init();
+    ctrl_init();
+    assert(tim14.ARR == 839 && tim3.PSC == 63 && irq_on[TIM3_IRQn]);
+
+    /* ---- overcurrent ---- */
+    hal_track_power(true);
+    assert(track_on && pin_level[BOARD_TRACK_POWER] && irq_on[ADC1_IRQn] && !primask);
+    adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler();                    /* over the limit during inrush: kept */
+    assert(track_on && !hal_track_fault());
+    adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler();                    /* hard limit: cut even during inrush */
+    assert(!track_on && hal_track_fault() && !irq_on[ADC1_IRQn] && !pin_level[BOARD_RAIL_DATA]);
+    hal_track_power(true);                                         /* refused while latched */
+    assert(!track_on && !pin_level[BOARD_TRACK_POWER]);
+    hal_track_fault_clear();                                       /* clearing does not re-power */
+    assert(!hal_track_fault() && !track_on);
+    hal_track_power(true);
+    for (int i = 0; i < BOARD_TRACK_INRUSH_MS; i++) track_tick();
+    adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler();                    /* after the blanking: normal limit cuts */
+    assert(!track_on && hal_track_fault());
+    hal_track_fault_clear();
+    hal_track_power(true);
+    assert(track_on && pin_level[BOARD_RAIL_DATA] == BOARD_RAIL_IDLE_HIGH);
+
+    /* ---- rails: nothing loaded at boot -> powered, looking every 100 us; then a 9-bit word ---- */
+    uint8_t id;
+    uint32_t ms;
+    n_edges = 0;
+    run_to(5000);
+    assert(n_edges == 0 && !hal_rail_sent(&id, &ms));
+    load(0x165, 9, 0, 6600, 0);                                    /* looked at 5100: start edge 5200 */
+    uint32_t T0 = run_to_sent(&id);
+    assert(id == 0 && T0 == 5200 + 50 + 101 * 9);
+    check_word(0, 5200, 0x165, 9);
+
+    /* V339 cycle PRG PG ACT CAR0 CAR4 CAR1 CAR5 CAR2 ACT CAR3: per-word gaps, 75 099 us */
+    static const uint8_t cyc_id[11] = { 6, 7, 9, 0, 4, 1, 5, 2, 8, 3, 6 };
+    static const uint8_t cyc_n[11] = { 12, 9, 7, 9, 9, 9, 9, 9, 7, 9, 12 };
+    static const uint16_t cyc_gap[11] = { 6300, 6600, 6800, 6600, 6600, 6600, 6600, 6600, 6800, 6600, 6300 };
+    static const uint16_t cyc_bits[11] = { 0x0F0F, 0x1AB, 0x55, 0x1FF, 0x000, 0x0AA, 0x155, 0x101, 0x7F, 0x0F0, 0x0123 };
+    uint32_t start[11];
+    uint16_t prev_gap = 6600;
+    for (int i = 0; i < 11; i++) {
+        load(cyc_bits[i], cyc_n[i], cyc_id[i], cyc_gap[i], 0);
+        start[i] = T0 + prev_gap - 49u;
+        int e = n_edges;
+        T0 = run_to_sent(&id);
+        assert(id == cyc_id[i] && T0 == start[i] + 50u + 101u * cyc_n[i]);
+        check_word(e, start[i], cyc_bits[i], cyc_n[i]);
+        if (i)
+            assert(start[i] - start[i - 1] == prev_gap + 1u + 101u * cyc_n[i - 1]);
+        prev_gap = cyc_gap[i];
+    }
+    assert(start[1] - start[0] == 7513 && start[2] - start[1] == 7510 && start[3] - start[2] == 7508);
+    assert(start[10] - start[0] == 75099);
+    assert(burst_on);                                              /* gap after CAR3 */
+    burst_run(false);
+
+    /* nothing loaded at the gap end (6300 after PRG): powered, looked at again every 100 us */
+    int e0 = n_edges;
+    uint32_t Tp = T0;
+    run_to(Tp + 6300 + 400);
+    assert(n_edges == e0);
+    load(0x0F, 9, 1, 6600, 0);                                     /* looks at Tp+6151, 6251 ... 6751 */
+    T0 = run_to_sent(&id);
+    assert(id == 1 && edge_t[e0] == Tp + 6851);
+    check_word(e0, Tp + 6851, 0x0F, 9);
+
+    /* track off: pin unpowered, no edges, words still reported */
+    hal_track_power(false);
+    assert(pin_level[BOARD_RAIL_DATA] == !BOARD_RAIL_IDLE_HIGH);
+    e0 = n_edges;
+    load(0x1FF, 9, 2, 6600, 1);
+    T0 = run_to_sent(&id);
+    assert(id == 2 && n_edges == e0 && n_probes == 0);
+    run_to(T0 + 3000);
+    assert(n_probes == 0);                                         /* no back channel while off */
+    hal_track_power(true);
+    assert(pin_level[BOARD_RAIL_DATA] == BOARD_RAIL_IDLE_HIGH);
+
+    /* ---- back channel ---- */
+    struct { uint8_t listen, n; uint8_t script[16]; uint8_t probes; uint8_t js[16]; bool reply; uint16_t bits; } bc[] = {
+        { 1, 1, { 0 }, 1, { 0 }, false, 0 },                                         /* no start bit */
+        { 1, 7, { 1, 1, 0, 1, 0, 0, 1 }, 7, { 0, 1, 2, 3, 4, 5, 14 }, true, 0x2005 }, /* short frame */
+        { 1, 6, { 1, 0, 0, 0, 0, 0 }, 6, { 0, 1, 2, 3, 4, 5 }, false, 0 },           /* bits 0-4 zero */
+        { 2, 15, { 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1 }, 15,
+          { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }, true, 0x3535 },      /* timed frame */
+        { 2, 15, { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0 }, 15,
+          { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }, false, 0 },          /* bit 13 = 0 */
+    };
+    for (unsigned c = 0; c < sizeof bc / sizeof bc[0]; c++) {
+        load(0x2A, 9, 4, 6600, bc[c].listen);
+        T0 = run_to_sent(&id);
+        memcpy(probe_script, bc[c].script, 16);
+        n_script = bc[c].n;
+        i_script = 0;
+        n_probes = 0;
+        e0 = n_edges;
+        run_to(T0 + 6400);
+        assert(n_probes == bc[c].probes);
+        for (int j = 0; j < n_probes; j++) {
+            uint32_t at = T0 + 2369u + 256u * bc[c].js[j];
+            assert(probe_at[j] == at && probe_lv[j] == !BOARD_RAIL_IDLE_HIGH);   /* rail released */
+            assert(edge_t[e0 + 2 * j] == at && edge_t[e0 + 2 * j + 1] == at + 40);
+        }
+        assert(n_edges == e0 + 2 * n_probes);
+        uint16_t bits;
+        if (bc[c].reply)
+            assert(hal_rail_reply(&id, &bits) && id == 4 && bits == bc[c].bits);
+        assert(!hal_rail_reply(&id, &bits));
+    }
+
+    /* hal_rail_sent never drops silently: full queue -> newest slot = latest word, counted */
+    for (int i = 0; i < 5; i++) {
+        load(0x1, 9, (uint8_t)(10 + i), 6600, 0);
+        run_to(now_us + 7600);
+    }
+    uint8_t ids[4], k = 0;
+    while (hal_rail_sent(&id, &ms))
+        ids[k++] = id;
+    assert(k == 3 && ids[0] == 10 && ids[1] == 11 && ids[2] == 14 && rail_sent_overflow == 2);
+
+    /* ---- sync burst presence filter: 3 bursts with an edge to set, 3 without to clear ---- */
+    for (int i = 0; i < 3; i++) {
+        assert(hal_receivers_present() == 0);
+        burst_run(true);
+    }
+    assert(hal_receivers_present() == 1);
+    for (int i = 0; i < 2; i++) {
+        burst_run(false);
+        assert(hal_receivers_present() == 1);
+    }
+    burst_run(false);
+    assert(hal_receivers_present() == 0);
+
+    /* ---- receiver words: 8 bits a1 a0 G3 G2 G1 G0 SW a2, 7 bits without a2 ---- */
+    uint8_t thr;
+    bool lane;
+    static const uint8_t w8[8] = { 0, 1, 1, 0, 0, 1, 1, 1 };       /* address 5, throttle 9, pressed */
+    uint32_t t = rx_send(0, w8, 8, 100000);
+    assert(hal_receiver_take(5, &thr, &lane) && thr == 9 && lane && !hal_receiver_take(5, &thr, &lane));
+    static const uint8_t w7[7] = { 1, 0, 0, 0, 1, 1, 0 };          /* address 2, throttle 3, released */
+    t = rx_send(1, w7, 7, t + 2000);
+    assert(hal_receiver_take(2, &thr, &lane) && thr == 3 && !lane);
+    /* the other line is ignored while a word comes in */
+    rx_at(0, 0, t + 1000);
+    rx_at(1, 0, t + 1100);
+    rx_at(1, 1, t + 1300);
+    rx_at(0, 1, t + 1500);
+    for (int i = 0; i < 8; i++) {
+        uint32_t mid = t + 2500 + 500u * (uint32_t)i;
+        if (pin_level[BOARD_CTRL_DATA_A] == w8[i])
+            rx_at(0, !w8[i], mid - 250);
+        rx_at(0, w8[i], mid);
+        rx_at(1, i & 1, mid + 100);
+    }
+    rx_at(0, 1, t + 7000);
+    rx_at(0, 1, t + 8000);
+    assert(hal_receiver_take(5, &thr, &lane) && thr == 9 && !hal_receiver_take(2, &thr, &lane));
+    /* start low longer than 1000 us: dropped */
+    rx_at(0, 0, t + 10000);
+    rx_at(0, 1, t + 11100);
+    rx_at(0, 1, t + 14000);
+    for (uint8_t a = 0; a < 8; a++)
+        assert(!hal_receiver_take(a, &thr, &lane));
+
+    /* ---- lap sensor ---- */
+    sensor_event_t ev_;
+    uint32_t sa = 1u << (BOARD_SENSOR_A & 15), sb = 1u << (BOARD_SENSOR_B & 15);
+    now_us = 2000000;
+    sensors_edges(sa, 2000000);
+    sensors_edges(sa, 2000192);
+    assert(!hal_sensor_event(&ev_));
+    sensors_edges(sa, 2000384);                                    /* 2 equal periods of 192 us */
+    assert(hal_sensor_event(&ev_) && ev_.address == 2 && ev_.input == 0 && ev_.ms == 2000);
+    for (uint32_t i = 1; i <= 20; i++)
+        sensors_edges(sa, 2000384 + 192 * i);                      /* parked over the sensor: locked */
+    pin_level[BOARD_SENSOR_A] = 1;                                 /* line not at idle: stays locked */
+    for (int i = 0; i < 10; i++) sensors_tick();
+    pin_level[BOARD_SENSOR_A] = 0;
+    for (int i = 0; i < 4; i++) sensors_tick();
+    sensors_edges(sa, 2100000);                                    /* an edge: 5 more quiet ms needed */
+    for (int i = 0; i < 5; i++) sensors_tick();
+    assert(sens[0].locked);
+    sensors_tick();
+    assert(!sens[0].locked && !hal_sensor_event(&ev_));
+    /* bins: 64d - 32 .. 64d + 31 -> address d - 1; d = 9 and d = 0 are no car */
+    static const struct { uint32_t p; int a; } bins[] = {
+        { 160, 2 }, { 223, 2 }, { 224, 3 }, { 32, 0 }, { 31, -1 }, { 543, 7 }, { 544, -1 }, { 576, -1 } };
+    uint32_t tb = 3000000;
+    for (unsigned i = 0; i < sizeof bins / sizeof bins[0]; i++) {
+        tb += 100000;
+        for (int j = 0; j < 3; j++)
+            sensors_edges(sb, tb += bins[i].p);
+        if (bins[i].a < 0) {
+            assert(!hal_sensor_event(&ev_));
+        } else {
+            assert(hal_sensor_event(&ev_) && ev_.address == bins[i].a && ev_.input == 1);
+            for (int j = 0; j < 5; j++) sensors_tick();
+        }
+    }
+    /* unequal periods: no detection until two in a row agree */
+    sensors_edges(sb, tb += 100000);
+    sensors_edges(sb, tb += 128);
+    sensors_edges(sb, tb += 192);
+    sensors_edges(sb, tb += 128);
+    assert(!hal_sensor_event(&ev_));
+    sensors_edges(sb, tb += 128);
+    assert(hal_sensor_event(&ev_) && ev_.address == 1);
+
+    /* ---- settings log ---- */
+    uint8_t sbuf[SETTINGS_SIZE], rbuf[SETTINGS_SIZE];
+    memset(fpage, 0xFF, sizeof fpage);
+    assert(!hal_settings_read(rbuf));
+    for (unsigned i = 0; i < SETTINGS_SIZE; i++) sbuf[i] = (uint8_t)i;
+    hal_settings_write(sbuf);
+    assert(hal_settings_read(rbuf) && !memcmp(rbuf, sbuf, SETTINGS_SIZE) && f_programs == 3);
+    hal_settings_write(sbuf);                                      /* unchanged: nothing written */
+    assert(f_programs == 3);
+    sbuf[0] = 99;
+    hal_settings_write(sbuf);
+    assert(hal_settings_read(rbuf) && rbuf[0] == 99 && f_programs == 6);
+    fpage[24 + 3] ^= 1;                                            /* latest slot corrupt: previous one */
+    assert(hal_settings_read(rbuf) && rbuf[0] == 0);
+    sbuf[0] = 7;
+    hal_settings_write(sbuf);                                      /* appended after the bad slot */
+    assert(hal_settings_read(rbuf) && rbuf[0] == 7 && fpage[48] == 7);
+    fpoison[48 / 8] = true;                                        /* ECC error on the latest */
+    assert(hal_settings_read(rbuf) && rbuf[0] == 0);
+    fpoison[48 / 8] = false;
+    for (int i = 0; f_erases == 0; i++) {                          /* fill the page: erased once */
+        sbuf[1] = (uint8_t)i;
+        hal_settings_write(sbuf);
+        assert(hal_settings_read(rbuf) && rbuf[1] == (uint8_t)i);
+    }
+    assert(f_erases == 1 && fpage[24] == 0xFF && (tim3.DIER & TIM_DIER_CC1IE) && ev == EV_CHECK);
+    run_to(now_us + 1000);                                         /* rail timing resumed */
+
+    /* ---- throttle law (V339 on 12 bits) and wired sockets ---- */
+    assert(ctrl_throttle(0) == 0 && ctrl_throttle(120) == 0 && ctrl_throttle(183) == 0);
+    assert(ctrl_throttle(184) == 1 && ctrl_throttle(120 + 64 * 15) == 15 && ctrl_throttle(4095) == 15);
+    controller_input_t c[6];
+    adc_buf[1] = 184 + 64 * 7;                                     /* channel 1 = socket 0 */
+    pin_level[BOARD_PIN(B, 4)] = 0;
+    pin_level[BOARD_PIN(B, 5)] = 1;
+    hal_controllers_read(c);
+    assert(c[0].throttle == 8 && c[0].lane && !c[0].present && !c[1].lane);
+
+    puts("drivers host check: ok");
+    return 0;
+}

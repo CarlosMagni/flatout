@@ -1,0 +1,171 @@
+simavr v1.8 fixes for the CU emulator (firmware/emu), both needed by the V339 CU firmware:
+- avr_timer: fast PWM with TOP = OCRnA (mode 15 of the 16-bit timers) took TOP = 0, and the
+  PWM modes did not double buffer OCRnx. On the hardware a write reaches the comparator at
+  BOTTOM and the CPU reads the buffer; the CU writes OCR1A/B in the middle of a rail bit and
+  in the middle of the gap between words.
+- avr_extint: GIFR/EIFR had no write handler, so the firmware's write-1-to-clear SET the
+  INTn flags; the CU then saw pulse controllers that are not there (ctl_edge_flags).
+--- a/simavr/sim/avr_extint.c
++++ b/simavr/sim/avr_extint.c
+@@ -193,6 +193,20 @@
+ 	}
+ }
+ 
++/*
++ * GIFR/EIFR: the flags are cleared by writing a one to them (writing zero has no
++ * effect); without this handler a write stored the value, i.e. set the flags.
++ */
++static void avr_extint_write_flags(struct avr_t * avr, avr_io_addr_t addr, uint8_t v, void * param)
++{
++	avr_extint_t * p = (avr_extint_t *)param;
++
++	for (int i = 0; i < EXTINT_COUNT; i++)
++		if (p->eint[i].port_ioctl && p->eint[i].vector.raised.reg == addr &&
++				avr_regbit_from_value(avr, p->eint[i].vector.raised, v))
++			avr_clear_interrupt(avr, &p->eint[i].vector);
++}
++
+ static void avr_extint_reset(avr_io_t * port)
+ {
+ 	avr_extint_t * p = (avr_extint_t *)port;
+@@ -237,6 +251,8 @@
+ 		if (!p->eint[i].port_ioctl)
+ 			break;
+ 		avr_register_vector(avr, &p->eint[i].vector);
++		if (i == 0 || p->eint[i].vector.raised.reg != p->eint[0].vector.raised.reg)
++			avr_register_io_write(avr, p->eint[i].vector.raised.reg, avr_extint_write_flags, p);
+ 	}
+ 	// allocate this module's IRQ
+ 
+--- a/simavr/sim/avr_timer.c
++++ b/simavr/sim/avr_timer.c
+@@ -40,9 +40,7 @@
+ 		avr_timer_t * p,
+ 		int compi)
+ {
+-	return p->io.avr->data[p->comp[compi].r_ocr] |
+-			  (p->comp[compi].r_ocrh ?
+-					  (p->io.avr->data[p->comp[compi].r_ocrh] << 8) : 0);
++	return p->comp[compi].ocr_active;
+ }
+ 
+ static uint16_t
+@@ -293,6 +291,57 @@
+ 
+ }
+ 
++/*
++ * PWM modes double buffer OCRnx: a CPU write goes to the buffer (data[]) and
++ * reaches the comparator at BOTTOM (fast PWM; phase correct updates at TOP,
++ * simplified here to the same instant). Recompute TOP and the compare points
++ * from the latched values; avr_timer_tov then schedules with them.
++ */
++static void
++avr_timer_latch_ocr(
++		avr_timer_t * p)
++{
++	int changed = 0;
++	for (int compi = 0; compi < AVR_TIMER_COMP_COUNT; compi++) {
++		if (p->comp[compi].ocr_pending) {
++			p->comp[compi].ocr_pending = 0;
++			p->comp[compi].ocr_active = _timer_get_comp_ocr(p->io.avr, &p->comp[compi]);
++			changed = 1;
++		}
++	}
++	if (!changed)
++		return;
++	if (p->mode.top == avr_timer_wgm_reg_ocra)
++		p->tov_top = p->comp[AVR_TIMER_COMPA].ocr_active;
++	p->tov_cycles = (uint64_t)p->cs_div_value * (p->tov_top + 1);
++	for (int compi = 0; compi < AVR_TIMER_COMP_COUNT; compi++) {
++		if (!p->comp[compi].r_ocr)
++			continue;
++		uint32_t ocr = p->comp[compi].ocr_active;
++		p->comp[compi].comp_cycles = ocr <= p->tov_top ? p->cs_div_value * (ocr + 1) : 0;
++	}
++}
++
++static int
++avr_timer_ocr_buffered(
++		avr_timer_t * p)
++{
++	return (p->wgm_op_mode_kind == avr_timer_wgm_pwm ||
++			p->wgm_op_mode_kind == avr_timer_wgm_fast_pwm) &&
++		!(p->ext_clock_flags & (AVR_TIMER_EXTCLK_FLAG_TN | AVR_TIMER_EXTCLK_FLAG_AS2));
++}
++
++static void
++avr_timer_sync_ocr(
++		avr_timer_t * p)
++{
++	for (int compi = 0; compi < AVR_TIMER_COMP_COUNT; compi++) {
++		p->comp[compi].ocr_pending = 0;
++		if (p->comp[compi].r_ocr)
++			p->comp[compi].ocr_active = _timer_get_comp_ocr(p->io.avr, &p->comp[compi]);
++	}
++}
++
+ // timer overflow
+ static avr_cycle_count_t
+ avr_timer_tov(
+@@ -316,8 +365,10 @@
+ 		}
+ 	}
+ 
+-	if (!start)
++	if (!start) {
++		avr_timer_latch_ocr(p);
+ 		avr_raise_interrupt(avr, &p->overflow);
++	}
+ 	p->tov_base = when;
+ 
+ 	static const avr_cycle_timer_t dispatch[AVR_TIMER_COMP_COUNT] =
+@@ -596,6 +647,7 @@
+ 		case avr_timer_wgm_fast_pwm: {
+ 			uint16_t top =
+ 				(p->mode.top == avr_timer_wgm_reg_icr) ? _timer_get_icr(p) :
++				(p->mode.top == avr_timer_wgm_reg_ocra) ? _timer_get_ocr(p, AVR_TIMER_COMPA) :
+ 				p->wgm_op_mode_size;
+ 			avr_timer_configure(p, p->cs_div_value, top, reset);
+ 		}	break;
+@@ -625,6 +677,12 @@
+ 	oldv = _timer_get_comp_ocr(avr, comp);
+ 	avr_core_watch_write(avr, addr, v);
+ 
++	if (avr_timer_ocr_buffered(timer)) {
++		comp->ocr_pending = 1;	// latched by avr_timer_tov
++		return;
++	}
++	comp->ocr_active = _timer_get_comp_ocr(avr, comp);
++
+ 	switch (timer->wgm_op_mode_kind) {
+ 		case avr_timer_wgm_normal:
+ 			avr_timer_reconfigure(timer, 0);
+@@ -718,6 +776,7 @@
+ 		p->wgm_op_mode_kind = p->mode.kind;
+ 		p->wgm_op_mode_size = (1 << p->mode.size) - 1;
+ 
++		avr_timer_sync_ocr(p);
+ 		avr_timer_reconfigure(p, 1);
+ 	}
+ }
+@@ -863,6 +922,8 @@
+ 	// it's own IRQ
+ 	for (int compi = 0; compi < AVR_TIMER_COMP_COUNT; compi++) {
+ 		p->comp[compi].comp_cycles = 0;
++		p->comp[compi].ocr_active = 0;
++		p->comp[compi].ocr_pending = 0;
+ 
+ 		avr_ioport_getirq_t req = {
+ 			.bit = p->comp[compi].com_pin
+--- a/simavr/sim/avr_timer.h
++++ b/simavr/sim/avr_timer.h
+@@ -137,6 +137,8 @@
+ 		avr_regbit_t		com_pin;		// where comparator output is connected
+ 		uint64_t			comp_cycles;
+                 avr_regbit_t            foc;                    // "force compare match" strobe
++		uint16_t			ocr_active;		// OCR value the comparator uses (PWM modes: latched at overflow)
++		uint8_t				ocr_pending;	// PWM modes: a CPU write waits in the buffer for the next overflow
+ } avr_timer_comp_t, *avr_timer_comp_p;
+ 
+ enum {

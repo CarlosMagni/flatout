@@ -1,0 +1,3 @@
+{"what": "programming word J0492? (word 0 = speed, address 2, value 9, repeat 2): the PRG slot, the echo, the state-8 save chase",
+ "until_ms": 3500, "inputs": [
+  {"at_ms": 1000, "uart": "\"J0492?$"}]}
