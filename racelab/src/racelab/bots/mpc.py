@@ -296,4 +296,4 @@ PILOT = Pilot(MPCProfile, "Predictive (MPC)", "pilot.mpc.label", (
     {"key": "risk", "label_key": "pilot.mpc.risk", "min": 0, "max": 100, "scale": 100},  # stored 0..1, shown in %
     {"key": "a_lat", "label_key": "profile.a_lat", "min": 1, "max": 40},
     {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
-    {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}))
+    {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))

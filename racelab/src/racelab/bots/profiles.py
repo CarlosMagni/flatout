@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -36,6 +37,8 @@ class Context:
     session_laps: int | None = None  # laps this car must complete (lap-target session), else None
     remaining_s: float | None = None  # time left in a timed session (session.remaining_s), else None
     others: list[dict[str, Any]] = field(default_factory=list)  # the other cars' fresh positions
+    # the "copy" pilot's lookup: reference lap of a driver key or "best" on this layout (bots/reference.py)
+    refs: Callable[[str], dict[str, Any] | None] | None = None
 
 
 @dataclass
@@ -385,6 +388,14 @@ class CornersProfile(TargetLapProfile):
         self._pt: tuple[float, float] | None = None
 
     # ------------------------------------------------------------ learning
+
+    @property
+    def learned(self) -> dict[str, int | None]:
+        """What this session taught the profile (snapshot `brain.learned`): corners known, corners
+        taken faster / slower than the model's grip, corners frozen after an off track."""
+        return {"corners": len(self._spans) if self._key is not None else None,
+                "faster": sum(f > 1 for f in self._f.values()), "slower": sum(f < 1 for f in self._f.values()),
+                "frozen": len(self._frozen)}
 
     def on_lap(self, laps: int, ms: int, neutralized: bool) -> None:
         slow = bool(self._clean) and not neutralized and ms > self.crash_ratio * min(self._clean)

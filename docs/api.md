@@ -45,13 +45,17 @@ is `hello.client`),
 | op | arguments | effect |
 |---|---|---|
 | `state` | | full state (same content as the `state` messages) |
-| `meta` | | session types, bot profiles, race brain pilots (`pilots`), drivers, safety settings, track geometry (simulator) |
+| `meta` | | session types, bot profiles, race brain pilots (`pilots`), drivers, saved drivers (`roster`), the garage (`garage`: cars without their photos), safety settings, track geometry (simulator) |
 | `subscribe` | `state_hz?`, `raw?` | change the rate / subscribe to raw frames |
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
 | `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster` |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
+| `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated}]` (no photos; same as `meta.garage`) |
+| `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) |
+| `garage.save` | `name` (24 chars max, the key: case aside), `scale: "1:24"\|"1:32"`, `photo?` (JPEG data URL, 900 kB max), `driver?` (24), `notes?` (500), `replaces?` (the old name, when renaming) | add or change a car; returns `{name, garage}`. Refused with a message for a bad name, scale or photo |
+| `garage.delete` | `name` | remove a car; returns `{garage}` |
 | `layout.set` | `name` (40 chars max, `""` = no name) | the track layout in use (`meta.layout`), written in each recorded session; refused (`session`) while a session runs |
 | `bot.claim` | `slot`, `free?` | claim the slot for this agent (turns it into a bot, throttle 0) |
 | `bot.act` | `slot`, `throttle?` (0..15), `lane?` (bool) — or `actions: [{slot, throttle?, lane?}, …]` | agent action; refreshes the dead-man switch (without `throttle` it only refreshes: the throttle is unchanged) |
@@ -73,6 +77,9 @@ is `hello.client`),
 | `sessions.list` / `sessions.get` | `session_id` | recorded sessions (also `GET /api/sessions/<id>`) |
 | `qualifying.last` | | the latest recorded qualifying: `{session, started, title, order: [{name, car, color, best_ms}]}`, best lap first (`null` if none): the Session page offers it as a race's grid |
 | `records.get` | | `{layout, layouts, records: {layout: [{name, ms, color, car, session, started}]}}`: each driver's best lap per layout, fastest first. Laps people drove only (no bot slot, no neutralized lap, no AI training, no default name); the virtual CU's sessions only while it is the CU in use |
+| `ai.references` | | `{layout, record, references: [{driver, key, ms, lane, date}]}`: the [reference laps](#reference-laps-and-the-copy-pilot) of the layout in use, fastest first (the speed profiles are not listed), and whether laps are being recorded |
+| `ai.reference.delete` | `driver` (the `key`) | delete that driver's reference on the layout in use (refused if there is none); returns the same as `ai.references` |
+| `ai.record` | `on` | record the people's best laps as references or not (default on; saved with the other settings); returns the same as `ai.references` |
 | `sim.drop_link` | `seconds` | simulator: cut the link (watchdog test) |
 | `firmware.images` | | available `.HMF` images (the ones you imported): `{id, name, label, tag, lines, size, sha256, source, status, issue, warning}` — `tag` and `status` (`recommended`, `stock`, `superseded`, `defective`, `unknown`) come from `firmware/manifest.json`, decided by the file's SHA-256 only (never its name) |
 | `firmware.build_status` | | `{state, log, available, missing}`: `state` is `idle`, `building`, `done` or `failed`; `missing` lists the manifest tags not built yet |
@@ -193,7 +200,9 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
 ```
 
 - **Pilot**: `meta.pilots` is the registry (`PILOTS` in `brain.py`): `[{name, label, label_key,
-  available, reason, params: [{key, label_key, min, max, scale?}], defaults}]`. The UI builds its pilot
+  available, reason, needs, params: [{key, label_key, min, max, scale?, type?}], defaults}]`
+  (`needs`: the inputs it drives from, else it falls back: `positions`, `speed`, `map`, `reference`;
+  `type: "reference"` marks a param whose value is a driver key or `"best"`). The UI builds its pilot
   selector and the pilot's few fields from it. A new pilot is one module exposing `PILOT` plus one
   registry line (`"mpc": load_pilot("mpc")` for `bots/mpc.py`); if its module cannot be imported (a missing
   dependency) it is listed with `available: false` and the reason. In the pit lane (the CU's
@@ -222,8 +231,29 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
  "pilot": "corners", "lane_policy": "alternate", "pit_policy": "auto",
  "next": "pit",              // what the next request will be: "pit" | "lane" | null
  "fuel_per_lap": 0.74,       // measured, null until known
- "lane_why": null, "pit_why": "brain.why.positions"}   // why a planner is stopped (dictionary key), else null
+ "lane_why": null, "pit_why": "brain.why.positions",   // why a planner is stopped (dictionary key), else null
+ "pilot_why": null,          // why the pilot cannot do its best (copy: no reference, no speed...), else null
+ "learned": {"corners": 9, "faster": 4, "slower": 1, "frozen": 1}}   // corners / mpc pilots, else null
 ```
+
+### Reference laps and the copy pilot
+
+RaceLab learns how a person drives. While a session runs (not an AI training one), it records each
+car's `(s, v)` from `state.positions` (a track connector, or the virtual CU). When a lap ends
+cleanly (the `lap` event, not neutralized, so not too fast either) and is that driver's best on the
+layout, the lap's speed profile (`v` over `s`, 200 bins) replaces their reference in
+`<data dir>/ai/references/<layout>/<driver>.json` (the folder and file names are hashes, like the
+assembler's layouts; the file holds the driver's name, `ms`, `lane`, `date`, `v`). A lap needs a position
+every 10 % of the lap at least and no off track. Only people are recorded: not the slots a profile or an
+agent drives, not a default name (`Driver 3`). The virtual CU's references never mix with a real
+track's. `ai.record` switches it off.
+
+Pilot `copy` ("Copy a driver", in the brain's `PILOTS`): target speed = the reference's `v(s + lookahead_m)`
+× `factor`; throttle = a feedforward from a speed-per-notch gain learnt online + a P/I correction on the
+speed error. Params: `reference` (a driver `key`, or `"best"` = the fastest on the layout, default),
+`factor` (0.7..1.1, 0.95), `lookahead_m` (0..2, 0.4), `kp` (0..5), `ki` (0..5), plus the `target` ones
+(its fallback). Without positions carrying `v`, the track map (`length_m`) or a reference, it holds the lap
+pace like `corners` and `state.bots[].brain.pilot_why` says which input is missing.
 
 `intent_args` may carry `why` (a dictionary key, shown after the intent), `slot` (the car being
 passed), `lane` (1 or 2), `fuel` (0..15) and `n` (laps).
@@ -263,7 +293,8 @@ Conventions:
   starting from the first point.
 - `s` of the cars: fraction of a lap **from the finish line** (0 = line), like
   the CU timing. `lane`: 0 = left lane in the driving direction. `v` in m/s,
-  `off` = off the track (both optional).
+  `off` = off the track (both optional). The published car also carries `lane_known: false` when the
+  connector sent no `lane` (it then reads as 0).
 - `lane_offset`: distance between the centre line and a lane, in the units of
   the points.
 - `length_m`: lap length in metres (a number: the centre line; or `[lane 0, lane 1]`
@@ -357,6 +388,20 @@ reach it. Two checks run on every request, before the token:
   `https://` origin here too.
 
 `[api] token` is separate and still applies on top of these checks.
+
+## MCP server (AI assistants)
+
+`racelab/src/racelab/mcp_server.py` puts this API behind the Model Context Protocol, so an AI
+assistant (Claude Code, Claude desktop…) can read everything and act, with the server's own rules:
+
+    pip install -e "racelab[mcp]"
+    claude mcp add racelab -- <venv>/bin/python -m racelab.mcp_server
+
+Tools: `racelab_state`, `racelab_meta`, `racelab_ops` (every command with its description, op
+`ops.list`), `racelab_op` (run any command), `racelab_sessions` / `racelab_session` (recorded laps
+and events), `racelab_log`, `racelab_watch` (listen to the pushed events for up to 120 s) and
+`racelab_docs` (this file). It connects as agent `mcp`; `RACELAB_URL` and `RACELAB_TOKEN` set
+where and how. Bots drive real cars: the op `estop` stops them all.
 
 ## Python client
 

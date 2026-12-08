@@ -4,6 +4,7 @@ import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, togg
 import { t } from "../i18n.js";
 import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Segmented, Stepper, Toggle, run, toast } from "../ui/components.js";
+import { GaragePanel, carThumb } from "./garage.js";
 
 const DEFAULT_MINUTES = { practice: 10, qualifying: 5, endurance: 30 };
 const SAVE_DELAY_MS = 400;
@@ -538,11 +539,13 @@ export class SetupView {
     this.roster = h("details.drv-extra.roster", { open: true },
       h("summary", {}, h("span", { text: t("setup.roster") }), this.rosterCount),
       this.rosterBox);
+    this.garage = new GaragePanel(() => this.rows.forEach((r) => r?.paintThumb()));
     this.driversPanel = h("section.panel.drivers", {},
       h("div.panel-head", {}, h("h2", { text: t("setup.drivers") }), h("span.spacer"), this.saveState, this.retry),
       h("p.drv-note", { text: t("setup.drivers_hint") }),
       this.lockedNote,
       this.rosterNames,
+      this.garage.names,
       h("div.drv-head", { "aria-hidden": "true" },
         h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span", { text: t("setup.col.color") })),
       main,
@@ -551,7 +554,8 @@ export class SetupView {
           h("summary", {}, h("span", { text: t("setup.special") }), h("span.faint", { text: t("setup.special_desc") })),
           extra)
         : null,
-      this.roster);
+      this.roster,
+      this.garage.el);
     this.setSave("idle");
     this.renderRoster();
   }
@@ -751,7 +755,8 @@ class DriverRow {
       type: "text", maxlength: NAME_MAX, autocomplete: "off", spellcheck: "false",
       list: driver.slot < 6 ? "roster-names" : null, "aria-label": t("driver.aria_name", { label }),
     });
-    this.car = h("input.input", { type: "text", maxlength: CAR_MAX, autocomplete: "off", placeholder: t("driver.car_placeholder"), "aria-label": t("driver.aria_car", { label }) });
+    this.thumb = h("span.car-slot");
+    this.car = h("input.input", { type: "text", maxlength: CAR_MAX, autocomplete: "off", list: "garage-names", placeholder: t("driver.car_placeholder"), "aria-label": t("driver.aria_car", { label }) });
     this.swatches = h("div.swatches", { role: "radiogroup", "aria-label": t("driver.aria_color", { label }) });
     radioGroup(this.swatches);
 
@@ -774,10 +779,10 @@ class DriverRow {
       this.before = { ...this.model };
       this.onChange(this);
     });
-    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.onChange(this, false); });
+    this.car.addEventListener("input", () => { this.model.car = this.car.value; this.paintThumb(); this.onChange(this, false); });
     this.car.addEventListener("change", () => this.onChange(this));
 
-    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, this.car, this.swatches);
+    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.swatches);
     this.load(driver);
   }
 
@@ -787,9 +792,16 @@ class DriverRow {
     this.customColor = PALETTE.some((p) => p.hex === color) ? null : color;
     this.name.value = name;
     this.car.value = car;
+    this.paintThumb();
     this.renderSwatches();
     this.paintName();
     this.paint();
+  }
+
+  // the garage car of that name, if there is one
+  paintThumb() {
+    const el = carThumb(this.model.car);
+    this.thumb.replaceChildren(...(el ? [el] : []));
   }
 
   setLocked(locked) {
@@ -805,6 +817,7 @@ class DriverRow {
     this.toggle.input.checked = this.model.enabled;
     this.name.value = this.model.name;
     this.car.value = this.model.car;
+    this.paintThumb();
     this.renderSwatches();
     this.paintName();
     this.paint();

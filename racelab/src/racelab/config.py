@@ -153,6 +153,7 @@ class Config:
     roster: list[dict[str, str]] = field(default_factory=list)
     layout: str = ""  # name of the track layout in use: records are kept per layout
     debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
+    record_references: bool = True  # learn reference laps from the people driving (bots/reference.py)
     # per layout (key: name, case aside): {"min_lap_ms", "mode": "time" | "lap"}, a lap faster than
     # that is a wrong one (car put back past the line, sensor fired twice)
     layout_rules: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -234,6 +235,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid debug_log: {value!r}")
             cfg.debug_log = value
+        elif key == "record_references":
+            if not isinstance(value, bool):
+                raise ConfigError(f"invalid record_references: {value!r}")
+            cfg.record_references = value
         elif key == "connection_choice":
             if value:
                 apply_connection_choice(cfg, value)
@@ -329,6 +334,7 @@ def save_overrides(cfg: Config) -> Path:
         "roster": cfg.roster,
         "layout": cfg.layout,
         "debug_log": cfg.debug_log,
+        "record_references": cfg.record_references,
         "layout_rules": cfg.layout_rules,
     }
     if cfg.interface_choice is not None:

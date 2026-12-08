@@ -386,6 +386,12 @@ autopilot; Auto), `api` (external agent; AI). Safety:
   behind the gates above. It asks for a lane change through the same path as the other profiles
   (`take_lane_request()` → `link.lane`), only while its car has a non-zero throttle; `brain_request()`
   (op `bot.brain`) is its one-shot test entry. `bots/__init__.py` imports it, which registers the kind;
+- reference laps (`bots/reference.py`): the app feeds a `ReferenceRecorder` with `state.positions` on every
+  tick while a session runs, and turns the `lap` events of the people's slots into speed profiles kept by a
+  `ReferenceStore` (`<data dir>/ai/references/<layout>/`). `BotManager.references` (set by the app) is the
+  lookup `Context.refs` gives the `copy` pilot (`bots/copy_pilot.py`), which follows such a profile. The
+  bot drawer's AI panel (`web/js/views/ai-panel.js`) shows where the positions come from, the pilot, the
+  planners and these references (ops `ai.references`, `ai.reference.delete`, `ai.record`);
 - on reconnection: throttle 0 on every bot slot (the link does it before any
   other command), then the drivers resume;
 - on shutdown: throttle 0 then `A` (if `release_on_exit`).

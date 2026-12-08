@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from . import __version__, update
 from .bots.manager import BotManager
 from .bots.brain import pilots_meta
+from .bots.reference import ReferenceRecorder, ReferenceStore
 from .bots.profiles import PROFILE_LABELS, PROFILES
 from .config import DEFAULT_NAMES, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
@@ -51,6 +52,7 @@ from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
 from .debuglog import DebugLog
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
+from .garage import GarageStore
 from .track import TrackError, TrackFeed, normalize_geometry
 
 logger = logging.getLogger(__name__)
@@ -180,6 +182,7 @@ class RaceLabApp:
         self.restart = False  # the launcher starts RaceLab again once it has stopped (after an update)
         self.update_info: dict[str, Any] | None = None  # the last update check
         self.layouts = LayoutStore(cfg.data_path / "layouts")  # the track assembler's saved layouts
+        self.garage = GarageStore(cfg.data_path / "garage")  # the cars, with their photos
         self._layout_plan, self._layout_geo = self._assembled_geometry()
         self._build_link()
         self._build_interface()
@@ -193,6 +196,11 @@ class RaceLabApp:
         self.bots = BotManager(self.drive, cfg.safety, on_event=self._on_bot_event)
         self.bots.enabled = False
         self.bots.load_profiles(cfg.bots)
+        # reference laps learnt from the people driving; the virtual CU's never mix with a real track's
+        self.refs = ReferenceStore(cfg.data_path / "ai" / "references",
+                                   lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout)
+        self.ref_rec = ReferenceRecorder()
+        self.bots.references = self.refs.get
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
@@ -502,6 +510,8 @@ class RaceLabApp:
 
     def _on_engine_event(self, name: str, data: dict[str, Any]) -> None:
         self.bots.on_engine_event(name, data)
+        if name == "lap" and self._learning():
+            self._learn_lap(data)
         if name == "session":
             if data["state"] == "grid":
                 self._begin_recording()
@@ -572,13 +582,53 @@ class RaceLabApp:
             try:
                 self.engine.tick(now)  # also advances the position tower
                 self.fw.tick(now)
+                positions, geometry = self._track_inputs()
                 if self.mode == "advanced":
-                    self.bots.tick(self.engine.snapshot(), *self._track_inputs())
+                    self.bots.tick(self.engine.snapshot(), positions, geometry)
+                if self._learning() and positions and not positions.get("stale"):
+                    self.ref_rec.feed(positions["cars"], self.bots.computer_slots())
                 if self._listeners:
                     self._broadcast({"type": "state", "data": self.snapshot()})
             except Exception:
                 logger.exception("tick")
             await asyncio.sleep(TICK_S)
+
+    # ------------------------------------------------------------ reference laps
+
+    def _learning(self) -> bool:
+        """Reference laps are recorded while a session that people race runs (not an AI training one)."""
+        return (self.cfg.record_references and self.engine.state in ("running", "finishing")
+                and self.engine.settings.type != "training")
+
+    def _learn_lap(self, lap: dict[str, Any]) -> None:
+        slot = lap["slot"]
+        profile = self.ref_rec.on_lap(slot, lap["ms"], bool(lap.get("neutralized")))
+        name = next((d.name.strip() for d in self.cfg.drivers if d.slot == slot), "")
+        if profile and name and name not in DEFAULT_NAMES and slot not in self.bots.computer_slots():
+            try:
+                if self.refs.offer(name, profile):
+                    self._log("info", f"Reference lap saved: {name}, {lap['ms']} ms", "reference_saved",
+                              name=name, ms=lap["ms"])
+            except OSError as e:
+                logger.warning("reference lap not saved: %s", e)
+
+    def _references(self) -> dict[str, Any]:
+        return {"layout": self.cfg.layout, "record": self.cfg.record_references, "references": self.refs.list()}
+
+    def _op_ai_references(self, args, client):
+        """The reference laps of the layout in use (driver, lap ms, date) and the recording setting."""
+        return self._references()
+
+    def _op_ai_reference_delete(self, args, client):
+        if not self.refs.delete(str(args["driver"])):
+            raise OpError("no reference lap for this driver on this layout")
+        return self._references()
+
+    def _op_ai_record(self, args, client):
+        """Record the people's laps as references, or not (saved like the other settings)."""
+        self.cfg.record_references = bool(args.get("on"))
+        self._save()
+        return self._references()
 
     # ------------------------------------------------------------ state
 
@@ -642,6 +692,7 @@ class RaceLabApp:
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
+            "garage": self.garage.list(),  # the cars without their photos (`garage.get` has them)
             "layout": self.cfg.layout,
             "layout_rule": self.cfg.layout_rules.get(name_key(self.cfg.layout)),
             "safety": dataclasses.asdict(self.cfg.safety),
@@ -859,6 +910,24 @@ class RaceLabApp:
         self._save()
         return self.cfg.roster
 
+    # garage
+    def _op_garage_get(self, args, client):
+        """A car of the garage with its photo (a JPEG data URL)."""
+        doc = self.garage.get(args.get("name"))
+        if doc is None:
+            raise OpError("no car by this name in the garage")
+        return doc
+
+    def _op_garage_save(self, args, client):
+        """Add or change a car: `name` (24 chars max), `scale` ("1:24"|"1:32"), `photo` (JPEG data URL, 900 kB max, optional), `driver`, `notes`; `replaces` = the car's old name when renaming."""
+        doc = self.garage.save(args)
+        return {"name": doc["name"], "garage": self.garage.list()}
+
+    def _op_garage_delete(self, args, client):
+        """Remove a car from the garage."""
+        self.garage.delete(args.get("name"))
+        return {"garage": self.garage.list()}
+
     async def _op_layout_set(self, args, client):
         if self.engine.state not in IDLE_STATES:
             raise OpError("end the session before changing the track layout", "session")
@@ -890,6 +959,11 @@ class RaceLabApp:
         self.engine.too_fast = self._too_fast()
         self._save()
         return self.cfg.layout_rules.get(key)
+
+    def _op_ops_list(self, args, client):
+        """Every command RaceLab takes, with the first paragraph of its description (agents, MCP)."""
+        return [{"op": name, "doc": " ".join((inspect.getdoc(fn) or "").split("\n\n")[0].split())}
+                for name, fn in sorted(self._ops.items())]
 
     # full debug log (debuglog.py): every command, event, state and CU frame, to a file
     def _debug_switch(self, on: bool) -> None:
@@ -1410,9 +1484,14 @@ class RaceLabApp:
         "cu.press": _op_press,
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
+        "garage.list": lambda self, a, c: self.garage.list(),
+        "garage.get": _op_garage_get,
+        "garage.save": _op_garage_save,
+        "garage.delete": _op_garage_delete,
         "layout.set": _op_layout_set,
         "layout.rule": _op_layout_rule,
         "debug.set": _op_debug_set,
+        "ops.list": _op_ops_list,
         "debug.status": lambda self, a, c: self.debug.status(),
         "assembler.catalog": lambda self, a, c: piece_catalog(),
         "assembler.list": lambda self, a, c: {"layout": self.cfg.layout, "layouts": self.layouts.list()},
@@ -1420,6 +1499,9 @@ class RaceLabApp:
         "assembler.build": _op_assembler_build,
         "assembler.save": _op_assembler_save,
         "assembler.delete": _op_assembler_delete,
+        "ai.references": _op_ai_references,
+        "ai.reference.delete": _op_ai_reference_delete,
+        "ai.record": _op_ai_record,
         "records.get": _op_records,
         "records.exclude": _op_records_exclude,
         "qualifying.last": _op_last_qualifying,

@@ -75,6 +75,7 @@ class BotManager:
         self._positions: dict[str, Any] | None = None  # state["positions"], as last given to tick()
         self._geometry: dict[str, Any] | None = None
         self._positions_at = 0.0
+        self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
 
     # ------------------------------------------------------------ commands
 
@@ -272,7 +273,7 @@ class BotManager:
                       fuel=car.get("fuel"), in_pit=bool(car.get("pit")),
                       fuel_mode=self._fuel_mode, pit_lane=bool(self._cu.get("pit_lane")),
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
-                      others=[c for c in fresh if c["slot"] != s.slot])
+                      others=[c for c in fresh if c["slot"] != s.slot], refs=self.references)
         try:
             return s.profile.output(ctx)
         except Exception:

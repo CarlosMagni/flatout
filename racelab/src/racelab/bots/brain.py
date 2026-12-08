@@ -1,8 +1,8 @@
 """Race brain (profile kind "brain"): a pilot, a lane planner, a pit planner and a small arbiter.
 
-- PILOT: the throttle, from a driving model of the `PILOTS` registry ("corners" by default, or
-  "target"). In the pit lane it obeys the pit plan: capped at `pit.throttle`, 0 at the stop until
-  the tank is full, then out at the cap.
+- PILOT: the throttle, from a driving model of the `PILOTS` registry ("corners" by default, "target",
+  "mpc", or "copy": a person's reference lap, bots/copy_pilot.py). In the pit lane it obeys the pit
+  plan: capped at `pit.throttle`, 0 at the stop until the tank is full, then out at the cap.
 - LANE PLANNER: the lane to be on after the next changer. `keep`; `fastest` (clean lap time per
   lane, hysteresis); `overtake` (a slower car close ahead in our lane and the other lane free
   alongside, otherwise like `fastest`); `alternate` (every N laps, for tests).
@@ -73,12 +73,13 @@ class Pilot:
     label_key: str
     params: tuple[dict[str, Any], ...] = ()  # the few the UI shows: {key, label_key, min, max, scale?}
     reason: str | None = None  # why it cannot be used (a missing dependency...); None = available
+    needs: tuple[str, ...] = ()  # inputs it drives from, else it falls back: positions, speed, map, reference
 
     def meta(self, name: str) -> dict[str, Any]:
         ok = self.reason is None and self.make is not None
         defaults = {k: v for k, v in self.make().to_dict().items() if k != "kind"} if ok else {}
         return {"name": name, "label": self.label, "label_key": self.label_key, "available": ok,
-                "reason": self.reason, "params": [dict(p) for p in self.params], "defaults": defaults}
+                "reason": self.reason, "params": [dict(p) for p in self.params], "needs": list(self.needs), "defaults": defaults}
 
 
 def load_pilot(module: str) -> Pilot:
@@ -341,7 +342,7 @@ class BrainProfile:
                 args = {**args, "why": "brain.why.occupied"}
             self._said = (key, args, "lane", lane_why, pit_why)
         else:
-            active = (lane_why if self.lane["policy"] != "keep" or self._manual is not None else None) or (
+            active = getattr(self._model, "why", None) or (lane_why if self.lane["policy"] != "keep" or self._manual is not None else None) or (
                 pit_why if self.pit["policy"] != "off" else None)
             self._said = (self._pilot_intent(), {"why": active} if active else {}, None, lane_why, pit_why)
         return value
@@ -379,7 +380,9 @@ class BrainProfile:
         return points
 
     def _pilot_intent(self) -> str:
-        return "brain.intent.map" if self.source == "map" else "brain.intent.pace"
+        if self.source != "map":
+            return "brain.intent.pace"
+        return "brain.intent.copy" if self.pilot == "copy" else "brain.intent.map"
 
     @property
     def status(self) -> dict[str, Any]:
@@ -388,7 +391,9 @@ class BrainProfile:
         return {"intent_key": key, "intent_args": args, "pilot": self.pilot,
                 "lane_policy": self.lane["policy"], "pit_policy": self.pit["policy"], "next": nxt,
                 "fuel_per_lap": None if self._per_lap is None else round(self._per_lap, 2),
-                "lane_why": lane_why, "pit_why": pit_why}
+                "lane_why": lane_why, "pit_why": pit_why,
+                "pilot_why": getattr(self._model, "why", None),  # the pilot cannot do its best: a dictionary key
+                "learned": getattr(self._model, "learned", None)}  # what the pilot learnt (corners), else None
 
     # ------------------------------------------------------------ lane planner
 
@@ -510,13 +515,14 @@ PILOTS: dict[str, Pilot] = {
         {"key": "a_lat", "label_key": "profile.a_lat", "min": 1, "max": 40},
         {"key": "margin_pct", "label_key": "profile.corner_margin", "min": 0, "max": 50},
         {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
-        {**_LAP_S, "label_key": "profile.fallback_time"})),
+        {**_LAP_S, "label_key": "profile.fallback_time"}), needs=("positions", "map")),
     "target": Pilot(TargetLapProfile, "Target pace", "profile.target.label", (
         {**_LAP_S, "label_key": "profile.target_time"},
         {"key": "start", "label_key": "profile.start", "min": 0, "max": 15},
         {"key": "min_value", "label_key": "profile.min", "min": 0, "max": 15},
         {"key": "max_value", "label_key": "profile.max", "min": 0, "max": 15})),
     "mpc": load_pilot("mpc"),
+    "copy": load_pilot("copy_pilot"),
 }
 
 PROFILES[BrainProfile.kind] = BrainProfile  # type: ignore[assignment]  (duck-typed profile)

@@ -676,3 +676,29 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .tp-open-end { fill: #ffd60a; stroke: #111; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .tp-place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .tp-place .btn { min-width: 36px; }
+
+/* AI panel of a bot's drawer (views/ai-panel.js): four blocks; a block missing its input is greyed */
+.ai-panel .sys-panel { background: var(--bg, transparent); }
+.ai-rows { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 12.5px; }
+.ai-rows > div { display: contents; }
+.ai-rows dt { color: var(--text-3); }
+.ai-rows dd { margin: 0; color: var(--text-2); }
+.ai-grey { opacity: .65; }
+
+/* garage: the cars with their photo; the thumbnail also shows in a driver's row and in the records */
+.car-thumb { display: inline-grid; place-items: center; flex: none; width: 44px; height: 32px; overflow: hidden; border-radius: 5px; background: var(--raised); border: 1px solid var(--line-2); }
+.car-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.car-thumb.empty { border-style: dashed; }
+.car-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.car-cell .input { flex: 1; min-width: 0; }
+.car-slot:empty { display: none; }
+.garage-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 16px 16px; }
+.garage-list > p { margin: 0; }
+.garage-item { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px 0 6px; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--raised); }
+.garage-card { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r); }
+.garage-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.car-form { display: flex; flex-direction: column; gap: 16px; }
+.crop { display: flex; flex-direction: column; gap: 8px; }
+.crop-canvas { max-width: 100%; border-radius: var(--r); cursor: crosshair; touch-action: none; background: var(--raised); align-self: flex-start; }
+.crop-slider input { width: 100%; }
+.rec-link .car-thumb { width: 36px; height: 26px; }

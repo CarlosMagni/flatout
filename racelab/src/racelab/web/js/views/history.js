@@ -4,6 +4,7 @@ import { clock, dateTime, gap, h, inkOn, lapTime, s, setText } from "../dom.js";
 import { driverName, t } from "../i18n.js";
 import { authHeaders, rankedByBestLap, request, sessionLabel, store } from "../store.js";
 import { Segmented, confirmModal, run, toast } from "../ui/components.js";
+import { carThumb } from "./garage.js";
 
 const FALLBACK_COLORS = ["#e5383b", "#2f80ed", "#f2c94c", "#27ae60", "#f2994a", "#e0e0e0", "#9b51e0", "#828282"];
 
@@ -189,7 +190,7 @@ export class HistoryView {
         ...rows.map((r, i) => h("div.rec-row", {},
           h("div.rec-pos.num", { text: i + 1 }),
           h("a.h-winner.rec-link", { href: `#/history/${encodeURIComponent(r.session)}`, title: t("records.open_session") },
-            h("span.swatch", { style: { background: r.color } }), h("span", { text: who(r)[0] })),
+            h("span.swatch", { style: { background: r.color } }), by === "car" ? carThumb(r.car) : null, h("span", { text: who(r)[0] })),
           h("div.r.num.rec-time", { text: lapTime(r.ms) }),
           h("div.dim.rec-car", { text: who(r)[1] || "—" }),
           h("div.dim.num.rec-date", { text: dateTime(epochOf(r.started, r.session)) ?? "—" }),

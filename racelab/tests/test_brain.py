@@ -164,7 +164,7 @@ def test_profile_round_trip_and_validation():
 
 def test_pilot_registry_in_meta_and_a_new_pilot_plugs_in(monkeypatch):
     meta = {m["name"]: m for m in pilots_meta()}
-    assert list(meta) == ["corners", "target", "mpc"] and meta["mpc"]["available"]  # numpy is a dependency
+    assert list(meta) == ["corners", "target", "mpc", "copy"] and meta["mpc"]["available"]  # numpy is a dependency
     assert meta["corners"]["available"] and meta["corners"]["label_key"] == "profile.corners.label"
     assert meta["corners"]["defaults"]["cap"] == 12 and {p["key"] for p in meta["corners"]["params"]} >= {"cap"}
     assert meta["target"]["defaults"]["target_ms"] == 6000 and meta["target"]["reason"] is None

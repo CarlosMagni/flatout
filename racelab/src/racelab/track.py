@@ -116,6 +116,7 @@ def normalize_positions(cars: Any) -> list[dict[str, Any]]:
         if lane not in (0, 1):
             raise TrackError("lane: 0 or 1")
         car = {"slot": slot, "s": _fraction(c.get("s"), "s"), "lane": lane,
+               "lane_known": "lane" in c,  # a connector may not tell the lane: it then reads 0
                "v": None, "off": bool(c.get("off", False))}
         v = c.get("v")
         if v is not None:
