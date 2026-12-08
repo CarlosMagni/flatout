@@ -1,0 +1,122 @@
+"""The connector against a fake RaceLab (WebSocket hello / state / events / replies), and the add-on's own API."""
+
+import asyncio
+import time
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from imu_fusion.hub import Hub
+from imu_fusion.link import Connector, ws_url
+from imu_fusion.params import Params
+from imu_fusion.web import make_app
+
+from .synth import World
+
+
+class FakeRaceLab:
+    """Speaks the part of docs/api.md the add-on uses; records what it is sent."""
+
+    def __init__(self, meta):
+        self.meta, self.ops, self.agent = meta, [], None
+        self.crossings = [(0, 1), (1, 1)]  # sent once connected: slot, sector
+
+    async def ws(self, request):
+        self.agent = request.query.get("agent")
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        state = {"bots": [{"slot": 0, "active": True, "applied": 6, "requested": 6, "lane_pending": False}]}
+        await ws.send_json({"type": "hello", "client": "imu", "meta": {"track": self.meta}, "state": state, "log": []})
+        async for msg in ws:
+            m = msg.json()
+            self.ops.append(m)
+            await ws.send_json({"type": "reply", "id": m["id"], "ok": True, "result": None})
+            if m["op"] == "connector.set" and len(self.ops) == 1:
+                for slot, sector in self.crossings:
+                    await ws.send_json({"type": "event", "name": "crossing", "t": time.monotonic(),
+                                        "data": {"slot": slot, "sector": sector, "cu_ts": 1}})
+        return ws
+
+
+def test_connector_publishes_positions_and_the_card():
+    async def main():
+        world = World()
+        fake = FakeRaceLab(world.meta)
+        app = web.Application()
+        app.router.add_get("/ws", fake.ws)
+        server = TestServer(app)
+        await server.start_server()
+        hub = Hub(Params())
+        conn = Connector(hub, f"http://127.0.0.1:{server.port}", "http://127.0.0.1:8140/")
+        task = asyncio.create_task(conn.run())
+        try:
+            for _ in range(200):
+                if any(o["op"] == "track.positions" and {c["slot"] for c in o["cars"]} == {0, 1} for o in fake.ops):
+                    break
+                await asyncio.sleep(0.05)
+            ops = {o["op"] for o in fake.ops}
+            assert fake.agent == "imu" and ops == {"connector.set", "track.positions"}
+            card = next(o for o in fake.ops if o["op"] == "connector.set")
+            assert card["name"] == "IMU" and card["ui_url"] == "http://127.0.0.1:8140/" and len(card["status"]) <= 80
+            pos = [o for o in fake.ops if o["op"] == "track.positions"][-1]["cars"]
+            assert {c["slot"] for c in pos} == {0, 1}
+            for c in pos:  # RaceLab's format: s a lap fraction from the line, lane 0/1 (never null), v m/s, off bool
+                assert set(c) == {"slot", "s", "lane", "v", "off"}
+                assert 0 <= c["s"] < 1 and c["lane"] in (0, 1) and c["v"] >= 0 and c["off"] is False
+            bot = next(c for c in pos if c["slot"] == 0)  # told by state.bots: driven by the motor model, so it moves
+            assert hub.cars[0].info(time.monotonic())["inputs"]["model"] == "motor"
+            assert bot["v"] > 0.2
+            n = len([o for o in fake.ops if o["op"] == "track.positions"])
+            await asyncio.sleep(0.5)  # ~20 Hz
+            assert 5 <= len([o for o in fake.ops if o["op"] == "track.positions"]) - n <= 14
+        finally:
+            task.cancel()
+            await server.close()
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_ws_url():
+    assert ws_url("http://127.0.0.1:8130") == "ws://127.0.0.1:8130/ws"
+    assert ws_url("https://pit.example/") == "wss://pit.example/ws" and ws_url("ws://h:1/ws") == "ws://h:1/ws"
+
+
+def test_own_api(tmp_path, monkeypatch):
+    async def main():
+        hub = Hub(Params())
+        hub.set_map(World().meta)
+        client = TestClient(TestServer(make_app(hub, save=False)))
+        await client.start_server()
+        try:
+            assert "IMU fusion" in await (await client.get("/")).text()
+            st = await (await client.get("/api/status")).json()
+            assert st["map"]["length_m"] > 3 and st["nodes"] == [] and st["cars"] == []
+            r = await client.post("/api/params", json={"fix_sigma_m": 0.05, "node_slots": {"2": 4}})
+            assert r.status == 200 and hub.p.fix_sigma_m == 0.05 and hub.p.node_slots == {"2": 4}
+            for bad in ({"nope": 1}, {"fix_sigma_m": "x"}, {"publish_hz": 0}, {"axis_signs": {"1": [1, 1]}}):
+                r = await client.post("/api/params", json=bad)
+                assert r.status == 400
+            assert hub.p.fix_sigma_m == 0.05
+            r = await client.post("/camera", json={"cars": [{"slot": 1, "s": 0.5, "lane": 1, "v": 1.2}]})
+            assert r.status == 200
+            st = await (await client.get("/api/status")).json()
+            car = st["cars"][0]
+            assert car["slot"] == 1 and car["locked"] and car["lane"] == 1 and car["inputs"]["camera_age_s"] is not None
+            assert (await client.post("/camera", json={"cars": [{"s": 0.5}]})).status == 400
+            # a foreign web page (Origin) or a rebinding Host is refused
+            assert (await client.post("/api/params", json={}, headers={"Origin": "http://evil.example"})).status == 403
+            assert (await client.get("/api/status", headers={"Host": "evil.example"})).status == 403
+        finally:
+            await client.close()
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_params_roundtrip_through_the_file(tmp_path):
+    from imu_fusion import params as pm
+    path = tmp_path / "imu_fusion.json"
+    p = Params()
+    p.update({"ay_sigma": 3.5, "axis_signs": {"1": [1, -1, 1, 1, 1, -1]}})
+    pm.save(p, path)
+    q = pm.load(path)
+    assert q.ay_sigma == 3.5 and q.signs(1) == [1, -1, 1, 1, 1, -1] and q.signs(2) == [1] * 6
+    assert pm.load(tmp_path / "missing.json") == Params()

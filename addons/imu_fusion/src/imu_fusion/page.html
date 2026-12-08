@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IMU fusion</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1115;--panel:#181b22;--line:#2a2f3a;--fg:#e6e8ec;--dim:#8a91a0;--ok:#4cc38a;--warn:#e5a63b;--bad:#e5484d;--acc:#5b9cf5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif;padding:16px;max-width:1100px;margin:auto}
+h1{font-size:18px;margin:0 0 4px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:20px 0 6px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:4px 10px 4px 0;white-space:nowrap}th{color:var(--dim);font-weight:500}
+.chip{display:inline-block;padding:0 7px;border-radius:9px;border:1px solid var(--line);margin-right:4px;font-size:12px;color:var(--dim)}
+.chip.on{color:var(--ok);border-color:var(--ok)}.bad{color:var(--bad)}.dim{color:var(--dim)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 16px}
+label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px}
+input,textarea{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 6px;font:inherit}
+input{width:110px;text-align:right}textarea{width:100%;font-family:ui-monospace,monospace;font-size:12px}
+button{background:var(--acc);color:#07111f;border:0;border-radius:6px;padding:6px 14px;font:inherit;cursor:pointer}
+</style></head><body>
+<h1>IMU fusion</h1><div id="top" class="dim"></div>
+<h2>Cars</h2><div class="panel"><table id="cars"></table></div>
+<h2>Nodes</h2><div class="panel"><table id="nodes"></table></div>
+<h2>Parameters</h2><div class="panel"><div id="params" class="grid"></div><p><button id="save">Save</button> <span id="msg" class="dim"></span></p></div>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=(x,d=2)=>x==null?"-":typeof x==="number"?x.toFixed(d):x;
+function row(cells,head){const tr=document.createElement("tr");for(const c of cells){const td=document.createElement(head?"th":"td");
+  if(c instanceof Node)td.appendChild(c);else td.textContent=c;tr.appendChild(td)}return tr}
+function chip(text,on){const s=document.createElement("span");s.className="chip"+(on?" on":"");s.textContent=text;return s}
+function inputs(i){const w=document.createElement("span");
+  w.append(chip("fix"+(i.fix.age_s==null?"":" "+i.fix.age_s+"s"),i.fix.age_s!=null&&i.fix.age_s<30),
+    chip(i.model==="motor"?"motor g="+fmt(i.gain):"profile",true),chip("IMU",i.imu),chip("camera",i.camera_age_s!=null&&i.camera_age_s<2));return w}
+function lane(c){return c.lane_known?String(c.lane):"~"+c.lane+" (unsure)"}
+async function status(){
+  try{const s=await (await fetch("api/status")).json();
+    $("top").textContent=(s.map?"map "+s.map.length_m+" m, "+s.map.sectors+" sectors, "+s.map.changers+" changers":"no map yet")+
+      " | RaceLab: "+(s.racelab?s.racelab.state+(s.racelab.error?" ("+s.racelab.error+")":""):"off")+" | source: "+(s.source||"none (crossings + speed model)")+
+      (s.receiver&&s.receiver.packets_s!=null?" | receiver "+s.receiver.packets_s+"/s, lost "+s.receiver.lost_s:"");
+    const cars=$("cars");cars.replaceChildren(row(["slot","s (m)","±","v (m/s)","lane","conf.","off","inputs","last innovations"],1));
+    for(const c of s.cars){const inn=Object.entries(c.innovation).map(([k,v])=>k+" "+v[0]).join("  ");
+      const tr=row([c.slot,c.locked?fmt(c.s):"waiting for a fix",fmt(c.sigma_s),fmt(c.v),lane(c),fmt(c.lane_confidence),c.off?"OFF":"",inputs(c.inputs),inn]);
+      if(c.off)tr.className="bad";cars.appendChild(tr)}
+    const nodes=$("nodes");nodes.replaceChildren(row(["node","slot","rate","lost","age","gyro (rad/s)","bias","still"],1));
+    for(const n of s.nodes)nodes.appendChild(row([n.node,n.slot==null?"-":n.slot,n.rate_hz+" Hz",n.lost,fmt(n.age_s,1)+" s",n.gyro.map(x=>fmt(x,2)).join(" "),n.bias.map(x=>fmt(x,3)).join(" "),n.still?"yes":""]));
+    if(!s.nodes.length)nodes.appendChild(row(["no IMU node yet: positions come from the crossings and the speed model"]));
+  }catch(e){$("top").textContent="add-on not reachable"}
+}
+let shown={};
+async function params(){shown=await (await fetch("api/params")).json();const box=$("params");box.replaceChildren();
+  for(const [k,v] of Object.entries(shown)){const l=document.createElement("label");l.append(k);let i;
+    if(typeof v==="object"){i=document.createElement("textarea");i.rows=2;i.value=JSON.stringify(v);l.style.gridColumn="1/-1";l.style.flexDirection="column";l.style.alignItems="stretch"}
+    else{i=document.createElement("input");i.type="number";i.step="any";i.value=v}
+    i.dataset.k=k;l.append(i);box.append(l)}}
+$("save").onclick=async()=>{const body={};
+  for(const i of document.querySelectorAll("#params [data-k]")){const k=i.dataset.k;const v=i.tagName==="TEXTAREA"?(()=>{try{return JSON.parse(i.value)}catch(e){return NaN}})():parseFloat(i.value);
+    if(JSON.stringify(v)!==JSON.stringify(shown[k]))body[k]=v}
+  const r=await fetch("api/params",{method:"POST",body:JSON.stringify(body)});const j=await r.json();
+  $("msg").textContent=r.ok?"saved":(j.error||"refused");if(r.ok)params()};
+status();params();setInterval(status,500);
+</script></body></html>

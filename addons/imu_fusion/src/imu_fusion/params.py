@@ -1,0 +1,112 @@
+"""Every tunable of the add-on, in one dataclass, saved to ~/.racelab/addons/imu_fusion.json."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import MISSING, asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+PATH = Path.home() / ".racelab" / "addons" / "imu_fusion.json"
+
+
+@dataclass
+class Params:
+    # node id -> RaceLab slot (0..5); axis signs per node: [ax, ay, az, gx, gy, gz], each +1 or -1
+    node_slots: dict[str, int] = field(default_factory=lambda: {str(i): i - 1 for i in range(1, 7)})
+    axis_signs: dict[str, list[int]] = field(default_factory=dict)
+    # conversion (MPU-6050 at +-4 g / +-500 deg/s)
+    accel_lsb: float = 8192.0
+    gyro_lsb: float = 65.5
+    still_gyro_rad_s: float = 0.1     # gyro norm under this = standing (with no throttle)
+    still_accel_ms2: float = 1.5      # |a| within this of 1 g = standing
+    still_min_s: float = 0.5
+    bias_tau_s: float = 2.0           # gyro bias learning time constant
+    # EKF [s, v, gyro z bias]
+    accel_sigma: float = 1.0          # m/s², process noise on the speed
+    pos_walk: float = 0.1             # m per sqrt(s), what the model leaves out (lane ratio, map error)
+    bias_walk: float = 0.002          # rad/s per sqrt(s)
+    ax_gain: float = 1.0              # 0 = pure constant speed; 1 = the forward accel moves the speed between measurements
+    gyro_sigma: float = 0.03          # rad/s
+    ay_sigma: float = 2.0             # m/s², lower weight than the gyro
+    kappa_rel_err: float = 0.05       # map curvature error (share): inflates both noises in curves
+    gate_sigma: float = 6.0           # IMU innovations beyond this many sigmas are skipped
+    init_speed: float = 1.5           # m/s before anything is known
+    # absolute fixes
+    fix_sigma_m: float = 0.03
+    fix_delay_s: float = 0.03         # CU crossing -> event on the clock
+    fix_jitter_s: float = 0.02
+    camera_sigma_m: float = 0.08
+    camera_v_sigma: float = 0.3
+    # speed model between fixes
+    model_sigma_bot: float = 0.5      # m/s, trust in the motor model (a bot's throttle)
+    model_sigma_human: float = 0.6    # m/s, trust in the lap-time profile
+    model_tau_s: float = 0.05        # the model counts as one measurement per this many seconds
+    bot_gain0: float = 1.0            # starting gain of the motor model (learnt per car at each fix)
+    gain_alpha: float = 0.5
+    profile_bins: int = 48
+    profile_alpha: float = 0.7        # share of the lap-time correction applied at each fix
+    profile_imu_alpha: float = 0.02   # per IMU sample, the EKF speed refines the profile
+    lost_laps: float = 3.0            # a human with no fix and no IMU for this many laps is dropped
+    # lane
+    lane_min_kappa: float = 1.0       # 1/m, only curves tighter than this tell the lane
+    lane_min_omega: float = 1.0       # rad/s
+    lane_tau_s: float = 0.3
+    lane_min_curve_s: float = 0.2
+    lane_vote_rate: float = 3.0       # IMU radius vote: log-odds per second of curve at full evidence
+    lane_vote_changer: float = 4.0    # log-odds set by a bot's lane change at a changer
+    lane_vote_camera: float = 6.0     # log-odds set by a camera lane
+    lane_llr_max: float = 6.0         # votes saturate here (the last say stays reversible)
+    lane_llr_hyst: float = 2.0        # the published lane flips only past this log-odds, else it is "unknown"
+    lane_armed_hold_s: float = 2.5    # a bot's lane request counts for the next changer this long
+    # off the track
+    impact_ms2: float = 30.0          # |a| above this = off (the chip clips at 39)
+    off_silence_s: float = 0.3        # no IMU sample for this long = off ...
+    imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
+    imu_active_s: float = 0.3
+    publish_hz: float = 20.0
+
+    def update(self, new: dict[str, Any]) -> None:
+        """Validate then apply; raises ValueError on an unknown key or a bad value (nothing applied)."""
+        known = {f.name: f for f in fields(self)}
+        clean: dict[str, Any] = {}
+        for k, v in new.items():
+            if k not in known:
+                raise ValueError(f"unknown parameter {k!r}")
+            cur = getattr(self, k)
+            if isinstance(cur, dict):
+                if not isinstance(v, dict):
+                    raise ValueError(f"{k}: an object is expected")
+                if k == "node_slots":
+                    v = {str(a): int(b) for a, b in v.items()}
+                else:
+                    v = {str(a): [1 if int(x) >= 0 else -1 for x in b] for a, b in v.items()}
+                    if any(len(b) != 6 for b in v.values()):
+                        raise ValueError("axis_signs: 6 signs per node")
+            else:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise ValueError(f"{k}: a finite number is expected")
+                v = type(cur)(v)
+                if v < 0 or (k in ("accel_lsb", "gyro_lsb", "publish_hz", "profile_bins") and v <= 0):
+                    raise ValueError(f"{k}: out of range")
+            clean[k] = v
+        for k, v in clean.items():
+            setattr(self, k, v)
+
+    def signs(self, node: int) -> list[int]:
+        return self.axis_signs.get(str(node)) or [1] * 6
+
+
+def load(path: Path = PATH) -> Params:
+    p = Params()
+    try:
+        p.update(json.loads(path.read_text()))
+    except (OSError, ValueError, TypeError):
+        pass
+    return p
+
+
+def save(p: Params, path: Path = PATH) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(p), indent=1))

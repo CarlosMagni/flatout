@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools >= 80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imu-fusion"
+version = "0.1.0"
+description = "RaceLab add-on: fuses CU crossings, a speed model, the track map and (optionally) car-mounted IMUs into car positions"
+readme = "README.md"
+requires-python = ">= 3.11"
+license = "MIT"
+dependencies = [
+    "racelab",          # the sibling package in ../../racelab: client, curvature(), motor model
+    "numpy",
+    "aiohttp >= 3.9",
+]
+
+[project.optional-dependencies]
+serial = ["pyserial"]
+ble = ["bleak"]
+dev = ["pytest >= 8"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+imu_fusion = ["page.html"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

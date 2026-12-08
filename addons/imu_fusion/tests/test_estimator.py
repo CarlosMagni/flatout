@@ -1,0 +1,102 @@
+import numpy as np
+import pytest
+
+from imu_fusion.hub import Hub
+from imu_fusion.params import Params
+
+from .synth import World, errs, run
+
+pytestmark = pytest.mark.filterwarnings("ignore")
+
+
+def hub_for(world):
+    p = Params()
+    p.fix_jitter_s, p.fix_sigma_m = 0.003, 0.02  # the synthetic crossings carry exact times (the CU's are ~20 ms late and jittery)
+    h = Hub(p)
+    assert h.set_map(world.meta) is None
+    return h
+
+
+@pytest.fixture(scope="module")
+def world():
+    return World()
+
+
+@pytest.mark.parametrize("lane", [0, 1])
+def test_imu_tracks_s_and_finds_the_lane(world, lane):
+    hub = hub_for(world)
+    rows = run(hub, world, lane=lane, T=40.0, request_at=None)
+    p95, worst, rms = errs(rows)
+    print(f"lane {lane}: s error p95 {p95:.3f} m, max {worst:.3f} m, rms {rms:.3f} m")
+    assert p95 < 0.12 and worst < 0.20
+    late = [r for r in rows if r[0] > 8.0]
+    assert np.mean([r[3] == r[2] for r in late]) > 0.95
+    assert hub.cars[0].lane_known
+
+
+def test_gyro_bias_is_learnt_while_standing(world):
+    hub = hub_for(world)
+    from .synth import raw_sample
+    p = hub.p
+    for i in range(1000):  # 10 s still, gyro z reads +0.05 rad/s
+        hub.ingest(raw_sample(1, i, i * 0.01, (0, 0, 9.80665), (0, 0, 0.05), i * 0.01, p))
+    n = hub.nodes[1]
+    assert n.still and n.bias[2] == pytest.approx(0.05, abs=0.005)
+
+
+def test_off_on_impact_and_silence(world):
+    hub = hub_for(world)
+    run(hub, world, T=6.0)
+    car = hub.cars[0]
+    assert not car.off(hub.nodes[1].last_rx)
+    assert car.off(car.imu_t + 0.5)  # no samples for 300 ms
+    assert not car.off(car.imu_t + 5.0)  # the IMU is simply gone
+    from .synth import raw_sample
+    t = car.imu_t + 0.01
+    hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))
+    assert car.off(t)
+    hub.crossing(0, 1, t + 1)  # back on the track: a fix clears it
+    assert not car.off_impact
+
+
+def test_no_imu_bot_from_crossings_and_the_motor_model(world):
+    hub = hub_for(world)
+    rows = run(hub, world, T=40.0, imu=lambda t: False, bot=True, tick=True)
+    p95, worst, rms = errs(rows)
+    print(f"bot, no IMU, motor model: s error p95 {p95:.3f} m, max {worst:.3f} m, rms {rms:.3f} m")
+    assert worst < 0.15
+    info = hub.cars[0].info(40.0)["inputs"]
+    assert info["model"] == "motor" and not info["imu"] and info["gain"] == pytest.approx(1.1, abs=0.1)  # the lane is unknown: the gain also absorbs the lane length
+
+
+def test_motor_gain_is_learnt(world):
+    hub = hub_for(world)
+    rows = run(hub, world, T=60.0, imu=lambda t: False, bot=True, tick=True, speed_setting=5)  # real motor: 74 %
+    p95, worst, rms = errs(rows, after=20.0)
+    print(f"bot, true gain 0.74: gain {hub.cars[0].motor.g:.2f}, s error p95 {p95:.3f} m, max {worst:.3f} m, rms {rms:.3f} m")
+    assert hub.cars[0].motor.g == pytest.approx(0.74, abs=0.08)
+    assert worst < 0.3
+
+
+def test_human_profile_learnt_with_the_imu_carries_on_without_it(world):
+    hub = hub_for(world)
+    rows = run(hub, world, T=60.0, imu=lambda t: t < 30.0, by_position=True, tick=True)
+    p95, worst, rms = errs(rows, after=40.0)  # the IMU stopped at 30 s
+    print(f"human, IMU then none (profile): s error p95 {p95:.3f} m, max {worst:.3f} m, rms {rms:.3f} m")
+    assert worst < 0.35
+    assert hub.cars[0].info(60.0)["inputs"]["model"] == "profile" and not hub.cars[0].info(60.0)["inputs"]["imu"]
+
+
+def test_human_without_imu_is_dropped_when_the_fixes_stop(world):
+    hub = hub_for(world)
+    run(hub, world, T=10.0, imu=lambda t: False, tick=True, by_position=True)
+    assert hub.tick(10.0) and hub.cars[0].position(10.0)
+    assert hub.cars[0].position(10.0 + 60.0) is None
+
+
+def test_camera_fix_locks_a_car_and_takes_its_lane(world):
+    hub = hub_for(world)
+    hub.camera([{"slot": 2, "s": 0.25, "lane": 1, "v": 1.5}], 1.0)
+    car = hub.cars[2]
+    assert car.locked and car.x[0] / hub.tm.L == pytest.approx(0.25)
+    assert car.lane == 1 and car.lane_known
