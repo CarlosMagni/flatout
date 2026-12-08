@@ -23,7 +23,9 @@ State of a car: `x` = position along the centre line (m, from the finish line, w
 - A car is published only once an anchor (or a single expected car) labelled it.
 - Roll call (`identify`): `hint(slot, x, lane)` says "car `slot` is parked here": the confirmed unlabelled
   track there gets the label at once, without waiting for a crossing. `set_signature(slot, sig)` stores
-  the car's colours; they are used ONLY to break a tie when a crossing is ambiguous (`_by_signature`).
+  the car's colours (the roll call's, or the garage's photos from the start). They break a tie when a crossing is
+  ambiguous (`_by_signature`) and name a confirmed unlabelled track that is clearly closer to one free slot than to
+  the others (`_name_by_signature`: `sig_margin`); two cars too alike stay unnamed there, the CU crossings decide.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from typing import Any
 
 from racelab.sim.physics import SPEED_MIN_SCALE, TAU_ACC, TAU_BRAKE, VMAX
 
-from .appearance import Signature, blend, distance
+from .appearance import Signature, blend, distance, nearest
 
 # a track that is not seen for this long (s), outside the blind zones, is "off"
 LOST_OFF_S = 1.0
@@ -113,6 +115,8 @@ class TrackerConfig:
     hint_ttl_s: float = 30.0  # a hint that finds no track for this long (tracker time) is dropped
     sig_margin: float = 0.12  # appearance tie-break: the best candidate must beat the next one by this
     sig_max: float = 0.55  # ... and be at most this far from the car's signature
+    sig_name_max: float = 0.35  # naming a car by its colours is stricter than a tie-break: at most this far from the slot's
+    sig_name_hits: int = 10  # a track needs this many detections before its colours may name it
 
 
 class SpeedPrior:
@@ -246,7 +250,7 @@ class Tracker:
         self._hints: dict[int, list[Any]] = {}  # slot -> [x, lane, tracker time of the first update]
         self.crossings: list[dict[str, Any]] = []  # one entry per resolved CU crossing
         self.stats = {"relabels": 0, "anchored": 0, "ambiguous": 0, "unmatched": 0,
-                      "spawned": 0, "off_events": 0, "named": 0, "sig_resolved": 0}
+                      "spawned": 0, "off_events": 0, "named": 0, "sig_resolved": 0, "sig_named": 0}
 
     # ------------------------------------------------------------------ inputs
 
@@ -310,6 +314,7 @@ class Tracker:
                 tr.history.popleft()
         self._apply_hints(t)
         self._resolve_anchors(t)
+        self._name_by_signature()
         self._solo_label()
 
     # ------------------------------------------------------------------ model
@@ -535,6 +540,22 @@ class Tracker:
         ranked = sorted((distance(tr.sig, sig), tr.id, tr) for tr in tracks)
         (d0, _, best), (d1, _, _) = ranked[0], ranked[1]
         return best if d0 <= self.cfg.sig_max and d1 - d0 >= self.cfg.sig_margin else None
+
+    def _name_by_signature(self) -> None:
+        """Name the confirmed unlabelled tracks whose colours are clearly those of one slot nobody holds yet."""
+        free = {slot: sig for slot, sig in self.signatures.items() if self._holder(slot) is None}
+        if not free:
+            return
+        picks: dict[int, list[Track]] = {}
+        for tr in self.tracks:
+            if tr.slot is None and tr.sig is not None and not tr.off and tr.hits >= max(self.cfg.confirm_hits, self.cfg.sig_name_hits):
+                slot = nearest(tr.sig, free, self.cfg.sig_name_max, self.cfg.sig_margin)
+                if slot is not None:
+                    picks.setdefault(slot, []).append(tr)
+        for slot, trs in picks.items():
+            if len(trs) == 1:  # two tracks that both look like this car: the CU crossings decide
+                self._set_label(trs[0], slot)
+                self.stats["sig_named"] += 1
 
     def _resolve_anchors(self, t: float) -> None:
         cfg, L = self.cfg, self.map.length

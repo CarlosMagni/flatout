@@ -16,7 +16,12 @@ can be called from any thread. Dependency direction: trackloc imports RaceLab, n
 
 from __future__ import annotations
 
+import json
+import logging
 import threading
+import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from typing import Any
 
@@ -25,8 +30,16 @@ from racelab.client import DEFAULT_URL, Event, RaceLabError, SyncClient
 __all__ = ["RaceLabLink", "DEFAULT_URL", "RaceLabError"]
 
 
+logger = logging.getLogger(__name__)
+
+
 class RaceLabLink:
-    def __init__(self, url: str = DEFAULT_URL, name: str = "camera", token: str | None = None) -> None:
+    def __init__(self, url: str = DEFAULT_URL, name: str = "camera", token: str | None = None,
+                 fusion_url: str | None = None) -> None:
+        # fusion_url (e.g. http://127.0.0.1:8140/camera): the positions go to a fusion add-on as one
+        # measurement among others; it publishes the fused positions, and RaceLab keeps its own map
+        self.fusion_url = fusion_url
+        self._fusion_err = 0.0
         self.url, self.name, self.token = url, name, token
         self.client: SyncClient | None = None
         self._stop = threading.Event()
@@ -87,15 +100,40 @@ class RaceLabLink:
 
     def set_track(self, geometry: dict[str, Any]) -> None:
         assert self.client is not None
+        if self.fusion_url:
+            return  # the fusion add-on publishes, against RaceLab's own (assembled) map
         self.client.set_track(geometry)
 
     def publish(self, t: float, cars: list[dict[str, Any]]) -> None:
         assert self.client is not None
-        self.client.send_positions(cars)
+        if not self.fusion_url:
+            self.client.send_positions(cars)
+            return
+        req = urllib.request.Request(self.fusion_url, data=json.dumps({"cars": cars}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urllib.request.urlopen(req, timeout=0.2).close()
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            if time.monotonic() - self._fusion_err > 5:  # say it, not 30 times a second
+                self._fusion_err = time.monotonic()
+                logger.warning("fusion add-on unreachable at %s: %s", self.fusion_url, e)
 
     def clear_track(self) -> None:
         if self.client is not None and not self.client.closed:
             self.client.clear_track()
+
+    # ------------------------------------------------------------------ garage
+
+    def garage(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """(`meta.drivers`, {car name: photo data URL}) from RaceLab's garage: `garage.list`, then `garage.get`
+        for each car that has a photo."""
+        assert self.client is not None
+        drivers = self.client.request("meta").get("drivers") or []
+        photos = {}
+        for car in self.client.request("garage.list"):
+            if car.get("has_photo"):
+                photos[car["name"]] = self.client.request("garage.get", name=car["name"]).get("photo") or ""
+        return drivers, photos
 
     # ------------------------------------------------------------------ control (map)
 

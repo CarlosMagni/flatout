@@ -163,12 +163,34 @@ moved, or several did (or a hand is in view), it retries once (one throttle step
 - **Naming.** The identified cars are named in the tracker at once (`Tracker.hint`: the confirmed track at the
   parked car's place, told apart from its neighbour by lane): no finish-line crossing needed.
 - **Colours.** The roll call also stores each car's colours (a hue/saturation histogram of the car pixels, taken
-  while it stood still). The tracker uses them ONLY as a tie-break: when a CU crossing is ambiguous (two tracks both
-  on the line at that instant), the track whose colours are clearly closest to that slot's wins; otherwise nothing
-  changes. They are not a tracker of their own, and two cars of the same colour decide nothing.
+  while it stood still). The tracker uses them to break the tie of an ambiguous CU crossing (two tracks both on the
+  line at that instant: the track clearly closest to that slot's colours wins), and to name a car, see
+  [Garage](#garage-cars-known-from-their-photos). Two cars of the same colour decide nothing.
 - **Limits.** A car that does not move at the cap is reported, not pushed (stuck, off the track, wrong slot). Cars
   touching each other can merge into one blob: park them a hand apart for the roll call. Untested on the real track
   (only synthetic cars and the virtual CU), like the rest of this package.
+
+## Garage: cars known from their photos
+
+RaceLab's garage (Session screen, next to the saved drivers) keeps each car with a photo cropped to the car. When
+`run` is connected to RaceLab it fetches the garage (`garage.list`, then `garage.get` for each car with a photo),
+finds each enabled driver's car through the driver's `car` name (`meta.drivers`, case and spaces aside), computes
+the signature of its photo and gives it to the tracker before the first frame: the cars of the humans are known
+without a roll call (the roll call, if you run one, replaces the signatures of the cars it identifies). `run` prints
+which slot got which car, and which has none (no such car, no photo).
+
+- **Naming.** A confirmed, still unnamed track whose colours are within `sig_name_max` (0.35) of one free slot's, and
+  closer to it than to every other by `sig_margin` (0.12), is named at once. A track already named by the CU is never
+  renamed this way; two tracks that both look like one car, or a guest car like none, stay unnamed.
+- **Ambiguous cars.** Two cars whose signatures are closer than `sig_margin` cannot be told apart by their colours:
+  `run` says so ("AMBIGUOUS ... the CU crossings decide") and nothing is named by colour between them; the finish-line
+  crossings decide, as before.
+- **A good photo.** From above (the camera sees the track from above too), the whole car, in even light (no strong
+  shadow, no glare on the paint), cropped to the car in RaceLab with a thin margin of track at most. A plain grey
+  border (the track) is dropped as background; with a tight crop the whole picture counts. A white or grey car on a
+  grey track is the weak case: the background cut may remove it, and its colours are then the grey brightness bins
+  only. Shoot in the same light as the camera sees if you can: colours shift with it.
+- Unverified on the real camera: tune `sig_name_max` / `sig_margin` (`TrackerConfig`) with real photos.
 
 ## How it works
 

@@ -54,6 +54,8 @@ def _add_link(p: argparse.ArgumentParser) -> None:
     p.add_argument("--token", default=None, help="RaceLab API token, if set")
     p.add_argument("--inputs", help="a JSONL of inputs (crossing/throttle) instead of RaceLab (offline)")
     p.add_argument("--name", default="camera", help="agent name shown as the track source in RaceLab")
+    p.add_argument("--fusion-url", default=None,
+                   help="send the positions to a fusion add-on (e.g. http://127.0.0.1:8140/camera) instead of RaceLab")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,6 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--racelab-url", default="ws://127.0.0.1:8130/ws", help="RaceLab WebSocket (default %(default)s)")
     p.add_argument("--token", default=None, help="RaceLab API token, if set (not the page's own token, which is random per run)")
     p.add_argument("--name", default="camera", help="agent name shown as the track source in RaceLab")
+    p.add_argument("--fusion-url", default=None,
+                   help="send the positions to a fusion add-on (e.g. http://127.0.0.1:8140/camera) instead of RaceLab")
     p.add_argument("--port", type=int, default=8140, help="port on 127.0.0.1 (the page is never served on another address)")
     p.add_argument("--map", default=None, help="an existing map file to start with (otherwise: the map of the last `Map` button)")
     p.add_argument("--out-dir", default=None, help="where maps and recordings go (default ~/.racelab/trackloc/serve)")

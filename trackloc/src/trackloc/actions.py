@@ -84,9 +84,31 @@ def connect_link(args: argparse.Namespace, ctx: Ctx) -> Any:
     from .link_racelab import RaceLabLink
 
     try:
-        return RaceLabLink(args.racelab_url, args.name, args.token).connect()
+        return RaceLabLink(args.racelab_url, args.name, args.token, getattr(args, "fusion_url", None)).connect()
     except (ConnectionError, OSError) as e:
         raise TracklocError(f"{e}\nStart RaceLab (`racelab`) first, or use --inputs FILE to work offline.") from e
+
+
+def load_garage(link: Any, pipe: Any, ctx: Ctx) -> None:
+    """The cars of RaceLab's garage, by their photos, are known to the tracker from the start. Optional: a RaceLab
+    without garage, or a car without photo, only means no colours for it."""
+    if not hasattr(link, "garage"):
+        return
+    from racelab.client import RaceLabError
+
+    from .garage import garage_signatures
+
+    try:
+        drivers, photos = link.garage()
+        rep = garage_signatures(drivers, photos, pipe.tracker.cfg.sig_margin)
+    except (RaceLabError, ConnectionError, OSError, ValueError, TypeError, KeyError) as e:
+        ctx.say(f"garage not used: {e}")
+        return
+    with pipe.lock:
+        for slot, sig in rep.signatures.items():
+            pipe.tracker.set_signature(slot, sig)
+    for line in rep.lines():
+        ctx.say(line)
 
 
 def format_report(model: Any) -> str:
@@ -485,6 +507,7 @@ def do_run(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
         sink.set_track(model.geometry())
         if link:
             link.start_inputs(live.on_input)
+            load_garage(link, pipe, ctx)
 
         if tap is not None:
             from .identify import RollCallAborted, apply_results

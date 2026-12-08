@@ -39,7 +39,9 @@ def test_publishing_works_without_a_cu_and_the_wire_format_is_the_documented_one
         link.publish(0.0, [{"slot": 0, "s": 0.25, "lane": 1, "v": 2.1, "off": False}, {"slot": 3, "s": 0.9, "lane": 0, "v": 0.0, "off": True}])
         pos = server.call(lambda: server.app.snapshot()["positions"])
         assert pos["source"] == "camera" and not pos["stale"]
-        assert pos["cars"][0] == {"slot": 0, "s": 0.25, "lane": 1, "v": 2.1, "off": False} and pos["cars"][1]["off"] is True
+        # RaceLab adds what it derives (lane_known: the connector did give a lane)
+        assert pos["cars"][0] == {"slot": 0, "s": 0.25, "lane": 1, "v": 2.1, "off": False, "lane_known": True}
+        assert pos["cars"][1]["off"] is True
         assert server.call(lambda: server.app.meta()["track"]["name"]) == "Test camera track"
     finally:
         link.clear_track()
@@ -230,5 +232,30 @@ def test_status_and_a_free_claim_outside_a_session(racelab_factory):
         assert wait_for(lambda: server.call(lambda: server.app.bots.slots[0].driver) is None)
         server.call(lambda: server.app.bots.estop())
         assert wait_for(lambda: link.status()["estop"] is True)  # an E-STOP shows up in the status: the roll call refuses
+    finally:
+        link.close()
+
+
+def test_the_garage_comes_through_the_real_racelab_and_maps_to_the_slots(racelab_factory):
+    from test_appearance import photo
+    from test_garage import BLUE, RED
+    from trackloc.actions import Ctx, load_garage
+    from trackloc.tracker import Tracker, TrackerConfig, TrackerMap
+
+    server = racelab_factory("sim")
+    link = RaceLabLink(server.url, "camera").connect()
+    try:
+        link.client.request("garage.save", name="Ferrari", scale="1:32", photo=photo(RED))
+        link.client.request("garage.save", name="Porsche", scale="1:24", photo=photo(BLUE))
+        link.client.request("garage.save", name="No photo", scale="1:24")
+        link.client.request("drivers.update", drivers=[{"slot": 0, "name": "Léo", "car": "ferrari", "enabled": True},
+                                                       {"slot": 1, "name": "Ana", "car": "Porsche", "enabled": True}])
+        drivers, photos = link.garage()
+        assert set(photos) == {"Ferrari", "Porsche"}  # the car without a photo is not fetched
+        tracker = Tracker(TrackerMap(length=10.0), TrackerConfig())
+        pipe = type("P", (), {"tracker": tracker, "lock": threading.RLock()})()
+        said = []
+        load_garage(link, pipe, Ctx(say=said.append))
+        assert set(tracker.signatures) == {0, 1} and any("Ferrari" in line for line in said)
     finally:
         link.close()

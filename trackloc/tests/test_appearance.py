@@ -47,3 +47,49 @@ def test_a_mask_at_another_resolution_and_too_few_pixels():
 def test_blend_moves_slowly_towards_the_new_colours():
     a, b = sig((40, 40, 215)), sig((215, 120, 30))
     assert blend(None, a) == a and distance(blend(a, b, 0.1), a) < distance(blend(a, b, 0.1), b)
+
+
+# ---- garage photos: a car cropped from above, on the grey of the track
+
+def photo(car, size=(120, 80), bg=(128, 130, 132), noise=3, seed=0):
+    """A JPEG data URL of a coloured blob (a car, BGR `car` or a list of colours) on a grey track."""
+    import base64
+
+    import cv2
+
+    img = np.full((size[1], size[0], 3), bg, np.uint8)
+    rng = np.random.default_rng(seed)
+    img = np.clip(img + rng.normal(0, noise, img.shape), 0, 255).astype(np.uint8)
+    cars = car if isinstance(car[0], (tuple, list)) else [car]
+    w = 60 // len(cars)
+    for i, c in enumerate(cars):
+        img[28:52, 30 + i * w:30 + (i + 1) * w] = c
+    return "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", img)[1].tobytes()).decode()
+
+
+def test_a_photo_signature_is_the_cars_not_the_tracks():
+    from trackloc.appearance import photo_signature
+
+    red = photo_signature(photo((40, 40, 215)))
+    blue = photo_signature(photo((215, 120, 30)))
+    assert distance(red, sig((40, 40, 215))) < 0.25  # the same car seen by the camera on the table
+    assert distance(red, blue) > 0.6
+    assert red[-4:] == pytest.approx((0, 0, 0, 0), abs=0.05)  # the grey track did not become a grey car
+
+
+def test_photo_signature_keeps_a_tight_crop_and_refuses_junk():
+    from trackloc.appearance import photo_signature
+
+    tight = photo_signature(photo((40, 40, 215), size=(40, 24), bg=(40, 40, 215)))  # nothing but the car
+    assert tight is not None and distance(tight, sig((40, 40, 215))) < 0.25
+    assert photo_signature("data:image/jpeg;base64,AAAA") is None and photo_signature("nope") is None
+
+
+def test_nearest_names_only_a_clearly_closer_car():
+    from trackloc.appearance import alike, nearest
+
+    red, blue, red2 = sig((40, 40, 215)), sig((215, 120, 30)), sig((45, 45, 205))
+    assert nearest(red2, {0: red, 1: blue}, 0.35, 0.12) == 0
+    assert nearest(sig((30, 205, 225)), {0: red, 1: blue}, 0.35, 0.12) is None  # nobody is close
+    assert nearest(red2, {0: red, 1: red2}, 0.35, 0.12) is None  # two alike cars
+    assert [(a, b) for a, b, _ in alike({0: red, 1: red2, 2: blue}, 0.12)] == [(0, 1)]
