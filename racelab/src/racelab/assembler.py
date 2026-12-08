@@ -96,6 +96,22 @@ def _mark(p: dict[str, Any], length: float) -> float:
 MOVES = {"left": "to_left", "right": "to_right", "both": "both"}  # changer.to_lane -> where a car can go
 
 
+def _interp(prof: list[list[float]], u: float) -> float:
+    """Piecewise linear [[u, value], ...] at u."""
+    for (u0, v0), (u1, v1) in zip(prof, prof[1:]):
+        if u0 <= u <= u1:
+            return v0 + (v1 - v0) * ((u - u0) / (u1 - u0) if u1 > u0 else 0.0)
+    return prof[-1][1] if u > prof[-1][0] else prof[0][1]
+
+
+def _squeeze(u: float, a0: float, a1: float) -> float:
+    """0 at the ends of a narrowing piece, 1 over its narrow middle [a0, a1], eased in between."""
+    if u <= 0 or u >= 1:
+        return 0.0
+    t = min(u / a0, 1.0) if u < a0 else min((1 - u) / (1 - a1), 1.0) if u > a1 else 1.0
+    return t * t * (3 - 2 * t)
+
+
 def _at(raw: Any, i: int) -> tuple[float, float, float] | None:
     """A piece placed by hand: {"x", "y" (mm), "rot" (degrees, its heading at its start)}."""
     if raw is None:
@@ -136,7 +152,7 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     for seg in segs:
         seg_len, r, a = seg
         # straights need 2 points, except the pit switches: the pit lane bends away along them
-        n = max(2, math.ceil(seg_len / STEP_MM)) if r or p["kind"] in ("pit_entry", "pit_exit") else 1
+        n = max(2, math.ceil(seg_len / STEP_MM)) if r or p["kind"] in ("pit_entry", "pit_exit") or p.get("narrow") else 1
         poses += [_advance(cur, seg, sign, seg_len * k / n) for k in range(1, n + 1)]
         if mark is None and at <= walked + seg_len:
             mark = _advance(cur, seg, sign, at - walked)
@@ -151,6 +167,31 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     def side(off: float) -> list[list[float]]:
         return [[round(px - off * math.sin(ph), 1), round(py + off * math.cos(ph), 1)] for px, py, ph in poses]
 
+    def side_at(offs: list[float]) -> list[list[float]]:  # a varying offset, one per sample
+        return [[round(px - o * math.sin(ph), 1), round(py + o * math.cos(ph), 1)] for (px, py, ph), o in zip(poses, offs)]
+
+    outline, lanes_drawn = side(edge) + side(-edge)[::-1], [side(half), side(-half)]
+    narrow = p.get("narrow")
+    if narrow:  # the track narrows on one side; its slots merge into one (narrowing) or come closer (chicane)
+        sgn = 1.0 if narrow["side"] == "left" else -1.0
+        w, a0, a1 = float(narrow["width_mm"]), float(narrow["from"]), float(narrow["to"])
+        us = [j / (len(poses) - 1) for j in range(len(poses))]
+        prof = narrow.get("edge_profile")
+        widths = [_interp(prof, u) if prof else 2 * edge - _squeeze(u, a0, a1) * (2 * edge - w) for u in us]
+        moved = [sgn * (-edge + wd) for wd in widths]            # the narrowed edge; the other one stays
+        centre = [sgn * (-edge + wd / 2) for wd in widths]        # the middle of what is left
+        if "merge_from" in narrow:
+            k = [_squeeze(u, float(narrow["merge_from"]), float(narrow["merge_to"])) for u in us]
+        else:
+            k = [(2 * edge - wd) / (2 * edge - w) for wd in widths]
+        gap = float(narrow.get("slot_gap_mm", 0)) / 2
+
+        def merge(lane: float, side_: float) -> list[float]:
+            return [lane + kk * (c + side_ * gap - lane) for kk, c in zip(k, centre)]
+
+        outline = (side_at(moved) + side(-sgn * edge)[::-1]) if sgn > 0 else (side(edge) + side_at(moved)[::-1])
+        lanes_drawn = [side_at(merge(half, 1.0)), side_at(merge(-half, -1.0))]
+
     def band(a: float, b: float) -> list[list[float]]:
         return side(a) + side(b)[::-1]
 
@@ -163,7 +204,7 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
                               if kind == "rail" else None}
     drawn = {"piece": p["id"], "kind": p["kind"], "turn": turn, "pose": _pose(pose), "end": _pose(poses[-1]),
              "placed": "at" in it, "loop": None, "lanes_mm": [round(v, 1) for v in lane_len],
-             "outline": side(edge) + side(-edge)[::-1], "lanes": [side(half), side(-half)],
+             "outline": outline, "lanes": lanes_drawn,
              "borders": borders, "mark": _pose(mark or pose) if p["kind"] in MARKED else None}
     return {"p": p, "poses": poses, "length": length, "lane_len": lane_len, "at": at, "border": border,
             "drawn": drawn}
@@ -233,7 +274,7 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
     swapped = 0
     center: list[tuple[float, float]] = []
     changers, moves, sectors, runs = [], [], [], []
-    finish = pit_in = pit_out = None
+    finish = pit_in = pit_out = pit_from = None
     pit_idx: list[int | None] = [None, None]  # positions in `order` of the pit entry and exit switches
     for k, j in enumerate(order):
         g = placed[j]
@@ -254,6 +295,7 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             moves.append(MOVES.get((p.get("changer") or {}).get("to_lane"), "both"))
         elif p["kind"] == "pit_entry" and pit_in is None:
             pit_idx[0], pit_in = k, at
+            pit_from = {"left": 0, "right": 1}.get((p.get("changer") or {}).get("from_lane"))
         elif p["kind"] == "pit_exit" and pit_out is None:
             pit_idx[1], pit_out = k, at
         elif role == "finish" and finish is None:
@@ -300,6 +342,8 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             "sectors": sorted((round(d / dist, 5) % 1.0 for d in sectors), key=lambda u: (u - fin / dist) % 1.0),
             "pit": [round(pit_in / dist, 5) % 1.0, round(pit_out / dist, 5) % 1.0]
             if pit_in is not None and pit_out is not None else None,
+            # the lane the pit entry is taken from (0 left, 1 right): a car must be on it first
+            "pit_lane_from": pit_from if pit_in is not None and pit_out is not None else None,
             # side "left" = lane 0's side; fractions of the centre line, like changers
             "borders": [{"side": b["side"], "kind": b["kind"], "from": round(b["from"] / dist, 5) % 1.0,
                          "to": round(b["to"] / dist, 5) % 1.0 or 1.0} for b in runs],

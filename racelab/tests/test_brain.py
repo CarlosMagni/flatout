@@ -572,3 +572,15 @@ def test_live_params_are_refused_without_a_brain_or_a_risk():
     c.bots.take(0, "manual")
     with pytest.raises(ValueError):
         c.bots.set_params(0, {"risk": 1.0})                        # not a profile driver
+
+
+@pytest.mark.parametrize("side, flips", [(0, 0), (1, 1)])
+def test_the_track_map_tells_which_lane_the_pit_entry_is_taken_from(side, flips):
+    """No `pit.lane` set: the map's `pit_lane_from` (an assembled plan) does the same job."""
+    r = Race(brain_profile({"policy": "alternate"}, {"policy": "off"}), fuel=9.0)
+    r.geo = {**r.geo, "changers": [CHANGERS[0]], "pit_lane_from": side}
+    r.run(lambda r: r.laps >= 1)
+    r.bots.brain_request(0, "pit")
+    before = len(r.flips)
+    r.run(lambda r: r.visits or r.laps >= 3)
+    assert r.visits and len(r.flips) - before == flips and r.car.lane == side

@@ -84,6 +84,8 @@ def normalize_geometry(data: dict[str, Any]) -> dict[str, Any]:
             raise TrackError("changer_moves: one of to_left, to_right, both per changer")
         out["changer_moves"] = list(moves)
     out["sectors"] = [_fraction(u, "sectors") for u in data.get("sectors") or []]
+    if data.get("pit_lane_from") in (0, 1):
+        out["pit_lane_from"] = data["pit_lane_from"]
     borders = data.get("borders") or []
     if not isinstance(borders, list) or not all(
             isinstance(b, dict) and b.get("side") in ("left", "right") and b.get("kind") in ("strip", "rail")

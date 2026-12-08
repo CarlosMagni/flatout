@@ -306,6 +306,8 @@ class BrainProfile:
         pit_want = self._pit_now or (self.pit["policy"] == "auto" and self._pit_due(ctx))
         target, intent = self._lane_target(ctx, view) if view else (None, None)
         side = self.pit["lane"]
+        if side is None and (ctx.geometry or {}).get("pit_lane_from") in (0, 1):
+            side = ctx.geometry["pit_lane_from"]  # the track map says which lane the pit entry is taken from
         if pit_want and side is not None and view:
             target, intent = side, None  # the pit entry is taken from that lane: get there, then stay
         occupied = False

@@ -369,6 +369,24 @@
       "notes": "Carrera: '8,6 cm', 'one quarter the length of a standard straight' -> 86.25 mm. Softyroyal uses 86.25; the Autorennbahnplaner-2022 profile rounds to 87 mm (disagreement < 1 mm)."
     },
     {
+      "id": "straight-three-quarter",
+      "parts": [
+        "20613"
+      ],
+      "name": {
+        "en": "3/4 straight (hairpin set)",
+        "fr": "Droite 3/4 (kit virage en épingle)"
+      },
+      "kind": "straight",
+      "length_mm": 258.75,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [],
+      "confidence": "medium",
+      "notes": "Two come with the hairpin curve set 20613 ('three curves and two three-quarter straights'); length taken as 3/4 of the 345 mm standard straight."
+    },
+    {
       "id": "cu-connecting-section",
       "parts": [
         "30352"
@@ -960,14 +978,14 @@
         "fr": "Croisement de voies (changement de voie mécanique)"
       },
       "kind": "crossing",
-      "length_mm": 690,
+      "length_mm": 345,
       "radius_mm": null,
       "angle_deg": null,
       "sensor_at_mm": null,
       "swaps_lanes": true,
       "lane_lengths_mm": {
-        "left": 698,
-        "right": 698
+        "left": 360,
+        "right": 360
       },
       "sources": [
         "s21",
@@ -975,7 +993,7 @@
         "s53"
       ],
       "confidence": "medium",
-      "notes": "Fixed X crossover in 2 x 345 mm (Carrera): each lane follows an S path to the other side, so the left lane leaves as the right lane and vice versa. No switching, works on analog Evolution too. Lane path ~698 mm is the planner's smooth-S approximation (LOW); crossing angle not documented."
+      "notes": "ONE 345 mm piece with a full X (the pack '(2)' holds two pieces). Each lane moves to the other side (~360 mm path)."
     },
     {
       "id": "bridge-crossing",
@@ -986,8 +1004,8 @@
         "en": "Crossing / bridge (Überfahrt)",
         "fr": "Passage supérieur (pont)"
       },
-      "kind": "other",
-      "length_mm": null,
+      "kind": "straight",
+      "length_mm": 1380,
       "radius_mm": null,
       "angle_deg": null,
       "sensor_at_mm": null,
@@ -997,7 +1015,7 @@
         "s53"
       ],
       "confidence": "low",
-      "notes": "Carrera 'Crossing (4)': a bridge over-pass kit, 4 track sections + 8 supports. Ramp lengths, height and plan geometry are not documented (the planner marks it non-placeable). No flat 90° crossing was found in the current Digital 124/132 / Evolution range (flat crossings belong to GO!!!/Digital 143)."
+      "notes": "A hump bridge (4 sections), not a flat crossing: straight in plan, 4 x 345 mm assumed."
     },
     {
       "id": "chicane",
@@ -1018,7 +1036,60 @@
         "s56"
       ],
       "confidence": "medium",
-      "notes": "Carrera: three-piece narrow-section set, each 34,5 cm -> 1035 mm (length: high). How close the lanes come and the lane path lengths are not dimensioned by Carrera (the planner's 33 mm spacing is its own approximation); lane length ~1035 mm + a few mm."
+      "notes": "3 x 345 mm. Measured on Carrera's render: one edge narrows to ~123 mm mid-length; the slots stay separate (~34 mm apart at their closest).",
+      "narrow": {
+        "side": "left",
+        "width_mm": 123,
+        "from": 0.45,
+        "to": 0.55,
+        "edge_profile": [
+          [
+            0,
+            198
+          ],
+          [
+            0.1,
+            191
+          ],
+          [
+            0.2,
+            170
+          ],
+          [
+            0.3,
+            148
+          ],
+          [
+            0.4,
+            129
+          ],
+          [
+            0.5,
+            123
+          ],
+          [
+            0.6,
+            127
+          ],
+          [
+            0.7,
+            145
+          ],
+          [
+            0.8,
+            165
+          ],
+          [
+            0.9,
+            186
+          ],
+          [
+            1,
+            198
+          ]
+        ],
+        "slot_gap_mm": 34
+      }
     },
     {
       "id": "narrow-left",
@@ -1040,8 +1111,43 @@
         "s53",
         "s56"
       ],
-      "confidence": "low",
-      "notes": "Digital bottleneck (Engstelle), 4 track sections (Carrera manual). In the planner's model the right lane is led into the left lane, both share one slot over roughly 460-920 mm, then split again. Total 1380 mm (4 x 345) is the planner's value; it notes a 2018 Carrera catalogue figure of 690 mm (disagreement). How cars are returned to their lane at the split is not documented."
+      "confidence": "medium",
+      "notes": "4 pieces of 345 mm. Measured on Carrera's drawing (198 mm track width as scale, ~5-8 % error): one edge tapers to ~99 mm (one lane) over 0.42-0.58 of the length; the two slots merge into one from 0.36 to 0.64. Which side 'links'/'rechts' narrows is not documented.",
+      "narrow": {
+        "side": "left",
+        "width_mm": 99,
+        "from": 0.4175,
+        "to": 0.5825,
+        "edge_profile": [
+          [
+            0,
+            198
+          ],
+          [
+            0.25,
+            142
+          ],
+          [
+            0.4175,
+            99
+          ],
+          [
+            0.5825,
+            99
+          ],
+          [
+            0.75,
+            142
+          ],
+          [
+            1,
+            198
+          ]
+        ],
+        "merge_from": 0.36,
+        "merge_to": 0.64,
+        "slot_gap_mm": 0
+      }
     },
     {
       "id": "narrow-right",
@@ -1063,8 +1169,43 @@
         "s53",
         "s56"
       ],
-      "confidence": "low",
-      "notes": "Digital bottleneck (Engstelle), 4 track sections (Carrera manual). In the planner's model the left lane is led into the right lane, both share one slot over roughly 460-920 mm, then split again. Total 1380 mm (4 x 345) is the planner's value; it notes a 2018 Carrera catalogue figure of 690 mm (disagreement). How cars are returned to their lane at the split is not documented."
+      "confidence": "medium",
+      "notes": "4 pieces of 345 mm. Measured on Carrera's drawing (198 mm track width as scale, ~5-8 % error): one edge tapers to ~99 mm (one lane) over 0.42-0.58 of the length; the two slots merge into one from 0.36 to 0.64. Which side 'links'/'rechts' narrows is not documented.",
+      "narrow": {
+        "side": "right",
+        "width_mm": 99,
+        "from": 0.4175,
+        "to": 0.5825,
+        "edge_profile": [
+          [
+            0,
+            198
+          ],
+          [
+            0.25,
+            142
+          ],
+          [
+            0.4175,
+            99
+          ],
+          [
+            0.5825,
+            99
+          ],
+          [
+            0.75,
+            142
+          ],
+          [
+            1,
+            198
+          ]
+        ],
+        "merge_from": 0.36,
+        "merge_to": 0.64,
+        "slot_gap_mm": 0
+      }
     },
     {
       "id": "pit-entry",
@@ -1187,8 +1328,9 @@
         "s55"
       ],
       "confidence": "medium",
-      "notes": "Half-width (99 mm) single-lane straight used to build/extend the pit lane. 30368 (Carrera: '34,5 cm single-lane') is the same footprint with accessory sockets (Driver Display, Startlight, Position Tower, WIRELESS+ cradles) for layouts with a pit lane. 345 mm for 30341 comes from the planners. Not part of the 2-lane main loop."
+      "notes": "Half-width (99 mm) single-lane straight used to build/extend the pit lane. 30368 (Carrera: '34,5 cm single-lane') is the same footprint with accessory sockets (Driver Display, Startlight, Position Tower, WIRELESS+ cradles) for layouts with a pit lane. 345 mm for 30341 comes from the planners. Not part of the 2-lane main loop.",
+      "width_mm": 99
     }
   ],
-  "notes": "CONVENTIONS: millimetres and degrees. length_mm = centreline length (for 'lanes': 1 pieces, the single slot). radius_mm = centreline radius; the two lane slots run at ±49.5 mm from the centreline (lane_spacing_mm 99), so a lane radius is radius_mm ± 49.5 and in a left turn the left lane is the inner one. Lanes are named left/right relative to the driving direction. Curves (except the changer curves) can be laid turning either way. KEYS: length_mm, radius_mm, angle_deg and sensor_at_mm are on every piece; null means not applicable or not documented (see the piece notes); 'changer' is only on changer and pit pieces. EXTRA FIELDS (only where needed): 'lanes' (1 = single-lane pit piece, default 2); 'turn' (fixed turn direction of a lane change curve, which is a compound piece: length_mm straight input section followed by an arc radius_mm/angle_deg); 'lane_lengths_mm' (per-lane path lengths where they cannot be derived from length/radius: 'switched' = path of a car that changes lane, 'pit' = path into/out of the pit); 'swaps_lanes' (true when the left lane leaves as the right lane). changer.hand and from/to_lane also take 'both' (double changer) and 'pit' (pit entry/exit). WIDTH / SPACING: 198 mm track width and 99 mm lane spacing (not 100) come from both planners (polygons ±99, lanes ±49.5, single-lane pieces 99 wide, parallel pit lane 99 mm out) and from Carrera's top-view render of 30343 (aspect 3.48:1 = 690:198; lane slots measured at 0.50 of the track width apart, i.e. ~99 mm). 100 mm is a common rounding. RADII - main disagreement: Softyroyal's catalogue uses 297/495/693/891 mm, the Autorennbahnplaner-2022 profile 299/497/695/893 mm. Both step by exactly the track width (Carrera: 2/30 fits outside 1/30 for 4 lanes, etc.). 297 is chosen because it is the clean modular value (k + 0.5) x 198 with edges at 198/396 mm, matching the '20/40 cm' retailer figure and the forum's 40/60/80/100 cm outer radii. A circle fit on Carrera's R1/60 render gives 296-300 mm; Carrera set 'Streckenlänge' figures (7.6 m DTM Bull and Horse, 8.0 m GT Face Off, 8.4 m Peak Performance) are best fit by ~298-301 mm, but two starter sets with identical contents list 5.7 and 6.3 m, so those figures are noisy. Treat +2 mm (0.7 % of curve length) as a calibration knob; real joints add play, so calibrate lap length against a measured lap. LANE CHANGERS: Carrera's 'left'/'right' = the direction the car moves (30343: right lane -> left lane). All digital changers are an input section (IR sensor) + output section; their switch/sensor positions are schematic estimates (LOW). LAP COUNTING: start/finish = the CU connecting section (START/FINISH printed mid-piece in Carrera drawings; exact sensor position undocumented). With a Pit Lane, pitting cars bypass that section and lap counting in the pit lane can be switched on in the CU. Multistart Lane = start/finish for extra 2-lane tracks; Check Lane = sector points. Lap Counter 30355, Position Tower 30357 and App Connect 30369 are displays/interfaces, not track sensors. SIDES: the CU housing is on the left of the driving direction and the pit lane on the right (Carrera assembly figures; the planner's geometry agrees). LANE 1: no Carrera document consulted defines which lane is 'lane 1'; digital cars are not bound to a lane and the CU reports cars, not lanes. COVERAGE: checked against the full carrera-toys.com product listing (6031 products, fetched 2026-12-07): every DIGITAL 124/132 / EVOLUTION track piece sold there is in this file; the Digital Extension Set 30367 (4 straights, left changer, double changer, lane change curve right out->in) adds no new geometry. Loopings and jumps on the store are GO!!!/Hybrid, not this system. NOT LISTED: shoulders/borders, guard rails, supports and end pieces (no track geometry; e.g. 30359 shoulder complement 172.5 mm); older references whose geometry was not verified: Black Box 30344 connecting section, Pit Stop Lane 30346, lap counter 30342. No flat 90° crossing or Y-switch other than the pit lane exists in this range as far as found. CONFIDENCE: high = stated by Carrera (or Carrera + a planner); medium = planners agree / derived from Carrera drawings; low = assumption or a single schematic. Planner values come via the open-source Carrera-Track-Planner (RaceHubOS) code, which encodes the Softyroyal and Autorennbahnplaner-2022 catalogues; the planners themselves were not inspected directly. | role (added by RaceLab): what a sensor piece's sensor is for: 'finish' (lap line), 'sector' (Check Lane: CU sectors 2, 3), 'pit'."
+  "notes": "CONVENTIONS: millimetres and degrees. length_mm = centreline length (for 'lanes': 1 pieces, the single slot). radius_mm = centreline radius; the two lane slots run at ±49.5 mm from the centreline (lane_spacing_mm 99), so a lane radius is radius_mm ± 49.5 and in a left turn the left lane is the inner one. Lanes are named left/right relative to the driving direction. Curves (except the changer curves) can be laid turning either way. KEYS: length_mm, radius_mm, angle_deg and sensor_at_mm are on every piece; null means not applicable or not documented (see the piece notes); 'changer' is only on changer and pit pieces. EXTRA FIELDS (only where needed): 'lanes' (1 = single-lane pit piece, default 2); 'turn' (fixed turn direction of a lane change curve, which is a compound piece: length_mm straight input section followed by an arc radius_mm/angle_deg); 'lane_lengths_mm' (per-lane path lengths where they cannot be derived from length/radius: 'switched' = path of a car that changes lane, 'pit' = path into/out of the pit); 'swaps_lanes' (true when the left lane leaves as the right lane). changer.hand and from/to_lane also take 'both' (double changer) and 'pit' (pit entry/exit). WIDTH / SPACING: 198 mm track width and 99 mm lane spacing (not 100) come from both planners (polygons ±99, lanes ±49.5, single-lane pieces 99 wide, parallel pit lane 99 mm out) and from Carrera's top-view render of 30343 (aspect 3.48:1 = 690:198; lane slots measured at 0.50 of the track width apart, i.e. ~99 mm). 100 mm is a common rounding. RADII - main disagreement: Softyroyal's catalogue uses 297/495/693/891 mm, the Autorennbahnplaner-2022 profile 299/497/695/893 mm. Both step by exactly the track width (Carrera: 2/30 fits outside 1/30 for 4 lanes, etc.). 297 is chosen because it is the clean modular value (k + 0.5) x 198 with edges at 198/396 mm, matching the '20/40 cm' retailer figure and the forum's 40/60/80/100 cm outer radii. A circle fit on Carrera's R1/60 render gives 296-300 mm; Carrera set 'Streckenlänge' figures (7.6 m DTM Bull and Horse, 8.0 m GT Face Off, 8.4 m Peak Performance) are best fit by ~298-301 mm, but two starter sets with identical contents list 5.7 and 6.3 m, so those figures are noisy. Treat +2 mm (0.7 % of curve length) as a calibration knob; real joints add play, so calibrate lap length against a measured lap. LANE CHANGERS: Carrera's 'left'/'right' = the direction the car moves (30343: right lane -> left lane). All digital changers are an input section (IR sensor) + output section; their switch/sensor positions are schematic estimates (LOW). LAP COUNTING: start/finish = the CU connecting section (START/FINISH printed mid-piece in Carrera drawings; exact sensor position undocumented). With a Pit Lane, pitting cars bypass that section and lap counting in the pit lane can be switched on in the CU. Multistart Lane = start/finish for extra 2-lane tracks; Check Lane = sector points. Lap Counter 30355, Position Tower 30357 and App Connect 30369 are displays/interfaces, not track sensors. SIDES: the CU housing is on the left of the driving direction and the pit lane on the right (Carrera assembly figures; the planner's geometry agrees). LANE 1: no Carrera document consulted defines which lane is 'lane 1'; digital cars are not bound to a lane and the CU reports cars, not lanes. COVERAGE: checked against the full carrera-toys.com product listing (6031 products, fetched 2026-12-07): every DIGITAL 124/132 / EVOLUTION track piece sold there is in this file; the Digital Extension Set 30367 (4 straights, left changer, double changer, lane change curve right out->in) adds no new geometry. Loopings and jumps on the store are GO!!!/Hybrid, not this system. NOT LISTED: shoulders/borders, guard rails, supports and end pieces (no track geometry; e.g. 30359 shoulder complement 172.5 mm); older references whose geometry was not verified: Black Box 30344 connecting section, Pit Stop Lane 30346, lap counter 30342. No flat 90° crossing or Y-switch other than the pit lane exists in this range as far as found. CONFIDENCE: high = stated by Carrera (or Carrera + a planner); medium = planners agree / derived from Carrera drawings; low = assumption or a single schematic. Planner values come via the open-source Carrera-Track-Planner (RaceHubOS) code, which encodes the Softyroyal and Autorennbahnplaner-2022 catalogues; the planners themselves were not inspected directly. | role (added by RaceLab): what a sensor piece's sensor is for: 'finish' (lap line), 'sector' (Check Lane: CU sectors 2, 3), 'pit'. | 2026-12-08 audit (carrera-toys.com + Carrera manuals): narrowing, chicane, crossover 20517, bridge 20587 corrected; 'narrow' = {side, width_mm, from, to, edge_profile [[u, width]], merge_from/merge_to (slots merge), slot_gap_mm}."
 }

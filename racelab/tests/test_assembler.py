@@ -238,3 +238,27 @@ def test_moving_a_piece_opens_the_loop_and_a_second_track_is_another_loop():
     assert [lp["pieces"] for lp in b["loops"]] == [14, 14] and b["closure"]["closed"]
     assert {p["loop"] for p in b["pieces"]} == {0, 1}
     assert b["lanes_mm"] == pytest.approx(build(oval(first={"piece": "lap"}), CAT)["lanes_mm"], abs=0.5)
+
+
+def test_a_narrowing_squeezes_the_track_and_merges_the_lanes():
+    cat = {**CAT, "pieces": CAT["pieces"] + [{"id": "nl", "kind": "other", "length_mm": 1380,
+                                             "narrow": {"side": "left", "width_mm": 110, "from": 0.25, "to": 0.75}}]}
+    p = build([{"piece": "nl"}], cat)["pieces"][0]
+    n = len(p["outline"]) // 2
+    left = [y for _, y in p["outline"][:n]]
+    assert left[0] == 100 and min(left) == pytest.approx(10, abs=0.5)  # 200 wide -> 110 at the middle
+    mid = len(p["lanes"][0]) // 2
+    assert p["lanes"][0][mid][1] == p["lanes"][1][mid][1] == pytest.approx(-45, abs=0.5)  # one slot
+    assert p["lanes"][0][0][1] == 50 and p["lanes"][1][-1][1] == -50  # two lanes at both ends
+
+
+def test_a_chicane_squeezes_the_track_but_keeps_both_slots():
+    cat = {**CAT, "pieces": CAT["pieces"] + [{"id": "ch", "kind": "other", "length_mm": 1035, "narrow": {
+        "side": "left", "width_mm": 120, "from": 0.45, "to": 0.55, "slot_gap_mm": 34,
+        "edge_profile": [[0, 200], [0.5, 120], [1, 200]]}}]}
+    p = build([{"piece": "ch"}], cat)["pieces"][0]
+    mid = len(p["lanes"][0]) // 2
+    gap = p["lanes"][0][mid][1] - p["lanes"][1][mid][1]
+    assert gap == pytest.approx(34, abs=1)  # closer, never merged
+    n = len(p["outline"]) // 2
+    assert min(y for _, y in p["outline"][:n]) == pytest.approx(20, abs=1)  # left edge at -100 + 120

@@ -225,7 +225,8 @@ export class TrackView {
         key === "curve" ? this.turnSeg.el : null,
         h("div.tp-pieces", {}, list.map((p) => h("button.tp-piece-btn", {
           type: "button", title: this.refs(p), onclick: () => this.add(p.id),
-          dataset: { find: `${this.label(p)} ${(p.parts || []).join(" ")} ${this.dims(p)} ${p.name?.en || ""}`.toLowerCase() },
+          // the words people use too: a lane changer is an overtaking piece ("dépassement")
+          dataset: { find: `${this.label(p)} ${(p.parts || []).join(" ")} ${this.dims(p)} ${p.name?.en || ""}${p.kind === "changer" ? " dépassement depassement overtake aiguillage" : ""}`.toLowerCase() },
         }, pieceIcon(p), h("span.tp-piece-name", { text: this.label(p) }), h("span.tp-piece-dim.dim", { text: this.dims(p) })))));
     });
     this.search = h("input.input.tp-search", { type: "search", placeholder: t("track.search"), "aria-label": t("track.search") });
@@ -533,7 +534,7 @@ export class TrackView {
   dashes(p, centre) {
     const [a, b] = this.span(p), m = (a + b) / 2;
     const gap = p.kind === "changer" ? [m - 0.12, m + 0.1] : p.kind === "crossing" ? [0.42, 0.58]
-      : this.byId.get(p.piece)?.role === "sector" ? [0.24, 0.86] : null;
+      : this.byId.get(p.piece)?.role === "sector" ? [0.24, 0.86] : p.piece.startsWith("narrow-") ? [0.05, 0.95] : null;
     return this.dashRuns(centre, gap);
   }
 
