@@ -41,10 +41,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import cv2
+import numpy as np
 from aiohttp import web
 
 from . import preview as pv
-from .actions import Ctx, TracklocError, do_identify, do_map, do_record, do_run, slots_of
+from .actions import Ctx, TracklocError, connect_link, do_calibrate, do_identify, do_map, do_record, do_run, slots_of
 from .preview import ALLOWED_HOSTS, Preview
 
 log = logging.getLogger("trackloc.serve")
@@ -53,7 +54,7 @@ UI_THROTTLE_MAX = 8  # the page never asks for more than the command line's defa
 STREAM_SCHEMES = ("rtsp", "rtsps", "http", "https")
 CARD_NAME = "Camera (trackloc)"
 TOKEN_HEADER = "X-Trackloc-Token"
-STATUS_OF = {"record": "recording", "map": "mapping", "identify": "identifying", "run": "running"}
+STATUS_OF = {"record": "recording", "map": "mapping", "calibrate": "calibrating", "identify": "identifying", "run": "running"}
 STOP_JOIN_S = 20.0
 MAP_THROTTLE = 4  # the page's default Map throttle (also what the confirmation shows when the field is empty)
 # refusals of the command line / RaceLab, matched on their text (checked in order) -> the page's `err_<code>` message
@@ -176,6 +177,20 @@ UI: dict[str, dict[str, str]] = {
         "rl_down": "not reachable (Record then saves video only; Map, Identify and Run need it)",
         "rl_old": "connected (this RaceLab does not show the connector card)",
         "language": "Language",
+        "cal_title": "Fit the camera to the drawn circuit",
+        "cal_hint": "The circuit drawn in RaceLab's track editor is the map: no printed marker, no discovery lap. Put a car on each lane and let them drive for the whole recording (about 20 s).",
+        "cal_start": "Fit the camera to the circuit",
+        "cal_again": "Start again",
+        "cal_busy": "Recording and fitting...",
+        "cal_result": "Fit: {cm} cm residual, {pct} % of the detections on a lane, quality: {quality}. The drawn circuit is now traced on the camera picture: check that it follows the rails.",
+        "cal_q_good": "good", "cal_q_rough": "rough", "cal_q_ambiguous": "ambiguous", "cal_q_manual": "from your 4 points",
+        "cal_manual": "No cars to drive? Click 4 points instead",
+        "cal_step_img": "Point {n}/4: click it on the camera picture",
+        "cal_step_plan": "Point {n}/4: click the same place on the drawn circuit",
+        "cal_go": "Fit with these points",
+        "cal_clear": "Clear the points",
+        "cal_noplan": "No assembled circuit in RaceLab: draw it in the track editor first (or use the map below).",
+        "st_calibrating": "fitting the camera",
     },
     "fr": {
         "title": "Connecteur caméra",
@@ -265,6 +280,20 @@ UI: dict[str, dict[str, str]] = {
         "rl_down": "injoignable (Enregistrer garde alors la vidéo seule ; Carte, Appel et Lancer en ont besoin)",
         "rl_old": "connecté (ce RaceLab n'affiche pas la carte du connecteur)",
         "language": "Langue",
+        "cal_title": "Caler la caméra sur le circuit dessiné",
+        "cal_hint": "Le circuit dessiné dans l'éditeur de piste de RaceLab sert de carte : ni marqueur imprimé, ni tour de découverte. Posez une voiture sur chaque voie et laissez-les rouler pendant tout l'enregistrement (environ 20 s).",
+        "cal_start": "Caler la caméra sur le circuit",
+        "cal_again": "Recommencer",
+        "cal_busy": "Enregistrement et calage en cours...",
+        "cal_result": "Calage : écart {cm} cm, {pct} % des détections sur une voie, qualité : {quality}. Le circuit dessiné est tracé sur l'image de la caméra : vérifiez qu'il suit les rails.",
+        "cal_q_good": "bonne", "cal_q_rough": "approximative", "cal_q_ambiguous": "ambiguë", "cal_q_manual": "d'après vos 4 points",
+        "cal_manual": "Pas de voitures ? Cliquer 4 points",
+        "cal_step_img": "Point {n}/4 : cliquez dessus sur l'image de la caméra",
+        "cal_step_plan": "Point {n}/4 : cliquez le même endroit sur le circuit dessiné",
+        "cal_go": "Caler avec ces points",
+        "cal_clear": "Effacer les points",
+        "cal_noplan": "Pas de circuit assemblé dans RaceLab : dessinez-le d'abord dans l'éditeur de piste (ou utilisez la carte ci-dessous).",
+        "st_calibrating": "calage de la caméra",
     },
 }
 # the aiming messages (marker, resolution, coverage...) are the preview's own
@@ -678,6 +707,7 @@ class Serve:
         self.runner = Runner(self.card.set_status)
         self.map_summary: dict[str, Any] | None = None
         self.map_path: str | None = None
+        self.calib: dict[str, Any] | None = None  # the last registration to the drawn circuit
         self.latency: dict[str, Any] | None = None
         self.opening = False
         self.camera_error: str | None = None
@@ -689,10 +719,9 @@ class Serve:
     # -- the map
 
     def load_map(self, path: str) -> None:
-        from .geometry import MapModel
+        from .plan import load_map
 
-        model = MapModel.load(path)
-        self.set_map(model, path)
+        self.set_map(load_map(path), path)
 
     def set_map(self, model: Any, path: str) -> None:
         self.map_path = str(path)
@@ -705,7 +734,7 @@ class Serve:
         """The command line's own defaults for `cmd`, then the validated values of the page."""
         from .__main__ import build_parser
 
-        required = {"record": [], "map": ["--slot", "0"], "identify": ["--map", "-", "--slots", "0"], "run": ["--map", "-"]}[cmd]
+        required = {"record": [], "calibrate": [], "map": ["--slot", "0"], "identify": ["--map", "-", "--slots", "0"], "run": ["--map", "-"]}[cmd]
         ns = build_parser().parse_args([cmd, *required])
         for k, v in values.items():
             setattr(ns, k, v)
@@ -765,6 +794,53 @@ class Serve:
 
         self._launch("map", do_map, ns, done)
 
+    def plan_view(self) -> dict[str, Any]:
+        """The drawn circuit for the page (the 4-click fallback): lanes in metres, y up, from RaceLab."""
+        from .plan import PlanError, plan_from_track
+
+        link = connect_link(self._args("calibrate"), self._ctx())
+        try:
+            track = link.track_plan()
+        finally:
+            link.close()
+        if track is None:
+            raise TracklocError("no assembled circuit in RaceLab")
+        try:
+            plan = plan_from_track(track)
+        except PlanError as e:
+            raise TracklocError(str(e)) from e
+        k = max(1, len(plan["centre"]) // 250)
+        return {"name": plan["name"], "lanes": [[[round(float(x), 3), round(float(y), 3)] for x, y in ln[::k]] for ln in plan["lanes"]],
+                "finish": [round(float(plan["centre"][0][0]), 3), round(float(plan["centre"][0][1]), 3)]}
+
+    def _start_calibrate(self, body: dict[str, Any]) -> None:
+        """Record cars driving and register the camera to the circuit drawn in RaceLab. Moves nothing (no confirmation)."""
+        clicks = body.get("clicks")
+        duration = _number(body, "duration", 3, 120, 20 if clicks is None else 6)
+        pair = None
+        if clicks is not None:
+            try:
+                img, plan = clicks["image"], clicks["plan"]
+                ok = len(img) == 4 and len(plan) == 4 and all(len(p) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in p)
+                                                              for p in [*img, *plan])
+                ok = ok and all(0 <= v <= 1 for p in img for v in p) and all(abs(v) < 1000 for p in plan for v in p)
+            except (KeyError, TypeError):
+                ok = False
+            if not ok:
+                raise BadRequest("clicks: {image: 4 points as fractions of the picture, plan: the same 4 points in metres}")
+            w, h = (self.camera.info or {}).get("width", 0), (self.camera.info or {}).get("height", 0)
+            pair = (np.array([[x * w, y * h] for x, y in img], float), np.array(plan, float))
+        folder = self.out_dir / (time.strftime("%Y%m%d-%H%M%S") + "-plan")
+        ns = self._args("calibrate", duration=duration, out=str(folder / "track_map.json"), clicks=pair, plan=getattr(self.args, "plan", None))
+
+        def done(result: dict[str, Any]) -> dict[str, Any]:
+            self.set_map(result["model"], result["map"])
+            self.calib = result["fit"]
+            self.latency = None
+            return {"fit": result["fit"]}
+
+        self._launch("calibrate", do_calibrate, ns, done)
+
     def _start_identify(self, body: dict[str, Any]) -> None:
         _need_confirm(body)
         slots = _slot_list(body, required=True)
@@ -796,7 +872,7 @@ class Serve:
                                 "opening": self.opening, "error": self.camera_error},
                 "racelab": {"url": self.args.racelab_url, "ui_url": racelab_ui_url(self.args.racelab_url), "card": self.card.state},
                 "defaults": {"map_throttle": MAP_THROTTLE, "identify_throttle": self.roll_throttle},
-                "map": self.map_summary, "latency": self.latency, "preview": self.preview.status()}
+                "map": self.map_summary, "calib": self.calib, "latency": self.latency, "preview": self.preview.status()}
 
     def shutdown(self) -> None:
         """Stop the action and WAIT for it: its `finally` hands the car back (a daemon thread would be killed first)."""
@@ -831,7 +907,12 @@ button.primary { background:var(--accent); color:var(--bg); border-color:var(--a
 button:disabled { opacity:.45; cursor:not-allowed; }
 :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 .view { background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line); }
+.view { position:relative; }
 .view img { display:block; width:100%; height:auto; min-height:120px; }
+.view.pick img { cursor:crosshair; }
+#dots { position:absolute; inset:0; pointer-events:none; }
+.dot { position:absolute; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%; background:var(--accent); color:var(--bg); font:600 13px/22px system-ui,sans-serif; text-align:center; }
+#planmap { display:block; width:100%; max-height:40vh; background:var(--bg); border:1px solid var(--line); border-radius:8px; cursor:crosshair; }
 .grid { display:grid; gap:16px; margin-top:16px; grid-template-columns:1fr; }
 @media (min-width:800px) { .grid { grid-template-columns:1fr 1fr; } }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
@@ -872,7 +953,7 @@ dialog .row { justify-content:flex-end; }
 <p class="lead" data-i="lead"></p>
 <p class="err" id="notoken" role="alert" hidden data-i="no_token"></p>
 
-<div class="view"><img id="cam" src="/stream" alt=""></div>
+<div class="view" id="view"><img id="cam" src="/stream" alt=""><div id="dots"></div></div>
 <ul class="list" id="aim" aria-live="polite"></ul>
 
 <div class="grid">
@@ -892,6 +973,20 @@ dialog .row { justify-content:flex-end; }
       <label class="f"><span data-i="latency_ms"></span><input id="latency" type="number" min="0" max="1000" step="1" value="0"></label>
     </div>
     <p class="note" data-i="latency_hint"></p>
+  </section>
+
+  <section class="card" aria-labelledby="h-cal">
+    <h2 id="h-cal" data-i="cal_title"></h2>
+    <p class="note" data-i="cal_hint"></p>
+    <button type="button" class="btn primary act" id="calib" data-i="cal_start"></button>
+    <p class="note" id="calnote" aria-live="polite"></p>
+    <ul class="list" id="calwarn"></ul>
+    <button type="button" class="btn act" id="manual" data-i="cal_manual"></button>
+    <div id="manualbox" hidden>
+      <p class="note" id="manualstep" aria-live="polite"></p>
+      <svg id="planmap" role="img"></svg>
+      <div class="row"><button type="button" class="btn primary act" id="calgo" data-i="cal_go"></button><button type="button" class="btn" id="calclear" data-i="cal_clear"></button></div>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="h-mapact">
@@ -1068,7 +1163,7 @@ function render() {
   $("rl").textContent = t("racelab") + ": " + t(s.racelab.card === "ok" ? "rl_ok" : s.racelab.card === "old" ? "rl_old" : "rl_down");
   $("log").textContent = (s.log || []).join("\\n");
   $("camstate").textContent = s.camera.open ? t("cam_opened", { cam: s.camera.spec }) : (s.camera.error || t("cam_closed"));
-  renderMap(s); renderAim(s.preview);
+  renderMap(s); renderAim(s.preview); renderCalib(s);
 }
 function renderMap(s) {
   const ul = $("mapsum"); ul.textContent = "";
@@ -1139,6 +1234,67 @@ $("run").addEventListener("click", async () => {
   if (identify && !(await confirmDialog(t("confirm_identify", { n: rollN() })))) return;
   await post("/api/run", { confirm: identify, identify, slots, latency_ms: num("latency") }); poll(true);
 });
+
+// -- fit the camera to the circuit drawn in RaceLab (and the 4-click fallback)
+let manual = false, planData = null, clicks = { img: [], plan: [] };
+const SVGNS = "http://www.w3.org/2000/svg";
+function svgEl(name, attrs) { const e = document.createElementNS(SVGNS, name); Object.keys(attrs).forEach((k) => e.setAttribute(k, attrs[k])); return e; }
+function drawPlan() {
+  const svg = $("planmap"); svg.textContent = "";
+  if (!planData) return;
+  const all = planData.lanes[0].concat(planData.lanes[1]);
+  const xs = all.map((p) => p[0]), ys = all.map((p) => -p[1]);
+  const x0 = Math.min.apply(null, xs) - 0.15, y0 = Math.min.apply(null, ys) - 0.15, w = Math.max.apply(null, xs) - x0 + 0.15, h = Math.max.apply(null, ys) - y0 + 0.15;
+  svg.setAttribute("viewBox", [x0, y0, w, h].join(" "));
+  planData.lanes.forEach((ln, i) => svg.append(svgEl("polygon", { points: ln.map((p) => p[0] + "," + (-p[1])).join(" "), fill: "none", stroke: i ? "#d0541e" : "#0b57d0", "stroke-width": "0.012" })));
+  svg.append(svgEl("circle", { cx: planData.finish[0], cy: -planData.finish[1], r: "0.04", fill: "#12703a" }));
+  clicks.plan.forEach((p, i) => {
+    svg.append(svgEl("circle", { cx: p[0], cy: -p[1], r: "0.05", fill: "#0b57d0" }));
+    const tx = svgEl("text", { x: p[0] + 0.07, y: -p[1] - 0.05, "font-size": "0.14", fill: "#0b57d0" }); tx.textContent = String(i + 1); svg.append(tx);
+  });
+}
+function renderManual() {
+  $("manualbox").hidden = !manual; $("view").classList.toggle("pick", manual);
+  const dots = $("dots"); dots.textContent = "";
+  if (manual) clicks.img.forEach((p, i) => { const d = document.createElement("span"); d.className = "dot"; d.style.left = (100 * p[0]) + "%"; d.style.top = (100 * p[1]) + "%"; d.textContent = String(i + 1); dots.append(d); });
+  const n = clicks.plan.length + 1, full = clicks.plan.length === 4 && clicks.img.length === 4;
+  $("manualstep").textContent = !manual || full ? "" : t(clicks.img.length > clicks.plan.length ? "cal_step_plan" : "cal_step_img", { n: clicks.img.length > clicks.plan.length ? n : clicks.img.length + 1 });
+  $("calgo").disabled = busy || !full || !(last && last.camera.open);
+  drawPlan();
+}
+$("manual").addEventListener("click", async () => {
+  manual = !manual; clicks = { img: [], plan: [] }; renderManual();
+  if (manual && !planData) {
+    try { const r = await fetch("/plan", { cache: "no-store" }); const j = await r.json(); if (r.ok) planData = j; else { manual = false; showError(j.error || t("cal_noplan")); } } catch (e) { manual = false; showError(t("lost")); }
+    renderManual();
+  }
+});
+$("calclear").addEventListener("click", () => { clicks = { img: [], plan: [] }; renderManual(); });
+$("cam").addEventListener("click", (e) => {
+  if (!manual || clicks.img.length !== clicks.plan.length || clicks.img.length >= 4) return;
+  const r = $("cam").getBoundingClientRect();
+  clicks.img.push([Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]); renderManual();
+});
+$("planmap").addEventListener("click", (e) => {
+  if (!manual || clicks.img.length !== clicks.plan.length + 1) return;
+  const svg = $("planmap"), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+  clicks.plan.push([q.x, -q.y]); renderManual();
+});
+$("calib").addEventListener("click", async () => { await post("/api/calibrate", {}); poll(true); });
+$("calgo").addEventListener("click", async () => {
+  await post("/api/calibrate", { clicks: { image: clicks.img, plan: clicks.plan } });
+  manual = false; clicks = { img: [], plan: [] }; renderManual(); poll(true);
+});
+function renderCalib(s) {
+  const c = s.calib, run = s.action === "calibrate";
+  $("calib").textContent = t(c || run ? "cal_again" : "cal_start");
+  $("calnote").textContent = run ? t("cal_busy") + (s.info && s.info.frames ? " (" + t("frames", { n: s.info.frames }) + ")" : "")
+    : c ? t("cal_result", { cm: c.residual_cm.toFixed(1), pct: c.inlier_pct, quality: t("cal_q_" + c.quality) }) : "";
+  const ul = $("calwarn"); ul.textContent = "";
+  if (c && !run) (c.notes || []).forEach((n) => { const li = document.createElement("li"); li.className = c.quality === "good" ? "info" : "warn"; li.textContent = n; ul.append(li); });
+  renderManual();
+}
 let timer = null;
 async function poll(now) {
   clearTimeout(timer);
@@ -1163,7 +1319,7 @@ def page(nonce: str, lang: str) -> str:
 # ----------------------------------------------------------------------------- the server
 
 def make_app(sv: Serve) -> web.Application:
-    """GET: `/` `/stream` `/status` `/devices`. POST (token + JSON): `/api/camera|record|map|identify|run|stop`."""
+    """GET: `/` `/stream` `/status` `/devices` `/plan`. POST (token + JSON): `/api/camera|record|map|calibrate|identify|run|stop`."""
 
     @web.middleware
     async def guard(request: web.Request, handler: Any) -> web.StreamResponse:
@@ -1249,6 +1405,12 @@ def make_app(sv: Serve) -> web.Application:
     async def status(request: web.Request) -> web.Response:
         return web.json_response(sv.status())
 
+    async def plan(request: web.Request) -> web.Response:
+        try:
+            return web.json_response(await asyncio.get_running_loop().run_in_executor(None, sv.plan_view))
+        except (TracklocError, OSError) as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+
     async def on_shutdown(app: web.Application) -> None:
         state["closing"] = True
 
@@ -1261,6 +1423,7 @@ def make_app(sv: Serve) -> web.Application:
     app.router.add_get("/stream", pv.stream_handler(sv.preview, state), allow_head=False)
     app.router.add_get("/status", status, allow_head=False)
     app.router.add_get("/devices", devices, allow_head=False)
+    app.router.add_get("/plan", plan, allow_head=False)
     app.router.add_post("/api/camera", camera)
     for name in STATUS_OF:
         app.router.add_post(f"/api/{name}", action(name))

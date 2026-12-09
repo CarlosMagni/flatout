@@ -1,4 +1,4 @@
-"""The things `python -m trackloc` does with a camera, as callables: `do_record`, `do_map`, `do_identify`, `do_run`.
+"""The things `python -m trackloc` does with a camera, as callables: `do_record`, `do_map`, `do_calibrate`, `do_identify`, `do_run`.
 
 Both front ends call these: the command line (`__main__`, in the main thread: Ctrl-C works as it always did) and
 `python -m trackloc serve` (a background thread; a Stop button sets `Ctx.stop`). So they
@@ -147,9 +147,10 @@ def prepare(model_path: str, first_frame: Any, register: bool, stored: dict[str,
     import cv2
     import numpy as np
 
-    from .geometry import MapModel, RegistrationError, register as do_register
+    from .geometry import RegistrationError, register as do_register
+    from .plan import load_map
 
-    model = MapModel.load(model_path)
+    model = load_map(model_path)
     if model.background is None:
         raise TracklocError("the map has no background image next to it (…bg.png): run `map` again")
     h, w = first_frame.shape[:2]
@@ -389,6 +390,110 @@ def do_map(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
     return {"model": model, "map": args.out, "recording": str(rec_dir), "drive": result}
 
 
+# ----------------------------------------------------------------------------- calibrate (the circuit drawn in RaceLab)
+
+PLAN_MAP = Path.home() / ".racelab" / "trackloc" / "plan_map.json"  # where `calibrate` writes, and `run` looks, by default
+
+
+def do_calibrate(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
+    """Register the camera to the circuit drawn in RaceLab's track editor: record `args.duration` seconds of cars driving,
+    find where the drawn lanes lie in the image (plan.py), save the `PlanMap`. Moves nothing: the cars are driven by their
+    owners. `args.plan` (a JSON file of the layout's geometry) replaces RaceLab; `args.clicks` = (image points in pixels,
+    plan points in metres) are 4 matching points (the fallback)."""
+    from .plan import PlanError, calibrate, plan_from_track
+
+    link, crossings = None, []
+    try:
+        if args.plan:
+            track = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        else:
+            if not args.racelab_url and ctx.connect is None:
+                raise TracklocError("give --racelab-url: the circuit comes from RaceLab (or --plan FILE)")
+            link = connect_link(args, ctx)
+            track = link.track_plan()
+            if track is None:
+                raise TracklocError("RaceLab has no assembled circuit (it is the virtual CU's, or none): draw the circuit in RaceLab's "
+                                    "track editor and select it, or use `map` (discovery lap)")
+            link.start_inputs(lambda m: crossings.append(m["t"]) if m.get("type") == "crossing" and m.get("sector", 1) == 1 else None)
+        try:
+            plan = plan_from_track(track)
+        except PlanError as e:
+            raise TracklocError(str(e)) from e
+        ctx.say(f"circuit '{plan['name']}': {plan['length_c']:.2f} m, lanes {plan['length'][0]:.2f} / {plan['length'][1]:.2f} m")
+        frames, native = _collect_frames(args, ctx)
+        try:
+            model, fit = calibrate(plan, frames, native, crossings=crossings, clicks=getattr(args, "clicks", None))
+        except PlanError as e:
+            raise TracklocError(str(e)) from e
+    finally:
+        if link is not None:
+            link.close()
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    model.save(out)
+    f = fit.summary()
+    ctx.say(f"registered: residual {f['residual_cm']} cm, {f['inlier_pct']} % of the detections on a lane "
+            f"(lane 0: {f['lanes'][0]}, lane 1: {f['lanes'][1]}), quality {f['quality']}" + (f" - {'; '.join(fit.notes)}" if fit.notes else ""))
+    ctx.say(f"map saved to {out}")
+    return {"model": model, "map": str(out), "fit": f}
+
+
+def _collect_frames(args: argparse.Namespace, ctx: Ctx) -> tuple[list[tuple[float, Any]], tuple[int, int]]:
+    """About 12 frames a second for `args.duration` seconds (of frame time), shrunk to 640 px wide: (frames, native size)."""
+    import cv2
+
+    frames: list[tuple[float, Any]] = []
+    native = [0, 0]
+    last = [-1e9]
+    done = threading.Event()
+    duration = float(args.duration)
+    t_first: list[float] = []
+
+    def take(t: float, image: Any) -> None:
+        if not t_first:
+            t_first.append(t)
+        native[0], native[1] = image.shape[1], image.shape[0]
+        if t - last[0] >= 1 / 12 - 1e-6:
+            last[0] = t
+            w = min(640, image.shape[1])
+            frames.append((t, cv2.resize(image, (w, round(image.shape[0] * w / image.shape[1])), interpolation=cv2.INTER_AREA)))
+            ctx.info.update(frames=len(frames))
+        if t - t_first[0] >= duration:
+            done.set()
+
+    if args.video:
+        from .sources import FileSource
+
+        for t, img in FileSource(args.video).frames():
+            take(t, img)
+            if done.is_set():
+                break
+    else:
+        src = open_source(args, ctx)
+        src.start(lambda t, t_raw, image: take(t, image))
+        ctx.say(f"recording {duration:g} s: cars on both lanes, driving (nothing is moved by trackloc)")
+        try:
+            t0 = time.monotonic()
+            while not done.is_set() and not ctx.stop.is_set() and time.monotonic() - t0 < 3 * duration + 15:
+                done.wait(0.2)
+        finally:
+            src.stop()
+        if ctx.stop.is_set():
+            raise TracklocError("stopped")
+    if not frames:
+        raise TracklocError("no frame from the camera")
+    return frames, (native[0], native[1])
+
+
+def default_plan_map(args: argparse.Namespace, say: Callable[[str], None]) -> str:
+    """`run` without --map: the map the last `calibrate` wrote, else say what to do."""
+    if PLAN_MAP.exists():
+        say(f"no --map: using the circuit registration {PLAN_MAP} (from `calibrate`)")
+        return str(PLAN_MAP)
+    raise TracklocError("no --map: with a circuit drawn in RaceLab's track editor run `python -m trackloc calibrate` first "
+                        "(no printed marker, no discovery lap), otherwise `python -m trackloc map`")
+
+
 # ----------------------------------------------------------------------------- identify
 
 def do_identify(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
@@ -428,6 +533,8 @@ def do_run(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
     from .recorder import JsonlSink, Recorder, load_inputs
     from .sources import FileSource
 
+    if not args.map:
+        args.map = default_plan_map(args, ctx.say)
     cfg = PipelineConfig(latency_s=args.latency, expected_slots=slots_of(args.slots))
     have_link = bool(args.racelab_url) or ctx.connect is not None
     if args.identify and (args.video or args.inputs or args.sink or not have_link):
@@ -504,7 +611,8 @@ def do_run(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
             sink = link
             if rec:
                 link.raw = rec.log_raw
-        sink.set_track(model.geometry())
+        if (geometry := model.geometry()) is not None:  # a plan map: RaceLab already shows the drawn layout
+            sink.set_track(geometry)
         if link:
             link.start_inputs(live.on_input)
             load_garage(link, pipe, ctx)
@@ -525,7 +633,7 @@ def do_run(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
                 named = apply_results(pipe.tracker, results)
             ctx.say(f"named by the roll call: slots {[s + 1 for s in named]}; the others wait for a finish-line crossing")
         live.active = True
-        ctx.say(f"track '{model.name}' published ({model.length_c:.2f} m, {len(model.lanes)} lane(s)); cars appear once a "
+        ctx.say(f"track '{model.name}' {'drawn in RaceLab' if model.metric == 'plan' else 'published'} ({model.length_c:.2f} m, {len(model.lanes)} lane(s)); cars appear once a "
                 "finish-line crossing names them" + ("" if not cfg.expected_slots else f" (or at once: expected slots {cfg.expected_slots})"))
         live.start_publisher(sink, args.hz)
         try:

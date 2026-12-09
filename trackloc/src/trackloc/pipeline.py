@@ -14,7 +14,7 @@ The three seams (plain duck typing):
   `{"type": "settings", "slot", "speed", "brake"}`;
 - sink: `set_track(geometry)` and `publish(t, cars)`, in the RaceLab wire format
   (geometry `{points, y_axis, finish, changers, lane_offset, name, length_m}`; cars
-  `[{slot, s, lane, v, off}]`, `s` = fraction of a lap from the finish line).
+  `[{slot, s, lane, v, off, t, cu_ts?}]`, `s` = fraction of a lap from the finish line, `t` = host time of the position).
 """
 
 from __future__ import annotations
@@ -124,6 +124,9 @@ class Pipeline:
                 # visible part: trust it less in proportion to what is missing
                 seen = b.area * mpp * mpp / m.car_area_m2 if m.car_area_m2 else 1.0
                 sigma = self.cfg.tracker.sigma_meas * (1.0 + 8.0 * max(0.0, 0.85 - seen))
+                floor = getattr(m, "sigma_floor_m", None)  # a plan map knows its ground resolution and fit residual
+                if floor is not None:
+                    sigma = max(sigma, floor((b.cx, b.cy)))
                 sig = signature(image, self.detector.last_mask, self.blob_box(b), self.detector.scale) \
                     if self.tracker.signatures else None  # colours only matter once a roll call stored some
                 out.append(Detection(t, b.zone, float(c * L), float(b.area), sigma=float(min(sigma, 0.15)), sig=sig))
@@ -136,7 +139,7 @@ class Pipeline:
         dets = self.detections(t_eff, image)  # the heavy part, outside the lock
         with self.lock:
             self.tracker.update(t_eff, dets)
-            cars = self.tracker.positions(t_eff)
+            cars = self._stamp(self.tracker.positions(t_eff), t_eff)
         self.times_ms.append((time.perf_counter() - t0) * 1000)
         if self.keep_log:
             self.log.append({"t": t_eff, "cars": cars})
@@ -148,7 +151,18 @@ class Pipeline:
         """Positions at host time `now` (predicted forward from the last frame), for publication.
         `now` is on the host clock; the frame times carry the latency correction already."""
         with self.lock:
-            return self.tracker.positions(now - self.cfg.latency_s)
+            return self._stamp(self.tracker.positions(now - self.cfg.latency_s), now - self.cfg.latency_s)
+
+    def _stamp(self, cars: list[dict[str, Any]], t: float) -> list[dict[str, Any]]:
+        """Say when each position is valid, so a fusion can place it in time: `t` = host monotonic seconds of the scene
+        (the frame's capture time, latency removed; predicted forward when published later), `cu_ts` = the same instant
+        on the CU clock (ms, 32 bits) once crossings have synchronised the two clocks."""
+        off = self.clock.offset
+        for c in cars:
+            c["t"] = round(float(t), 4)
+            if off is not None:
+                c["cu_ts"] = int(round((t - off) * 1000.0)) % (1 << 32)
+        return cars
 
     def latency_estimate(self) -> dict[str, float | None]:
         return estimate_latency(self.tracker.crossings)
@@ -178,8 +192,8 @@ def run_stream(pipe: Pipeline, items: Iterable[tuple[str, Any]], sink: Sink | No
     """Feed a whole stream to the pipeline (offline); publishes at `publish_hz` of stream time.
     `after_frame(image, pipe)` is called after each frame (debug overlay)."""
     last_pub = None
-    if sink is not None:
-        sink.set_track(pipe.model.geometry())
+    if sink is not None and (geometry := pipe.model.geometry()) is not None:  # a plan map: RaceLab has the layout already
+        sink.set_track(geometry)
     for kind, payload in items:
         if kind == "input":
             pipe.on_input(payload)

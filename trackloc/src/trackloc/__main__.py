@@ -5,6 +5,7 @@
     preview   aim the camera: annotated live view in a browser on 127.0.0.1 (or --snapshot FILE), moves nothing
     serve     everything below from ONE local web page (camera picker, preview, record, map, identify, run, stop)
     record    record camera + RaceLab events to a folder (the most important one on the first day)
+    calibrate register the camera to the circuit drawn in RaceLab's track editor (no marker, no discovery lap)
     map       discovery lap: drive a car slowly, record, build the map (or rebuild it from a recording)
     identify  roll call: pulse each slot's car at a low throttle to see which car is which slot (`run --identify`)
     run       live: camera + map -> car positions published to RaceLab
@@ -25,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .actions import Ctx, TracklocError, do_identify, do_map, do_record, do_run, prepare, slots_of
+from .actions import PLAN_MAP, Ctx, TracklocError, do_calibrate, do_identify, do_map, do_record, do_run, prepare, slots_of
 
 DEFAULT_URL = "ws://localhost:8130/ws"
 
@@ -122,6 +123,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--codec", default="mjpg", choices=("mjpg", "ffv1"))
     p.add_argument("--yes", action="store_true", help="do not wait for Enter (empty background)")
 
+    p = sub.add_parser("calibrate", help="register the camera to the circuit drawn in RaceLab's track editor (cars drive, nothing moves)")
+    _add_camera(p)
+    _add_link(p)
+    p.add_argument("--out", default=str(PLAN_MAP), help="map file to write (default %(default)s: `run` finds it by itself)")
+    p.add_argument("--duration", type=float, default=20.0, help="seconds of cars driving to record (default 20)")
+    p.add_argument("--plan", help="the layout's geometry as a JSON file (RaceLab's meta.track) instead of asking RaceLab")
+
     p = sub.add_parser("identify", help="roll call: which car is which slot (moves each car a little)")
     _add_camera(p)
     _add_link(p)
@@ -132,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="live localisation, published to RaceLab")
     _add_camera(p)
     _add_link(p)
-    p.add_argument("--map", required=True, help="map file from `map`")
+    p.add_argument("--map", default=None, help="map file from `calibrate` or `map` (default: the last `calibrate`)")
     p.add_argument("--identify", action="store_true",
                    help="roll call before tracking: pulse each car of --slots to name it (needs RaceLab, no session running)")
     _add_roll_call(p)
@@ -249,14 +257,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_preview(args: argparse.Namespace) -> int:
     import asyncio
 
-    from .geometry import MapModel
+    from .plan import load_map
     from .preview import Preview, checklist_text, feed_video, run_snapshots, say, serve
 
     lang = args.lang or ("fr" if os.environ.get("LANG", "").lower().startswith("fr") else "en")
     model = None
     if args.map:
         try:
-            model = MapModel.load(args.map)
+            model = load_map(args.map)
         except (OSError, ValueError, KeyError) as e:
             sys.exit(f"cannot read the map {args.map}: {e}")
     pv = Preview(model, lang)
@@ -294,6 +302,14 @@ def cmd_preview(args: argparse.Namespace) -> int:
             timer.cancel()
         if src is not None:
             src.stop()
+    return 0
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    try:
+        do_calibrate(args, Ctx())
+    except KeyboardInterrupt:
+        return 130
     return 0
 
 
@@ -377,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s")
     try:
         return {"probe": cmd_probe, "marker": cmd_marker, "preview": cmd_preview, "serve": cmd_serve, "record": cmd_record, "map": cmd_map,
-                "identify": cmd_identify, "run": cmd_run, "replay": cmd_replay, "synth": cmd_synth,
+                "calibrate": cmd_calibrate, "identify": cmd_identify, "run": cmd_run, "replay": cmd_replay, "synth": cmd_synth,
                 "bench": cmd_bench}[args.cmd](args)
     except TracklocError as e:
         sys.exit(str(e))

@@ -107,10 +107,15 @@ class RaceLabLink:
 
     def publish(self, t: float, cars: list[dict[str, Any]]) -> None:
         assert self.client is not None
-        if not self.fusion_url:
-            self.client.send_positions(cars)
+        if not self.fusion_url:  # RaceLab publishes the fields it knows: the time stamps are for the fusion
+            self.client.send_positions([{k: v for k, v in c.items() if k not in ("t", "cu_ts")} for c in cars])
             return
-        req = urllib.request.Request(self.fusion_url, data=json.dumps({"cars": cars}).encode(),
+        body: dict[str, Any] = {"cars": cars}
+        if cars and all("t" in c for c in cars):
+            body["t"] = max(c["t"] for c in cars)
+            # the fusion add-on places the fix in time from its age when sent (no shared clock needed)
+            body["age_ms"] = round(max(0.0, time.monotonic() - body["t"]) * 1000, 1)
+        req = urllib.request.Request(self.fusion_url, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         try:
             urllib.request.urlopen(req, timeout=0.2).close()
@@ -122,6 +127,15 @@ class RaceLabLink:
     def clear_track(self) -> None:
         if self.client is not None and not self.client.closed:
             self.client.clear_track()
+
+    # ------------------------------------------------------------------ the drawn circuit
+
+    def track_plan(self) -> dict[str, Any] | None:
+        """The circuit drawn in RaceLab's track editor (`meta.track`, source "layout": normalised shape, `length_m`,
+        `lane_offset`, finish, changers...), or None: no layout assembled, a virtual CU, or a shape a connector declared."""
+        assert self.client is not None
+        track = self.client.request("meta").get("track")
+        return track if track and track.get("source") == "layout" else None
 
     # ------------------------------------------------------------------ garage
 

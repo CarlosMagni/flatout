@@ -20,7 +20,49 @@ source .venv/bin/activate    # in every new terminal: `python -m trackloc` needs
 macOS asks for the camera permission the first time a terminal runs a camera command: accept it
 (System Settings → Privacy & Security → Camera → your terminal app).
 
-## On the track, step by step
+## Quick start: the circuit you drew in RaceLab (no marker, no discovery lap)
+
+If the circuit is assembled in RaceLab's track editor (and selected as the layout in use), that drawing **is** the map:
+a slot car is a bead on a wire, so it can only be on one of the two lanes of the drawing. trackloc only has to find where
+the drawing lies in the camera image.
+
+```bash
+python -m trackloc calibrate --camera iphone --racelab-url ws://127.0.0.1:8130/ws    # cars drive ~20 s, one per lane
+python -m trackloc run --camera iphone --racelab-url ws://127.0.0.1:8130/ws --slots 0,1   # --map defaults to that calibration
+```
+
+Or from the page (`serve`): **Caler la caméra sur le circuit** (*Fit the camera to the circuit*): it records about 20 s, registers,
+draws the circuit on the camera picture (check that it follows the rails), shows the residual and a quality flag, and
+**Recommencer** (*Start again*) redoes it. Nothing else to set. Cars are NOT moved: put a car on each lane and drive them
+(a human, or a bot started from RaceLab) during the recording. If you cannot, **Pas de voitures ? Cliquer 4 points**: click 4
+points on the camera picture and the same 4 on the drawn circuit.
+
+- **What is published.** Each detection is mapped onto the plan and snapped to the nearest lane polyline: `lane` and `s`, the
+  fraction of the centre line from the finish line (what `track.positions` expects), exactly RaceLab's own drawing. trackloc does
+  not call `track.set`: RaceLab already shows the layout (pit, sectors, borders). The uncertainty of a detection comes from the
+  local metres per pixel and the registration residual.
+- **Registration** (`plan.py`, `fit_plan`). The camera sees the table plane: image to plan is a homography. From the blobs of the
+  recording (background median, background subtraction, nothing else is needed): coarse guesses from a pinhole camera model (focal
+  length, tilt, roll, every rotation of the ground, mirrored or not) scored on a distance field of the lanes; a random search
+  brings the best ones into the right basin; then a Levenberg-Marquardt polish on the signed distance of every point to its
+  lane (robust weights, outliers ignored). The flag: `good`, `rough` (residual above 3 cm or part of the lap unseen),
+  `ambiguous` (another position fits as well: a symmetric oval is the same after a half turn; or cars on one lane only, so the
+  lane labels may be swapped) or `bad` (refused). If the CU reports finish-line crossings during the recording, the car's
+  position at a crossing must be on the finish line: that settles a symmetric circuit. With 4 clicks given they are the first
+  guess (or the whole answer when no car was seen).
+- **Accuracy (synthetic, 1 px noise, 5 % outliers, cars on both lanes).** Camera 30 to 55 degrees from the vertical, circuit
+  filling the picture: residual about 1 cm, error on the plan median about 1 cm and 95 % under 3 cm, right lane for every
+  held-out detection; with a camera more than about 60 degrees off the vertical (a grazing view) the search may miss: the flag
+  then says `rough` or `ambiguous`, aim higher or click 4 points. Along a straight the position along the track is only fixed by
+  the curves at its ends: expect a few cm there (a stadium: up to 15 cm without crossings).
+- **Every position carries its time.** Published cars have `t` (host monotonic seconds of the position: the frame's capture time,
+  latency removed, predicted forward when published later) and, once crossings synchronised the clocks, `cu_ts` (the same instant
+  on the CU clock, ms, 32 bits). RaceLab keeps the fields it knows; `--fusion-url` posts them all, with `t` at the top of the
+  body too (`{cars: [...], t}`), so the fusion add-on can place each position in time.
+- **Old path kept.** Without an assembled circuit (or without cameras that see the cars), `map` (discovery lap, printed marker)
+  works as before and `run --map` takes either kind of map file.
+
+## On the track, step by step (map discovery: printed marker, a car driven for you)
 
 1. **Place the camera** 1.5–2.5 m above the track, looking down (it does not need to be exactly
    overhead: 40–90° works). It must see the whole track. Fix it: a bumped camera is re-registered
@@ -67,7 +109,7 @@ macOS asks for the camera permission the first time a terminal runs a camera com
    ```
    Video + per-frame timestamps + RaceLab events (crossings, bot throttles), on one clock, in
    `~/.racelab/trackloc/<date>-record/`.
-6. **Map the track** (RaceLab running and connected to the CU, no session running, no parked car
+6. **Map the track** (alternative to `calibrate`; RaceLab running and connected to the CU, no session running, no parked car
    on the track):
    ```bash
    python -m trackloc map --camera 1 --slot 0 --marker-size 0.150
@@ -104,7 +146,7 @@ CDN) has:
 - **Camera**: the listed devices or a stream URL (`rtsp(s)://` and `http(s)://` only), then *Open the camera*. The live
   preview with the same overlay as `preview` (marker, resolution, frame rate, coverage, what moves) runs all the time. The
   **marker size** field is in millimetres (measure the black square), the **latency** field in milliseconds (0 if unknown).
-- **Record** (optional duration), **Map** (car 1-6, throttle 1-8 of 15, one or two lanes, background median or empty
+- **Fit the camera to the circuit** (the drawn circuit, see above: one button, *Recommencer*, and the 4-click fallback; it comes first), **Record** (optional duration), **Map** (car 1-6, throttle 1-8 of 15, one or two lanes, background median or empty
   track), **Name the cars** (roll call of the cars you tick), **Run** (cars, optional roll call first) and a big **STOP**.
   Cars are numbered 1-6 as in RaceLab. Map, the roll call and Run with a roll call move cars: the page first asks, for example
   "A car will run at throttle 4/15: keep a hand on STOP in RaceLab".
@@ -248,6 +290,9 @@ server (virtual CU or no CU), including the safety paths of `map`: normal end, e
 mid-lap, lost connection. The roll call runs closed-loop against a fake CU and the synthetic
 camera on one fake clock (cars that obey the throttle they are sent, dead-man switch included);
 the preview's server is started for real on 127.0.0.1 and queried with a plain HTTP client.
-`serve` is tested through aiohttp's test client (guards, token, 409, the connector card against a fake RaceLab connection
+`plan.py` is tested on synthetic data (`tests/test_plan.py`: a plan from RaceLab's normalised form, a known homography,
+blob trajectories on both lanes with noise and outliers, a symmetric oval, the 4 clicks) and the page's action against a fake
+RaceLab that serves the drawn layout (`tests/test_calibrate.py`: a rendered recording, the preview overlay, the pipeline's
+detections on the result). `serve` is tested through aiohttp's test client (guards, token, 409, the connector card against a fake RaceLab connection
 including an old RaceLab), with a synthetic discovery lap played into the camera and a fake link for the map (end, STOP,
 exception, lost link, shutdown: the car is always handed back), and against a real RaceLab app for the roll call's refusals.

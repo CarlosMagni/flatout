@@ -675,8 +675,8 @@ def test_the_stop_bar_comes_after_the_grid_and_holds_the_status_and_the_error():
     assert all(f'id="{i}"' in bar_html for i in ("stop", "rllink", "statusline", "error"))
     assert html.count('id="statusline"') == 1 and html.count('id="error"') == 1 and html.count('id="rllink"') == 1
     assert "viewport-fit=cover" in html and "safe-area-inset-bottom" in html
-    cards = [html.index(f'aria-labelledby="{h}"') for h in ("h-cam", "h-mapact", "h-id", "h-run", "h-rec", "h-status")]
-    assert cards == sorted(cards)  # first-time setup order: camera, map, roll call, run, record, status
+    cards = [html.index(f'aria-labelledby="{h}"') for h in ("h-cam", "h-cal", "h-mapact", "h-id", "h-run", "h-rec", "h-status")]
+    assert cards == sorted(cards)  # first-time setup order: camera, fit to the drawn circuit, map (the alternative), roll call, run, record, status
     assert html.index('id="marker"') > html.index('aria-labelledby="h-mapact"')  # the marker size sits in the Map card
 
 
@@ -684,7 +684,8 @@ def test_both_languages_have_the_same_messages_and_the_page_is_self_contained():
     m = sv_mod.messages()
     assert set(m["en"]) == set(m["fr"]) and all(m["fr"][k].strip() and m["en"][k].strip() for k in m["en"])
     html = sv_mod.page("NONCE", "fr")
-    assert "http://" not in html.replace("http://...", "") and "https://" not in html and "<script src" not in html  # no CDN
+    assert "http://" not in html.replace("http://...", "").replace("http://www.w3.org/2000/svg", "")  # (the SVG namespace is a name, not a request)
+    assert "https://" not in html and "<script src" not in html  # no CDN
     assert html.count("NONCE") == 2 and 'DEFAULT_LANG = "fr"' in html
     assert "{n}/15" in m["en"]["confirm_map"] and "{n}/15" in m["fr"]["confirm_map"] and "STOP" in m["en"]["confirm_map"]
     assert set(sv_mod.STATUS_OF.values()) | {"idle", "error"} == {k[3:] for k in m["en"] if k.startswith("st_")}
