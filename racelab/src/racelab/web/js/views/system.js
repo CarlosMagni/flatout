@@ -541,6 +541,10 @@ export class SystemView {
     setText(this.footVersion, `RaceLab ${meta.version ? "v" + meta.version : ""}`.trim());
     setText(this.footConfig, meta.config_file || t("foot.config_none"));
     setText(this.footData, meta.data_dir || "—");
+    // race brain (bots extension): one quiet line, with the install command only when it is missing
+    if (meta.extensions?.bots === false) {
+      this.footBots.replaceChildren(t("foot.bots_missing"), h("code.mono", { text: 'pip install -e "addons/bots[mpc]"' }));
+    } else this.footBots.replaceChildren(t("foot.bots_ok"));
 
     this.garageRows.forEach((row, slot) => {
       const d = meta.drivers?.find((x) => x.slot === slot);
@@ -567,6 +571,7 @@ export class SystemView {
     this.footVersion = h("span");
     this.footConfig = h("span.mono", { text: "—" });
     this.footData = h("span.mono", { text: "—" });
+    this.footBots = h("span");
     this.langSwitch = Segmented(LANGUAGES, lang, (next) => setLang(next));
     this.langSwitch.el.classList.add("lang-switch");
     this.langSwitch.el.setAttribute("aria-label", t("lang.label"));
@@ -574,6 +579,7 @@ export class SystemView {
       this.footVersion,
       h("span", {}, t("foot.config"), this.footConfig),
       h("span", {}, t("foot.data"), this.footData),
+      this.footBots,
       h("div.foot-actions", {}, this.langSwitch.el,
         h("button.btn.danger.sm.quit-btn", { type: "button", onclick: () => this.quit() }, t("foot.quit"))));
   }

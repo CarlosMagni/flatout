@@ -713,6 +713,7 @@ class RaceLabApp:
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
             "pilots": META["pilots"]() if "pilots" in META else [],  # race brain (bots extension): its driving models
+            "extensions": {"bots": "bots" in load_extensions()},  # idempotent; shown read-only in System
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,

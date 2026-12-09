@@ -71,6 +71,7 @@ def test_rest_state_meta_and_errors(tmp_path):
             assert len(state["bots"]) == 6 and state["session"]["state"] == "idle"
             meta = await (await client.get("/api/meta")).json()
             assert "race" in meta["session_types"] and meta["track"]["points"]
+            assert meta["extensions"] == {"bots": True}  # racelab_bots is installed in the dev venv
             bad = await op(client, "bot.throttle", slot=0, value=3)
             assert bad["ok"] is False and "manual" in bad["error"]
             unknown = await op(client, "nope")
