@@ -3,6 +3,26 @@
 PPO on the headless `RaceEnv`, checkpoints in `out/run*/policy.npz` (local). Every arm drives
 the same pilot with the same parameters; races are 26 laps with 4 cars unless said otherwise.
 
+## Maison (calibrated sim, contacts on, per-changer decisions) — training in progress
+
+The first run of this setup had no car-to-car contacts (its checkpoint is `out/maison_nocontact/policy.npz`,
+stopped at update 61, reference only); this one has contacts and a following MPC. The rule brain alone
+(8 races, seeds 500000-07, 26 laps, 4 cars): position 1.00, 100 % wins, 264.1 s, 0.38 offs and 5.6
+contacts caused a race (almost all gentle).
+
+
+Not a result yet. Setup: layout "Maison (brouillon)", sim preset `maison` (grip 6, top speed 5.2,
+drift loss 6, slip limit 0.2, humans skill 0.98-1.12, 1 m lane-change S), physics randomised per
+episode (grip ±30 %, drift loss / slip limit ±50 %, top speed ±10 %) and CU speed settings
+(bridled cars), 4 cars, 26 laps, fuel + pit lane on (15 % of the episodes without fuel),
+pilot mpc `a_lat 6`, decisions at the line and at each changer, 220 updates x 32 races, 8 workers,
+~22 s per update, checkpoint `out/maison/policy.npz`, log `out/maison/train.log`. The rule brain
+alone on this setup (8 races, seeds 500000-07): position 2.00, 62 % wins, 248.5 s, no offs; random
+position 3.50, 2.5 offs a race (a random lane change at speed deslots). Note: at this pace a tank covers more than 26 laps (5.7-7.3 of 15 left after 26 laps, no stop by the
+rule brain), so the pit strategy is **not exercised** by this setup; a race of ~50 laps would be needed.
+Evaluate with `--ref-lap-ms 9500` (this run's checkpoint does not carry it). The two 24-race evaluations
+(`strategist.evaluate`, disjoint seed sets, `--seed0 500000` and `--seed0 700000`) are to be added here.
+
 ## Multi-track (run7c) — the headline
 
 One **generated track per episode** (unseen layouts in evaluation), pilot mpc `a_lat 19.5,

@@ -89,3 +89,36 @@ def test_stops_and_pit_allowed_spacing():
     off = dict(state((0.1, 0, 3.0), laps=7))
     off["cu"] = {"phase": 0, "fuel_mode": False, "pit_lane": True}
     assert st.build(off, GEO)[19] == 0.0
+
+
+def test_cu_speed_settings_and_nearest_cars_ahead():
+    st = state((0.10, 0, 3.0), others=[(1, 0.20, 1, 2.0), (2, 0.15, 0, 2.5), (3, 0.9, 0, 1.0)])
+    for car, speed in zip(st["cars"], (9, None, 15, 15)):
+        car["settings"] = {"speed": speed}
+    v = obs_state().build(st, GEO)
+    assert abs(v[20] - 9 / 15) < 1e-6 and abs(v[21] - (9 - 15) / 15) < 1e-6   # we are bridled, they are not
+    assert abs(v[22] - 0.05 * LEN / 10.0) < 1e-4 and v[24] == 0.0             # nearest ahead: slot 2, our lane
+    assert abs(v[25] - 0.10 * LEN / 10.0) < 1e-4 and v[27] == 1.0             # second: slot 1, other lane
+    v = obs_state().build(state((0.10, 0, 3.0)), GEO)
+    assert v[22] == 1.0 and v[23] == -1.0 and v[24] == -1.0 and v[20] == 1.0  # nobody, no settings
+
+
+def test_track_facts_and_the_nodes_ahead():
+    from strategist.nodes import K_NODES, NODE_FEATS, NODE_TYPES
+
+    v = obs_state().build(state((0.35, 0, 3.0)), GEO)
+    assert v[28] > 0 and abs(v[29] - LEN / 20.0) < 1e-6                       # pit loss, lap length
+    nodes = v[30:].reshape(K_NODES, NODE_FEATS)
+    kinds = [NODE_TYPES[int(np.argmax(n[:len(NODE_TYPES)]))] for n in nodes]
+    assert kinds == ["changer", "changer", "pit_in", "pit_out"]               # the chain ahead, in order
+    assert abs(nodes[0][7] - 0.035 * LEN / 10.0) < 1e-4                       # 0.63 m to the first changer
+    assert obs_state().build(state((0.35, 0, 3.0)), None)[30:].sum() == 0.0   # no geometry: nothing known
+    assert obs_state().build(state((0.35, 0, 3.0)), {**GEO, "points": [[0, 0], [1, 0], [1, 1], [0, 1]] * 3,
+                                                     "lane_offset": 0.01}).shape == (OBS_DIM,)
+
+
+def test_fuel_mode_off_means_no_fuel_features_and_no_pit():
+    s = state((0.1, 0, 3.0), fuel=2)
+    s["cu"]["fuel_mode"] = False
+    v = obs_state().build(s, GEO)
+    assert v[3] == 0.0 and v[4] == 0.0 and v[5] == -1.0 and v[19] == 0.0

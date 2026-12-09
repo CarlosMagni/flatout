@@ -11,7 +11,7 @@ this package implements the headless training environment and the first PPO stra
 
 | file | what |
 |---|---|
-| `src/strategist/observation.py` | the 20-float observation, computed from the RaceLab snapshot only — the same code in training and live |
+| `src/strategist/observation.py` | the 78-float observation, computed from the RaceLab snapshot only — the same code in training and live |
 | `src/strategist/env.py` | the headless environment: RaceLab's virtual CU and physics, the real race brain on slot 0, simulated humans on the others |
 | `src/strategist/policy.py` | the policy (2×64 MLP): numpy inference + checkpoints (`.npz`) — runs without torch |
 | `src/strategist/train.py` | PPO (torch in the main process, rollouts in worker processes with the numpy policy) |
@@ -24,14 +24,56 @@ this package implements the headless training environment and the first PPO stra
   next entry) × risk (0 / 0.5 / 1, applied in place through `bot.params` — the learned grip
   and the estimators are kept). Decided at the grid and after each completed lap; the brain
   still times the requests and its safety gates come first.
-- **Observation** (20 floats, snapshot-computable): laps done/left, remaining time, fuel and
+- **Per-changer decisions** (`--per-changer`, `RaceEnv(per_changer=True)`, saved in the checkpoint as
+  `meta_per_changer`): besides the decision at the line, one on the approach of each lane changer
+  (0.6 s of driving + 0.5 m before it), so a plan can span several changers ("blocked ahead: take
+  this one, then that one"). The lane action counts at a changer only; at the line only pit and risk
+  do. A "stay" cancels a change still waiting. The observation carries the distance to the next
+  changer and how many are left before the line.
+- **Fuel switchable**: with the CU's fuel mode off the fuel features read "none" and the pit flag 0, and
+  the pit action does nothing (env) / is never sent (live; `--no-fuel` forces it). Training can mix
+  fuel-off races (`--fuel-off-prob`).
+- **Observation** (78 floats, snapshot-computable; 0-19 as in the first version, but gaps are now in
+  metres — they used the lap fraction before): laps done/left, remaining time, fuel and
   fuel per lap, laps of fuel left, lane, last clean lap per lane, gaps and speeds ahead (same
   and other lane) and behind, whether the other lane is free at the next changer, stops, in
-  pit, race position, whether a pit stop is allowed (`pit.min_laps` spacing).
+  pit, race position, whether a pit stop is allowed (`pit.min_laps` spacing). Added: our CU speed
+  setting and relative to the others (`cars[].settings.speed`, a bridled car is known), the two
+  nearest cars ahead (gap, speed, lane), two track facts (pit stop time lost, lap length) and the
+  **chain of nodes ahead** (`nodes.py`): the next 4 of changer / single-file start / single-file end /
+  pit entry / pit exit / sensor / tight corner, each with its distance and the stretch up to it (length,
+  which lane is shorter, tight corners, side by side possible). Nodes come from any geometry
+  (assembled layouts, generated tracks — which now get 0-2 single-file zones), so the policy
+  generalises across layouts.
+  An older checkpoint (20 inputs) loads, the new inputs padded with zero weights.
 - **Reward**, summed per lap: a pace shaping on each clean lap plus the *current* position
   and progress (dense: the learner reacts every lap); penalties: running dry — the tank
   emptied without a stop — −2.0, off-tracks −0.15 each (capped). The rule brain is the
   baseline to beat; the environment is deterministic per seed.
+
+## Contacts
+
+The `maison` preset turns the simulator's car-to-car contacts on (`contacts`, `car_length_m`,
+`contact_speed`): a gentle touch equalises the speeds, a hard one deslots the hit car (and the hitter
+half of the time). The reward costs −0.3 per contact we cause and −0.05 per contact we suffer (capped,
+5 each); `info()` and the evaluation table carry them (`hits` = contacts caused). The MPC pilot follows
+a slower car in its lane (predicting the leader's braking over the whole horizon) and its auto risk
+only rises when an overtake is possible.
+
+## Racing on your own track
+
+```bash
+# the saved layout "Maison (brouillon)", the calibrated simulator (racelab.config.SIM_PRESETS["maison"]:
+# grip 6, top speed 5.2, drift loss 6, slip limit 0.2, skilled humans, a 1 m lane-change S), physics
+# and CU settings randomised per episode, pilot calibrated to the sim's grip (a_lat 6, not 19.5):
+python -m strategist.train --layout Maison --preset maison --randomize --per-changer \
+    --pilot-params '{"a_lat": 6.0}' --laps 26 --opponents 3 --ref-lap-ms 9500 --out out/maison
+python -m strategist.evaluate --policy out/maison/policy.npz --baseline rule --layout Maison \
+    --preset maison --randomize --pilot-params '{"a_lat": 6.0}' --races 24 --laps 26 --opponents 3
+```
+
+`--layout` is a saved layout's name (prefix ok) or a JSON file (a layout or its geometry). The virtual
+CU of the app uses the same preset through `settings.json` (`{"sim": {"preset": "maison"}}`).
 
 ## Running it
 
@@ -67,7 +109,6 @@ Tests: `cd strategist && ../.venv/bin/python -m pytest -q` (the pyproject sets t
   simulated humans (skill, mistakes, pit under `PIT_FUEL`, lane changes under
   `LANE_CHANGE_PROB`); **human replay ghosts** from field recordings are a natural next
   opponent.
-- One decision per lap in this first version (short episodes, cheap PPO); mid-lap decisions
-  before each changer/pit entry are a possible refinement.
+- Decisions: per lap, or per lap + per changer (`--per-changer`).
 - `live.py` is a skeleton: it assumes the car is already configured as the race brain and
-  sends `bot.brain` / `bot.params`. The operator's manual requests stay above it (the app).
+  sends `bot.brain` / `bot.params`; it cannot cancel a lane request already sent (the env does). The operator's manual requests stay above it (the app).

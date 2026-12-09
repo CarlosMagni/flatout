@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from strategist.env import N_ACTIONS, RaceEnv, action_parts, default_action
+import json
+
+import pytest
+
+from strategist.env import LAYOUTS_DIR, N_ACTIONS, RaceEnv, action_parts, default_action
+
+
+def _layout_name() -> str:
+    return json.loads(next(LAYOUTS_DIR.glob("*.json")).read_text())["name"]
 
 CORNERS = {"kind": "brain", "pilot": "corners", "lane": {"policy": "keep"},
            "pit": {"policy": "off", "min_laps": 5}}
@@ -63,3 +71,48 @@ def test_a_generated_track_per_seed():
     assert c.sim.track is a.sim.track             # deterministic
     d = RaceEnv(CORNERS, seed=5, laps=1, opponents=1)
     assert d.sim.track.geometry()["length_m"][0] == 18.0   # the default track untouched
+
+
+@pytest.mark.skipif(not list(LAYOUTS_DIR.glob("*.json")), reason="no assembled layout saved on this machine")
+def test_calibrated_layout_randomised_physics_and_per_changer_decisions():
+    import numpy as np
+    from strategist.observation import OBS_DIM
+    kw = dict(layout=_layout_name(), preset="maison", randomize=True, randomize_cu=True, opponents=2, laps=3)
+    a, b = RaceEnv(CORNERS, seed=3, **kw), RaceEnv(CORNERS, seed=4, **kw)
+    assert a.physics["grip"] != b.physics["grip"] and 4.2 <= a.physics["grip"] <= 7.8   # 6 ± 30 %
+    assert a.sim.track.grip == a.physics["grip"] and a.sim.track.lanes[0].changer_s
+    plain = RaceEnv(CORNERS, seed=3, per_changer=False, **kw)
+    changer = RaceEnv(CORNERS, seed=3, per_changer=True, **kw)
+    n = {"plain": 0, "changer": 0}
+    plain.run_episode(lambda o, e: n.__setitem__("plain", n["plain"] + 1) or 1)
+    info = changer.run_episode(lambda o, e: n.__setitem__("changer", n["changer"] + 1) or 1)
+    assert n["changer"] > 2 * n["plain"] and info["laps"] == 3        # a decision per changer + one per lap
+    assert changer.observe().shape == (OBS_DIM,) and np.isfinite(changer.observe()).all()
+
+
+def test_fuel_off_never_pits():
+    env = RaceEnv(CORNERS, seed=7, laps=4, opponents=1, fuel_mode=False)
+    info = env.run_episode(lambda o, e: 6 + 3 + 1)  # always asks for a pit
+    assert info["pit_requests"] == 0 and info["stops"] == 0
+
+
+def test_old_checkpoint_is_padded(tmp_path):
+    import numpy as np
+    from strategist.policy import NumpyPolicy, init_params
+    p = init_params()
+    p["W1"] = p["W1"][:20]
+    old = NumpyPolicy(p)
+    assert old.p["W1"].shape[0] > 20 and not old.p["W1"][20:].any()
+    old.meta["per_changer"] = 1
+    old.save(tmp_path / "p.npz")
+    assert NumpyPolicy.load(tmp_path / "p.npz").meta == {"per_changer": 1}
+
+
+def test_contacts_cost_reward_and_are_counted():
+    a, b = (RaceEnv(CORNERS, seed=9, laps=2, opponents=1, preset={"contacts": True}) for _ in range(2))
+    assert a.sim.cfg.contacts
+    b.car.contacts_caused, b.car.contacts_taken = 1, 2  # as if we had hit one car and been hit twice
+    _o, ra, *_ = a.step(1)
+    _o, rb, _t, _tr, info = b.step(1)
+    assert abs((ra - rb) - (0.3 + 2 * 0.05)) < 1e-6
+    assert info["contacts"] == 1 and info["hit"] == 2

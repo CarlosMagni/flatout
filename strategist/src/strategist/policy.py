@@ -1,4 +1,4 @@
-"""Actor-critic policy: a 2x64 tanh MLP over the 20-float observation, 12 actions.
+"""Actor-critic policy: a 2x64 tanh MLP over the observation (OBS_DIM floats), 12 actions.
 
 Training uses torch (train.py); the rollouts, the evaluation and the live client only
 use this numpy implementation — a checkpoint runs without torch installed. Weights live
@@ -38,6 +38,11 @@ class NumpyPolicy:
         if missing:
             raise ValueError(f"policy checkpoint misses {', '.join(sorted(missing))}")
         self.p = {k: np.asarray(params[k], dtype=np.float32) for k in KEYS}
+        # options the checkpoint was trained with (meta_*: e.g. per_changer), kept with it
+        self.meta = {k[5:]: np.asarray(v).item() for k, v in params.items() if k.startswith("meta_")}
+        old = self.p["W1"].shape[0]
+        if old < OBS_DIM:  # a checkpoint from before the observation grew: the new inputs start unused
+            self.p["W1"] = np.vstack([self.p["W1"], np.zeros((OBS_DIM - old, self.p["W1"].shape[1]), np.float32)])
 
     @classmethod
     def load(cls, path) -> "NumpyPolicy":
@@ -45,7 +50,7 @@ class NumpyPolicy:
             return cls(dict(data))
 
     def save(self, path) -> None:
-        np.savez(path, **self.p)
+        np.savez(path, **self.p, **{f"meta_{k}": np.asarray(v) for k, v in self.meta.items()})
 
     def heads(self, obs) -> tuple[np.ndarray, np.ndarray]:
         x = np.atleast_2d(np.asarray(obs, dtype=np.float32))

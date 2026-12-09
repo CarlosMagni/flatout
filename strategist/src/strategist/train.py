@@ -6,6 +6,8 @@ episodes, the main process does the PPO epochs in torch and exports the weights 
 the exact same weights the workers sampled with.
 
     python -m strategist.train --quick
+    python -m strategist.train --layout Maison --preset maison --randomize --per-changer \\
+        --pilot-params '{"a_lat": 6.0}' --laps 26 --opponents 3 --out out/maison
     python -m strategist.train --updates 40 --workers 8 --episodes-per-worker 4 \\
         --laps 26 --opponents 3 --pilot mpc --pilot-params '{"a_lat": 18.0}' --out out/run2
 
@@ -22,6 +24,7 @@ import argparse
 import csv
 import json
 import pickle
+import random
 import time
 from multiprocessing import Pool
 from pathlib import Path
@@ -47,11 +50,13 @@ def _worker(task: dict) -> tuple[list[list[tuple]], list[dict]]:
     policy = NumpyPolicy(pickle.loads(task["weights"]))
     env = RaceEnv(task["profile"], seed=task["seeds"][0], laps=task["laps"],
                   opponents=task["opponents"], ref_lap_ms=task["ref_lap_ms"],
-                  track_per_seed=task["track_per_seed"])
+                  track_per_seed=task["track_per_seed"], **task["env"])
     rng = np.random.default_rng(task["rng_seed"])
     episodes: list[list[tuple]] = []
     infos: list[dict] = []
     for seed in task["seeds"]:
+        if task["fuel_off_prob"]:  # some races without fuel: the policy must cope with both
+            env.fuel_mode = random.Random(seed).random() >= task["fuel_off_prob"]
         obs = env.reset(seed)
         episode: list[tuple] = []
         while True:
@@ -185,9 +190,13 @@ def train(args) -> Path:
                "lane": {"policy": "keep"}, "pit": {"policy": "off", "min_laps": 5}} if args.pilot \
         else DEFAULT_PROFILE
     if args.init:
-        params = dict(np.load(args.init))  # warm start from a checkpoint
+        params = dict(NumpyPolicy.load(args.init).p)  # warm start (an older, smaller observation is padded)
     else:
         params = init_params(seed=args.seed)
+    env_kw = {"layout": args.layout, "preset": args.preset, "randomize": args.randomize,
+              "randomize_cu": args.randomize, "per_changer": args.per_changer,
+              "pit_lane": True, "fuel_mode": True}
+    meta = {"per_changer": int(args.per_changer), "ref_lap_ms": args.ref_lap_ms}
     model = _torch_model(params)
     rng = np.random.default_rng(args.seed)
     curve = (out / "curve.csv").open("w", newline="")
@@ -210,7 +219,8 @@ def train(args) -> Path:
                 tasks.append({"weights": weights, "seeds": seeds_all[i:i + 2], "profile": profile,
                               "laps": args.laps, "opponents": args.opponents,
                               "ref_lap_ms": args.ref_lap_ms, "rng_seed": int(rng.integers(2 ** 31)),
-                              "track_per_seed": not args.single_track})
+                              "track_per_seed": not args.single_track and not args.layout,
+                              "env": env_kw, "fuel_off_prob": args.fuel_off_prob})
             if pool is None:
                 results = [_worker(task) for task in tasks]
             else:
@@ -218,7 +228,7 @@ def train(args) -> Path:
             episodes = [ep for eps, _ins in results for ep in eps]
             infos = _episode_infos(episodes, [i for _eps, ins in results for i in ins])
             stats = _update(model, episodes)
-            np.savez(out / "policy.npz", **_export(model))
+            np.savez(out / "policy.npz", **_export(model), **{f"meta_{k}": v for k, v in meta.items()})
             writer.writerow([update, round(infos["reward"], 3), round(infos["position"], 2),
                              round(infos["win"], 2), round(infos["dry"], 2), round(infos["offs"], 2),
                              round(time.time() - t0, 1)])
@@ -248,6 +258,17 @@ def main() -> int:
                     help="pilot JSON, e.g. '{\"a_lat\": 18.0}' (calibrate for the track!)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init", default=None, help="warm-start checkpoint (.npz)")
+    ap.add_argument("--layout", default=None,
+                    help="race on an assembled layout: its saved name (~/.racelab/layouts) or a JSON file")
+    ap.add_argument("--preset", default=None,
+                    help="simulator calibration (racelab.config.SIM_PRESETS), e.g. maison")
+    ap.add_argument("--randomize", action="store_true",
+                    help="randomise the physics per episode (grip ±30 %%, drift_loss and slip_limit ±50 %%, "
+                         "top speed ±10 %%) and the CU speed settings (bridled cars)")
+    ap.add_argument("--per-changer", action="store_true",
+                    help="decide also on the approach of each lane changer, not only at the line")
+    ap.add_argument("--fuel-off-prob", type=float, default=0.0,
+                    help="share of the episodes run without fuel mode (the policy never pits there)")
     ap.add_argument("--single-track", action="store_true",
                     help="the one built-in track (default: one generated track per episode seed)")
     ap.add_argument("--ref-lap-ms", type=float, default=6000.0)

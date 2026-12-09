@@ -14,18 +14,24 @@ reports. Same observation contract as live (observation.py); see README.md.
 
 from __future__ import annotations
 
+import json
+import random
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 from carreralib import ControlUnit
 
 from racelab.bots.manager import BotManager
-from racelab.config import SafetyConfig, SimConfig
+from racelab.assembler import LayoutStore, build as build_layout
+from racelab.config import SIM_PRESETS, SafetyConfig, SimConfig
 from racelab.events import LinkState
 from racelab.sim import Simulator
+from racelab.sim.track import Track
 
-from .observation import REF_LAP_MS, ObsState
+from .observation import DECIDE_AHEAD_S, DECIDE_BASE_M, REF_LAP_MS, ObsState
 
+CONTACT_CAUSED, CONTACT_TAKEN, CONTACT_CAP = 0.3, 0.05, 5  # reward: contacts we cause / suffer (each), capped
 STEP = 0.05  # s, one CU rail-cycle tick (20 Hz)
 RISK_LEVELS = (0.0, 0.5, 1.0)
 N_ACTIONS = 12  # lane 2 x pit 2 x risk 3
@@ -34,6 +40,43 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "kind": "brain", "pilot": "mpc", "pilot_params": {},
     "lane": {"policy": "keep"}, "pit": {"policy": "off", "min_laps": 5},
 }
+
+
+LAYOUTS_DIR = Path("~/.racelab/layouts").expanduser()
+# per-episode physics randomisation (domain randomisation): factor ranges around the calibration
+RANDOMISE = {"grip": 0.30, "drift_loss": 0.50, "slip_limit": 0.50, "top_speed": 0.10}
+
+
+def load_layout_geometry(layout: str | dict | Path) -> dict:
+    """The geometry (`assembler.build()["geometry"]`) of an assembled layout: its saved name in
+    ~/.racelab/layouts (exact, else the first name starting with it), a JSON file (a layout with
+    `pieces`, or a geometry with `points`), or the geometry itself."""
+    doc: Any = layout
+    if isinstance(layout, (str, Path)):
+        path = Path(str(layout)).expanduser()
+        if path.suffix == ".json" and path.is_file():
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            store = LayoutStore(LAYOUTS_DIR)
+            names = [item["name"] if isinstance(item, dict) else item for item in store.list()]
+            name = next((n for n in names if n.casefold() == str(layout).casefold()), None) \
+                or next((n for n in names if n.casefold().startswith(str(layout).casefold())), None)
+            if name is None:
+                raise ValueError(f"no assembled layout named {layout!r} in {LAYOUTS_DIR}")
+            doc = store.get(name)
+    if "points" in doc:
+        return doc
+    return build_layout(doc["pieces"], name=doc.get("name", ""))["geometry"]
+
+
+def physics_knobs(preset: str | dict | None, rng: random.Random | None = None) -> dict[str, Any]:
+    """SimConfig knobs of a preset (name or dict); randomised around it when `rng` is given."""
+    knobs = dict(SIM_PRESETS[preset] if isinstance(preset, str) else preset or {})
+    base = SimConfig()
+    if rng is not None:
+        for key, spread in RANDOMISE.items():
+            knobs[key] = knobs.get(key, getattr(base, key)) * rng.uniform(1 - spread, 1 + spread)
+    return knobs
 
 
 def action_parts(action: int) -> tuple[int, int, float]:
@@ -92,24 +135,46 @@ class RaceEnv:
     def __init__(self, profile: dict[str, Any] | None = None, *, seed: int = 0, laps: int = 12,
                  opponents: int = 2, fuel_mode: bool = True, pit_lane: bool = True,
                  ref_lap_ms: float = REF_LAP_MS, guard_s: float | None = None, slot: int = 0,
-                 track_seed: int | None = None, track_per_seed: bool = False) -> None:
+                 track_seed: int | None = None, track_per_seed: bool = False,
+                 layout: str | dict | Path | None = None, preset: str | dict | None = None,
+                 randomize: bool = False, randomize_cu: bool = False,
+                 per_changer: bool = False) -> None:
+        """`layout`: race on an assembled layout (see load_layout_geometry); `preset`: a
+        racelab.config.SIM_PRESETS name or a dict of SimConfig knobs; `randomize`: grip ±30 %,
+        drift_loss and slip_limit ±50 %, top speed ±10 % per episode; `randomize_cu`: random
+        speed settings (bridled cars); `per_changer`: also decide on the approach of each lane
+        changer, not only at the line (the lane action then counts there only)."""
         self.profile_data = profile or DEFAULT_PROFILE
         self.seed, self.laps_target, self.opponents = seed, int(laps), int(opponents)
         self.fuel_mode, self.pit_lane = fuel_mode, pit_lane
         self.ref_lap_ms, self.slot = ref_lap_ms, slot
         self.track_seed, self.track_per_seed = track_seed, track_per_seed
+        self.layout_geo = load_layout_geometry(layout) if layout is not None else None
+        self.preset, self.randomize, self.randomize_cu = preset, randomize, randomize_cu
+        self.per_changer = per_changer
         # a slow lap with traffic and a pit stop stays well under 9 s: never truncate a real race
-        self.guard_s = guard_s if guard_s is not None else self.laps_target * 9.0 + 30.0
+        self._guard = guard_s
         self._build(seed)
 
     # ------------------------------------------------------------------ build / reset
 
     def _build(self, seed: int) -> None:
-        self.sim = Simulator(SimConfig(seed=seed, humans=list(range(1, 1 + self.opponents)),
-                                       latency_ms=0.0, jitter_ms=0.0, duplicate_rate=0.0,
-                                       fuel_mode=self.fuel_mode, pit_lane=self.pit_lane,
-                                       track_seed=seed if self.track_per_seed else self.track_seed),
-                             realtime=False)
+        rng = random.Random(seed * 7919 + 13)  # the physics and CU draws, apart from the sim's own
+        knobs = physics_knobs(self.preset, rng if self.randomize else None)
+        cfg = SimConfig(seed=seed, humans=list(range(1, 1 + self.opponents)),
+                        latency_ms=0.0, jitter_ms=0.0, duplicate_rate=0.0,
+                        fuel_mode=self.fuel_mode, pit_lane=self.pit_lane,
+                        track_seed=seed if self.track_per_seed else self.track_seed, **knobs)
+        track = Track(plan=self.layout_geo, grip=cfg.grip) if self.layout_geo is not None else None
+        self.sim = Simulator(cfg, realtime=False, track=track)
+        self.physics = knobs
+        # a slow lap with traffic and a pit stop stays well under 9 s; a few marshal waits on top
+        self.guard_s = self._guard if self._guard is not None else (
+            self.laps_target * 9.0 + 30.0 + 3 * cfg.marshal_s[1])
+        if self.randomize_cu:  # bridled cars: a known speed setting, seen in the observation
+            for slot in self._participants():
+                if rng.random() < (0.3 if slot == self.slot else 0.25):
+                    self.sim.cars[slot].speed = rng.randint(9, 14)
         self.sim.bot_watchdog_s = None  # the manager feeds every tick; no firmware watchdog here
         self.cu = ControlUnit(self.sim.connect(0.01))
         self.link = SimLink(self.cu)
@@ -129,8 +194,10 @@ class RaceEnv:
         self._crossings, self._last_cross = self.car.laps, None
         self._reward, self._lap_done = 0.0, False
         self._dry, self._offs, self._was_off = False, 0, False
+        self._caused = self._taken = 0  # contacts so far (sim cfg.contacts), for the penalties
         self.requests: list[dict] = []
         self._t0 = self.sim.t
+        self._kind, self._decided = "line", None  # what the last decision point was; changer decided
 
     def reset(self, seed: int | None = None) -> np.ndarray:
         self._build(self.seed if seed is None else seed)
@@ -149,6 +216,10 @@ class RaceEnv:
                 terminated = True
                 break
             if self._lap_done:
+                self._kind = "line"
+                break
+            if self.per_changer and self._at_changer():
+                self._kind = "changer"
                 break
             if self.sim.t - self._t0 > self.guard_s:
                 truncated = True
@@ -171,6 +242,8 @@ class RaceEnv:
 
     def _apply(self, action: int) -> None:
         lane, pit, risk = action_parts(action)
+        if self.per_changer and self._kind == "line":
+            lane = 0  # a lane move is decided on the approach of a changer
         if self.supports_risk:
             try:
                 self.bots.set_params(self.slot, {"risk": risk})
@@ -179,9 +252,26 @@ class RaceEnv:
         if lane:
             self.bots.brain_request(self.slot, "lane")
             self.obs.lane_requests += 1
+        elif self.per_changer and self._kind == "changer":
+            self.profile._manual = None  # "stay" cancels a change still waiting from before
         if pit and self._pit_allowed():
             self.bots.brain_request(self.slot, "pit")
             self.obs.pit_requests += 1
+
+    def _at_changer(self) -> bool:
+        """The car has just come within DECIDE_AHEAD_S of a lane changer it has not decided on yet."""
+        car = self.car
+        if car.in_pit:
+            return False
+        lane = self.sim.track.lanes[car.lane]
+        d, i = min(((c - car.s) % lane.length, i) for i, c in enumerate(lane.changer_s))
+        if d > DECIDE_AHEAD_S * car.v + DECIDE_BASE_M:
+            self._decided = None
+            return False
+        if self._decided == i:
+            return False
+        self._decided = i
+        return True
 
     def _pit_allowed(self) -> bool:
         """The strategist's own spacing rule (the spec: never two pit requests within
@@ -215,6 +305,12 @@ class RaceEnv:
             self._offs += 1
             self._reward -= 0.15
         self._was_off = self.car.off
+        caused, taken = self.car.contacts_caused, self.car.contacts_taken
+        if caused > self._caused and self._caused < CONTACT_CAP:  # we ran into somebody
+            self._reward -= CONTACT_CAUSED * (min(caused, CONTACT_CAP) - self._caused)
+        if taken > self._taken and self._taken < CONTACT_CAP:  # somebody ran into us
+            self._reward -= CONTACT_TAKEN * (min(taken, CONTACT_CAP) - self._taken)
+        self._caused, self._taken = caused, taken
         self.obs.note(state, self.sim.t)
 
     def _terminal_reward(self) -> float:
@@ -235,8 +331,9 @@ class RaceEnv:
             c = snap["cars"][slot]
             raw = self.sim.cars[slot].laps
             laps = self.completed if slot == self.slot else max(0, raw - 1)
-            cars.append({"slot": slot, "laps": laps,
-                         "fuel": min(15, int(self.sim.cars[slot].fuel)), "pit": c["pit"]})
+            sc = self.sim.cars[slot]
+            cars.append({"slot": slot, "laps": laps, "fuel": min(15, int(sc.fuel)), "pit": c["pit"],
+                         "settings": {"speed": sc.speed, "brake": sc.brake, "fuel": sc.tank}})
         engine = {"session": {"state": "running", "laps": self.laps_target, "remaining_s": None},
                   "cu": {"phase": 0, "fuel_mode": self.sim.cfg.fuel_mode,
                          "pit_lane": self.sim.cfg.pit_lane},
@@ -267,7 +364,7 @@ class RaceEnv:
     def info(self) -> dict:
         return {"position": self.position, "laps": self.completed,
                 "race_ms": round((self.sim.t - self._t0) * 1000),
-                "dry": self._dry, "offs": self._offs, "stops": self.obs.stops,
+                "dry": self._dry, "offs": self._offs, "contacts": self._caused, "hit": self._taken, "stops": self.obs.stops,
                 "pit_requests": self.obs.pit_requests, "lane_requests": self.obs.lane_requests,
                 "risk": getattr(getattr(self.profile, "_model", None), "risk", None),
                 "requests": list(self.requests)}
