@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "RL strategist for RaceLab's race brain (Strategy v2): lane, pit and risk decisions on top of the pilot"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26"]
+dependencies = ["numpy>=1.26", "racelab-bots"]  # the race brain it decides for (../addons/bots)
 
 [project.optional-dependencies]
 train = ["torch>=2.2"]   # train.py only; evaluate/live run a policy checkpoint with numpy

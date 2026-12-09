@@ -1,6 +1,6 @@
 """Fast headless training of the bots on the virtual CU: races as fast as the CPU goes, learning kept like the app does.
 
-    python -m racelab.tools.train_bots --data-dir DIR --layout "Maison (brouillon)" --preset maison --races 4 --laps 80
+    python -m racelab_bots.train --data-dir DIR --layout "Maison (brouillon)" --preset maison --races 4 --laps 80
 
 Six bots (the race brain with the MPC pilot, the profiles and car names of DIR/settings.json when present, lane policy
 overtake otherwise) race on the assembled layout saved in DIR/layouts, one seed per race. What each learns is saved per
@@ -20,13 +20,13 @@ from typing import Any
 
 from carreralib import ControlUnit
 
-from ..assembler import LayoutStore, build
-from ..bots.learned import LearnedStore
-from ..bots.manager import BotManager
-from ..config import SIM_PRESETS, SafetyConfig, load_config
-from ..events import LinkState
-from ..sim import Simulator
-from ..sim.track import Track
+from racelab.assembler import LayoutStore, build
+from racelab.bots.learned import LearnedStore
+from racelab.bots.manager import BotManager
+from racelab.config import SIM_PRESETS, SafetyConfig, load_config
+from racelab.events import LinkState
+from racelab.sim import Simulator
+from racelab.sim.track import Track
 
 STEP = 0.05  # s, one CU rail cycle: the bots' tick
 DEFAULT_PROFILE = {"kind": "brain", "pilot": "mpc", "lane": {"policy": "overtake"}, "pit": {"policy": "auto"}}

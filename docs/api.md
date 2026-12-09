@@ -213,7 +213,7 @@ the motor model's top speed prior (x0.85..1.15) and `brake` the braking prior (x
 ### Race brain (profile `brain`)
 
 "Race brain" ("Cerveau de course") is an Auto profile made of a **pilot** (the throttle), a **lane
-planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/src/racelab/bots/brain.py)):
+planner**, a **pit planner** and a small arbiter ([`racelab_bots/brain.py`](../addons/bots/src/racelab_bots/brain.py), the bots extension):
 
 ```jsonc
 {"kind": "brain",
@@ -240,7 +240,7 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
   (`needs`: the inputs it drives from, else it falls back: `positions`, `speed`, `map`, `reference`;
   `type: "reference"` marks a param whose value is a driver key or `"best"`). The UI builds its pilot
   selector and the pilot's few fields from it. A new pilot is one module exposing `PILOT` plus one
-  registry line (`"mpc": load_pilot("mpc")` for `bots/mpc.py`); if its module cannot be imported (a missing
+  registry line (`"mpc": load_pilot("mpc")` for `racelab_bots/mpc.py`); if its module cannot be imported (a missing
   dependency) it is listed with `available: false` and the reason. In the pit lane (the CU's
   `cars[].pit`) the pilot is capped at `pit.throttle`, held at 0 at the stop (the middle of the pit
   zone; without a usable position, 0.5 s after the pit flag) until the tank reads 15 or `max_stop_s`,

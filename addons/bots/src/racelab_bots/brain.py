@@ -29,7 +29,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .profiles import PROFILE_LABELS, PROFILES, Context, CornersProfile, TargetLapProfile
+from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile
+
+from .corners import CornersProfile
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +89,7 @@ class Pilot:
 
 
 def load_pilot(module: str) -> Pilot:
-    """A pilot kept in its own module (racelab/bots/<module>.py, exposing `PILOT`): listed as not
+    """A pilot kept in its own module (racelab_bots/<module>.py, exposing `PILOT`): listed as not
     available, with the reason, when that module cannot be loaded (a missing dependency...)."""
     try:
         return importlib.import_module(f"{__package__}.{module}").PILOT
@@ -694,7 +696,7 @@ class BrainProfile:
 
 
 # a new pilot = one module exposing PILOT = Pilot(...) (it may import Pilot from here) plus one line
-# below, e.g. "mpc": load_pilot("mpc") for bots/mpc.py; the UI lists it from meta.pilots, the manager
+# below, e.g. "mpc": load_pilot("mpc") for racelab_bots/mpc.py; the UI lists it from meta.pilots, the manager
 # needs nothing, and a module that cannot load (numpy missing) is listed as unavailable with the reason
 _LAP_S = {"key": "target_ms", "min": 1, "max": 120, "scale": 0.001}  # stored in ms, shown in s
 PILOTS: dict[str, Pilot] = {

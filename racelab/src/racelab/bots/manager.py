@@ -2,7 +2,7 @@
 
 A bot slot has a driver:
 - `manual`  : the UI slider (like a controller);
-- `profile` : a local autopilot (bots/profiles.py, the race brain in bots/brain.py);
+- `profile` : a local autopilot (bots/profiles.py; the race brain: the bots extension, addons/bots);
 - `api`     : an external (RL) agent via the API, with a dead-man switch.
 
 The requested throttle goes through the safety gates before reaching the link
@@ -62,6 +62,7 @@ class BotManager:
         self._on_event = on_event
         self._clock = clock
         self.slots = [BotSlot(i) for i in BOT_SLOTS]
+        self._kept: dict[str, Any] = {}  # saved profiles no installed kind reads (an extension missing): kept as is
         self.enabled = True  # False in classic mode: no B is emitted
         self.estopped = False
         self.link_state = "connecting"
@@ -121,6 +122,7 @@ class BotManager:
     def set_profile(self, slot: int, data: dict[str, Any]) -> dict[str, Any]:
         s = self._slot(slot)
         s.profile = profile_from_dict(data)
+        self._kept.pop(str(slot), None)
         return s.profile.to_dict()
 
     def lane(self, slot: int) -> None:
@@ -415,9 +417,10 @@ class BotManager:
                 self._slot(int(key)).profile = profile_from_dict(value)
             except (ValueError, TypeError) as e:
                 logger.warning("profile of slot %s ignored: %s", key, e)
+                self._kept[str(key)] = value  # saved back untouched: it works again once the extension is back
 
     def dump_profiles(self) -> dict[str, Any]:
-        return {str(s.slot): s.profile.to_dict() for s in self.slots}
+        return {str(s.slot): s.profile.to_dict() for s in self.slots} | self._kept
 
     def active_slots(self) -> list[int]:
         return [s.slot for s in self.slots if s.driver is not None]

@@ -36,12 +36,14 @@ It creates a virtual environment in `.venv` and installs `carreralib/` and
 ```bash
 cd carrera-app
 python3 -m venv .venv
-.venv/bin/pip install -e carreralib/ -e "racelab[mpc,bt-serial]"  # Windows: .venv\Scripts\pip
+.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]" -e "addons/bots[mpc]"  # Windows: .venv\Scripts\pip
 ```
 
 Optional parts, installed by the installer when they can be (RaceLab runs without them, and
 the feature then says it is unavailable): `mpc` (numpy: the race brain's predictive pilot),
-`bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests).
+`bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests). The race brain, its pilots and their
+learning are the bots extension in `addons/bots`, installed with RaceLab; without it, the bots keep the
+simple profiles (constant throttle, target pace, rival, throttle map).
 
 ## Running
 

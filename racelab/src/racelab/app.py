@@ -21,9 +21,8 @@ from urllib.parse import urlsplit
 from . import __version__, update
 from .bots.learned import LearnedStore
 from .bots.manager import BotManager
-from .bots.brain import pilots_meta
 from .bots.reference import ReferenceRecorder, ReferenceStore
-from .bots.profiles import PROFILE_LABELS, PROFILES
+from .bots.profiles import META, PROFILE_LABELS, PROFILES, load_extensions
 from .config import DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
 from .cu.link import CULink
@@ -194,6 +193,7 @@ class RaceLabApp:
         self.engine = RaceEngine(cfg.drivers, cfg.race, self.cu, tower=self.tower,
                                  on_event=self._on_engine_event)
         self.engine.too_fast = self._too_fast()
+        load_extensions()  # the race brain, its pilots and their learning (addons/bots), when installed
         self.bots = BotManager(self.drive, cfg.safety, on_event=self._on_bot_event)
         self.bots.enabled = False
         self.bots.load_profiles(cfg.bots)
@@ -712,7 +712,7 @@ class RaceLabApp:
             "session": self.engine.settings.to_dict(),
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
-            "pilots": pilots_meta(),  # race brain: the driving models, in the UI's selector order
+            "pilots": META["pilots"]() if "pilots" in META else [],  # race brain (bots extension): its driving models
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,

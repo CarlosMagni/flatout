@@ -25,7 +25,9 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .profiles import FALLBACK_HOLD_S, POS_MAX_AGE_MS, V_MAX, Context, TargetLapProfile, _unit_length
+from racelab.bots.profiles import POS_MAX_AGE_MS, Context, TargetLapProfile, _unit_length
+
+from .corners import FALLBACK_HOLD_S, V_MAX
 
 logger = logging.getLogger(__name__)
 

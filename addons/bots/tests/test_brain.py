@@ -11,15 +11,16 @@ import types
 
 import pytest
 
-from racelab.bots import brain
-from racelab.bots.brain import PILOTS, BrainProfile, Pilot, load_pilot, pilots_meta
+from racelab_bots import brain
+from racelab_bots.brain import PILOTS, BrainProfile, Pilot, load_pilot, pilots_meta
 from racelab.bots.manager import BotManager
-from racelab.bots.profiles import PROFILE_LABELS, PROFILES, ConstantProfile, profile_from_dict
+from racelab.bots.profiles import PROFILE_LABELS, ConstantProfile, profile_from_dict
+from racelab.bots.profiles import PROFILES
 from racelab.config import SafetyConfig
 from racelab.events import LinkState
 
-from .test_bots import Clock, FakeLink
-from .test_sim import make_cu, make_sim
+from tests.test_bots import Clock, FakeLink
+from tests.test_sim import make_cu, make_sim
 
 CHANGERS = (0.385, 0.60)  # the virtual track's (sim/track.py)
 PIT_IN, PIT_OUT = 0.87, 0.97
@@ -174,9 +175,9 @@ def test_pilot_registry_in_meta_and_a_new_pilot_plugs_in(monkeypatch):
     p = profile_from_dict(brain_profile(pilot="steady", pilot_params={"value": 6, "ramp_s": 0}))
     assert p.output(brain_ctx()) == 6 and [m["name"] for m in pilots_meta()][-1] == "steady"
     # a pilot in its own module: the module exposes PILOT, the registry line loads it
-    module = types.ModuleType("racelab.bots.pilot_fake")
+    module = types.ModuleType("racelab_bots.pilot_fake")
     module.PILOT = Pilot(ConstantProfile, "Fake", "pilot.fake.label")
-    monkeypatch.setitem(sys.modules, "racelab.bots.pilot_fake", module)
+    monkeypatch.setitem(sys.modules, "racelab_bots.pilot_fake", module)
     assert load_pilot("pilot_fake") is module.PILOT
     # a pilot whose module cannot load is listed, not available, with the reason
     monkeypatch.setitem(PILOTS, "mpc", load_pilot("pilot_that_does_not_exist"))
@@ -620,7 +621,7 @@ def test_a_bot_that_wants_a_stop_reaches_the_pit_lane_through_the_narrowing():
 
 
 def test_fastest_chooses_per_stretch_and_does_not_oscillate():
-    from racelab.bots.brain import _stretch_lengths
+    from racelab_bots.brain import _stretch_lengths
 
     r = Race(brain_profile({"policy": "fastest"}), pit_lane=False, laps_target=8)
     track = _narrowing_then_pit_layout()

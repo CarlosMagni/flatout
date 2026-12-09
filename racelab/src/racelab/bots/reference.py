@@ -5,7 +5,7 @@ already has (a track connector, or the virtual CU): `s` = lap fraction from the 
 m/s. When a lap ends cleanly (the engine's `lap` event: not neutralized, so not too fast either),
 the trace of that lap becomes a speed profile, `BINS` values of v over s. `ReferenceStore` keeps the
 fastest one per driver and layout in <data dir>/ai/references/<layout>/<driver>.json; the "copy"
-pilot (bots/copy_pilot.py) follows it.
+pilot (addons/bots: racelab_bots/copy_pilot.py) follows it.
 
 Layout and driver file names are hashes, like the assembler's LayoutStore (a name can hold any
 character): the readable driver name and key are inside the file. The caller says which layout is in

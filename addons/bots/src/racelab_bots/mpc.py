@@ -33,8 +33,9 @@ from typing import Any
 
 import numpy as np
 
-from .profiles import (CONF0, MIN_CONF, POS_MAX_AGE_MS, Context, CornersProfile, _conf, _in_zones, curvature,
-                       lane_curvature)
+from racelab.bots.profiles import MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, lane_curvature
+
+from .corners import CONF0, CornersProfile
 
 PLAN_DT = 0.075  # s, one planning step = one CU rail cycle
 LATENCIES = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3)  # s, actuation delays the estimator chooses from

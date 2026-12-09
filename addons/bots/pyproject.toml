@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools >= 80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "racelab-bots"
+version = "0.1.0"
+description = "RaceLab extension: the race brain, its pilots (corner speed, MPC, copy of a reference lap) and their learning"
+readme = "README.md"
+requires-python = ">= 3.11"
+license = "MIT"
+dependencies = [
+    "racelab",          # the sibling package in ../../racelab: the bot manager, the profile interface, the simulator
+]
+
+[project.optional-dependencies]
+mpc = ["numpy"]         # the predictive pilot (listed as unavailable without it)
+dev = ["pytest >= 8"]
+
+[project.entry-points."racelab.bots"]
+bots = "racelab_bots"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

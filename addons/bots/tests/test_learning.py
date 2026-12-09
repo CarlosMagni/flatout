@@ -7,13 +7,14 @@ import pytest
 
 from racelab.bots.learned import LearnedStore
 from racelab.bots.manager import BotManager
-from racelab.bots.mpc import MPCProfile
-from racelab.bots.profiles import Context, CornersProfile, profile_from_dict
+from racelab_bots.mpc import MPCProfile
+from racelab.bots.profiles import Context, profile_from_dict
+from racelab_bots.corners import CornersProfile
 from racelab.config import SafetyConfig
 from racelab.events import LinkState
 
-from .test_bots import Clock, FakeLink, snap
-from .test_corners import FRESH, GEO, at_corner, laps_through, use_once
+from tests.test_bots import Clock, FakeLink, snap
+from test_corners import FRESH, GEO, at_corner, laps_through, use_once
 
 
 def learned_profile(**kw):

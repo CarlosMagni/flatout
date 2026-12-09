@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from racelab.assembler import LayoutStore
-from racelab.tools.train_bots import main
+from racelab_bots.train import main
 
 
 def test_a_short_headless_race_saves_what_the_bots_learned(tmp_path, capsys):

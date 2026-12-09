@@ -26,9 +26,9 @@ ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
 TOOLS = ROOT / "tools"
 WINDOWS = sys.platform == "win32"
-OPTIONAL = {  # racelab/pyproject.toml extras: one that cannot be installed is skipped, RaceLab runs without it
-    "mpc": "the race brain's predictive pilot",
-    "bt-serial": "Bluetooth serial modules on macOS",
+OPTIONAL = {  # extras (package, extra): one that cannot be installed is skipped, RaceLab runs without it
+    ("addons/bots", "mpc"): "the race brain's predictive pilot",
+    ("racelab", "bt-serial"): "Bluetooth serial modules on macOS",
 }
 
 
@@ -160,11 +160,12 @@ def main() -> int:
         py = ensure_venv()
         say("\n2/3 Installing RaceLab (1 to 2 minutes)")
         pip(py, "--upgrade", "pip")
-        pip(py, "-e", str(ROOT / "carreralib"), "-e", str(ROOT / "racelab"))
+        # the bots extension (race brain, pilots, learning) comes with RaceLab
+        pip(py, "-e", str(ROOT / "carreralib"), "-e", str(ROOT / "racelab"), "-e", str(ROOT / "addons" / "bots"))
         say("  installed")
-        for extra, what in OPTIONAL.items():
+        for (package, extra), what in OPTIONAL.items():
             try:
-                pip(py, "-e", f"{ROOT / 'racelab'}[{extra}]")
+                pip(py, "-e", f"{ROOT / package}[{extra}]")
             except subprocess.CalledProcessError:
                 say(f"  skipped: {what} (could not be installed; RaceLab runs without it)")
         if args.no_launcher:

@@ -253,7 +253,7 @@ def test_empty_tank_laps_do_not_teach_profiles(env):
 
 def test_the_profiles_see_every_position_field_and_never_a_car_on_the_other_road(env):
     bots, _link, clock = env
-    bots.set_profile(0, {"kind": "brain", "pilot": "mpc"})
+    bots.set_profile(0, {"kind": "constant"})
     bots.take(0, "profile")
     seen = []
     slot = next(s for s in bots.slots if s.slot == 0)
@@ -269,3 +269,13 @@ def test_the_profiles_see_every_position_field_and_never_a_car_on_the_other_road
     cars[0]["pit"] = True  # now we are in the pit lane: only the cars in it count
     bots.tick(snap(cars=cars), pos)
     assert [o["slot"] for o in seen[-1].others] == [1]
+
+
+def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
+    bots, _link, _clock = env
+    saved = {"kind": "some_extension_kind", "x": 1}
+    bots.load_profiles({"0": saved, "1": {"kind": "constant", "value": 4}})
+    assert bots.slots[0].profile.kind == "constant"  # it drives with the default meanwhile
+    assert bots.dump_profiles()["0"] == saved and bots.dump_profiles()["1"]["value"] == 4
+    bots.set_profile(0, {"kind": "constant", "value": 2})  # changed by hand: that one is saved
+    assert bots.dump_profiles()["0"]["value"] == 2

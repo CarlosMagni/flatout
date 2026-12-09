@@ -9,7 +9,7 @@ simulation; **nothing has run on real hardware yet** (first real test: see
 ```
 camera ─► trackloc (localisation) ──track.set / track.positions──► RaceLab
                                                                     │
-            race brain (one per bot, bots/brain.py)                 │
+            race brain (one per bot, addons/bots)                   │
               pit planner  ─┐                                       │
               lane planner ─┼─► arbiter ─► (throttle, lane request) │
               pilot        ─┘   pilots: corners | target | mpc      │
@@ -53,7 +53,7 @@ branch; v3 leaderboard, clean speed in m/s at risk 0 / 0.5 / 1:
 | `ppo-gru` | recurrent PPO | 1.19 / 1.30 / 1.43, under-trained |
 | `bc-dagger` | imitation + DAgger + PPO | unfinished: trained, not on the leaderboard |
 
-`racelab/src/racelab/bots/mpc.py` is a separate port of the lab's `mpc.py` (branch `mpc-cem`). PPO
+`addons/bots/src/racelab_bots/mpc.py` is a separate port of the lab's `mpc.py` (branch `mpc-cem`). PPO
 learned to drive safely but 10-15 % slower than the controllers: RL goes into strategy, not into the
 throttle.
 
@@ -115,8 +115,8 @@ per lap; the manager's safety gates (STOP, dead-man, link, lights) stay in front
 |---|---|
 | bot drivers, safety gates | `racelab/src/racelab/bots/manager.py` |
 | profiles (`corners`, ...) | `racelab/src/racelab/bots/profiles.py` |
-| race brain, pilot registry | `racelab/src/racelab/bots/brain.py` |
-| MPC pilot | `racelab/src/racelab/bots/mpc.py` |
+| race brain, pilot registry | `addons/bots/src/racelab_bots/brain.py` |
+| MPC pilot | `addons/bots/src/racelab_bots/mpc.py` |
 | pilot benchmark (virtual CU) | `racelab/bench_pilots.py` |
 | research lab (its own sim, PPO, MPC) | [CarlosMagni/slot-ai](https://github.com/CarlosMagni/slot-ai), private |
 | hardware test, connector cards, Origin/Host guard | `racelab/src/racelab/app.py`, `hwtest.py`, `cu/bench.py`, `api/server.py`, `web/js/views/hwtest.js` |

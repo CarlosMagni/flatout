@@ -9,29 +9,18 @@ import math
 
 import pytest
 
-from racelab.bots import profiles
+from racelab_bots import corners as profiles
 from racelab.bots.manager import BotManager
-from racelab.bots.profiles import (
-    PROFILE_LABELS,
-    PROFILES,
-    Context,
-    CornersProfile,
-    F_MAX,
-    F_MIN,
-    CONF0,
-    FALLBACK_HOLD_S,
-    Profile,
-    curvature,
-    lane_curvature,
-    profile_from_dict,
-)
+from racelab.bots.profiles import PROFILE_LABELS, Context, Profile, curvature, lane_curvature, profile_from_dict
+from racelab.bots.profiles import PROFILES
+from racelab_bots.corners import CornersProfile, F_MAX, F_MIN, CONF0, FALLBACK_HOLD_S
 from racelab.config import SafetyConfig
 from racelab.events import LinkState
 from racelab.sim import physics
 from racelab.sim.track import A_MAX, default_track
 
-from .test_bots import Clock, FakeLink, snap
-from .test_sim import make_cu, make_sim
+from tests.test_bots import Clock, FakeLink, snap
+from tests.test_sim import make_cu, make_sim
 
 GEO = default_track().geometry()
 FRESH = {"s": 0.05, "lane": 0, "v": 3.0, "off": False, "age_ms": 0}

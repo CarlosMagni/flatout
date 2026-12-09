@@ -117,14 +117,16 @@ From a terminal:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e carreralib/ -e "racelab[mpc,bt-serial]"  # Windows: .venv\Scripts\pip
+.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]" -e "addons/bots[mpc]"  # Windows: .venv\Scripts\pip
 .venv/bin/racelab --sim                                     # Windows: .venv\Scripts\racelab --sim
                                                             # virtual CU, opens http://localhost:8130
 ```
 
 Optional parts, installed by the installer when they can be (RaceLab runs without them, and
 the feature then says it is unavailable): `mpc` (numpy: the race brain's predictive pilot),
-`bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests).
+`bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests). The race brain, its pilots and their
+learning are the bots extension in `addons/bots`, installed with RaceLab; without it, the bots keep the
+simple profiles (constant throttle, target pace, rival, throttle map).
 
 ## Firmware
 
@@ -179,7 +181,10 @@ An index is in [`docs/README.md`](docs/README.md).
 ## Layout
 
 ```
-racelab/      the app: CU link, simulator, race engine, bots, API server, web UI, client
+racelab/      the app: CU link, simulator, race engine, bot manager, API server, web UI, client
+addons/bots/  extension: the race brain, its pilots (corner speed, MPC, copy) and their learning
+addons/imu_fusion/  add-on: car positions fused from CU crossings, a speed model, IMUs and the camera
+trackloc/     add-on: camera localisation; strategist/: RL strategist for the race brain (optional)
 carreralib/   carreralib (MIT, Thomas Kemmer) with our additions: bot commands, sturdier BLE
 docs/         user guide, API, architecture, protocols
 firmware/     CU firmware built from source: V339 in C, bot module, build.py, manifest (tags, SHA-256)

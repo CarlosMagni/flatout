@@ -1,19 +1,22 @@
-"""Single-file zones: computed by the assembler, used by the virtual CU, the MPC pilot and the brain."""
+"""Single-file zones: computed by the assembler, used by the virtual CU and the stop rule (the MPC pilot and
+the brain: addons/bots/tests/test_single_file_bots.py)."""
 
 from __future__ import annotations
 
 import pytest
 
 from racelab.assembler import build
-from racelab.bots.mpc import MPCProfile
 from racelab.bots.profiles import Context
 from racelab.sim.track import Track
 
 from .test_assembler import CAT, oval
 from .test_sim import make_cu, make_sim
 
+
 NARROW = {"id": "nl", "kind": "other", "length_mm": 345,
           "narrow": {"side": "left", "width_mm": 100, "from": 0.25, "to": 0.75}}
+
+
 CAT2 = {**CAT, "pieces": CAT["pieces"] + [NARROW]}
 
 
@@ -109,37 +112,6 @@ def test_a_human_behind_yields_before_the_zone():
     assert human2._follow_speed(a) == 99.0
 
 
-def test_mpc_counts_the_car_ahead_in_either_lane_in_a_zone_and_ties_go_to_the_lower_slot():
-    g = layout()["geometry"]
-    pilot = MPCProfile(a_lat=10)
-    track = Track(plan=g, grip=6.0)
-    a, b, _ = track.single_file[0]
-    s = a + 0.01  # physical fractions of the positions feed (from the finish)
-
-    def leader(other_lane, other_s, slot=1, me=0, **extra):
-        ctx = Context(now=1.0, since_cross_s=None, laps=0, geometry=g, slot=me,
-                      pos={"s": s, "lane": 0, "v": 3.0, "off": False, "age_ms": 0},
-                      others=[{"slot": slot, "s": other_s, "lane": other_lane, "v": 1.0, "off": False, **extra}])
-        pilot.output(ctx)
-        return pilot._leader(ctx, pilot._geo, 0, s)
-
-    ahead = s + 0.15 / g["length_m"][0]
-    assert leader(1, ahead) is not None          # in the zone: the other lane's car counts
-    assert leader(1, (a - 0.2) % 1.0) is None    # not in the zone, other lane: no
-    assert leader(1, (s - 0.5 / g["length_m"][0]) % 1.0) is None  # behind: never a leader
-    assert leader(1, s, slot=1, me=2) is not None and leader(1, s, slot=3, me=2) is None  # tie: lower slot ahead
-    assert leader(1, ahead, age_ms=900) is None  # stale: no phantom car
-
-
-def test_the_brain_does_not_change_lane_into_a_zone():
-    from racelab.bots import brain
-
-    view = {"length": 15.0, "single_file": [(0.30, 0.40)]}
-    assert brain.BrainProfile._ends_single_file(view, 0.29) is True    # the switch lands inside (1 m = 0.067 lap)
-    assert brain.BrainProfile._ends_single_file(view, 0.20) is False
-    assert brain.BrainProfile._ends_single_file(view, 0.35) is True
-
-
 def test_a_stopped_car_in_the_zone_stops_us_whatever_its_lane():
     from racelab.bots.profiles import blocked_by_stopped_car
 
@@ -157,9 +129,6 @@ def test_a_stopped_car_in_the_zone_stops_us_whatever_its_lane():
     assert blocked(1, s + 0.15 / lap) is True        # other lane, in the zone, ahead of us
     assert blocked(1, (a - 0.3) % 1.0) is False     # not in the zone
     assert blocked(1, s - 0.2 / lap) is False       # behind
-
-
-# ------------------------------------------------------------------ the narrowing: forced merge + exit switch
 
 
 def _drive(track, lane, armed, seconds=6.0):
@@ -207,18 +176,6 @@ def test_an_armed_car_takes_the_other_branch_at_the_exit():
     assert {l for u, l in seen if track.forced[0][0] < u < exit_u - 0.01} == {1}
     assert {l for u, l in seen if exit_u + 0.03 < u < exit_u + 0.1} == {0}  # the moving-side branch
     assert car.armed is False
-
-
-def test_the_brain_only_asks_for_a_lane_change_a_one_way_changer_takes():
-    from racelab.bots import brain
-
-    view = {"moves": ["to_left", "both"], "lane": 0}
-    assert brain.BrainProfile._lets_through(view, 0) is False   # to_left: only the right lane's cars go
-    assert brain.BrainProfile._lets_through({**view, "lane": 1}, 0) is True
-    assert brain.BrainProfile._lets_through(view, 1) is True
-
-
-# ------------------------------------------------------------------ the slot network: each piece type's maps
 
 
 def test_each_piece_types_slot_maps_in_the_catalog():

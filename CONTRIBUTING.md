@@ -14,8 +14,9 @@ CI) refuses any `.hmf`/`.bin`/`.hex` file and disassembly listings.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e carreralib/ -e "racelab[dev,mpc,bt-serial]" -e "trackloc[dev]"
+.venv/bin/pip install -e carreralib/ -e "racelab[dev,bt-serial]" -e "addons/bots[dev,mpc]" -e "trackloc[dev]"
 cd racelab && ../.venv/bin/python -m pytest -q             # app
+cd addons/bots && ../../.venv/bin/python -m pytest -q      # bots extension: race brain, pilots, learning
 cd carreralib && ../.venv/bin/python -m pytest tests -q    # carreralib with our additions
 cd trackloc && ../.venv/bin/python -m pytest -q           # camera localisation (imports racelab, never the reverse)
 .venv/bin/racelab --sim                                    # try the UI on the virtual CU

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from racelab.bots.mpc import MPCProfile
-from racelab.bots.profiles import CONF0, Context
+from racelab_bots.mpc import MPCProfile
+from racelab.bots.profiles import Context
+from racelab_bots.corners import CONF0
 
-from .test_contacts import place, start
-from .test_corners import GEO, at_corner, use_once
+from tests.test_contacts import place, start
+from test_corners import GEO, at_corner, use_once
 
 
 def run(sim, cu, pilot, seconds, *, leader=None, on_lap=None):

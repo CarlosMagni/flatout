@@ -51,7 +51,7 @@ try:
 except ImportError as e:  # the harness imports pytest
     sys.exit(f"this benchmark reuses the test harness; install the dev extra first ({e})")
 
-from racelab.bots.mpc import MPCProfile  # noqa: E402
+from racelab_bots.mpc import MPCProfile  # noqa: E402
 from racelab.bots.profiles import CornersProfile  # noqa: E402
 
 # The grid of the phase-1 diagnosis. The last two rows match the grip assumption.

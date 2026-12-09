@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import pytest
 
-from racelab.bots.mpc import MPCProfile
+from racelab_bots.mpc import MPCProfile
 from racelab.bots.profiles import Context
 
-from .test_corners import FRESH, GEO, drive
+from test_corners import FRESH, GEO, drive
 
 
 def test_parameters_are_validated():
@@ -47,7 +47,7 @@ def test_the_cap_is_respected():
 
 
 def test_the_race_brain_lists_and_drives_with_the_mpc_pilot():
-    from racelab.bots import brain
+    from racelab_bots import brain
     from racelab.bots.profiles import profile_from_dict
 
     assert {m["name"]: m["available"] for m in brain.pilots_meta()}["mpc"] is True

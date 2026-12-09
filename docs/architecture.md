@@ -381,7 +381,7 @@ autopilot; Auto), `api` (external agent; AI). Safety:
   `fuel` (own `cars[].fuel`), `in_pit` (`cars[].pit`), `fuel_mode` / `pit_lane` (`cu`),
   `session_laps` (the lap count of a lap-target session; once it is `finishing`, the car's current
   lap), `remaining_s` (timed session) and `others` (the other cars' fresh positions);
-- the race brain (`bots/brain.py`, profile kind `brain`, see [api.md](api.md#race-brain-profile-brain))
+- the race brain (the bots extension `addons/bots`, `racelab_bots/brain.py`, profile kind `brain`, see [api.md](api.md#race-brain-profile-brain))
   wraps a pilot from its `PILOTS` registry and adds a lane planner, a pit planner and an arbiter
   behind the gates above. It asks for a lane change through the same path as the other profiles
   (`take_lane_request()` → `link.lane`), only while its car has a non-zero throttle; `brain_request()`
@@ -389,7 +389,7 @@ autopilot; Auto), `api` (external agent; AI). Safety:
 - reference laps (`bots/reference.py`): the app feeds a `ReferenceRecorder` with `state.positions` on every
   tick while a session runs, and turns the `lap` events of the people's slots into speed profiles kept by a
   `ReferenceStore` (`<data dir>/ai/references/<layout>/`). `BotManager.references` (set by the app) is the
-  lookup `Context.refs` gives the `copy` pilot (`bots/copy_pilot.py`), which follows such a profile. The
+  lookup `Context.refs` gives the `copy` pilot (`racelab_bots/copy_pilot.py`), which follows such a profile. The
   bot drawer's AI panel (`web/js/views/ai-panel.js`) shows where the positions come from, the pilot, the
   planners and these references (ops `ai.references`, `ai.reference.delete`, `ai.record`);
 - on reconnection: throttle 0 on every bot slot (the link does it before any
