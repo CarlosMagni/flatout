@@ -34,7 +34,7 @@ class Params:
     gate_sigma: float = 6.0           # IMU innovations beyond this many sigmas are skipped
     init_speed: float = 1.5           # m/s before anything is known
     # absolute fixes
-    fix_sigma_m: float = 0.03
+    fix_sigma_m: float = 0.01         # a CU crossing is the ground truth: near-certain, never gated
     fix_delay_s: float = 0.03         # CU crossing -> event on the clock
     fix_jitter_s: float = 0.02
     camera_sigma_m: float = 0.08
@@ -66,6 +66,19 @@ class Params:
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3
     publish_hz: float = 20.0
+    # clocks and late data (all learnt / automatic; here only for tuning)
+    clock_window_s: float = 10.0      # IMU node clock: window of the min(arrival - node time) offset estimate
+    cu_clock_window_s: float = 120.0  # same for the CU's cu_ts (crossings are rare)
+    link_latency_s: float = 0.002     # smallest radio / serial delay, contained in that minimum, subtracted again
+    hist_window_s: float = 0.5        # history kept per car: a measurement inside it is replayed exactly
+    late_speed_rel: float = 0.2       # older than the history: a position's sigma grows by this share of v per second of age
+    late_tau_s: float = 0.5           # ... any other kind: sigma x (1 + age / this)
+    acc_alpha: float = 0.02           # learnt source accuracy: weight of each normalised innovation
+    acc_min: float = 0.5              # the factor on a source's reported sigma stays within [acc_min, acc_max]
+    acc_max: float = 4.0
+    # confidence of a car's position: 1 at a position std dev <= conf_sigma_hi_m, 0 at >= conf_sigma_lo_m, linear between
+    conf_sigma_hi_m: float = 0.02
+    conf_sigma_lo_m: float = 0.5
 
     def update(self, new: dict[str, Any]) -> None:
         """Validate then apply; raises ValueError on an unknown key or a bad value (nothing applied)."""
@@ -93,6 +106,11 @@ class Params:
             clean[k] = v
         for k, v in clean.items():
             setattr(self, k, v)
+
+    def conf(self, sigma_m: float) -> float:
+        """The one mapping from the position standard deviation (m) to the published confidence 0..1."""
+        hi, lo = self.conf_sigma_hi_m, max(self.conf_sigma_lo_m, self.conf_sigma_hi_m + 1e-9)
+        return max(0.0, min(1.0, (lo - sigma_m) / (lo - hi)))
 
     def signs(self, node: int) -> list[int]:
         return self.axis_signs.get(str(node)) or [1] * 6

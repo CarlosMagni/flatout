@@ -1,0 +1,226 @@
+"""The sources: each one implements `measure.Source` and emits `Measurement`s to the hub.
+
+- `CuSource`: RaceLab's line crossings (T0 = sector 0);  - `CameraSource`: trackloc's `POST /camera`;
+- `ImuSource`: IMU nodes (raw samples from a transport in sources.py) -> yaw, a_y, a_x, impact;
+- `SpeedModelSource`: the bot's motor model / the human's lap-time profile -> speed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+from collections import deque
+from typing import Any
+
+from .clock import ClockMap
+from .measure import Measurement
+from .params import Params
+from .sources import RawSample, SourceUnavailable
+
+log = logging.getLogger(__name__)
+G = 9.80665
+
+
+class Node:
+    """One IMU node: raw -> SI with its axis signs, gyro bias learnt while the car stands still,
+    node clock -> host clock, link statistics."""
+
+    def __init__(self, node: int) -> None:
+        self.node = node
+        self.bias = [0.0, 0.0, 0.0]
+        self.abias = [0.0, 0.0]  # accel x, y offset, learnt with the gyro bias
+        self.last_seq: int | None = None
+        self.lost = self.n = 0
+        self.rx: deque[float] = deque()
+        self.wraps, self.t_prev, self.clock = 0, 0, ClockMap()
+        self.still_t = 0.0
+        self.still = False
+        self.gyro = [0.0, 0.0, 0.0]
+        self.last_rx: float | None = None
+        self.t_node = 0.0
+
+    def convert(self, s: RawSample, p: Params, throttle_zero: bool | None) -> tuple[float, tuple, tuple]:
+        """-> (capture time on the add-on's clock, accel m/s², gyro rad/s minus the learnt bias). `throttle_zero`: the
+        slot's throttle is known to be 0 (True), known non-zero (False) or unknown (None)."""
+        if s.t_us < self.t_prev - 2 ** 31:
+            self.wraps += 1
+        dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
+        self.t_prev = s.t_us
+        self.t_node = (s.t_us + self.wraps * 2 ** 32) / 1e6
+        self.clock.observe(self.t_node, s.rx, p.clock_window_s)
+        if self.last_seq is not None:
+            gap = (s.seq - self.last_seq) & 0xFFFF
+            if 1 < gap < 1000:
+                self.lost += gap - 1
+        self.last_seq, self.n, self.last_rx = s.seq, self.n + 1, s.rx
+        self.rx.append(s.rx)
+        while self.rx and s.rx - self.rx[0] > 1.0:
+            self.rx.popleft()
+        sg = p.signs(s.node)
+        a = tuple(sg[i] * s.a[i] / p.accel_lsb * G for i in range(3))
+        graw = [sg[3 + i] * s.g[i] / p.gyro_lsb * math.pi / 180 for i in range(3)]
+        self.gyro = graw
+        still = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
+                 and abs(math.sqrt(sum(x * x for x in a)) - G) < p.still_accel_ms2)
+        self.still_t = self.still_t + dt if still else 0.0
+        self.still = self.still_t >= p.still_min_s
+        if self.still:
+            k = min(1.0, dt / p.bias_tau_s)
+            self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
+            self.abias = [b + (x - b) * k for b, x in zip(self.abias, a[:2])]
+        a = (a[0] - self.abias[0], a[1] - self.abias[1], a[2])
+        return self.clock.to_local(self.t_node, p.link_latency_s), a, tuple(g - b for g, b in zip(graw, self.bias))
+
+    def info(self, now: float, slot: int | None) -> dict:
+        return {"node": self.node, "slot": slot, "rate_hz": len(self.rx), "lost": self.lost, "n": self.n,
+                "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
+                "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias], "accel_bias": [round(b, 3) for b in self.abias],
+                "still": self.still}
+
+
+class _Base:
+    stale_s = 5.0
+
+    def __init__(self, hub: Any) -> None:
+        self.hub = hub
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def health(self) -> dict[str, Any]:
+        return {}
+
+
+class CuSource(_Base):
+    """A CU crossing. CU sector 1 is the finish line = our sector 0 (T0), 2 / 3 = the map's Check Lanes."""
+
+    name, stale_s = "cu", 60.0
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.clock = ClockMap()
+
+    def crossing(self, slot: int, cu_sector: int, arrival: float, cu_ts: float | None = None) -> None:
+        """`arrival`: when the event reached us (add-on clock); `cu_ts`: the CU's own timestamp in ms, if the event has one.
+        Capture time = cu_ts mapped through the learnt CU clock offset; without it, arrival minus the usual delay."""
+        p = self.hub.p
+        if cu_ts is None:
+            t = arrival - p.fix_delay_s
+        else:
+            self.clock.observe(cu_ts / 1000.0, arrival, p.cu_clock_window_s)
+            t = self.clock.to_local(cu_ts / 1000.0, p.fix_delay_s)
+        self.hub.emit(Measurement(slot, t, "sector", cu_sector - 1, p.fix_sigma_m, self.name, arrival))
+
+
+class CameraSource(_Base):
+    """trackloc's positions (`s` a lap fraction, lane?, v?, off?)."""
+
+    name, stale_s = "camera", 2.0
+
+    def fixes(self, cars: list[dict[str, Any]], arrival: float, age_s: float = 0.0) -> None:
+        """`age_s`: how old the frame was when the poster sent it (its own measure, no shared clock needed)."""
+        p, tm, t = self.hub.p, self.hub.tm, arrival - max(0.0, age_s)
+        if tm is None:
+            return
+        for c in cars:
+            slot, emit = int(c["slot"]), self.hub.emit
+            emit(Measurement(slot, t, "pos", (float(c["s"]) % 1.0) * tm.L, p.camera_sigma_m, self.name, arrival))
+            if c.get("v") is not None:
+                emit(Measurement(slot, t, "speed", float(c["v"]), p.camera_v_sigma, self.name, arrival))
+            if c.get("lane") in (0, 1):
+                emit(Measurement(slot, t, "lane", c["lane"], 0.0, self.name, arrival))
+            if c.get("off") is not None:
+                emit(Measurement(slot, t, "off", float(bool(c["off"])), 0.0, self.name, arrival))
+
+
+class SpeedModelSource(_Base):
+    """The speed between fixes: a bot's motor model (driven by its throttle) or a human's lap-time profile.
+    Called by each car after it predicts (`hub.advance_hooks`); the model state itself (Motor / Profile) lives on the Car."""
+
+    name, stale_s = "model", 1.0
+
+    def start(self) -> None:
+        self.hub.advance_hooks.append(self.on_advance)
+
+    def stop(self) -> None:
+        if self.on_advance in self.hub.advance_hooks:
+            self.hub.advance_hooks.remove(self.on_advance)
+
+    def on_advance(self, car: Any, dt: float, s_old: float, imu: bool) -> None:
+        p, x = self.hub.p, car.x
+        if car.throttle is not None:
+            if not car._bot:
+                car.motor.v, car._bot = float(x[1]), True
+            v_old = car.motor.v
+            ref, sig = car.motor.step(dt, car.throttle, car.ratio()), p.model_sigma_bot
+            dv = ref - v_old
+        else:
+            car._bot = False
+            ref, sig = car.profile.at(x[0]), p.model_sigma_human
+            dv = ref - car.profile.at(s_old)
+        if not imu:  # no accelerometer: the model says how the speed moves, then its level is a measurement
+            self.hub.emit(Measurement(car.slot, car.t, "dspeed", dv, 0.0, self.name, car.t))
+        self.hub.emit(Measurement(car.slot, car.t, "speed", ref, sig * math.sqrt(max(1.0, p.model_tau_s / dt)), self.name, car.t))
+
+    def health(self) -> dict[str, Any]:
+        return {"bots": sum(1 for c in self.hub.cars.values() if c.throttle is not None)}
+
+
+class ImuSource(_Base):
+    """IMU nodes. `transport` is a receiver from sources.py (`samples()` async iterator + `health`); without
+    one, `ingest(raw)` can still be called directly."""
+
+    name, stale_s = "imu", 1.0
+
+    def __init__(self, hub: Any, transport: Any = None) -> None:
+        super().__init__(hub)
+        self.transport, self.nodes, self.error = transport, {}, None
+        self._task: asyncio.Task[Any] | None = None
+
+    def start(self) -> None:
+        if self.transport is not None:
+            self._task = asyncio.get_running_loop().create_task(self._pump())
+
+    def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+
+    async def _pump(self) -> None:
+        try:
+            async for s in self.transport.samples():
+                self.ingest(s)
+        except SourceUnavailable as e:
+            self.error = str(e)
+            log.error("%s", e)
+        except Exception as e:
+            self.error = f"stopped: {e}"
+            log.error("source stopped: %s", e)
+        else:
+            log.info("source finished")
+
+    def ingest(self, raw: RawSample) -> None:
+        hub, p = self.hub, self.hub.p
+        node = self.nodes.setdefault(raw.node, Node(raw.node))
+        slot = p.node_slots.get(str(raw.node))
+        thr = hub.throttle.get(slot) if slot is not None else None
+        t, a, g = node.convert(raw, p, None if thr is None else thr == 0)
+        if slot is None:
+            return
+        emit, n = hub.emit, self.name
+        if math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) > p.impact_ms2:
+            emit(Measurement(slot, t, "off", 1.0, 0.0, n, raw.rx))
+        emit(Measurement(slot, t, "accel", a[0], 0.0, n, raw.rx))
+        emit(Measurement(slot, t, "yaw", g[2], p.gyro_sigma, n, raw.rx))
+        emit(Measurement(slot, t, "ay", a[1], p.ay_sigma, n, raw.rx))
+
+    def health(self) -> dict[str, Any]:
+        now = time.monotonic()
+        h = {"nodes": len(self.nodes), "node_age_s": min((n.info(now, None)["age_s"] for n in self.nodes.values()), default=None)}
+        if self.error:
+            h["error"] = self.error
+        return h

@@ -50,7 +50,7 @@ class Connector:
                 if ev.name == "crossing" and "slot" in ev.data:
                     now = time.monotonic()
                     t = ev.t if abs(ev.t - now) < 2.0 else now  # same machine, same clock; else arrival time
-                    hub.crossing(ev.data["slot"], ev.data.get("sector", 1), t)
+                    hub.crossing(ev.data["slot"], ev.data.get("sector", 1), t, ev.data.get("cu_ts"))
                 elif ev.name == "track":
                     self.error = hub.set_map((ev.data or {}).get("geometry"))
 

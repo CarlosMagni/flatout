@@ -37,7 +37,7 @@ Bluetooth directly (no receiver):
 - **Reads:**
   - `meta` → `track` (the assembled map: points, length_m per lane, finish, changers, pit, sectors);
   - the WebSocket events `crossing` / `lap` (slot, sector, cu_ts), plus `state` (cars, bots).
-- **Publishes:** `track.positions` (cars: slot, s from the finish line, lane, v m/s, off) at
+- **Publishes:** `track.positions` (cars: slot, s from the finish line, lane, v m/s, off, conf 0..1) at
   20 Hz. Plus `connector.set` with its name, a status line and `ui_url` = its own page.
 - **The map:** it does NOT send `track.set`. RaceLab's map is the assembled layout.
 
@@ -48,11 +48,69 @@ RaceLab, so there is never a conflict over who owns the track.
 ## 4. Add-on's own page and API (http://127.0.0.1:8140)
 
 - `GET /`: the settings and live page, opened from the connector card in RaceLab (System, advanced
-  mode). It shows each node: link, rate, losses and live gyro, and each car: s, v, lane, off and the
-  innovation of the last fixes.
+  mode). It shows each source (state, records, outliers gated, last record), each node (link, rate, losses,
+  live gyro) and each car: s, position confidence, v, lane, off and the innovation of the last fixes.
 - `GET /api/status`: JSON of the above.
 - `GET /api/params`, `POST /api/params`: every tunable (node id -> slot, axis signs, filter noises,
   off-track thresholds, publish rate), saved to `~/.racelab/addons/imu_fusion.json`.
 - `POST /camera`: camera positions (see §3).
 
 RaceLab's MCP reaches this API through the connector card's `ui_url`.
+
+## 5. Sources: the common interface
+
+Every localisation input is a `Source` (`measure.py`) that turns what it sees into `Measurement`s and calls
+`hub.emit(m)`; the EKF (`ekf.py`) consumes them generically by `kind` and never knows who sent them. Adding a source
+(a second camera, more IMUs) means writing one class and `hub.add(it)`; the filter is not touched.
+
+`Measurement(slot, t, kind, value, sigma, source)`: `t` is the add-on's clock (`time.monotonic`) at which the value is
+true, `sigma` its standard deviation in its own unit, `source` the emitter's name.
+
+| kind | value | sigma | gated |
+|---|---|---|---|
+| `pos` | s in m along the centre line from the finish line | m | yes |
+| `sector` | CU line crossing at a known s: 0 = finish line (the CU's T0), k >= 1 = the map's k-th Check Lane | m | no |
+| `speed` | speed m/s | m/s | no |
+| `yaw` / `ay` | gyro z minus bias rad/s (= v·κ) / lateral accel m/s² (= v²·κ) | same unit | yes |
+| `accel` | forward accel m/s²: moves v between measurements, marks the IMU alive | - | no |
+| `dspeed` | change of speed (the speed model's feed-forward) | - | no |
+| `lane` / `off` | 0 or 1: a lane vote / off the track | - | no |
+
+Gating: a gated record whose innovation is beyond `gate_sigma` is down-weighted (its noise is inflated to the gate),
+never dropped, so a lost filter cannot lock itself out. Crossings are not gated: they are the reference.
+
+`Source`: `name`, `stale_s`, `start()`, `stop()`, `health() -> dict`. Implemented: `CuSource` (CU sector n -> `sector` n-1,
+timestamp minus `fix_delay_s`), `CameraSource` (`POST /camera` -> `pos`, `speed`, `lane`, `off`), `ImuSource` (a serial / BLE /
+replay transport -> `yaw`, `ay`, `accel`, `off` on impact), `SpeedModelSource` (motor model / lap profile -> `speed`, `dspeed`).
+
+Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s])`, one function `Params.conf`: 1 at
+<= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (50 cm), linear between. It is published in `track.positions`
+(optional field, see docs/api.md) and in `GET /api/status` (`cars[].conf`, plus `sources[]`: name, state ok / stale / idle,
+records, outliers gated, age, extras).
+
+### Time, late data, learnt accuracy, calibration
+
+- **One clock.** `Measurement.t` is the capture time on the add-on's clock (`time.monotonic`), never the arrival time;
+  `rx` is the arrival. IMU node time (µs, wraps) and the CU's `cu_ts` (ms, in the `crossing` event) are mapped by
+  `ClockMap` (`clock.py`): offset = minimum over a sliding window (`clock_window_s`, `cu_clock_window_s`) of
+  arrival − source time, which contains the smallest transport delay; `link_latency_s` (IMU) or `fix_delay_s` (CU) is
+  subtracted again. Drift is followed (old samples leave the window); a source clock that restarts is re-learnt after 5 far-off
+  samples. A crossing without `cu_ts` is placed at arrival − `fix_delay_s`.
+- **Camera.** `POST /camera` takes an optional top-level `age_ms`: how old the frame was when the poster sent it, measured
+  by the poster (frame grab to send). Capture = arrival − age. No shared clock is needed and nothing to keep in sync; a poster
+  that cannot say sends nothing and the camera's lag is learnt from the crossings (below).
+- **Late measurements.** Each car keeps `hist_window_s` (0.5 s) of history (state before every measurement / clock step).
+  A measurement older than the car's time goes back to its time and replays what came after (exact: the same result as if it
+  had arrived on time). Older than the history: applied at the oldest kept state, its own sigma inflated with its age
+  (a position: + `late_speed_rel`·v·age and carried forward; other kinds: × (1 + age / `late_tau_s`)). Only the
+  measurement's sigma is inflated, never the state covariance, so a late record can only reduce the uncertainty.
+- **Learnt accuracy.** Per source and kind (`pos`, `speed`, `yaw`, `ay`; not the CU, not the speed model) an exponentially
+  weighted mean (`acc_alpha`) of the normalised innovation² (`y²/S`, gated outliers excluded) scales the sigma the source reports
+  by its square root, clamped to [`acc_min`, `acc_max`] = 0.5..4.
+- **CU crossings are the anchors**: near-certain (`fix_sigma_m` = 1 cm), never gated. At each T0 crossing the car's true s is
+  known, so each `pos` source is calibrated (`calib.py`): its series read at the crossing is off by b − v·d (bias b, lag d);
+  a 2-parameter recursive least squares tracks both and later records are corrected (t − d, value − b). The other sectors'
+  sensor offsets (undocumented position inside the piece) are learnt as an EWMA of the calibrated camera's s at the crossing
+  minus the map's, bounded to ±5 cm; T0 is the datum (offset 0). Shown per source on the page ("calibration").
+- **Load.** `/api/status.load`: `cpu_share` (time inside the filter / wall time, last 5 s), `latency_ms_mean` / `_max`
+  (time to apply one measurement), `replays_s`, `records_s`. The page shows it in its top line.

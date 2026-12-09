@@ -62,8 +62,8 @@ def test_connector_publishes_positions_and_the_card():
             pos = [o for o in fake.ops if o["op"] == "track.positions"][-1]["cars"]
             assert {c["slot"] for c in pos} == {0, 1}
             for c in pos:  # RaceLab's format: s a lap fraction from the line, lane 0/1 (never null), v m/s, off bool
-                assert set(c) == {"slot", "s", "lane", "v", "off"}
-                assert 0 <= c["s"] < 1 and c["lane"] in (0, 1) and c["v"] >= 0 and c["off"] is False
+                assert set(c) == {"slot", "s", "lane", "v", "off", "conf"}
+                assert 0 <= c["conf"] <= 1 and 0 <= c["s"] < 1 and c["lane"] in (0, 1) and c["v"] >= 0 and c["off"] is False
             bot = next(c for c in pos if c["slot"] == 0)  # told by state.bots: driven by the motor model, so it moves
             assert hub.cars[0].info(time.monotonic())["inputs"]["model"] == "motor"
             assert bot["v"] > 0.2
@@ -91,6 +91,7 @@ def test_own_api(tmp_path, monkeypatch):
             assert "IMU fusion" in await (await client.get("/")).text()
             st = await (await client.get("/api/status")).json()
             assert st["map"]["length_m"] > 3 and st["nodes"] == [] and st["cars"] == []
+            assert {s["name"] for s in st["sources"]} == {"cu", "camera", "imu", "model"} and all(s["state"] == "idle" for s in st["sources"])
             r = await client.post("/api/params", json={"fix_sigma_m": 0.05, "node_slots": {"2": 4}})
             assert r.status == 200 and hub.p.fix_sigma_m == 0.05 and hub.p.node_slots == {"2": 4}
             for bad in ({"nope": 1}, {"fix_sigma_m": "x"}, {"publish_hz": 0}, {"axis_signs": {"1": [1, 1]}}):
@@ -102,6 +103,7 @@ def test_own_api(tmp_path, monkeypatch):
             st = await (await client.get("/api/status")).json()
             car = st["cars"][0]
             assert car["slot"] == 1 and car["locked"] and car["lane"] == 1 and car["inputs"]["camera_age_s"] is not None
+            assert 0 < car["conf"] < 1 and next(s for s in st["sources"] if s["name"] == "camera")["state"] == "ok"
             assert (await client.post("/camera", json={"cars": [{"s": 0.5}]})).status == 400
             # a foreign web page (Origin) or a rebinding Host is refused
             assert (await client.post("/api/params", json={}, headers={"Origin": "http://evil.example"})).status == 403

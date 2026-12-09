@@ -42,10 +42,10 @@ class TrackMap:
         return k0 + (f - int(f)) * (k1 - k0), (k1 - k0) / self.ds
 
     def fix_s(self, sector: int) -> float | None:
-        """Where the CU reports `sector`: 1 = the finish line, 2 / 3 = the map's Check Lanes."""
-        if sector == 1:
+        """Where `sector` is: 0 = the finish line (the CU's T0), k >= 1 = the map's k-th Check Lane."""
+        if sector == 0:
             return 0.0
-        return self.sectors[sector - 2] if 2 <= sector <= len(self.sectors) + 1 else None
+        return self.sectors[sector - 1] if 1 <= sector <= len(self.sectors) else None
 
     def wrap(self, d: float) -> float:
         """d into [-L/2, L/2)."""

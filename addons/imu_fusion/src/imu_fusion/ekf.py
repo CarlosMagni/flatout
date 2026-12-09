@@ -1,25 +1,33 @@
-"""One car: an EKF on [s, v, gyro z bias] fed by whatever is there.
-
-- always: absolute fixes (CU crossings, camera) and a speed model (bot: motor model driven by
-  the throttle RaceLab applies; human: lap-time profile) as a measurement of v;
-- with an IMU: yaw rate = v*kappa(s), lateral accel = v^2*kappa(s), the curve radius for the lane.
+"""One car: an EKF on [s, v, gyro z bias] fed by `Measurement`s (measure.py), by `kind`, whoever sent them:
+absolute fixes (`pos`, `sector`), speed (`speed`, and `dspeed` as the speed model's feed-forward), and the IMU's
+`yaw` (= v*kappa(s)), `ay` (= v^2*kappa(s)) and `accel`; `lane` and `off` are votes / flags.
 The lane is a log-odds `llr` (> 0 = lane 1) that IMU radius, camera and changer transitions vote on.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from collections import deque
 
 import numpy as np
 
+from .measure import Measurement
 from .params import Params
 from .speed import Motor, Profile
 from .trackmap import TrackMap
 
 
 class Car:
-    def __init__(self, slot: int, tm: TrackMap, p: Params) -> None:
+    def __init__(self, slot: int, tm: TrackMap, p: Params, hooks: list | None = None,
+                 acc: dict | None = None, sector_off: dict | None = None) -> None:
         self.slot, self.tm, self.p = slot, tm, p
+        self.acc = acc if acc is not None else {}  # shared: 'source.kind' -> EW mean of normalised innovation^2
+        self.sector_off = sector_off if sector_off is not None else {}  # shared: sector -> learnt sensor offset (m)
+        self.hist: deque = deque()  # (t_event, snapshot before it, action): the last hist_window_s, for late data
+        self.replays = 0
+        self._depth, self.replaying, self._skip_learn, self._nu2, self._y = 0, False, False, None, 0.0
+        self.hooks = hooks if hooks is not None else []  # called after each prediction: (car, dt, s_old, imu_active)
         self.x = np.array([0.0, p.init_speed, 0.0])
         self.P = np.diag([tm.L ** 2, 1.0, 0.05 ** 2])
         self.t: float | None = None
@@ -33,8 +41,10 @@ class Car:
         self._bot = False
         self.off_impact = False
         self.ax = 0.0  # forward acceleration (IMU, bias-corrected): the mean of the speed prediction
-        self.fix_t = self.imu_t = self.cam_t = None
+        self.imu_t = self.abs_t = None  # last IMU record; last absolute fix (pos / sector)
+        self.seen: dict[str, float] = {}  # source name -> time of its last record
         self.fixes = self.imu_n = 0
+        self._imu_dt, self._g = 0.0, None
         self.innov: dict[str, list[float]] = {}
 
     # ------------------------------------------------------------------ lane
@@ -63,7 +73,7 @@ class Car:
     def _kap(self) -> tuple[float, float]:
         return self.tm.kap(self.lane if self.lane_known else None, self.x[0])
 
-    def _r(self) -> float:
+    def ratio(self) -> float:
         return self.tm.ratio(self.lane if self.lane_known else None, self.x[0])
 
     def _changer_pass(self, i: int, t: float) -> None:
@@ -104,23 +114,11 @@ class Car:
         for k in range(n):
             self._predict(dt / n, self.t + dt * (k + 1) / n)
         self.t = t
-        r = self._r()
-        if self.throttle is not None:
-            if not self._bot:
-                self.motor.v, self._bot = float(self.x[1]), True
-            v_old = self.motor.v
-            ref, sig = self.motor.step(dt, self.throttle, r), self.p.model_sigma_bot
-            dv = ref - v_old
-        else:
-            self._bot = False
-            ref, sig = self.profile.at(self.x[0]), self.p.model_sigma_human
-            dv = ref - self.profile.at(s_old)
-        if not imu:  # no accelerometer: the model says how the speed moves, then its level is a measurement
-            self.x[1] = max(self.x[1] + dv, 0.0)
-        self._update("model", ref - self.x[1], [0, 1, 0], sig ** 2 * max(1.0, self.p.model_tau_s / dt))
+        for hook in self.hooks:
+            hook(self, dt, s_old, imu)
 
     def _predict(self, dt: float, t: float) -> None:
-        p, L, r = self.p, self.tm.L, self._r()
+        p, L, r = self.p, self.tm.L, self.ratio()
         s0 = self.x[0]
         self.x[0] = (s0 + r * (self.x[1] + self.ax * dt / 2) * dt) % L
         self.x[1] = max(self.x[1] + self.ax * dt, 0.0)
@@ -135,84 +133,207 @@ class Car:
                 self._changer_pass(i, t)
 
     def _update(self, name: str, y: float, H: list[float], R: float, gate: float | None = None) -> bool:
-        Hm = np.asarray(H, dtype=float)
-        PHt = self.P @ Hm
-        S = float(Hm @ PHt) + R
-        self.innov[name] = [round(y, 4), round(y * y / S, 2)]
-        if gate and y * y > gate * gate * S:  # an outlier is down-weighted, not dropped: dropping can lock a lost filter out
+        """Scalar measurement in plain floats (3x3 through numpy costs more than it saves)."""
+        P = self.P.tolist()
+        h0, h1, h2 = H
+        ph = [P[i][0] * h0 + P[i][1] * h1 + P[i][2] * h2 for i in range(3)]  # P H'
+        S = h0 * ph[0] + h1 * ph[1] + h2 * ph[2] + R
+        self.innov[name] = (y, y * y / S)  # rounded when shown
+        self._nu2, self._y = y * y / S, y
+        gated = bool(gate and y * y > gate * gate * S)
+        if gated:  # an outlier is down-weighted, not dropped: dropping can lock a lost filter out
             R += y * y / (gate * gate) - S
             S = y * y / (gate * gate)
-        K = PHt / S
-        self.x += K * y
-        A = np.eye(3) - np.outer(K, Hm)
-        self.P = A @ self.P @ A.T + R * np.outer(K, K)
-        self.x[0] %= self.tm.L
-        self.x[1] = max(self.x[1], 0.0)
-        return True
+        K = [v / S for v in ph]
+        x = self.x
+        x[0], x[1], x[2] = x[0] + K[0] * y, x[1] + K[1] * y, x[2] + K[2] * y
+        # P - P H' H P / S (K = P H' / S is the optimal gain, also for the gated, inflated R, so this equals the Joseph form)
+        self.P = np.array([[P[i][j] - K[i] * ph[j] for j in range(3)] for i in range(3)])
+        x[0] %= self.tm.L
+        x[1] = max(x[1], 0.0)
+        return gated
+
+    # ------------------------------------------------------------------ history: late measurements
+    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "imu_t", "abs_t", "_imu_dt", "_g",
+             "fixes", "imu_n", "_bot")
+
+    def _snapshot(self):
+        mo, pr = self.motor, self.profile
+        return (self.x.copy(), self.P.copy(), None if self.cost is None else list(self.cost),
+                {a: getattr(self, a) for a in self._SNAP}, (mo.g, mo.v, mo.d, mo.last), (list(pr.v), pr.last))
+
+    def _restore(self, s) -> None:
+        x, P, cost, attrs, mo, pr = s
+        self.x, self.P, self.cost = x.copy(), P.copy(), None if cost is None else list(cost)
+        for a, v in attrs.items():
+            setattr(self, a, v)
+        self.motor.g, self.motor.v, self.motor.d, self.motor.last = mo
+        self.profile.v, self.profile.last = list(pr[0]), pr[1]
+
+    def _do(self, t_event: float, action: tuple) -> bool:
+        """Run an action (a measurement or a clock advance), remembering the state before it."""
+        if self.locked:
+            self.hist.append((t_event, self._snapshot(), action))
+            while self.hist and self.hist[0][0] < (self.t or t_event) - self.p.hist_window_s:
+                self.hist.popleft()
+        self._depth += 1
+        try:
+            if action[0] == "m":
+                return self._apply(action[1])
+            self.advance(action[1])
+            return False
+        finally:
+            self._depth -= 1
+
+    def tick(self, now: float) -> None:
+        """The clock moves a car with no live IMU on."""
+        if self.locked and self.t is not None and now > self.t:
+            self._do(now, ("adv", now))
+        else:
+            self.advance(now)
+
+    def apply(self, m: Measurement) -> bool:
+        """One measurement, by kind. Returns True when it was an outlier and got gated. In order: applied now.
+        Late (older than the car's time): the car goes back to that time and replays what came after; older than
+        the history: applied at the oldest kept state with the measurement's own sigma inflated by its age."""
+        if self._depth or self.replaying:  # derived (the speed model's, from inside an advance) or being replayed
+            return self._apply(m)
+        if not self.locked or self.t is None or m.t >= self.t - 1e-6:
+            return self._do(m.t, ("m", m))
+        t_now, hist = self.t, list(self.hist)
+        i = next((k for k, h in enumerate(hist) if h[0] > m.t), None)
+        if i is not None and m.t >= hist[0][1][3]["t"] - 1e-6:  # inside the history: exact replay
+            m2, saved, base = m, hist[i:], i
+        elif hist and m.t < hist[0][1][3]["t"]:  # older than the oldest kept state
+            m2, saved, base = self._inflate(m, hist[0][1][3]["t"] - m.t, hist[0][1]), hist, 0
+        else:  # nothing newer than it was recorded: apply at the current state, a little late
+            m2, saved, base = self._inflate(m, t_now - m.t, self._snapshot()), [], None
+        self.replays += 1
+        if base is not None:
+            self._restore(hist[base][1])
+            while len(self.hist) > base:
+                self.hist.pop()
+        self._skip_learn = m2 is not m
+        try:
+            gated = self._do(m2.t, ("m", m2))
+        finally:
+            self._skip_learn = False
+        self.replaying = True
+        try:
+            for te, _, act in saved:
+                self._do(te, act)
+            if self.t < t_now:
+                self._do(t_now, ("adv", t_now))
+        finally:
+            self.replaying = False
+        return gated
+
+    def _inflate(self, m: Measurement, age: float, snap) -> Measurement:
+        """Older than the history: only the measurement's own sigma grows with its age (the state covariance is
+        never touched, so a late record can only reduce the uncertainty). A position is also carried forward."""
+        v = float(snap[0][1])
+        if m.kind == "pos":
+            return dataclasses.replace(m, t=m.t + age, value=(m.value + self.ratio() * v * age) % self.tm.L,
+                                       sigma=m.sigma + self.p.late_speed_rel * v * age)
+        if m.kind == "sector":  # _sector carries it forward by (car time - its time)
+            return dataclasses.replace(m, sigma=m.sigma + self.p.late_speed_rel * v * age)
+        return dataclasses.replace(m, t=m.t + age, sigma=m.sigma * (1 + age / self.p.late_tau_s))
 
     # ------------------------------------------------------------------ measurements
-    def fix(self, sector: int, t_event: float) -> None:
-        """A CU crossing: sector 1 = finish line, 2 / 3 = the map's Check Lanes."""
-        s_fix = self.tm.fix_s(sector)
-        if s_fix is None:
-            return
-        p, tc = self.p, t_event - self.p.fix_delay_s
+    GATED = {"pos", "yaw", "ay"}  # outliers of these are down-weighted (see _update)
+    LEARNED = {"pos", "speed", "yaw", "ay"}  # kinds whose source accuracy is learnt (the CU's crossings are the reference)
+
+    def factor(self, source: str, kind: str) -> float:
+        p = self.p
+        return min(p.acc_max, max(p.acc_min, math.sqrt(self.acc.get(f"{source}.{kind}", 1.0))))
+
+    def _apply(self, m: Measurement) -> bool:
+        learn = m.kind in self.LEARNED and m.source != "model"
+        if learn:
+            m = dataclasses.replace(m, sigma=m.sigma * self.factor(m.source, m.kind))
+        self._nu2 = None
+        gated = self._dispatch(m)
+        if learn and self._nu2 is not None and not gated and not self.replaying and not self._skip_learn:
+            key = f"{m.source}.{m.kind}"
+            self.acc[key] = (1 - self.p.acc_alpha) * self.acc.get(key, 1.0) + self.p.acc_alpha * self._nu2
+        return gated
+
+    def _dispatch(self, m: Measurement) -> bool:
+        k, p = m.kind, self.p
+        name = f"{m.source}.{k}"
+        self.seen[m.source] = m.t
+        gate = p.gate_sigma if k in self.GATED else None
+        if k == "sector":
+            return self._sector(name, m)
+        if k == "off":
+            self.off_impact = bool(m.value)
+        elif k == "lane":
+            self._vote(int(m.value), p.lane_vote_camera)
+        elif k == "dspeed":
+            self.x[1] = max(self.x[1] + m.value, 0.0)
+        elif k == "accel":
+            prev, self.imu_t = self.imu_t, m.t
+            self.imu_n += 1
+            self._imu_dt = min(0.1, m.t - prev) if prev is not None and m.t > prev else 0.0
+            if self.locked:
+                self.ax = p.ax_gain * m.value
+                self.advance(m.t)
+        elif not self.locked and k != "pos":
+            pass
+        elif k == "pos":
+            self.advance(m.t)
+            self.abs_t = m.t
+            if not self.locked:
+                self._lock(m.value, m.sigma, m.t)
+            else:
+                return self._update(name, self.tm.wrap(m.value - self.x[0]), [1, 0, 0], m.sigma ** 2, gate)
+        elif k == "speed":
+            self.advance(m.t)
+            self._update(name, m.value - self.x[1], [0, 1, 0], m.sigma ** 2)
+        elif k == "yaw":
+            kap, dk = self._kap()
+            v, rel = self.x[1], p.kappa_rel_err
+            self._g = m.value
+            return self._update(name, m.value - (v * kap + self.x[2]), [v * dk, kap, 1.0], m.sigma ** 2 + (rel * m.value) ** 2, gate)
+        elif k == "ay":
+            kap, dk = self._kap()
+            v, rel = self.x[1], p.kappa_rel_err
+            gated = self._update(name, m.value - v * v * kap, [v * v * dk, 2 * v * kap, 0.0], m.sigma ** 2 + (rel * m.value) ** 2, gate)
+            if self._g is not None:
+                self._radius_vote(self._imu_dt, self._g - self.x[2], m.value)
+            self.profile.learn(self.x[0], self.x[1])
+            return gated
+        return False
+
+    def _lock(self, s: float, sigma: float, t: float) -> None:
+        self.x[0], self.P[0, 0], self.locked = s, sigma ** 2, True
+        self.motor.anchor(s)
+        self.profile.last = (s, t)
+
+    def _sector(self, name: str, m: Measurement) -> bool:
+        """A CU crossing at a known s: the anchor (never gated). Its s is the map's plus the sensor offset learnt for
+        that sector (calib.py). Not advanced to: the car's own clock is the reference."""
+        j = int(m.value)
+        s_nom = self.tm.fix_s(j)
+        if s_nom is None:
+            return False
+        p, tc, gated = self.p, m.t, False
+        s_fix = s_nom + self.sector_off.get(j, 0.0)
         if self.t is None:
             self.t = tc
         if not self.locked:
-            self.x[0], self.P[0, 0], self.locked = s_fix, p.fix_sigma_m ** 2, True
-            self.motor.anchor(s_fix)
-            self.profile.last = (s_fix, tc)
+            self._lock(s_fix, m.sigma, tc)
             self.t = max(self.t, tc)
         else:
-            r, v = self._r(), self.x[1]
+            r, v = self.ratio(), self.x[1]
             s_meas = s_fix + r * v * (self.t - tc)  # the car moved on since the crossing
-            R = p.fix_sigma_m ** 2 + (r * v * p.fix_jitter_s) ** 2
-            self._update("fix", self.tm.wrap(s_meas - self.x[0]), [1, 0, 0], R)
+            R = m.sigma ** 2 + (r * v * p.fix_jitter_s) ** 2
+            gated = self._update(name, self.tm.wrap(s_meas - self.x[0]), [1, 0, 0], R)
             self.motor.on_fix(s_fix)
             self.profile.on_fix(s_fix, tc)
         self.off_impact = False
-        self.fix_t, self.fixes = tc, self.fixes + 1
-
-    def camera(self, t: float, s_frac: float, v: float | None, lane: int | None, off: bool | None) -> None:
-        p = self.p
-        self.advance(t)
-        s_meas = s_frac * self.tm.L
-        if not self.locked:
-            self.x[0], self.P[0, 0], self.locked = s_meas, p.camera_sigma_m ** 2, True
-            self.motor.anchor(s_meas)
-            self.profile.last = (s_meas, t)
-        else:
-            self._update("camera", self.tm.wrap(s_meas - self.x[0]), [1, 0, 0], p.camera_sigma_m ** 2)
-        if v is not None:
-            self._update("camera_v", v - self.x[1], [0, 1, 0], p.camera_v_sigma ** 2)
-        if lane in (0, 1):
-            self._vote(lane, p.lane_vote_camera)
-        if off is not None:
-            self.off_impact = bool(off)
-        self.cam_t = t
-
-    def imu(self, t: float, a: tuple[float, float, float], g: tuple[float, float, float]) -> None:
-        """One sample in SI, car axes (x forward, y left, z up); the gyro already minus its bias."""
-        p = self.p
-        prev, self.imu_t = self.imu_t, t
-        self.imu_n += 1
-        if math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) > p.impact_ms2:
-            self.off_impact = True
-        if not self.locked:
-            return
-        self.ax = p.ax_gain * a[0]
-        self.advance(t)
-        k, dk = self._kap()
-        v, rel = self.x[1], p.kappa_rel_err
-        self._update("gyro", g[2] - (v * k + self.x[2]), [v * dk, k, 1.0],
-                     p.gyro_sigma ** 2 + (rel * g[2]) ** 2, p.gate_sigma)
-        k, dk = self._kap()
-        v = self.x[1]
-        self._update("ay", a[1] - v * v * k, [v * v * dk, 2 * v * k, 0.0],
-                     p.ay_sigma ** 2 + (rel * a[1]) ** 2, p.gate_sigma)
-        self._radius_vote(min(0.1, t - prev) if prev is not None and t > prev else 0.0, g[2] - self.x[2], a[1])
-        self.profile.learn(self.x[0], self.x[1])
+        self.abs_t, self.fixes = tc, self.fixes + 1
+        return gated
 
     def _radius_vote(self, dt: float, w: float, ay: float) -> None:
         """a_y / w^2 = the radius of the line the car is on: compare with each lane's radius."""
@@ -243,16 +364,17 @@ class Car:
             return True
         if self.throttle is not None or self.imu_active(now):
             return False
-        ref = max((x for x in (self.fix_t, self.cam_t) if x is not None), default=None)
+        ref = self.abs_t
         return ref is None or now - ref > self.p.lost_laps * self.tm.L / max(self.profile.mean(), 0.2)
 
     def position(self, now: float) -> dict | None:
         if self.stale(now):
             return None
         ahead = min(max(now - self.t, 0.0), 0.2) if self.t is not None else 0.0
-        s = (self.x[0] + self._r() * self.x[1] * ahead) % self.tm.L
+        s = (self.x[0] + self.ratio() * self.x[1] * ahead) % self.tm.L
         return {"slot": self.slot, "s": round(s / self.tm.L, 5), "lane": self.lane, "v": round(float(self.x[1]), 3),
-                "off": self.off(now)}
+                "off": self.off(now),
+                "conf": round(self.p.conf(math.sqrt(self.P[0, 0])), 3)}
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731
@@ -260,9 +382,11 @@ class Car:
             "slot": self.slot, "locked": self.locked, "s": round(float(self.x[0]), 3), "v": round(float(self.x[1]), 3),
             "gyro_bias": round(float(self.x[2]), 4), "sigma_s": round(float(math.sqrt(self.P[0, 0])), 3),
             "lane": self.lane, "lane_known": self.lane_known, "lane_confidence": round(self.confidence, 3),
-            "off": self.off(now), "published": not self.stale(now), "innovation": self.innov,
-            "inputs": {"fix": {"age_s": age(self.fix_t), "n": self.fixes},
+            "off": self.off(now), "published": not self.stale(now), "innovation": {k: [round(a, 4), round(b, 2)] for k, (a, b) in self.innov.items()},
+            "conf": round(self.p.conf(math.sqrt(self.P[0, 0])), 3),
+            "inputs": {"fix": {"age_s": age(self.seen.get("cu")), "n": self.fixes},
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
-                       "imu": self.imu_active(now), "imu_age_s": age(self.imu_t), "camera_age_s": age(self.cam_t)},
+                       "imu": self.imu_active(now), "imu_age_s": age(self.imu_t), "camera_age_s": age(self.seen.get("camera")),
+                       "sources": {k: age(v) for k, v in self.seen.items()}},
         }

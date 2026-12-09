@@ -8,7 +8,7 @@ h1{font-size:18px;margin:0 0 4px}h2{font-size:13px;text-transform:uppercase;lett
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:4px 10px 4px 0;white-space:nowrap}th{color:var(--dim);font-weight:500}
 .chip{display:inline-block;padding:0 7px;border-radius:9px;border:1px solid var(--line);margin-right:4px;font-size:12px;color:var(--dim)}
-.chip.on{color:var(--ok);border-color:var(--ok)}.bad{color:var(--bad)}.dim{color:var(--dim)}
+.chip.on{color:var(--ok);border-color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}.dim{color:var(--dim)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 16px}
 label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px}
 input,textarea{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 6px;font:inherit}
@@ -17,6 +17,7 @@ button{background:var(--acc);color:#07111f;border:0;border-radius:6px;padding:6p
 </style></head><body>
 <h1>IMU fusion</h1><div id="top" class="dim"></div>
 <h2>Cars</h2><div class="panel"><table id="cars"></table></div>
+<h2>Sources</h2><div class="panel"><table id="sources"></table></div>
 <h2>Nodes</h2><div class="panel"><table id="nodes"></table></div>
 <h2>Parameters</h2><div class="panel"><div id="params" class="grid"></div><p><button id="save">Save</button> <span id="msg" class="dim"></span></p></div>
 <script>
@@ -28,16 +29,21 @@ function chip(text,on){const s=document.createElement("span");s.className="chip"
 function inputs(i){const w=document.createElement("span");
   w.append(chip("fix"+(i.fix.age_s==null?"":" "+i.fix.age_s+"s"),i.fix.age_s!=null&&i.fix.age_s<30),
     chip(i.model==="motor"?"motor g="+fmt(i.gain):"profile",true),chip("IMU",i.imu),chip("camera",i.camera_age_s!=null&&i.camera_age_s<2));return w}
+function confbar(x){const s=document.createElement("span");s.className=x>=.7?"":x>=.3?"warn":"bad";s.textContent=fmt(x);return s}
 function lane(c){return c.lane_known?String(c.lane):"~"+c.lane+" (unsure)"}
 async function status(){
   try{const s=await (await fetch("api/status")).json();
     $("top").textContent=(s.map?"map "+s.map.length_m+" m, "+s.map.sectors+" sectors, "+s.map.changers+" changers":"no map yet")+
       " | RaceLab: "+(s.racelab?s.racelab.state+(s.racelab.error?" ("+s.racelab.error+")":""):"off")+" | source: "+(s.source||"none (crossings + speed model)")+
+      (s.load?" | load "+(100*s.load.cpu_share).toFixed(1)+" % of a core, "+fmt(s.load.latency_ms_mean,3)+" ms/record (max "+fmt(s.load.latency_ms_max,3)+"), "+s.load.replays_s+" replays/s":"")+
       (s.receiver&&s.receiver.packets_s!=null?" | receiver "+s.receiver.packets_s+"/s, lost "+s.receiver.lost_s:"");
-    const cars=$("cars");cars.replaceChildren(row(["slot","s (m)","±","v (m/s)","lane","conf.","off","inputs","last innovations"],1));
+    const cars=$("cars");cars.replaceChildren(row(["slot","s (m)","±","v (m/s)","pos. conf.","lane","lane conf.","off","inputs","last innovations"],1));
     for(const c of s.cars){const inn=Object.entries(c.innovation).map(([k,v])=>k+" "+v[0]).join("  ");
-      const tr=row([c.slot,c.locked?fmt(c.s):"waiting for a fix",fmt(c.sigma_s),fmt(c.v),lane(c),fmt(c.lane_confidence),c.off?"OFF":"",inputs(c.inputs),inn]);
+      const tr=row([c.slot,c.locked?fmt(c.s):"waiting for a fix",fmt(c.sigma_s),fmt(c.v),confbar(c.conf),lane(c),fmt(c.lane_confidence),c.off?"OFF":"",inputs(c.inputs),inn]);
       if(c.off)tr.className="bad";cars.appendChild(tr)}
+    const src=$("sources");src.replaceChildren(row(["source","state","records","outliers","last","delay","accuracy","calibration","details"],1));
+    for(const x of s.sources){const {name,state,n,gated,age_s,delay_ms,accuracy,calibration,...rest}=x;const st=document.createElement("span");st.className=state==="ok"?"ok":state==="stale"?"warn":"dim";st.textContent=state;
+      src.appendChild(row([name,st,n,gated,age_s==null?"-":age_s+" s",delay_ms==null?"-":delay_ms+" ms",accuracy||"-",calibration||"-",Object.entries(rest).map(([k,v])=>k+" "+(v==null?"-":v)).join("  ")]))}
     const nodes=$("nodes");nodes.replaceChildren(row(["node","slot","rate","lost","age","gyro (rad/s)","bias","still"],1));
     for(const n of s.nodes)nodes.appendChild(row([n.node,n.slot==null?"-":n.slot,n.rate_hz+" Hz",n.lost,fmt(n.age_s,1)+" s",n.gyro.map(x=>fmt(x,2)).join(" "),n.bias.map(x=>fmt(x,3)).join(" "),n.still?"yes":""]));
     if(!s.nodes.length)nodes.appendChild(row(["no IMU node yet: positions come from the crossings and the speed model"]));

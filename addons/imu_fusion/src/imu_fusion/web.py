@@ -61,11 +61,14 @@ def make_app(hub: Hub, connector: Connector | None = None, source: Any = None, s
         try:
             body = await request.json()
             cars = body["cars"]
+            age = float(body.get("age_ms", 0)) / 1000.0
+            if not 0 <= age < 60:
+                raise ValueError
             for c in cars:
                 int(c["slot"]), float(c["s"])
         except (ValueError, TypeError, KeyError):
-            return web.json_response({"ok": False, "error": "body: {cars: [{slot, s, lane?, v?, off?}]}"}, status=400)
-        hub.camera(cars, time.monotonic())
+            return web.json_response({"ok": False, "error": "body: {cars: [{slot, s, lane?, v?, off?}], age_ms?}"}, status=400)
+        hub.camera(cars, time.monotonic(), age)
         return web.json_response({"ok": True})
 
     app.add_routes([web.get("/", page), web.get("/api/status", status), web.get("/api/params", get_params),

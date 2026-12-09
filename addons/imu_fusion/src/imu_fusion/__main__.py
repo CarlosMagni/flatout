@@ -12,22 +12,11 @@ from aiohttp import web
 from . import params as params_mod
 from .hub import Hub
 from .link import Connector
-from .sources import BleSource, ReplaySource, SerialSource, SourceUnavailable
+from .inputs import ImuSource
+from .sources import BleSource, ReplaySource, SerialSource
 from .web import make_app
 
 log = logging.getLogger("imu_fusion")
-
-
-async def pump(source, hub: Hub) -> None:
-    try:
-        async for s in source.samples():
-            hub.ingest(s)
-    except SourceUnavailable as e:
-        log.error("%s", e)
-    except Exception as e:
-        log.error("source stopped: %s", e)
-    else:
-        log.info("source finished")
 
 
 async def main(args: argparse.Namespace) -> None:
@@ -40,10 +29,13 @@ async def main(args: argparse.Namespace) -> None:
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", args.port).start()
     log.info("page: %s  (%s)", ui_url, "IMU source" if source else "no IMU: crossings + speed model")
-    tasks = [asyncio.create_task(c) for c in (pump(source, hub) if source else None, conn.run() if conn else None) if c]
+    if source:
+        hub.add(ImuSource(hub, source))  # starts pumping the receiver's samples into the hub
+    tasks = [asyncio.create_task(conn.run())] if conn else []
     try:
         await asyncio.Event().wait()
     finally:
+        hub.stop()
         for t in tasks:
             t.cancel()
         await runner.cleanup()

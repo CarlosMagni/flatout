@@ -5,6 +5,9 @@ An outside add-on, like `trackloc`: it connects to RaceLab's WebSocket and publi
 The wire contract with the car nodes / receiver is [SPEC.md](SPEC.md). It never sends `track.set`: the
 map is RaceLab's assembled layout (`meta.track`).
 
+Every input is a `Source` emitting `Measurement`s to the hub (kinds, gating and `conf`: [SPEC.md §5](SPEC.md)), so a new
+camera or more IMUs plug in without touching the filter.
+
 It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, fed by whatever is there.
 
 | input | what it gives |
@@ -16,6 +19,13 @@ It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, 
 | camera (`POST /camera`) | absolute fix (+ speed, lane) |
 | lane | log-odds votes: IMU curve radius (a_y/ω² against each lane's radius), camera lane, and a bot's lane request at a changer (the map's `changer_moves`); the published lane flips only past a hysteresis |
 | `off` | an impact (|a| over a threshold) or no IMU sample for 300 ms; cleared by the next fix |
+
+Time is one clock: every record carries its capture time, source clocks (IMU node, CU `cu_ts`) are learnt automatically, late
+data is replayed or applied with its own sigma inflated, a source's accuracy and a camera's lag / bias are learnt from the CU's
+crossings, nothing to set (SPEC.md §5). `POST /camera` accepts an optional `age_ms` (age of the frame at send time).
+
+Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 50 cm, thresholds
+`conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
 `track.positions` never carries `lane: null`: an unsure lane is published as the most likely one, and
 the page / `GET /api/status` show `lane_known` and `lane_confidence`. A human car with no IMU and no
@@ -35,7 +45,7 @@ python -m imu_fusion --replay imu.txt [--speed 4] [--racelab '']
 `--racelab` defaults to `http://127.0.0.1:8130` (`--token` if RaceLab has one); the page is on
 `http://127.0.0.1:8140/` (`--port`). Open it from the connector card in RaceLab (System, advanced mode).
 
-* `GET /` page: per car s, v, lane + confidence, off, the active inputs (fix, motor/profile, IMU, camera) and the
+* `GET /` page: per source state, records, outliers; per car s, position confidence, v, lane + its confidence, off, the active inputs (fix, motor/profile, IMU, camera) and the
   last innovations; per node link rate, losses, live gyro, learnt bias; every parameter editable.
 * `GET /api/status`, `GET|POST /api/params` (saved to `~/.racelab/addons/imu_fusion.json`), `POST /camera`
   (`{"cars": [{slot, s, lane?, v?, off?}]}`, the body of `track.positions`).
@@ -71,3 +81,27 @@ et enregistrés dans `~/.racelab/addons/imu_fusion.json`.
 Run trackloc with `--fusion-url http://127.0.0.1:8140/camera`. Its positions then reach this
 add-on as camera fixes, weighed against the crossings, the IMU and the speed model, instead of
 going to RaceLab directly. RaceLab gets one fused position per car and keeps the assembled map.
+
+## Firmware
+
+PlatformIO projects (Arduino, ESP32-C3) in `firmware/`: `node/` rides on the car, `receiver/` plugs into the computer.
+`firmware/check_packet.py` checks the byte layout against SPEC.md and this add-on's parser
+(`.venv/bin/python addons/imu_fusion/firmware/check_packet.py`).
+
+**Wiring** (ESP32-C3 to MPU-6050 breakout): `3V3` to `VCC`, `GND` to `GND`, `GPIO8` to `SDA`, `GPIO9` to `SCL`
+(pins in `firmware/node/src/config.h`). `AD0` to GND gives address `0x68`, to 3V3 gives `0x69` (`MPU_ADDR`).
+
+**Settings**: everything is in `firmware/node/src/config.h` (or `build_flags = -DNODE_ID=3 ...` in `node/platformio.ini`):
+`NODE_ID` (1..8, unique per car, matched to a slot in the add-on page), `PIN_SDA`/`PIN_SCL`, `MPU_ADDR`,
+`CAR_AXIS`/`CAR_SIGN` (chip axes to car x forward, y left, z up), `TRANSPORT` (`TR_ESPNOW`, `TR_BLE`, `TR_ESPNOW | TR_BLE`),
+`WIFI_CHANNEL` (the receiver's `WIFI_CHANNEL` must be the same).
+
+**Flash**:
+```bash
+cd addons/imu_fusion/firmware/node     && pio run -t upload    # once per car, with its own NODE_ID
+cd addons/imu_fusion/firmware/receiver && pio run -t upload
+```
+
+**Run**: plug the receiver in, find its port (`ls /dev/cu.usbmodem*`), then
+`python -m imu_fusion --serial /dev/cu.usbmodem1101`. The receiver prints `#` comments, one `I,...` line per packet
+and an `H,...` line each second. For a node used over BLE alone, set `TRANSPORT TR_BLE` and run `python -m imu_fusion --ble`.

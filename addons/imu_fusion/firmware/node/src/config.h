@@ -1,0 +1,42 @@
+// All compile-time settings of the car node. Override any of them with -D... in platformio.ini.
+#pragma once
+
+#ifndef NODE_ID
+#define NODE_ID 1          // 1..8, one per car, must be unique
+#endif
+#ifndef PIN_SDA
+#define PIN_SDA 8
+#endif
+#ifndef PIN_SCL
+#define PIN_SCL 9
+#endif
+#ifndef MPU_ADDR
+#define MPU_ADDR 0x68      // 0x68 (AD0 low) or 0x69 (AD0 high)
+#endif
+
+// Car axes: x forward, y left, z up. CAR_AXIS[i] = which chip axis (0=X,1=Y,2=Z) feeds car axis i,
+// CAR_SIGN[i] = +1 or -1. Same remap for accel and gyro. Default: chip mounted flat, chip X forward,
+// chip Y left, chip Z up. Right-handed in, right-handed out: keep det(remap) = +1.
+#ifndef CAR_AXIS
+#define CAR_AXIS {0, 1, 2}
+#endif
+#ifndef CAR_SIGN
+#define CAR_SIGN {1, 1, 1}
+#endif
+
+// Transport: 1 = ESP-NOW to the receiver, 2 = BLE notify, 3 = both.
+#define TR_ESPNOW 1
+#define TR_BLE 2
+#ifndef TRANSPORT
+#define TRANSPORT TR_ESPNOW
+#endif
+#ifndef WIFI_CHANNEL
+#define WIFI_CHANNEL 1     // must equal the receiver's
+#endif
+#ifndef TX_POWER_QDBM
+#define TX_POWER_QDBM 34   // WiFi TX power in 0.25 dBm (34 = 8.5 dBm): plenty for a track, saves battery
+#endif
+
+#define SAMPLE_PERIOD_US 10000  // 100 Hz
+
+static_assert(NODE_ID >= 1 && NODE_ID <= 8, "NODE_ID must be 1..8");

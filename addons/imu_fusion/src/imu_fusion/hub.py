@@ -1,78 +1,20 @@
-"""The core, no I/O: nodes' raw samples + RaceLab's crossings / state + camera -> cars."""
+"""The core, no I/O: the sources' measurements (measure.py) -> one EKF per car -> positions with a confidence."""
 
 from __future__ import annotations
 
-import math
+import statistics
 import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
 
+from .calib import Calib
 from .ekf import Car
+from .inputs import G, CameraSource, CuSource, ImuSource, Node, SpeedModelSource  # noqa: F401  (G, Node re-exported)
+from .measure import Measurement, Source
 from .params import Params
 from .sources import RawSample
 from .trackmap import TrackMap
-
-G = 9.80665
-
-
-class Node:
-    """One IMU node: raw -> SI with its axis signs, gyro bias learnt while the car stands still,
-    node clock -> host clock, link statistics."""
-
-    def __init__(self, node: int) -> None:
-        self.node = node
-        self.bias = [0.0, 0.0, 0.0]
-        self.abias = [0.0, 0.0]  # accel x, y offset, learnt with the gyro bias
-        self.last_seq: int | None = None
-        self.lost = self.n = 0
-        self.rx: deque[float] = deque()
-        self.wraps, self.t_prev, self.offset = 0, 0, None
-        self.still_t = 0.0
-        self.still = False
-        self.gyro = [0.0, 0.0, 0.0]
-        self.last_rx: float | None = None
-        self.t_node = 0.0
-
-    def convert(self, s: RawSample, p: Params, throttle_zero: bool | None) -> tuple[float, tuple, tuple]:
-        """-> (host time, accel m/s², gyro rad/s minus the learnt bias). `throttle_zero`: the
-        slot's throttle is known to be 0 (True), known non-zero (False) or unknown (None)."""
-        if s.t_us < self.t_prev - 2 ** 31:
-            self.wraps += 1
-        dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
-        self.t_prev = s.t_us
-        self.t_node = (s.t_us + self.wraps * 2 ** 32) / 1e6
-        d = s.rx - self.t_node
-        # the smallest host-minus-node difference is the one with the least transport delay
-        self.offset = d if self.offset is None or d < self.offset else self.offset + (d - self.offset) * 1e-3
-        if self.last_seq is not None:
-            gap = (s.seq - self.last_seq) & 0xFFFF
-            if 1 < gap < 1000:
-                self.lost += gap - 1
-        self.last_seq, self.n, self.last_rx = s.seq, self.n + 1, s.rx
-        self.rx.append(s.rx)
-        while self.rx and s.rx - self.rx[0] > 1.0:
-            self.rx.popleft()
-        sg = p.signs(s.node)
-        a = tuple(sg[i] * s.a[i] / p.accel_lsb * G for i in range(3))
-        graw = [sg[3 + i] * s.g[i] / p.gyro_lsb * math.pi / 180 for i in range(3)]
-        self.gyro = graw
-        still = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
-                 and abs(math.sqrt(sum(x * x for x in a)) - G) < p.still_accel_ms2)
-        self.still_t = self.still_t + dt if still else 0.0
-        self.still = self.still_t >= p.still_min_s
-        if self.still:
-            k = min(1.0, dt / p.bias_tau_s)
-            self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
-            self.abias = [b + (x - b) * k for b, x in zip(self.abias, a[:2])]
-        a = (a[0] - self.abias[0], a[1] - self.abias[1], a[2])
-        return self.t_node + self.offset, a, tuple(g - b for g, b in zip(graw, self.bias))
-
-    def info(self, now: float, slot: int | None) -> dict:
-        return {"node": self.node, "slot": slot, "rate_hz": len(self.rx), "lost": self.lost, "n": self.n,
-                "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
-                "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias], "accel_bias": [round(b, 3) for b in self.abias],
-                "still": self.still}
 
 
 class Hub:
@@ -80,13 +22,73 @@ class Hub:
         self.p, self.clock = params, clock
         self.tm: TrackMap | None = None
         self.cars: dict[int, Car] = {}
-        self.nodes: dict[int, Node] = {}
         self.throttle: dict[int, int | None] = {}
         self.health: dict[str, int] = {}
+        self.advance_hooks: list[Callable[..., None]] = []
+        self.acc: dict[str, float] = {}  # learnt source accuracy, see Car.factor
+        self.sector_off: dict[int, float] = {}  # learnt sensor offset per sector, m
+        self.calib = Calib(self)
+        self._load: deque[tuple[float, float, bool, int]] = deque()  # (wall time, seconds spent, a measurement?, replays)
+        self.sources: dict[str, Source] = {}
+        self.stats: dict[str, dict[str, Any]] = {}  # per source: records, outliers gated, last record (add-on clock)
+        for s in (CuSource(self), CameraSource(self), ImuSource(self), SpeedModelSource(self)):
+            self.add(s)
+
+    def add(self, source: Source) -> None:
+        """Register (replacing a source of the same name) and start a source."""
+        if source.name in self.sources:
+            self.sources[source.name].stop()
+        self.sources[source.name] = source
+        self.stats.setdefault(source.name, {"n": 0, "gated": 0, "last": None, "delay": deque(maxlen=64)})
+        source.start()
+
+    def stop(self) -> None:
+        for s in self.sources.values():
+            s.stop()
+
+    def emit(self, m: Measurement) -> None:
+        """Every source's way in."""
+        car = self.car(m.slot)
+        if car is None:
+            return
+        raw = m
+        if m.kind == "pos":
+            m = self.calib.correct(m)  # the source's learnt lag and bias
+        st = self.stats.setdefault(m.source, {"n": 0, "gated": 0, "last": None, "delay": deque(maxlen=64)})
+        if not car.replaying:
+            st["n"] += 1
+            st["last"] = self.clock()
+            st["delay"].append((self.clock() if m.rx is None else m.rx) - raw.t)
+        t0, r0, top = time.perf_counter(), car.replays, not car._depth and not car.replaying
+        st["gated"] += car.apply(m)
+        if top:  # not the speed model's records, produced inside an advance
+            self._note(time.perf_counter() - t0, True, car.replays - r0)
+        if m.kind == "sector" and (s := self.tm.fix_s(int(m.value))) is not None:
+            self.calib.on_sector(m.slot, int(m.value), m.t, s, float(car.x[1]))
+
+    def _note(self, dur: float, meas: bool, replays: int = 0) -> None:
+        now = self.clock()
+        self._load.append((now, dur, meas, replays))
+        while self._load and self._load[0][0] < now - 5.0:
+            self._load.popleft()
+
+    def load(self) -> dict:
+        """The filter's own cost over the last 5 s: share of one core, time per measurement (mean / max), replays per second."""
+        now = self.clock()
+        rows = [r for r in self._load if r[0] >= now - 5.0]
+        d = [r[1] for r in rows if r[2]]
+        return {"cpu_share": round(sum(r[1] for r in rows) / 5.0, 4), "latency_ms_mean": round(1000 * sum(d) / len(d), 3) if d else None,
+                "latency_ms_max": round(1000 * max(d), 3) if d else None, "replays_s": round(sum(r[3] for r in rows) / 5.0, 2),
+                "records_s": round(len(d) / 5.0, 1)}
+
+    @property
+    def nodes(self) -> dict[int, Any]:
+        return self.sources["imu"].nodes
 
     def set_map(self, geometry: dict[str, Any] | None) -> str | None:
         """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text."""
-        self.cars = {}
+        self.cars, self.sector_off = {}, {}
+        self.calib.reset()
         try:
             self.tm = TrackMap(geometry) if geometry else None
         except (ValueError, KeyError, TypeError) as e:
@@ -98,7 +100,7 @@ class Hub:
         if self.tm is None:
             return None
         if slot not in self.cars:
-            c = self.cars[slot] = Car(slot, self.tm, self.p)
+            c = self.cars[slot] = Car(slot, self.tm, self.p, self.advance_hooks, self.acc, self.sector_off)
             c.set_throttle(self.throttle.get(slot))
         return self.cars[slot]
 
@@ -117,39 +119,46 @@ class Hub:
                 car.set_throttle(thr)
                 car.set_lane_request(bool(b.get("lane_pending")) and thr is not None, now)
 
-    def crossing(self, slot: int, sector: int, t: float) -> None:
-        car = self.car(slot)
-        if car:
-            car.fix(sector, t)
+    # thin entry points for the connector / web / tests; the sources do the work
+    def crossing(self, slot: int, sector: int, t: float, cu_ts: float | None = None) -> None:
+        """A CU crossing (CU sector numbering: 1 = finish line) that reached us at `t`, with the CU's `cu_ts` (ms) if known."""
+        self.sources["cu"].crossing(slot, sector, t, cu_ts)
 
-    def camera(self, cars: list[dict[str, Any]], t: float) -> None:
-        for c in cars:
-            car = self.car(int(c["slot"]))
-            if car:
-                car.camera(t, float(c["s"]) % 1.0, c.get("v"), c.get("lane"), c.get("off"))
+    def camera(self, cars: list[dict[str, Any]], t: float, age_s: float = 0.0) -> None:
+        self.sources["camera"].fixes(cars, t, age_s)
 
     def ingest(self, raw: RawSample) -> None:
-        node = self.nodes.setdefault(raw.node, Node(raw.node))
-        slot = self.p.node_slots.get(str(raw.node))
-        thr = self.throttle.get(slot) if slot is not None else None
-        t, a, g = node.convert(raw, self.p, None if thr is None else thr == 0)
-        car = self.car(slot) if slot is not None else None
-        if car:
-            car.imu(t, a, g)
+        self.sources["imu"].ingest(raw)
 
     def tick(self, now: float) -> list[dict]:
         """Cars without a live IMU are advanced by the clock; returns the positions to publish."""
-        out = []
+        out, t0 = [], time.perf_counter()
         for car in self.cars.values():
             if not car.imu_active(now):
-                car.advance(now)
+                car.tick(now)
             pos = car.position(now)
             if pos:
                 out.append(pos)
+        self._note(time.perf_counter() - t0, False)
+        return out
+
+    def source_info(self, now: float) -> list[dict]:
+        out = []
+        for name, s in self.sources.items():
+            st = self.stats[name]
+            age = None if st["last"] is None else round(self.clock() - st["last"], 2)
+            state = "idle" if age is None else "stale" if age > s.stale_s else "ok"
+            delay = round(1000 * statistics.median(st["delay"])) if st["delay"] else None
+            acc = " ".join(f"{k.split('.', 1)[1]} x{max(self.p.acc_min, min(self.p.acc_max, v ** 0.5)):.2f}"
+                           for k, v in sorted(self.acc.items()) if k.startswith(name + "."))
+            out.append({"name": name, "state": state, "n": st["n"], "gated": st["gated"], "age_s": age, "delay_ms": delay,
+                        "accuracy": acc, "calibration": self.calib.describe(name, self.sector_off if name == "cu" else None),
+                        **s.health()})
         return out
 
     def status(self, now: float) -> dict:
         return {"map": None if self.tm is None else {"length_m": round(self.tm.L, 3), "sectors": len(self.tm.sectors),
                                                       "changers": len(self.tm.changers)},
+                "sources": self.source_info(now), "load": self.load(),
                 "nodes": [n.info(now, self.p.node_slots.get(str(i))) for i, n in sorted(self.nodes.items())],
                 "cars": [c.info(now) for _, c in sorted(self.cars.items())], "receiver": self.health}
