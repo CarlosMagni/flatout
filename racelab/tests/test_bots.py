@@ -249,3 +249,23 @@ def test_empty_tank_laps_do_not_teach_profiles(env):
     bots.tick(empty)
     assert link.sent[0] == 8  # no runaway on an empty-tank lap
     assert bots.snapshot()[0]["fuel_empty"] is True
+
+
+def test_the_profiles_see_every_position_field_and_never_a_car_on_the_other_road(env):
+    bots, _link, clock = env
+    bots.set_profile(0, {"kind": "brain", "pilot": "mpc"})
+    bots.take(0, "profile")
+    seen = []
+    slot = next(s for s in bots.slots if s.slot == 0)
+    slot.profile.output = lambda ctx: seen.append(ctx) or 0
+    cars = [{"slot": 0, "pit": False}, {"slot": 1, "pit": True}, {"slot": 2, "pit": False}]
+    pos = {"source": "sim", "age_ms": 0, "stale": False,
+           "cars": [{"slot": k, "s": 0.1 * k, "lane": 1, "v": 0.0, "off": k == 2, "blocks": [0], "hit": 1, "conf": 0.9}
+                    for k in range(3)]}
+    bots.tick(snap(cars=cars), pos)
+    ctx = seen[-1]
+    assert [o["slot"] for o in ctx.others] == [2]  # the car refuelling in the pit lane is not on our road
+    assert ctx.others[0]["blocks"] == [0] and ctx.pos["hit"] == 1 and ctx.pos["conf"] == 0.9
+    cars[0]["pit"] = True  # now we are in the pit lane: only the cars in it count
+    bots.tick(snap(cars=cars), pos)
+    assert [o["slot"] for o in seen[-1].others] == [1]

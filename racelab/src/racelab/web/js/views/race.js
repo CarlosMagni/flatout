@@ -8,6 +8,7 @@ import { FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, To
 import { hub } from "../input.js";
 import { aiPanel } from "./ai-panel.js";
 import { ConnectChooser } from "./connect.js";
+import { along, drawTrack } from "./track-draw.js";
 
 const QUICK_RACE_LAPS = 10;
 const QUICK_QUALIFYING_MIN = 5;
@@ -24,6 +25,7 @@ export class RaceView {
     this.off.push(onEvent("track", (data) => {
       if (store.meta) store.meta.track = data.geometry;
       this.track = null;
+      plans.clear(); // the layout in use may have been saved again
       this.mapBox.querySelector(".trackmap").replaceChildren();
     }));
   }
@@ -372,6 +374,7 @@ export class RaceView {
     setText(this.mapSource, pos?.stale ? t("track.stale") : label);
     this.mapSource.title = t("track.source", { label });
     this.mapSource.className = `chip map-source${pos?.stale ? " caution" : ""}`;
+    if (this.track && this.track.layout !== store.meta?.layout) this.track = null; // another layout: redraw
     if (!this.track) this.track = new TrackMap(this.mapBox.querySelector(".trackmap"), geo);
     this.track.update(pos?.cars || [], state.cars, !!pos?.stale);
   }
@@ -754,25 +757,39 @@ function mapEditor(v) {
 
 // ------------------------------------------------------------ drawn track
 
+// the build of an assembled layout and the piece catalog, by layout name (null: not assembled)
+const plans = new Map();
+let catalog = null;
+function planOf(name) {
+  if (!plans.has(name)) {
+    plans.set(name, (async () => {
+      try {
+        catalog ||= await request("assembler.catalog");
+        const { build } = await request("assembler.get", { name });
+        return build?.geometry?.points?.length ? build : null;
+      } catch { return null; }
+    })());
+  }
+  return plans.get(name);
+}
+
 class TrackMap {
   constructor(box, geo) {
+    this.box = box;
     this.geo = geo;
+    this.layout = store.meta?.layout;
+    this.finish = geo.finish ?? 0;
+    this.r = 2.3;
+    this.dots = new Map();
+    this.cars = s("g");
     const pts = geo.points.map(([x, y]) => [x * 100, -y * 100]); // y axis pointing up
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const pad = 6;
     const minx = Math.min(...xs) - pad, miny = Math.min(...ys) - pad;
     const w = Math.max(...xs) - minx + pad, hgt = Math.max(...ys) - miny + pad;
-    this.pts = pts;
-    this.cum = [0];
-    for (let i = 1; i <= pts.length; i++) {
-      const a = pts[i - 1], b = pts[i % pts.length];
-      this.cum.push(this.cum[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
-    }
-    this.total = this.cum[this.cum.length - 1];
-    this.off = (geo.lane_offset ?? 0.012) * 100;
+    this.path(pts, (geo.lane_offset ?? 0.012) * 100);
     const d = `M${pts.map((p) => p.join(",")).join("L")}Z`;
     const lane = (k) => `M${pts.map((_, i) => this.at(this.cum[i] / this.total, k).join(",")).join("L")}Z`;
-    this.cars = s("g");
     const svg = s("svg", { viewBox: `${minx} ${miny} ${w} ${hgt}` },
       s("path", { class: "surface", d, "stroke-width": this.off * 4.2 }),
       geo.pit ? s("path", { class: "pitzone", d: this.segment(geo.pit[0], geo.pit[1], 2.6) }) : null,
@@ -781,7 +798,49 @@ class TrackMap {
       this.finishLine(geo.finish ?? 0),
       this.cars);
     box.replaceChildren(svg);
-    this.dots = new Map();
+    // an assembled layout (virtual CU or the layout's own shape): draw it like the track editor does
+    if (this.layout && (geo.source === "sim" || geo.source === "layout")) {
+      planOf(this.layout).then((build) => { if (build && box.firstChild === svg) this.plan(build); });
+    }
+  }
+
+  // the centre line (SVG frame, closed) and the half lane spacing: where `at` puts a car
+  path(pts, off) {
+    this.pts = pts;
+    this.off = off;
+    this.cum = [0];
+    for (let i = 1; i <= pts.length; i++) {
+      const a = pts[i - 1], b = pts[i % pts.length];
+      this.cum.push(this.cum[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    this.total = this.cum[this.cum.length - 1];
+  }
+
+  // the editor's drawing of the build (plan mm, y up; the geometry is in metres, same frame), cars on top
+  plan(build) {
+    const g = build.geometry;
+    this.path(g.points.map(([x, y]) => [x * 1000, -y * 1000]), g.lane_offset * 1000);
+    this.finish = g.finish ?? 0;
+    this.r = 60;
+    // the drawn lanes, piece by piece in circuit order, with each piece's centre-line length
+    const len = (pts) => pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
+    let acc = 0;
+    this.segs = (build.order || build.pieces.map((_, i) => i)).map((i) => {
+      const p = build.pieces[i];
+      const l = len(p.lanes[0].map((q, k) => [(q[0] + p.lanes[1][k][0]) / 2, (q[1] + p.lanes[1][k][1]) / 2]));
+      return { from: (acc += l) - l, len: l, lanes: p.lanes };
+    });
+    this.segTotal = acc;
+    this.pitLane = build.pit_lane?.lane;
+    this.pitSpan = g.pit;
+    const xs = [0], ys = [0];
+    for (const p of build.pieces) for (const [x, y] of p.outline) { xs.push(x); ys.push(y); }
+    for (const [x, y] of build.pit_lane?.band || []) { xs.push(x); ys.push(y); }
+    const pad = 250, minx = Math.min(...xs) - pad, maxx = Math.max(...xs) + pad, miny = Math.min(...ys) - pad, maxy = Math.max(...ys) + pad;
+    this.cars = s("g");
+    this.dots.clear();
+    this.box.replaceChildren(s("svg", { class: "plan", viewBox: [minx, -maxy, maxx - minx, maxy - miny].join(" ") },
+      ...drawTrack(build, catalog), this.cars));
   }
 
   // point at lap fraction f, offset by k lanes
@@ -795,6 +854,24 @@ class TrackMap {
     const x = a[0] + (b[0] - a[0]) * u, y = a[1] + (b[1] - a[1]) * u;
     const nx = -(b[1] - a[1]) / seg, ny = (b[0] - a[0]) / seg;
     return [x + nx * this.off * k, y + ny * this.off * k];
+  }
+
+  // where a car is: on the drawn lane of the piece it is in (the slots curve and merge there), else
+  // on the centre line +- the lane offset
+  place(f, lane, pit) {
+    f = ((f % 1) + 1) % 1;
+    let pts, u;
+    if (this.segs && pit && this.pitLane && this.pitSpan) {
+      pts = this.pitLane;
+      u = Math.min(1, Math.max(0, ((f - this.pitSpan[0] + 1) % 1) / (((this.pitSpan[1] - this.pitSpan[0]) + 1) % 1 || 1)));
+    } else if (this.segs) {
+      const d = f * this.segTotal;
+      const sg = this.segs.find((q) => d < q.from + q.len) || this.segs[this.segs.length - 1];
+      pts = sg.lanes[lane === 0 ? 0 : 1];
+      u = sg.len ? (d - sg.from) / sg.len : 0;
+    } else return this.at(f, lane === 0 ? -1 : 1);
+    const [x, y] = along(pts, u);
+    return [x, -y];
   }
 
   segment(f0, f1, k = 0) {
@@ -817,7 +894,7 @@ class TrackMap {
       let dot = this.dots.get(sc.slot);
       const car = cars.find((c) => c.slot === sc.slot);
       if (!dot) {
-        const circle = s("circle", { r: 2.3 });
+        const circle = s("circle", { r: this.r });
         const label = s("text", {});
         label.textContent = sc.slot + 1;
         dot = s("g", { class: "car" }, circle, label);
@@ -827,8 +904,12 @@ class TrackMap {
       dot.firstChild.setAttribute("fill", car?.color || "#888");
       dot.lastChild.setAttribute("fill", inkOn(car?.color || "#888"));
       // s = lap fraction since the line; the drawn path starts at its own first point
-      const [x, y] = this.at((this.geo.finish ?? 0) + sc.s, sc.lane === 0 ? -1 : 1);
-      dot.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+      let [x, y] = this.place(this.finish + sc.s, sc.lane, car?.pit);
+      if (sc.off && sc.aside) {  // off: where it lies, in lane gaps towards the other lane (out of the road, across)
+        const [ox, oy] = this.place(this.finish + sc.s, 1 - sc.lane, false);
+        [x, y] = [x + (ox - x) * sc.aside, y + (oy - y) * sc.aside];
+      }
+      dot.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
       toggle(dot, "off", sc.off);
     }
     for (const [slot, dot] of this.dots) {

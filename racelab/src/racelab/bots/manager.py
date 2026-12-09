@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 from ..config import SafetyConfig
 from ..events import BOT_SLOTS, LinkState
+from .learned import LearnedStore
 from .profiles import POS_MAX_AGE_MS, ConstantProfile, Context, Profile, profile_from_dict
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,10 @@ class BotManager:
         self._geometry: dict[str, Any] | None = None
         self._positions_at = 0.0
         self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
+        # what bots learn per (layout, car), kept between sessions; all three set = persistence on
+        self.store: LearnedStore | None = None
+        self.layout: Callable[[], str] | None = None  # the layout in use
+        self.car_of: Callable[[int], str] | None = None  # the car model of a slot
 
     # ------------------------------------------------------------ commands
 
@@ -89,7 +94,7 @@ class BotManager:
             s.agent, s.api_value = None, 0
         s.driver = driver
         s.manual = 0
-        s.profile.reset()
+        self._reset(s)
         self._push(s, force=True)
         self._on_event("bot", {"slot": slot, "driver": driver})
 
@@ -122,6 +127,8 @@ class BotManager:
         s = self._slot(slot)
         if s.driver is None:
             raise ValueError("lane change: the slot is not a bot")
+        if s.driver == "profile":
+            getattr(s.profile, "arm_lane", lambda: None)()  # the pilot slows for the changer
         self._link.lane(slot)
         s.lane_pending_until = self._clock() + 0.3
 
@@ -134,7 +141,7 @@ class BotManager:
 
     def set_params(self, slot: int, params: dict[str, Any]) -> dict[str, Any]:
         """Live profile parameters (`bot.params`): changed in place, everything learned is kept
-        (the MPC pilot's `risk`). Only profiles that implement `set_params` — the race brain."""
+        (`level`, the MPC pilot's `risk`). Only profiles that implement `set_params` — the race brain."""
         s = self._slot(slot)
         if s.driver != "profile" or not hasattr(s.profile, "set_params"):
             raise ValueError("this car has no profile taking live parameters (the Race brain does)")
@@ -147,7 +154,7 @@ class BotManager:
         self._link.estop()
         for s in self.slots:
             s.manual = s.api_value = 0
-            s.profile.reset()
+            self._reset(s)
             if s.driver == "api" and s.agent is not None:
                 self._on_event("agent_lost", {"slot": s.slot, "agent": s.agent, "reason": "estop"})
                 s.agent = None
@@ -215,9 +222,10 @@ class BotManager:
                 # empty tank: the car crawls, this lap teaches the profile nothing
                 skip = data.get("neutralized", False) or self._fuel_empty(s.slot)
                 s.profile.on_lap(data["lap"], data["ms"], skip)
+                self._save(s)
         elif name == "session" and data.get("state") == "grid":
             for s in self.slots:
-                s.profile.reset()
+                self._reset(s)
 
     def tick(self, engine_snapshot: dict[str, Any], positions: dict[str, Any] | None = None,
              geometry: dict[str, Any] | None = None) -> None:
@@ -238,7 +246,7 @@ class BotManager:
             self._reconnected = False
             for s in self.slots:
                 s.manual = s.api_value = 0
-                s.profile.reset()
+                self._reset(s)
             self._link.resume_bots()
             self._on_event("bots_reset", {"reason": "reconnection"})
         for s in self.slots:
@@ -247,6 +255,47 @@ class BotManager:
             self._push(s, now=now)
             if s.driver == "profile" and s.output and s.profile.take_lane_request():
                 self.lane(s.slot)
+
+    # ------------------------------------------------------------ what bots learned
+
+    def _learn_key(self, slot: int) -> tuple[str, str] | None:
+        """(layout, car) the learning of `slot` is kept under; None = no persistence or no layout name."""
+        if self.store is None or self.layout is None:
+            return None
+        layout = (self.layout() or "").strip()
+        car = (self.car_of(slot) if self.car_of else "") or ""
+        return (layout, car.strip()) if layout else None
+
+    def _save(self, s: BotSlot) -> None:
+        key = self._learn_key(s.slot)
+        data = getattr(s.profile, "export_learned", lambda: None)() if key and s.driver == "profile" else None
+        if data:
+            self.store.save(*key, data)
+
+    def _reset(self, s: BotSlot) -> None:
+        """New session for the profile: it forgets, then takes back what was saved for this layout and car."""
+        self._save(s)
+        s.profile.reset()
+        key = self._learn_key(s.slot)
+        doc = self.store.load(*key) if key and s.driver == "profile" else None
+        if doc and hasattr(s.profile, "import_learned"):
+            s.profile.import_learned(doc["profile"], saved=doc.get("saved"))
+
+    def learned(self, slot: int) -> dict[str, Any]:
+        """`bot.learned`: what is stored for the slot's layout and car, and what the profile holds now."""
+        s = self._slot(slot)
+        key = self._learn_key(slot)
+        doc = self.store.load(*key) if key else None
+        return {"layout": key[0] if key else None, "car": key[1] if key else None, "stored": doc,
+                "live": getattr(s.profile, "export_learned", lambda: None)()}
+
+    def forget(self, slot: int) -> dict[str, Any]:
+        """`bot.forget`: wipe what is stored for the slot's layout and car, and what the profile learned."""
+        s = self._slot(slot)
+        key = self._learn_key(slot)
+        removed = bool(key and self.store.forget(*key))
+        s.profile.reset()
+        return {"removed": removed}
 
     # ------------------------------------------------------------ computation
 
@@ -272,8 +321,13 @@ class BotManager:
                       pos=next((c for c in fresh if c["slot"] == s.slot), None), geometry=self._geometry,
                       fuel=car.get("fuel"), in_pit=bool(car.get("pit")),
                       fuel_mode=self._fuel_mode, pit_lane=bool(self._cu.get("pit_lane")),
+                      slot=s.slot, position=car.get("position"), settings=car.get("settings"),
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
-                      others=[c for c in fresh if c["slot"] != s.slot], refs=self.references)
+                      # the pit lane is another road: a car refuelling there is nobody's obstacle on the track,
+                      # and in the pit lane only the cars in it count (the CU's pit flag)
+                      others=[c for c in fresh if c["slot"] != s.slot and (not self._cars or c["slot"] in self._cars)
+                              and bool(self._cars.get(c["slot"], {}).get("pit")) == bool(car.get("pit"))],
+                      refs=self.references)
         try:
             return s.profile.output(ctx)
         except Exception:
@@ -289,8 +343,8 @@ class BotManager:
         age = feed.get("age_ms", 0) + (now - self._positions_at) * 1000
         if age > POS_MAX_AGE_MS:
             return []
-        return [{"slot": c.get("slot"), "s": c.get("s"), "lane": c.get("lane", 0), "v": c.get("v"),
-                 "off": bool(c.get("off")), "age_ms": age} for c in feed.get("cars") or []]
+        # every field the source gives (conf, blocks, hit...) goes through: the profiles use them
+        return [{**c, "lane": c.get("lane", 0), "off": bool(c.get("off")), "age_ms": age} for c in feed.get("cars") or []]
 
     def _gate(self, s: BotSlot, now: float) -> str | None:
         if self.estopped:

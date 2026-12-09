@@ -720,13 +720,175 @@
       "notes": "Plan-view radius ASSUMED equal to the flat curve of the same number (the planner uses a flat projection, 'not surveyed 3D lengths'). On the banked surface the travelled lane length is slightly longer and the plan-view lane offset slightly smaller than ±49.5 mm; bank angle and lane radii are not documented. Supports included."
     },
     {
+      "id": "hairpin-entry",
+      "parts": [
+        "20613"
+      ],
+      "name": {
+        "en": "Hairpin curve, entry section",
+        "fr": "Épingle 20613, virage d'entrée"
+      },
+      "kind": "curve",
+      "length_mm": 86.25,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "sensor_at_mm": null,
+      "sources": [
+        "s44"
+      ],
+      "confidence": "low",
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "cross_section": [
+        [
+          0,
+          99,
+          49.5,
+          -49.5,
+          -99
+        ],
+        [
+          0.026,
+          99,
+          49.2,
+          -49.6,
+          -99
+        ],
+        [
+          0.041,
+          99,
+          49.0,
+          -49.6,
+          -99
+        ],
+        [
+          0.103,
+          99,
+          47.5,
+          -49.7,
+          -99
+        ],
+        [
+          0.106,
+          99,
+          47.4,
+          -49.7,
+          -99
+        ],
+        [
+          0.141,
+          99,
+          46.0,
+          -49.8,
+          -99
+        ],
+        [
+          0.179,
+          99,
+          42.5,
+          -49.9,
+          -99
+        ],
+        [
+          0.217,
+          99,
+          39.0,
+          -50.0,
+          -99
+        ],
+        [
+          0.282,
+          99,
+          32.3,
+          -50.1,
+          -99
+        ],
+        [
+          0.295,
+          99,
+          31.0,
+          -50.1,
+          -99
+        ],
+        [
+          0.374,
+          99,
+          23.0,
+          -50.2,
+          -99
+        ],
+        [
+          0.452,
+          99,
+          16.5,
+          -50.3,
+          -99
+        ],
+        [
+          0.478,
+          99,
+          14.7,
+          -50.3,
+          -99
+        ],
+        [
+          0.53,
+          99,
+          11.0,
+          -50.4,
+          -99
+        ],
+        [
+          0.609,
+          99,
+          6.0,
+          -50.5,
+          -99
+        ],
+        [
+          0.674,
+          99,
+          1.0,
+          -50.6,
+          -99
+        ],
+        [
+          0.765,
+          99,
+          -6.0,
+          -50.7,
+          -99
+        ],
+        [
+          0.843,
+          99,
+          -8.0,
+          -50.8,
+          -99
+        ],
+        [
+          0.922,
+          99,
+          -11.5,
+          -50.9,
+          -99
+        ],
+        [
+          1,
+          99,
+          -12.5,
+          -51.0,
+          -99
+        ]
+      ]
+    },
+    {
       "id": "hairpin-r1-60",
       "parts": [
         "20613"
       ],
       "name": {
-        "en": "Hairpin curve section (1/60°)",
-        "fr": "Virage en épingle (1/60°)"
+        "en": "Hairpin curve, middle section",
+        "fr": "Épingle 20613, virage du milieu"
       },
       "kind": "curve",
       "length_mm": null,
@@ -737,7 +899,186 @@
         "s44"
       ],
       "confidence": "low",
-      "notes": "Hairpin set: 3 hairpin curve sections + 2 '3/4 standard straights' (presumably 258.75 mm, not verified) + shoulders with tyre stacks. It uses the 1/60° inside/outside shoulders, so each section is assumed to have R1/60° plan geometry. Not measured; check before relying on it."
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "cross_section": [
+        [
+          0,
+          99,
+          -14,
+          -51,
+          -99
+        ],
+        [
+          1,
+          99,
+          -14,
+          -51,
+          -99
+        ]
+      ]
+    },
+    {
+      "id": "hairpin-exit",
+      "parts": [
+        "20613"
+      ],
+      "name": {
+        "en": "Hairpin curve, exit section",
+        "fr": "Épingle 20613, virage de sortie"
+      },
+      "kind": "curve",
+      "length_mm": 86.25,
+      "radius_mm": 297,
+      "angle_deg": 60,
+      "sensor_at_mm": null,
+      "sources": [
+        "s44"
+      ],
+      "confidence": "low",
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "lead": "after",
+      "cross_section": [
+        [
+          0,
+          99,
+          -12.5,
+          -51.0,
+          -99
+        ],
+        [
+          0.078,
+          99,
+          -11.5,
+          -50.9,
+          -99
+        ],
+        [
+          0.157,
+          99,
+          -8.0,
+          -50.8,
+          -99
+        ],
+        [
+          0.235,
+          99,
+          -6.0,
+          -50.7,
+          -99
+        ],
+        [
+          0.326,
+          99,
+          1.0,
+          -50.6,
+          -99
+        ],
+        [
+          0.391,
+          99,
+          6.0,
+          -50.5,
+          -99
+        ],
+        [
+          0.47,
+          99,
+          11.0,
+          -50.4,
+          -99
+        ],
+        [
+          0.522,
+          99,
+          14.7,
+          -50.3,
+          -99
+        ],
+        [
+          0.548,
+          99,
+          16.5,
+          -50.3,
+          -99
+        ],
+        [
+          0.626,
+          99,
+          23.0,
+          -50.2,
+          -99
+        ],
+        [
+          0.705,
+          99,
+          31.0,
+          -50.1,
+          -99
+        ],
+        [
+          0.718,
+          99,
+          32.3,
+          -50.1,
+          -99
+        ],
+        [
+          0.783,
+          99,
+          39.0,
+          -50.0,
+          -99
+        ],
+        [
+          0.821,
+          99,
+          42.5,
+          -49.9,
+          -99
+        ],
+        [
+          0.859,
+          99,
+          46.0,
+          -49.8,
+          -99
+        ],
+        [
+          0.894,
+          99,
+          47.4,
+          -49.7,
+          -99
+        ],
+        [
+          0.897,
+          99,
+          47.5,
+          -49.7,
+          -99
+        ],
+        [
+          0.959,
+          99,
+          49.0,
+          -49.6,
+          -99
+        ],
+        [
+          0.974,
+          99,
+          49.2,
+          -49.6,
+          -99
+        ],
+        [
+          1,
+          99,
+          49.5,
+          -49.5,
+          -99
+        ]
+      ]
     },
     {
       "id": "changer-left",
@@ -772,7 +1113,25 @@
         "s53"
       ],
       "confidence": "medium",
-      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the right lane can switch; cars on the left lane pass the merge. Hand: the crossover slot in Carrera's render runs '/', which moves a car to the left whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on."
+      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the right lane can switch; cars on the left lane pass the merge. Hand: the crossover slot in Carrera's render runs '/', which moves a car to the left whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.1739,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "0"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-right",
@@ -807,7 +1166,25 @@
         "s53"
       ],
       "confidence": "medium",
-      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the left lane can switch; cars on the right lane pass the merge. Hand: the crossover slot in Carrera's render runs '\\', which moves a car to the right whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on."
+      "notes": "Two 345 mm sections, input (with the IR sensor) then output = 690 mm; Carrera: '1 piece (2 track sections)'; the 3.48:1 aspect of Carrera's top-view render matches 690 x 198 mm. Only cars on the left lane can switch; cars on the right lane pass the merge. Hand: the crossover slot in Carrera's render runs '\\', which moves a car to the right whichever way the image is read; the planner geometry agrees. switch_at_mm (where the crossover leaves the lane) is a LOW-confidence estimate: Carrera's set-manual drawing of the double changer ~120 mm, product render ~80-140 mm, planner 190 mm. IR sensor: on the input section (Carrera); its position on this piece is not documented (the double changer drawing shows ~80 mm). Switched path ~700 mm (700-702 by source) vs 690 mm straight on.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.1739,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-double",
@@ -842,7 +1219,26 @@
         "s54"
       ],
       "confidence": "medium",
-      "notes": "Input + output section, 690 mm. Both lanes have a crossover (X) and an IR sensor; Carrera: 'the infrared sensor MUST be located on the switch that functions as the entry rail'. Carrera's set-manual drawing (schematic, LOW): sensors ~80 mm into the input section, crossovers leave the lanes ~120 mm, cross ~390 mm, rejoin ~640 mm. Carrera warns both cars should not switch at the same time. In basic sets."
+      "notes": "Input + output section, 690 mm. Both lanes have a crossover (X) and an IR sensor; Carrera: 'the infrared sensor MUST be located on the switch that functions as the entry rail'. Carrera's set-manual drawing (schematic, LOW): sensors ~80 mm into the input section, crossovers leave the lanes ~120 mm, cross ~390 mm, rejoin ~640 mm. Carrera warns both cars should not switch at the same time. In basic sets.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.1739,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1",
+              "1": "0"
+            },
+            "sensor_at": 0.1159,
+            "sensor_estimated": false
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-curve-left-in-out",
@@ -873,7 +1269,26 @@
         "s54"
       ],
       "confidence": "medium",
-      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a left turn the inner lane is the left lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a left turn the inner lane is the left lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.3,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-curve-left-out-in",
@@ -904,7 +1319,26 @@
         "s54"
       ],
       "confidence": "medium",
-      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a left turn the inner lane is the left lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° left-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a left turn the inner lane is the left lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.3,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "0"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-curve-right-in-out",
@@ -935,7 +1369,26 @@
         "s54"
       ],
       "confidence": "medium",
-      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a right turn the inner lane is the right lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'inside to outside' refers to the curve: in a right turn the inner lane is the right lane, so cars move right -> left. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.3,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "0"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "changer-curve-right-out-in",
@@ -966,7 +1419,26 @@
         "s54"
       ],
       "confidence": "medium",
-      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a right turn the inner lane is the right lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented."
+      "notes": "Compound piece: a 345 mm straight input section (IR sensor, crossover starts here) followed by an R1/60° right-turning curve (output); total centreline 656.0 mm. Carrera's 'outside to inside' refers to the curve: in a right turn the inner lane is the right lane, so cars move left -> right. Order straight-then-curve and R1/60° come from Carrera's render + set manuals (input/output parts) and the planner (R 299/60°). The crossover leaves the lane ~115-120 mm into the straight section by eye on Carrera's render (LOW, so switch_at_mm is null); sensor position not documented.",
+      "slots": {
+        "points": [
+          {
+            "kind": "switch",
+            "at": 0.3,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "crossover-lane-swap",
@@ -993,7 +1465,22 @@
         "s53"
       ],
       "confidence": "medium",
-      "notes": "ONE 345 mm piece with a full X (the pack '(2)' holds two pieces). Each lane moves to the other side (~360 mm path)."
+      "notes": "ONE 345 mm piece with a full X (the pack '(2)' holds two pieces). Each lane moves to the other side (~360 mm path).",
+      "slots": {
+        "points": [
+          {
+            "kind": "swap",
+            "at": 0.5,
+            "default": {
+              "0": "1",
+              "1": "0"
+            },
+            "switched": null,
+            "sensor_at": null
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used). Forced swap, no switch."
+      }
     },
     {
       "id": "bridge-crossing",
@@ -1112,41 +1599,122 @@
         "s56"
       ],
       "confidence": "medium",
-      "notes": "4 pieces of 345 mm. Measured on Carrera's drawing (198 mm track width as scale, ~5-8 % error): one edge tapers to ~99 mm (one lane) over 0.42-0.58 of the length; the two slots merge into one from 0.36 to 0.64. Which side 'links'/'rechts' narrows is not documented.",
+      "notes": "4 pieces of 345 mm (sold as one set). Edge measured column by column on Carrera's product picture (198 mm track width as scale): it tapers smoothly to one lane (99 mm) from 0.41 to 0.59 of the length. The slot on the narrowed side keeps ~49 mm from the moving edge and runs into the other slot, which stays straight. Which side 'links'/'rechts' narrows is not documented.",
       "narrow": {
         "side": "left",
         "width_mm": 99,
-        "from": 0.4175,
-        "to": 0.5825,
+        "from": 0.41,
+        "to": 0.59,
         "edge_profile": [
           [
             0,
             198
           ],
           [
+            0.05,
+            196
+          ],
+          [
+            0.1,
+            186
+          ],
+          [
+            0.15,
+            171
+          ],
+          [
+            0.2,
+            154
+          ],
+          [
             0.25,
-            142
+            134
           ],
           [
-            0.4175,
+            0.3,
+            117
+          ],
+          [
+            0.35,
+            106
+          ],
+          [
+            0.4,
+            100
+          ],
+          [
+            0.41,
             99
           ],
           [
-            0.5825,
+            0.59,
             99
+          ],
+          [
+            0.6,
+            100
+          ],
+          [
+            0.65,
+            106
+          ],
+          [
+            0.7,
+            117
           ],
           [
             0.75,
-            142
+            134
+          ],
+          [
+            0.8,
+            154
+          ],
+          [
+            0.85,
+            171
+          ],
+          [
+            0.9,
+            186
+          ],
+          [
+            0.95,
+            196
           ],
           [
             1,
             198
           ]
+        ]
+      },
+      "slots": {
+        "points": [
+          {
+            "kind": "merge",
+            "at": 0.41,
+            "default": {
+              "0": "1",
+              "1": "1"
+            },
+            "switched": null,
+            "sensor_at": null
+          },
+          {
+            "kind": "switch",
+            "at": 0.59,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "0"
+            },
+            "sensor_at": 0.5175,
+            "sensor_estimated": true
+          }
         ],
-        "merge_from": 0.36,
-        "merge_to": 0.64,
-        "slot_gap_mm": 0
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used). The digital narrowing is ONE slot in its middle: the moving-side slot is forced onto the straight one at the merge, the exit is a digital switch (straight unless the request is on). Positions from the drawn profile; the exit sensor is an estimate (100 mm before the split)."
       }
     },
     {
@@ -1170,41 +1738,122 @@
         "s56"
       ],
       "confidence": "medium",
-      "notes": "4 pieces of 345 mm. Measured on Carrera's drawing (198 mm track width as scale, ~5-8 % error): one edge tapers to ~99 mm (one lane) over 0.42-0.58 of the length; the two slots merge into one from 0.36 to 0.64. Which side 'links'/'rechts' narrows is not documented.",
+      "notes": "4 pieces of 345 mm (sold as one set). Edge measured column by column on Carrera's product picture (198 mm track width as scale): it tapers smoothly to one lane (99 mm) from 0.41 to 0.59 of the length. The slot on the narrowed side keeps ~49 mm from the moving edge and runs into the other slot, which stays straight. Which side 'links'/'rechts' narrows is not documented.",
       "narrow": {
         "side": "right",
         "width_mm": 99,
-        "from": 0.4175,
-        "to": 0.5825,
+        "from": 0.41,
+        "to": 0.59,
         "edge_profile": [
           [
             0,
             198
           ],
           [
+            0.05,
+            196
+          ],
+          [
+            0.1,
+            186
+          ],
+          [
+            0.15,
+            171
+          ],
+          [
+            0.2,
+            154
+          ],
+          [
             0.25,
-            142
+            134
           ],
           [
-            0.4175,
+            0.3,
+            117
+          ],
+          [
+            0.35,
+            106
+          ],
+          [
+            0.4,
+            100
+          ],
+          [
+            0.41,
             99
           ],
           [
-            0.5825,
+            0.59,
             99
+          ],
+          [
+            0.6,
+            100
+          ],
+          [
+            0.65,
+            106
+          ],
+          [
+            0.7,
+            117
           ],
           [
             0.75,
-            142
+            134
+          ],
+          [
+            0.8,
+            154
+          ],
+          [
+            0.85,
+            171
+          ],
+          [
+            0.9,
+            186
+          ],
+          [
+            0.95,
+            196
           ],
           [
             1,
             198
           ]
+        ]
+      },
+      "slots": {
+        "points": [
+          {
+            "kind": "merge",
+            "at": 0.41,
+            "default": {
+              "1": "0",
+              "0": "0"
+            },
+            "switched": null,
+            "sensor_at": null
+          },
+          {
+            "kind": "switch",
+            "at": 0.59,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1"
+            },
+            "sensor_at": 0.5175,
+            "sensor_estimated": true
+          }
         ],
-        "merge_from": 0.36,
-        "merge_to": 0.64,
-        "slot_gap_mm": 0
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used). The digital narrowing is ONE slot in its middle: the moving-side slot is forced onto the straight one at the merge, the exit is a digital switch (straight unless the request is on). Positions from the drawn profile; the exit sensor is an estimate (100 mm before the split)."
       }
     },
     {
@@ -1242,7 +1891,26 @@
         "s51"
       ],
       "confidence": "medium",
-      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. The IR sensor MUST be on the entry switch (Carrera). By the end of this 345 mm section the pit slot is one lane spacing (99 mm) right of the right lane, i.e. 148.5 mm right of the main centreline; a single-lane straight from the set runs beside the switch for the outer edge (planner model + product photo). Pit branch path ~364 mm is the planner's S-curve (LOW). Carrera: always put a standard straight between entry and exit switch; no pit lane inside a pit lane; pace car + refuelling together need two pit lanes. Predecessor Pit Stop Lane 30346 not verified."
+      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. The IR sensor MUST be on the entry switch (Carrera). By the end of this 345 mm section the pit slot is one lane spacing (99 mm) right of the right lane, i.e. 148.5 mm right of the main centreline; a single-lane straight from the set runs beside the switch for the outer edge (planner model + product photo). Pit branch path ~364 mm is the planner's S-curve (LOW). Carrera: always put a standard straight between entry and exit switch; no pit lane inside a pit lane; pace car + refuelling together need two pit lanes. Predecessor Pit Stop Lane 30346 not verified.",
+      "slots": {
+        "points": [
+          {
+            "kind": "pit_in",
+            "at": 0.5,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "pit"
+            },
+            "sensor_at": 0.0,
+            "sensor_estimated": true,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "pit-exit",
@@ -1277,7 +1945,24 @@
         "s55"
       ],
       "confidence": "medium",
-      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. Mirror of the entry: the pit slot (148.5 mm right of the main centreline) merges back into the right lane within 345 mm. Minimum pit module along the main track: entry + 1 straight + exit = 1035 mm; pit path ~364 + 345 + 364 = 1073 mm. Each single-lane extension (30341) adds 345 mm to both the pit and the parallel main straight."
+      "notes": "Part of the Pit Lane set 30356 (30374 = same with shoulders): entry switch, exit switch, 1 standard straight, 2 single-lane straights, Pit Stop Adapter Unit. In Carrera's assembly figure the pit lane lies on the RIGHT of the driving direction (opposite the CU) and branches from/to the right lane; mirrored use is not documented. Mirror of the entry: the pit slot (148.5 mm right of the main centreline) merges back into the right lane within 345 mm. Minimum pit module along the main track: entry + 1 straight + exit = 1035 mm; pit path ~364 + 345 + 364 = 1073 mm. Each single-lane extension (30341) adds 345 mm to both the pit and the parallel main straight.",
+      "slots": {
+        "points": [
+          {
+            "kind": "pit_out",
+            "at": 0.5,
+            "default": {
+              "pit": "1",
+              "0": "0",
+              "1": "1"
+            },
+            "switched": null,
+            "sensor_at": null,
+            "at_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used)."
+      }
     },
     {
       "id": "pit-stop-adapter-unit",

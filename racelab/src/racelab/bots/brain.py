@@ -34,6 +34,10 @@ from .profiles import PROFILE_LABELS, PROFILES, Context, CornersProfile, TargetL
 logger = logging.getLogger(__name__)
 
 FUEL_FULL = 15  # the CU's tank scale (cars[].fuel)
+SWITCH_M = 1.0  # road a lane change takes (sim lane_switch_m)
+STRETCH_SAMPLES = 2  # clean timings per lane before a stretch is judged by the clock instead of the map
+PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close pit entry
+PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
 WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car, a slow tick)
 PIT_BLIND_STOP_S = 0.5  # pit lane without a usable position: stop this long after the CU's pit flag
@@ -136,6 +140,52 @@ def _section(name: str, given: Any, defaults: dict[str, Any], policies: tuple[st
 # ---------------------------------------------------------------- the profile
 
 
+_STRETCH_CACHE: dict[int, tuple[dict, Any]] = {}
+
+
+def _stretch_lengths(geo: dict[str, Any] | None, a: float, b: float, finish: float) -> list[float] | None:
+    """Length (m) of each lane from lap fraction `a` to `b` (positions' frame, from the finish line), from the
+    drawn shape: the two offset polylines. None without a usable shape."""
+    if not geo or not geo.get("points") or not isinstance(geo.get("lane_offset"), (int, float)):
+        return None
+    hit = _STRETCH_CACHE.get(id(geo))
+    if hit is None or hit[0] is not geo:
+        pts = [(float(x), float(y)) for x, y in geo["points"]]
+        n = len(pts)
+        lengths = geo.get("length_m")
+        if n < 8 or not isinstance(lengths, (list, tuple)) or len(lengths) != 2:
+            return None
+        off = float(geo["lane_offset"])
+        tan = []
+        for k in range(n):
+            (x0, y0), (x1, y1) = pts[k - 1], pts[(k + 1) % n]
+            m = math.hypot(x1 - x0, y1 - y0) or 1.0
+            tan.append(((x1 - x0) / m, (y1 - y0) / m))
+        edges = []
+        for sign in (1.0, -1.0):
+            q = [(x - sign * off * ty, y + sign * off * tx) for (x, y), (tx, ty) in zip(pts, tan)]
+            edges.append([math.dist(q[k], q[(k + 1) % n]) for k in range(n)])
+        centre = [math.dist(pts[k], pts[(k + 1) % n]) for k in range(n)]
+        total, run, mid = sum(centre), 0.0, []
+        for c in centre:
+            mid.append(((run + c / 2) / total - finish) % 1.0)
+            run += c
+        scale = [lengths[0] / sum(edges[0]), lengths[1] / sum(edges[1])]
+        hit = (geo, (mid, [[e * scale[j] for e in edges[j]] for j in (0, 1)]))
+        if len(_STRETCH_CACHE) > 8:
+            _STRETCH_CACHE.clear()
+        _STRETCH_CACHE[id(geo)] = hit
+    mid, edges = hit[1]
+    span = (b - a) % 1.0 or 1.0
+    inside = [k for k, u in enumerate(mid) if (u - a) % 1.0 < span]
+    return [sum(edges[j][k] for k in inside) for j in (0, 1)]
+
+
+def _in_zone(zone: tuple[float, float], u: float) -> bool:
+    a, b = zone
+    return (a <= u <= b) if a <= b else (u >= a or u <= b)
+
+
 @dataclass
 class BrainProfile:
     """The race brain (module docstring). Not a `Profile` subclass: the throttle is the pilot's."""
@@ -194,6 +244,8 @@ class BrainProfile:
         self._stint: list[int] | None = None  # this tank: [laps, fuel] at its first and its last crossing
         self._used = [0, 0]  # the session's finished tanks: laps, fuel used
         self._lap_ms: list[int] = []  # recent clean laps (laps left in a timed session)
+        self._seg: dict[str, Any] | None = None  # the stretch being timed (see _time_stretches)
+        self._seg_times: dict[tuple[float, int], list[float]] = {}  # clean times per (stretch start, lane)
         self._lane_laps: tuple[list[int], list[int]] = ([], [])  # clean lap times per lane
         self._ticks = [0, 0]  # ticks on each lane this lap
         self._dirty = False  # this lap had an off track or missing positions: no lane timing
@@ -250,22 +302,38 @@ class BrainProfile:
     def set_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Live parameters (`bot.params`): applied in place, everything learned is kept.
 
-        Known: `risk` (the MPC pilot's 0..1, the deslot penalty). Unknown keys and invalid values
-        are refused (the caller — the RL strategist — must see a mistake, not a silent no-op)."""
+        Known: `risk` (the MPC pilot's boldness: a number 0..1, or "auto" to let the pilot choose from
+        its confidence and the race) and `level` (0.5..1: scales every target speed). Unknown keys and
+        invalid values are refused (the caller — the RL strategist — must see a mistake, not a silent no-op)."""
         if not isinstance(params, dict):
             raise ValueError("params: object expected")
         applied: dict[str, Any] = {}
         for key, value in params.items():
-            if key != "risk":
+            if key == "level":
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.5 <= value <= 1:
+                    raise ValueError("level: number between 0.5 and 1 expected")
+                self._model.level = float(value)
+            elif key == "risk":
+                if not hasattr(self._model, "risk"):
+                    raise ValueError(f"pilot {self.pilot} has no live risk")
+                if value != "auto" and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1):
+                    raise ValueError("risk: 'auto' or a number between 0 and 1 expected")
+                self._model.risk = value if value == "auto" else float(value)
+            else:
                 raise ValueError(f"unknown live parameter: {key}")
-            if not hasattr(self._model, "risk"):
-                raise ValueError(f"pilot {self.pilot} has no live risk")
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
-                raise ValueError("risk: number between 0 and 1 expected")
-            self._model.risk = float(value)
-            self.pilot_params["risk"] = self._model.risk
-            applied[key] = self._model.risk
+            self.pilot_params[key] = getattr(self._model, key)
+            applied[key] = self.pilot_params[key]
         return applied
+
+    def arm_lane(self) -> None:
+        """A lane change was requested (any source): the pilot slows for the changer if it can."""
+        getattr(self._model, "arm_lane", lambda: None)()
+
+    def export_learned(self) -> dict[str, Any] | None:
+        return getattr(self._model, "export_learned", lambda: None)()
+
+    def import_learned(self, data: dict[str, Any] | None, **kw: Any) -> None:
+        getattr(self._model, "import_learned", lambda d, **k: None)(data, **kw)
 
     def output(self, ctx: Context) -> int:
         self._ask = None
@@ -299,6 +367,7 @@ class BrainProfile:
             self._dirty = True
         else:
             self._lane = view["lane"]
+            self._time_stretches(ctx, view)
             self._ticks[view["lane"]] += 1
             self._dirty = self._dirty or bool(ctx.pos.get("off"))
         lane_why = why or (None if view["changers"] else "brain.why.changers")
@@ -306,6 +375,8 @@ class BrainProfile:
                    else why or (None if view["zone"] else "brain.why.pit_zone"))
         pit_want = self._pit_now or (self.pit["policy"] == "auto" and self._pit_due(ctx))
         target, intent = self._lane_target(ctx, view) if view else (None, None)
+        if hasattr(self._model, "lane_wish"):  # the pilot's auto risk: an overtake is wanted (or asked for)
+            self._model.lane_wish = bool(view) and target is not None and target != view["lane"]
         side = self.pit["lane"]
         if side is None and (ctx.geometry or {}).get("pit_lane_from") in (0, 1):
             side = ctx.geometry["pit_lane_from"]  # the track map says which lane the pit entry is taken from
@@ -324,14 +395,23 @@ class BrainProfile:
             if kind == "pit":
                 want = pit_want and pit_why is None and (side is None or view["lane"] == side)
             else:
-                want = target is not None and target != view["lane"]
+                lane_at = self._lane_at(view, d)  # the lane we will be on there, after the forced moves on the way
+                want = target is not None and target != lane_at
+                if want and not self._lets_through({**view, "lane": lane_at}, i):
+                    want = False  # a one-way changer (the narrowing's exit) that does not take this lane
+                if want and i not in view["exits"] and self._ends_single_file(view, points[i][0]):
+                    want, occupied = False, True  # the switch would end inside a single-file zone
                 if want and not self._free(ctx, view, target, d):
                     want, occupied = False, True
             lo = self.lane["d_min_m"] + view["v"] * self.lane["latency_s"]
+            if kind == "pit" and since + d < lo + PIT_AFTER_M + REARM_M:
+                lo = self.lane["d_min_m"]  # the pit entry right after another switch: the request goes as soon as it can
             d_now = d - view["v"] * ctx.pos.get("age_ms", 0) / 1000  # where the car is now, not when seen
-            if (want and self._asked is None and since >= REARM_M and not ctx.pos.get("off")
+            if (want and self._asked is None and (since >= REARM_M or kind == "pit") and not ctx.pos.get("off")
                     and lo <= d_now <= max(self.lane["d_max_m"], lo + WINDOW_MIN_M)):
                 self._ask = (i, d)  # the distance as seen: the "passed" test above compares like with like
+        if pit_want and pit_why is None and points and view:
+            value = self._pit_pace(view, ahead, value)
         shown = "–" if ctx.fuel is None else ctx.fuel
         if pit_want:
             args = {"fuel": shown} if pit_why is None else {"fuel": shown, "why": pit_why}
@@ -346,6 +426,22 @@ class BrainProfile:
                 pit_why if self.pit["policy"] != "off" else None)
             self._said = (self._pilot_intent(), {"why": active} if active else {}, None, lane_why, pit_why)
         return value
+
+    def _pit_pace(self, view: dict[str, Any], ahead: list, value: int) -> int:
+        """A pit entry that follows another switch point so closely that its request cannot be sent in time at the
+        current speed (the request window needs d_min + speed x latency): ease off through that stretch, so the
+        second request (the pit's, after the lane change that reaches its lane) still gets sent. Only while a pit
+        stop is wanted."""
+        pits = [k for k, (_d, _i, kind) in enumerate(ahead) if kind == "pit"]
+        if not pits or pits[0] > 1:
+            return value
+        k = pits[0]
+        gap = ahead[k][0] - (ahead[k - 1][0] if k else 0.0)  # from the switch point before it (or from here)
+        if gap >= 3.0 or ahead[0][0] > PIT_EASE_M or (k == 0 and ahead[0][0] < 0.2):
+            return value
+        # a request needs d_min + speed x latency of road: from the point before (or now) the speed must allow it
+        v_ok = max(0.5, (gap - PIT_AFTER_M - self.lane["d_min_m"]) / max(self.lane["latency_s"], 0.05))
+        return value if view["v"] <= v_ok else max(1, round(value * v_ok / view["v"]))
 
     def _view(self, ctx: Context) -> tuple[dict[str, Any] | None, str | None]:
         """The car on the map: lap fraction, lane, speed, metres per lap, and the points that take a
@@ -362,13 +458,54 @@ class BrainProfile:
         if length is None:
             return None, "brain.why.length"
         finish = geo.get("finish") if _fraction(geo.get("finish")) else 0.0
-        changers = sorted((c - finish) % 1.0 for c in geo.get("changers") or [] if _fraction(c))
+        raw = [c for c in geo.get("changers") or [] if _fraction(c)]
+        moves = list(geo.get("changer_moves") or [])
+        moves = moves if len(moves) == len(raw) else ["both"] * len(raw)  # one-way changers: to_left / to_right
+        pairs = sorted(((c - finish) % 1.0, m) for c, m in zip(raw, moves))
+        changers = [c for c, _ in pairs]
         zone = self.pit["zone"]
         pit = geo.get("pit")
         if zone is None and isinstance(pit, (list, tuple)) and len(pit) == 2 and all(map(_fraction, pit)):
             zone = [(pit[0] - finish) % 1.0, (pit[1] - finish) % 1.0]
+        zones = [((z[0] - finish) % 1.0, (z[1] - finish) % 1.0) for z in geo.get("single_file") or ()
+                 if isinstance(z, (list, tuple)) and len(z) == 2 and all(map(_fraction, z))]
+        # a narrowing's exit switch lies inside its own single-file zone (the zone runs on to the end of the widening
+        # road): it is how a car leaves the zone, never refused for that: the changers after a merge in the same zone
+        merges = [(sp["at"] - finish) % 1.0 for sp in geo.get("switch_points") or ()
+                  if isinstance(sp, dict) and sp.get("kind") == "merge" and _fraction(sp.get("at"))]
+        forced = []  # forced moves (a merge, a crossover) the car goes through whatever it asks: (lap fraction, {lane: lane})
+        for sp in geo.get("switch_points") or ():
+            if isinstance(sp, dict) and sp.get("kind") in ("merge", "swap") and _fraction(sp.get("at")):
+                moved = {int(k): int(v) for k, v in (sp.get("default") or {}).items()
+                         if str(k) in ("0", "1") and str(v) in ("0", "1") and int(k) != int(v)}
+                if moved:
+                    forced.append(((sp["at"] - finish) % 1.0, moved))
+        exits = {i for i, c in enumerate(changers)
+                 if any(_in_zone(z, c) and any(_in_zone(z, m) and (c - m) % 1.0 < 0.5 for m in merges) for z in zones)}
         return {"s": float(pos["s"]), "lane": lane, "v": float(pos["v"]), "length": length,
-                "changers": changers, "zone": zone}, None
+                "changers": changers, "zone": zone, "single_file": zones, "exits": exits, "forced": forced,
+                "moves": [m for _, m in pairs]}, None
+
+    @staticmethod
+    def _lane_at(view: dict[str, Any], d: float) -> int:
+        """The lane the car is on after the forced moves (a merge, a crossover) within the next `d` metres."""
+        lane = view["lane"]
+        for u, moved in sorted(view["forced"], key=lambda f: (f[0] - view["s"]) % 1.0):
+            if 0 < (u - view["s"]) % 1.0 * view["length"] < d:
+                lane = moved.get(lane, lane)
+        return lane
+
+    @staticmethod
+    def _lets_through(view: dict[str, Any], i: int) -> bool:
+        move = view["moves"][i] if i < len(view["moves"]) else "both"
+        return move == "both" or (move == "to_left" and view["lane"] == 1) or (move == "to_right" and view["lane"] == 0)
+
+    @staticmethod
+    def _ends_single_file(view: dict[str, Any], at: float) -> bool:
+        """A lane change at the changer `at` (lap fraction) lands inside a single-file zone: there the two
+        lanes are one road, the change would put the car into whoever is there (SWITCH_M of road)."""
+        end = (at + SWITCH_M / view["length"]) % 1.0
+        return any((a <= u <= b) if a <= b else (u >= a or u <= b) for a, b in view["single_file"] for u in (at, end))
 
     @staticmethod
     def _points(view: dict[str, Any], pit_lane: bool) -> list[tuple[float, str]]:
@@ -412,12 +549,62 @@ class BrainProfile:
             if slot is not None:
                 return 1 - lane, ("brain.intent.overtake", {"slot": slot})
         if policy in ("fastest", "overtake"):
-            best = self._fastest(lane)
+            best = self._stretch_best(ctx, view)
             if best is not None:
                 return best, ("brain.intent.fastest", {"lane": best + 1})
         if policy == "alternate" and self._alt is not None:
             return self._alt, ("brain.intent.alternate", {"n": self.lane["every"]})
         return None, None
+
+    def _stretch_best(self, ctx: Context, view: dict[str, Any]) -> int | None:
+        """`fastest`, per stretch: the lane to be on from the next lane changer to the next decision point (the
+        next changer, forced move or pit entry): the shorter path, or the one measured faster there once both
+        lanes have STRETCH_SAMPLES timings, with hysteresis towards the lane we will be on. None = no wish."""
+        chg = view["changers"]
+        if not chg:
+            return None
+        s, length = view["s"], view["length"]
+        i = min(range(len(chg)), key=lambda k: (chg[k] - s) % 1.0)
+        at = chg[i]
+        stops = sorted({*chg, *(u for u, _ in view["forced"]), *([view["zone"][0]] if view["zone"] else [])})
+        end = min((u for u in stops if (u - at) % 1.0 > 1e-6), key=lambda u: (u - at) % 1.0, default=at)
+        here = self._lane_at(view, ((at - s) % 1.0) * length)  # the lane we will be on at that changer
+        times = [self._seg_times.get((round(at, 4), lane), []) for lane in (0, 1)]
+        if all(len(t) >= STRETCH_SAMPLES for t in times):
+            cost = [min(t) for t in times]
+        else:
+            lens = _stretch_lengths(ctx.geometry, at, end, self._finish(ctx))
+            if lens is None:
+                return None
+            cost = lens
+        margin = self.lane["hysteresis_pct"] / 100
+        other = 1 - here
+        return other if cost[other] * (1 + margin) < cost[here] else here
+
+    @staticmethod
+    def _finish(ctx: Context) -> float:
+        f = (ctx.geometry or {}).get("finish")
+        return f if _fraction(f) else 0.0
+
+    def _time_stretches(self, ctx: Context, view: dict[str, Any]) -> None:
+        """Time the car through each stretch between two decision points on one lane (clean ones only)."""
+        stops = sorted({*view["changers"], *(u for u, _ in view["forced"]), *([view["zone"][0]] if view["zone"] else [])})
+        if not stops:
+            return
+        s = view["s"]
+        k = max((j for j, u in enumerate(stops) if u <= s), default=len(stops) - 1)
+        seg = self._seg
+        if seg is not None and seg["k"] != k:
+            if not seg["dirty"] and len(seg["lanes"]) == 1:
+                lane = next(iter(seg["lanes"]))
+                times = self._seg_times.setdefault((round(seg["at"], 4), lane), [])
+                times.append(ctx.now - seg["t0"])
+                del times[:-3]
+            seg = None
+        if seg is None:
+            seg = self._seg = {"k": k, "at": stops[k], "t0": ctx.now, "lanes": set(), "dirty": self._seg is None}
+        seg["lanes"].add(view["lane"])
+        seg["dirty"] = seg["dirty"] or bool(ctx.pos.get("off")) or ctx.in_pit
 
     def _fastest(self, lane: int) -> int | None:
         # ponytail: best of the last 3 clean laps per lane; the pilot still learns in the first laps,

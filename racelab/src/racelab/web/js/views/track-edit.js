@@ -61,14 +61,18 @@ export function snap(pose, rel, pieces, skip, width, reach = 1) {
   return { pose: tidy([Math.round(pose[0] / GRID_MM) * GRID_MM, Math.round(pose[1] / GRID_MM) * GRID_MM, pose[2]]), snapped: false };
 }
 
-/** the 10 cm grid (1 m lines stronger) over the whole drawing area */
+/** the background: mowed-lawn stripes 50 cm wide and the 10 cm grid (1 m lines stronger), all in
+ * plan units so they zoom and pan with the track; it reaches 50 m past the drawing on every side */
 export function grid(minx, miny, w, h) {
   const minor = s("pattern", { id: "tp-grid-minor", patternUnits: "userSpaceOnUse", width: 100, height: 100 },
     s("path", { class: "tp-grid-line", d: "M100,0H0V100" }));
   const major = s("pattern", { id: "tp-grid-major", patternUnits: "userSpaceOnUse", width: 1000, height: 1000 },
+    s("rect", { width: 1000, height: 1000, fill: "#3b7f37" }), s("rect", { x: 500, width: 500, height: 1000, fill: "#438a3e" }),
     s("rect", { width: 1000, height: 1000, fill: "url(#tp-grid-minor)" }),
     s("path", { class: "tp-grid-major", d: "M1000,0H0V1000" }));
-  return [s("defs", {}, minor, major), s("rect", { x: minx, y: miny, width: w, height: h, fill: "url(#tp-grid-major)", class: "tp-grid" })];
+  const far = 50000;
+  return [s("defs", {}, minor, major),
+    s("rect", { x: minx - far, y: miny - far, width: w + 2 * far, height: h + 2 * far, fill: "url(#tp-grid-major)", class: "tp-grid" })];
 }
 
 /**
@@ -108,4 +112,54 @@ export function draggable(svg, { onClick, onDrop }) {
   };
   svg.addEventListener("pointerup", (ev) => end(ev, false));
   svg.addEventListener("pointercancel", (ev) => end(ev, true));
+}
+
+/**
+ * Zoom and pan the plan: the wheel (or a trackpad pinch) zooms on the pointer, dragging the
+ * background pans, two fingers pinch. `get()` returns the viewBox [x, y, w, h] in use, `set(vb)`
+ * applies one. Pieces keep their own drag (draggable): only presses off a piece pan.
+ */
+export function zoomable(svg, { get, set }) {
+  const at = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  svg.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const p = at(ev);
+    zoomAt(get(), set, p.x, p.y, Math.exp(ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+  const pts = new Map();
+  let pan = null;
+  svg.addEventListener("pointerdown", (ev) => {
+    if (ev.target.closest?.(".tp-piece") || ev.button > 0) return;
+    pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    try { svg.setPointerCapture(ev.pointerId); } catch { /* synthetic event */ }
+    pan = { vb: get(), scale: 1 / svg.getScreenCTM().a, pts: new Map(pts) };
+  });
+  svg.addEventListener("pointermove", (ev) => {
+    if (!pan || !pts.has(ev.pointerId)) return;
+    pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    const [x, y, w, h] = pan.vb;
+    if (pts.size === 1 && pan.pts.size === 1) {
+      const [x0, y0] = [...pan.pts.values()][0], [x1, y1] = [...pts.values()][0];
+      set([x - (x1 - x0) * pan.scale, y - (y1 - y0) * pan.scale, w, h]);
+    } else if (pts.size === 2 && pan.pts.size === 2) {
+      const [a0, b0] = [...pan.pts.values()], [a1, b1] = [...pts.values()];
+      const f = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) / (Math.hypot(a1[0] - b1[0], a1[1] - b1[1]) || 1);
+      const mid = at({ clientX: (a0[0] + b0[0]) / 2, clientY: (a0[1] + b0[1]) / 2 });
+      set(pan.vb); // from where the pinch started
+      zoomAt(pan.vb, set, mid.x, mid.y, f);
+    }
+  });
+  const end = (ev) => {
+    pts.delete(ev.pointerId);
+    pan = pts.size ? { vb: get(), scale: 1 / svg.getScreenCTM().a, pts: new Map(pts) } : null;
+  };
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+}
+
+/** zoom the viewBox `vb` by factor `f` (>1 = out) around the point (px, py) */
+export function zoomAt(vb, set, px, py, f) {
+  const [x, y, w, h] = vb;
+  const k = Math.min(Math.max(f, 50 / w), 60000 / w); // between ~5 cm and 60 m across
+  set([px - (px - x) * k, py - (py - y) * k, w * k, h * k]);
 }

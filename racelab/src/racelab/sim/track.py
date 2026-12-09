@@ -21,10 +21,11 @@ from __future__ import annotations
 import math
 import random
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 LANE_OFFSET = 0.06  # m, offset of each lane from the centerline
+CAR_REAR_M = 0.15  # m from the guide to the rear of a 1:24 car (what slides out)
 LAP_LENGTH = 18.0  # m, length of lane 0
 A_MAX = 20.0  # m/s², max lateral acceleration before breaking away
 N_SAMPLES = 3600  # centerline samples (≈ 5 mm)
@@ -107,6 +108,28 @@ def _straightest_fractions(kappa: list[float], n: int) -> tuple[float, float]:
     return CHANGERS  # unreachable with the current layout space; a safe fallback
 
 
+def _generated_single_file(seed: int, kappa: list[float], n: int, changers: tuple[float, ...],
+                           ) -> list[tuple[float, float, int | None]]:
+    """0-2 single-file zones for a generated layout (so the strategist meets them in training): ±2 % of
+    the lap on the straightest stretches, clear of the line, the changers, the pit zone and each other."""
+    rng = random.Random(seed * 7919 + 5)
+    want = rng.choice((0, 1, 1, 2))
+    w = round(0.02 * n)
+    scored = sorted((max(abs(kappa[(i + d) % n]) for d in range(-w, w + 1)), i) for i in range(0, n, n // 100))
+    picked: list[float] = []
+    for _score, i in scored:
+        u = i / n
+        if len(picked) >= want:
+            break
+        clear = [0.0, 1.0, *changers, *picked]
+        if any(min(abs(u - c), 1 - abs(u - c)) < (0.05 if c in changers or c in (0.0, 1.0) else 0.12) for c in clear):
+            continue
+        if PIT[0] - 0.05 <= u <= PIT[1] + 0.05:
+            continue
+        picked.append(u)
+    return [((u - 0.02) % 1.0, (u + 0.02) % 1.0, rng.choice((0, 1))) for u in sorted(picked)]
+
+
 def _catmull_rom(points: list[tuple[float, float]], per_segment: int = 400) -> list[tuple[float, float]]:
     """Closed centripetal Catmull-Rom spline (no loop or cusp)."""
     n = len(points)
@@ -177,6 +200,10 @@ class Lane:
     pit_in: float  # arc lengths of the pit lane zone
     pit_stop: float
     pit_out: float
+    slip_f: list | None = None  # slip tolerance factor per sample (room / reference room), assembled plans only
+    held: list | None = None  # per sample: a guardrail on the outside, the car cannot leave there
+    turn: list = field(default_factory=list)  # per sample: lane offset x curvature, > 0 = inner lane of a bend
+    forced_s: list = field(default_factory=list)  # (arc length, {lane: lane}, kind): forced moves (merge, crossover)
 
 
 class Track:
@@ -187,8 +214,21 @@ class Track:
     (`assembler.build()["geometry"]`, metres) instead: the track as built, its finish line moved
     to sample 0, its own lane gap, changers and pit zone."""
 
-    def __init__(self, shape_seed: int | None = None, plan: dict | None = None) -> None:
+    def __init__(self, shape_seed: int | None = None, plan: dict | None = None,
+                 grip: float | None = None) -> None:
+        # grip = max lateral acceleration (m/s²); read here, at build time (None = the module's A_MAX)
+        self.grip = float(A_MAX if grip is None else grip)
         n = N_SAMPLES
+        # zones where two cars cannot be side by side: (from, to, merging lane | None), centre-line lap
+        # fractions (from > to: across the line); only an assembled plan has them
+        self.single_file: list[tuple[float, float, int | None]] = []
+        # forced moves of the slot network: (lap fraction, {lane: lane}, "merge" | "swap")
+        self.forced: list[tuple[float, dict[int, int], str]] = []
+        self.pit_from: int | None = None  # the lane the pit entry is taken from (assembled plans); None = either
+        self.room: list | None = None  # per lane [[u, room_mm, held], ...] of an assembled plan
+        self.room_ref = 159.5  # mm: a plain road's outside room plus one border
+        self.finish = 0.0
+        self.moves: list[str] = []  # per changer, where a car can go: to_left, to_right or both
         self.lane_offset = LANE_OFFSET
         self.pit = PIT
         if plan:
@@ -198,6 +238,11 @@ class Track:
             xs, ys, h = xs[shift:] + xs[:shift], ys[shift:] + ys[:shift], length / n
             self.lane_offset = float(plan["lane_offset"])
             pit = [(u - finish) % 1.0 for u in plan.get("pit") or ()]
+            moving = list(plan.get("single_file_merging") or [])
+            for k, z in enumerate(plan.get("single_file") or ()):
+                if len(z) == 2:
+                    self.single_file.append(((z[0] - finish) % 1.0, (z[1] - finish) % 1.0,
+                                             moving[k] if k < len(moving) else None))
             # ponytail: a pit zone across the finish line keeps the default zone (no wrap in the physics)
             if len(pit) == 2 and pit[0] < pit[1]:
                 self.pit = tuple(pit)
@@ -226,16 +271,48 @@ class Track:
         self.n = n
         self.shape_seed = shape_seed
         if plan:
-            self.changers = tuple(sorted((u - finish) % 1.0 for u in plan.get("changers") or ()))
+            chg = [(float(u) - finish) % 1.0 for u in plan.get("changers") or ()]
+            self.finish = finish
+            if plan.get("pit_lane_from") in (0, 1):
+                self.pit_from = plan["pit_lane_from"]
+            if plan.get("room"):
+                self.room, self.room_ref = plan["room"], float(plan.get("room_ref_mm") or 159.5)
+            moves = list(plan.get("changer_moves") or [])
+            moves = moves if len(moves) == len(chg) else ["both"] * len(chg)
+            order = sorted(range(len(chg)), key=chg.__getitem__)
+            self.changers = tuple(chg[i] for i in order)
+            self.moves = [moves[i] for i in order]
+            for sp in plan.get("switch_points") or ():
+                if isinstance(sp, dict) and sp.get("kind") in ("merge", "swap"):
+                    moved = {int(k): int(v) for k, v in (sp.get("default") or {}).items()
+                             if k in (0, 1, "0", "1") and v in (0, 1, "0", "1") and int(k) != int(v)}
+                    if moved:
+                        self.forced.append(((float(sp["at"]) - finish) % 1.0, moved, sp["kind"]))
         else:
             self.changers = CHANGERS if shape_seed is None else _straightest_fractions(kappa, n)
         self.lanes = tuple(
-            self._lane(xs, ys, tx, ty, kappa, offset) for offset in (self.lane_offset, -self.lane_offset)
+            self._lane(xs, ys, tx, ty, kappa, offset, k) for k, offset in enumerate((self.lane_offset, -self.lane_offset))
         )
+        if shape_seed is not None and not plan:
+            self.single_file = _generated_single_file(shape_seed, kappa, n, self.changers)
         self._xs, self._ys = xs, ys
         self._geometry: dict | None = None
 
-    def _lane(self, xs, ys, tx, ty, kappa, offset: float) -> Lane:
+    def _room_samples(self, lane: int) -> tuple[list[float], list[bool]]:
+        """Per centre-line sample: the slip tolerance factor (room outside the slot over the reference room,
+        clamped to 0.25..2) and the guardrail flag, from the plan's `room` points (path fractions)."""
+        pts = sorted(((float(u) - self.finish) % 1.0, float(r), bool(h)) for u, r, h in self.room[lane])
+        if not pts:
+            return [1.0] * self.n, [False] * self.n
+        us = [p[0] for p in pts]
+        factors, held = [], []
+        for i in range(self.n):
+            a = pts[bisect_right(us, i / self.n) - 1]  # the points are where it changes by 3 mm or more: hold until the next
+            factors.append(max(0.25, min(2.0, a[1] / self.room_ref)))
+            held.append(a[2])
+        return factors, held
+
+    def _lane(self, xs, ys, tx, ty, kappa, offset: float, lane_index: int = 0) -> Lane:
         n = self.n
         lx = [xs[i] - offset * ty[i] for i in range(n)]  # left normal = (-ty, tx)
         ly = [ys[i] + offset * tx[i] for i in range(n)]
@@ -245,14 +322,23 @@ class Track:
         vc = []
         for k in kappa:
             k_lane = abs(k / (1 - offset * k))  # curvature of the offset line
-            vc.append(min(V_C_MAX, math.sqrt(A_MAX / k_lane)) if k_lane > 1e-6 else V_C_MAX)
+            vc.append(min(V_C_MAX, math.sqrt(self.grip / k_lane)) if k_lane > 1e-6 else V_C_MAX)
         lane = Lane(s[-1], s, vc, [], 0.0, 0.0, 0.0)
+        lane.turn = [offset * k for k in kappa]
 
         def at(u: float) -> float:
             i = int(u * n)
             return s[i] + (u * n - i) * (s[i + 1] - s[i])
 
         lane.changer_s = [at(u) for u in self.changers]
+        if self.room is not None:
+            lane.slip_f, lane.held = self._room_samples(lane_index)
+            # what slides out is the rear, still CAR_REAR_M behind the guide: leaving a bordered corner for a bare
+            # stretch, it keeps the corner's room that far (else a normal exit slide deslots at the first bare mm)
+            k = max(1, round(CAR_REAR_M / (s[-1] / n)))
+            f = lane.slip_f
+            lane.slip_f = [max(f[(i - j) % n] for j in range(k + 1)) for i in range(n)]
+        lane.forced_s = [(at(u), moved, kind) for u, moved, kind in self.forced]
         lane.pit_in, lane.pit_out = at(self.pit[0]), at(self.pit[1])
         lane.pit_stop = at((self.pit[0] + self.pit[1]) / 2)
         return lane
@@ -273,6 +359,17 @@ class Track:
         i = int(u * self.n) % self.n
         return ln.s[i] + (u * self.n - i) * (ln.s[i + 1] - ln.s[i])
 
+    def zone_at(self, u: float) -> int | None:
+        """Index of the single-file zone the centre-line fraction `u` is in, else None."""
+        for k, (a, b, _m) in enumerate(self.single_file):
+            if (a <= u <= b) if a <= b else (u >= a or u <= b):
+                return k
+        return None
+
+    def zone_near(self, u: float, ahead: float) -> bool:
+        """In a single-file zone at `u`, or one starts within `ahead` (lap fraction) in front of it."""
+        return self.zone_at(u) is not None or any((a - u) % 1.0 <= ahead for a, _b, _m in self.single_file)
+
     def geometry(self) -> dict:
         """Drawing for the UI: centerline normalized into [0, 1]². Built once, do not modify."""
         if self._geometry is None:
@@ -290,18 +387,34 @@ class Track:
                        for i in range(0, self.n, step)],
             "lane_offset": round(self.lane_offset / size, 5),
             "changers": list(self.changers),
+            "changer_moves": list(self.moves) or ["both"] * len(self.changers),
+            "pit_lane_from": self.pit_from,
+            "switch_points": [{"at": round(u, 5), "kind": kind, "default": {**{0: 0, 1: 1}, **moved}, "switched": None,
+                               "sensor_at": None, "sensor_estimated": False} for u, moved, kind in self.forced],
+            "merges": [{"at": round(u, 5), "from_lane": a, "to_lane": b}
+                       for u, moved, kind in self.forced if kind == "merge" for a, b in moved.items()],
             "pit": list(self.pit),
+            "single_file": [[round(a, 5), round(b, 5)] for a, b, _ in self.single_file],
+            "single_file_merging": [m for _, _, m in self.single_file],
             "finish": 0.0,
         }
 
 
-@lru_cache(maxsize=1)
-def default_track() -> Track:
-    """The track (immutable, built once)."""
-    return Track()
+@lru_cache(maxsize=8)
+def _default_track(grip: float) -> Track:
+    return Track(grip=grip)
 
 
 @lru_cache(maxsize=64)
-def track_for(seed: int) -> Track:
-    """The generated track of `seed` (built once, cached): see Track(shape_seed)."""
-    return Track(shape_seed=int(seed))
+def _track_for(seed: int, grip: float) -> Track:
+    return Track(shape_seed=seed, grip=grip)
+
+
+def default_track(grip: float | None = None) -> Track:
+    """The track (immutable, built once per grip; None = A_MAX)."""
+    return _default_track(float(A_MAX if grip is None else grip))
+
+
+def track_for(seed: int, grip: float | None = None) -> Track:
+    """The generated track of `seed` (built once per grip, cached): see Track(shape_seed)."""
+    return _track_for(int(seed), float(A_MAX if grip is None else grip))

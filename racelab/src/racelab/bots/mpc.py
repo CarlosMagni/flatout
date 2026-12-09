@@ -18,7 +18,10 @@ It estimates the car while driving, from the published positions only:
   that best predicts the measured speed;
 - a gain on top speed (heating, a weaker car): least squares with forgetting.
 The grip of each corner is learned exactly like the corner speed profile (it subclasses it):
-a_lat x factor^2, +3 % after a clean pass at the target, -8 % and frozen after an off track.
+a_lat x (limit x confidence margin)^2, with its confidence rules, crash speeds and persistence.
+`risk` is "auto" by default: derived from the corners' confidences and the race situation
+(see `_auto_risk`); a number 0..1 overrides it. `level` scales the grip and the throttle cap. A lane
+change armed by the manager adds its changer's S bend as one more limit the plans must respect.
 Without usable positions it falls back to target pace like the corner profile.
 """
 
@@ -30,7 +33,8 @@ from typing import Any
 
 import numpy as np
 
-from .profiles import POS_MAX_AGE_MS, Context, CornersProfile, curvature, lane_curvature
+from .profiles import (CONF0, MIN_CONF, POS_MAX_AGE_MS, Context, CornersProfile, _conf, _in_zones, curvature,
+                       lane_curvature)
 
 PLAN_DT = 0.075  # s, one planning step = one CU rail cycle
 LATENCIES = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3)  # s, actuation delays the estimator chooses from
@@ -38,7 +42,42 @@ FORGET = 0.97  # forgetting factor of the estimators
 PEN_SAFE, PEN_ATTACK = 40.0, 3.0  # deslot penalty (m of progress) at risk 0 / risk 1
 BRAKE_REACH = 0.85  # terminal check: braking assumed at 85 % of what lifting off gives
 NO_GRIP_LIMIT = 1e9  # grip on a straight: never the limit
+CLOSE_M = 1.5  # auto risk: a car this close ahead in our lane makes the bot attack
+COMFORT_M = 3.0  # auto risk: leading with nobody this close behind lets it relax
+ROOM_LIMITS = (0.5, 1.3)  # less room outside the slot = less margin: bounds of the factor on the grip ratio
+BRAKE_NOW = 0.7  # a corner needs braking now when the speed it would take on entering is this share of its limit
+RATE_STEP = 3  # throttle notches per planning step: the most the output moves, braking for a corner apart
+FOLLOW_HELD_M = 2.0  # a leader this close, not slower than us by much: we are held back, not driving freely
+FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, not approached
+CAR_M = 0.2  # a 1:24 car's length: gaps are between centres
+FOLLOW_M, FOLLOW_S = 0.4, 0.15  # safe gap: car length + 0.4 m + 0.15 s of closing speed (the throttle lags)
+TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT
+ZONE_LOOK_M = 1.5  # a single-file zone this close ahead already counts as "in it"
+STOPPED_MS = 0.15  # a car slower than this is stopped (deslotted, waiting)
+PACE_ALPHA = 0.1  # EWMA of each other car's pace (its speed over our reference speed at the same place)
+LEADER_BRAKE = 0.5  # the leader brakes at this share of vm / tb (m/s^2) when we predict its speed
+UNSURE_M = 0.4  # more room per unit of position uncertainty (1 - conf) of the leader, and of us
+FOLLOW_PEN = 100.0  # planning cost (m of progress) per metre inside the safe gap
+REACH_M = 8.0  # auto risk: a changer this close ahead is within reach of an overtake
+CLEAR_M = 0.6  # ... and the other lane is free when no car is this close to it
+CRASH_RELAX_S = 20.0  # auto risk: boldness is cut after an off track, regained over this time
+# passing a car that went off (a marshal reaches in there), as a share of the speed we would take there:
+WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other lane / off the road / not known
+WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
+WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
+
+
+# planning cost (m of progress) per second spent over a limit, per unit of v^2 ratio over it. The deslot
+# probability (a logistic) saturates: a car already over a limit would see every plan as a certain crash, with
+# nothing to choose between them but the progress, and floor it. Time over the limit keeps braking worth it.
+OVER_PEN = 20.0
+
+
+def _risk(pen: float, ratio: np.ndarray, sigma: float) -> np.ndarray:
+    """Cost of ending the plan heading into a limit at `ratio` (v^2 over the limit's v^2): the deslot
+    probability, plus how far over (so that braking harder still counts when over)."""
+    return pen * _logistic((ratio - 1) / sigma) + OVER_PEN * np.maximum(ratio - 1, 0.0)
 
 
 def _logistic(z: np.ndarray) -> np.ndarray:
@@ -52,21 +91,24 @@ class MPCProfile(CornersProfile):
     sampling budget."""
 
     kind = "mpc"
-    risk: float = 0.5
+    risk: float | str = "auto"  # "auto", or 0 (cautious) .. 1 (attack)
     horizon_s: float = 1.2
     samples: int = 48
     iters: int = 2
     elite: int = 8
     sigma: float = 0.05  # uncertainty on the grip ratio in the deslot probability
-    seed: int = 0
+    smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        for name, lo, hi in (("risk", 0, 1), ("horizon_s", 0.3, 3), ("sigma", 0.01, 0.5)):
+        if self.risk != "auto" and (isinstance(self.risk, bool) or not isinstance(self.risk, (int, float))
+                                    or not 0 <= self.risk <= 1):
+            raise ValueError("risk: 'auto' or a number between 0 and 1 expected")
+        for name, lo, hi in (("horizon_s", 0.3, 3), ("sigma", 0.01, 0.5), ("smooth", 0, 1)):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
                 raise ValueError(f"{name}: number between {lo} and {hi} expected")
-        for name, lo, hi in (("samples", 8, 256), ("iters", 1, 5), ("elite", 2, 64), ("seed", 0, 2 ** 31)):
+        for name, lo, hi in (("samples", 8, 256), ("iters", 1, 5), ("elite", 2, 64)):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
                 raise ValueError(f"{name}: integer between {lo} and {hi} expected")
@@ -85,6 +127,16 @@ class MPCProfile(CornersProfile):
         self.latency_est = self._lat  # estimated actuation delay, s (not a field)
         self._sxy = self._sxx = 0.0
         self._grip_key: tuple | None = None
+        self._last_out: int | None = None  # the last throttle sent, for the rate limit
+        self._last_t = 0.0
+        self._instant = False
+        self._brake_now = False  # the plan must brake for a corner now: a decrease is not rate-limited
+        self._pace: dict[int, float] = {}  # per other car: its pace ratio against our reference profile
+        self._off_t: dict[int, float] = {}  # per other car: when we last saw it off the track
+        self._env_cache: tuple | None = None  # cached reference-speed envelope per lane
+        self.lane_wish = False  # set by the race brain: a lane change is wanted (an overtake)
+        self.risk_now = 0.5  # the boldness in use (not a field): the manual risk, or the automatic one
+        self._motor: dict[str, Any] | None = None  # reloaded motor model, applied at the first tick
 
     def _drop(self) -> None:
         super()._drop()
@@ -92,8 +144,38 @@ class MPCProfile(CornersProfile):
         self._t_plan: float | None = None
         self._meas: tuple[float, float] | None = None  # (time, speed) of the last measurement
 
+    def export_learned(self) -> dict[str, Any] | None:
+        data = super().export_learned()
+        if data is None and self._sxx == 0:
+            return None
+        return {**(data or {}), "motor": {"vmax": round(self.gain * self._vm, 4), "lat": self._lat,
+                                          "sxy": self._sxy, "sxx": self._sxx}}
+
+    def import_learned(self, data: dict[str, Any] | None, **kw: Any) -> None:
+        super().import_learned(data, **kw)
+        if isinstance(data, dict) and isinstance(data.get("motor"), dict):
+            self._motor = data["motor"]
+
+    def _apply_motor(self) -> None:
+        m, self._motor = self._motor, None
+        try:
+            self.gain = max(0.5, min(1.6, float(m["vmax"]) / self._vm))
+            self._lat = min(LATENCIES, key=lambda d: abs(d - float(m["lat"])))
+            self.latency_est = self._lat
+            self._sxy, self._sxx = float(m["sxy"]), float(m["sxx"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            pass
+
     def output(self, ctx: Context) -> int:
+        self._brake_now = False
         value = super().output(ctx)
+        # steadier throttle: at most RATE_STEP notches per planning step, up or down, except where the plan must brake
+        # for a corner (and the stop rule or an off track: `_instant`), which stay immediate
+        last = self._last_out
+        if last is not None and not self._instant and not (self._brake_now and value < last):
+            step = max(1, math.ceil(RATE_STEP * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
+            value = int(max(last - step, min(last + step, value)))
+        self._last_out, self._last_t = value, ctx.now
         self._sent.append((ctx.now, float(value)))  # what really goes out (ramp, rounding, cap)
         while len(self._sent) > 2 and self._sent[1][0] < ctx.now - 2.0:
             self._sent.pop(0)
@@ -151,20 +233,21 @@ class MPCProfile(CornersProfile):
         n = geo["n"]
         scale: list[float | None] = [None] * n
         for c, r in enumerate(self._spans):
-            f = self._f.get((lane, c), 1.0)
+            f = self._lim((lane, c))
             for i in r:
                 scale[i % n] = f if scale[i % n] is None else min(scale[i % n], f)
-        top = self.v_max * max(0.0, min(15.0, self.cap)) / 15
+        top = self._vm * max(0.0, min(15.0, self.cap)) / 15
         return [min(top, LEARN_SHARE * (1.0 if scale[i] is None else scale[i]) * self._raw[lane][i])
                 for i in range(n)]
 
     def _grip(self, lane: int) -> np.ndarray:
         """Grip (m/s^2) per corner for `lane`: the start value times the learned factor squared."""
-        key = (lane, tuple(sorted(self._f.items())), self.a_lat, id(self._near_np))
+        key = (lane, tuple(sorted(self._f.items())), tuple(sorted(self._conf.items())), self._gf,
+               self.a_lat, self.level, id(self._near_np))
         if key != self._grip_key:
             self._grip_key = key
             ncorner = len(self._spans)
-            self._grip_c = np.array([self.a_lat * self._f.get((lane, c), 1.0) ** 2 for c in range(ncorner)]
+            self._grip_c = np.array([self.a_lat * (self.level * self._eff((lane, c))) ** 2 for c in range(ncorner)]
                                     + [NO_GRIP_LIMIT])  # index -1 = straight
         return self._grip_c
 
@@ -188,16 +271,16 @@ class MPCProfile(CornersProfile):
         self.latency_est = self._lat
         u = self._sent_at(mid - self._lat)
         if u >= 3:  # enough excitation: top-speed gain, least squares with forgetting
-            vss = self.gain * self.v_max * u / 15
-            a = math.exp(-dt / (self.tau_acc if vss >= v0 else self.tau_brake))
-            x, y = (1 - a) * self.v_max * u / 15, v - a * v0
+            vss = self.gain * self._vm * u / 15
+            a = math.exp(-dt / (self.tau_acc if vss >= v0 else self._tb))
+            x, y = (1 - a) * self._vm * u / 15, v - a * v0
             self._sxy = FORGET * self._sxy + x * y
             self._sxx = FORGET * self._sxx + x * x
             self.gain = max(0.5, min(1.6, (self._sxy + 0.3) / (self._sxx + 0.3)))
 
     def _model_g(self, v: float, u: float, dt: float, g: float) -> float:
-        vss = g * self.v_max * u / 15
-        return vss + (v - vss) * math.exp(-dt / (self.tau_acc if vss >= v else self.tau_brake))
+        vss = g * self._vm * u / 15
+        return vss + (v - vss) * math.exp(-dt / (self.tau_acc if vss >= v else self._tb))
 
     # ------------------------------------------------------------ driving
 
@@ -215,25 +298,213 @@ class MPCProfile(CornersProfile):
                 or not math.isfinite(s) or not 0 <= s <= 1):
             self._drop()
             return None
+        self._settings(ctx)
         self._prepare(geo)
+        self._prepare_room(geometry, geo["n"])
+        if self._motor is not None:
+            self._apply_motor()
         n, ds = geo["n"], geo["ds"]
         lane = 1 if pos.get("lane") == 1 else 0
         fi = ((s + geo["finish"]) % 1.0) * n
         t_meas = ctx.now - pos.get("age_ms", 0) / 1000
         v = self._speed(pos, fi * ds, t_meas, geo["length"])
         off = bool(pos.get("off"))
+        self._new_corner_offset(ctx, int(fi) % n, ds)
+        lead = self._leader(ctx, geo, lane, s)
+        # held back: a slower leader close ahead (in the lane, or in a single-file zone): not a verdict on the corner
+        self._following = lead is not None and lead[0] < FOLLOW_HELD_M and lead[1] <= v + 0.3
         self._observe(geo, lane, int(fi) % n, v, off, ctx.now)  # grip learning (corner profile)
         self._estimate(v, t_meas, off)
         if off:
             self._mu = None
+            self._instant = True  # an off-track car is stopped at once, never eased
             return 0.0
         # the measurement is `age_ms` old: plan from where the car is now
-        s_now = fi * ds + v * (ctx.now - t_meas)
-        return self._plan(geo, lane, s_now, v, ctx.now)
+        s_now = fi * ds + v * (ctx.now - t_meas) + self._bo
+        self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
+        self._track_pace(ctx, geo)
+        return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane))
 
-    def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float) -> float:
+    def _wrecks(self, ctx: Context, geo: dict[str, Any], lane: int) -> list[tuple[float, float, float]]:
+        """Slow zones (start m, length m, speed m/s) around the cars that went off. Where it lies (`blocks`) known:
+        in our lane, the stop rule; in the other lane or off the road, pass it slowly. Not known (the real
+        track): an accident zone where it left the track, slow in both lanes (and the stop rule in its lane)."""
+        out, length, ds = [], geo["length"], geo["ds"]
+        env = self._envelope(lane, ds)
+        for o in ctx.others:
+            if not o.get("off") or not isinstance(o.get("s"), (int, float)):
+                continue
+            blocks = o.get("blocks")
+            kind = "unknown" if not isinstance(blocks, list) else "beside" if blocks else "out"
+            if kind != "unknown" and lane in blocks:
+                continue
+            at, m = ((o["s"] + geo["finish"]) % 1.0) * length, WRECK_M[kind]
+            span = [int(((at + d) % length) / ds) % geo["n"] for d in np.arange(-m, m, ds)] or [int(at / ds) % geo["n"]]
+            out.append(((at - m) % length, 2 * m, WRECK_SHARE[kind] * float(env[span].min())))
+        return out
+
+    def _prepare_room(self, geometry: dict[str, Any], n: int) -> None:
+        """Per lane and track sample, how much margin the road gives on the outside of the slot, as a factor on
+        the deslot ratio: sqrt(room / reference room) clamped to ROOM_LIMITS (1 without `room` in the geometry,
+        i.e. a plain road with one border, what the grip is calibrated for)."""
+        room = geometry.get("room")
+        key = id(room)
+        if getattr(self, "_rf_key", None) == (key, n):
+            return
+        self._rf_key = (key, n)
+        ref = float(geometry.get("room_ref_mm") or 159.5)
+        self._rf = []
+        for lane in (0, 1):
+            pts = sorted((float(u), float(r)) for u, r, *_ in room[lane]) if room and len(room) == 2 and room[lane] else []
+            if not pts:
+                self._rf.append(np.ones(n))
+                continue
+            us = np.array([p[0] for p in pts])
+            rooms = np.array([p[1] for p in pts])
+            idx = (np.searchsorted(us, np.arange(n) / n, side="right") - 1) % len(pts)  # hold until the next point
+            self._rf.append(np.clip(np.sqrt(rooms[idx] / ref), *ROOM_LIMITS))
+
+    def _leader(self, ctx: Context, geo: dict[str, Any], lane: int, s: float) -> tuple[float, float] | None:
+        """(gap m, speed m/s, slot, margin m) of the nearest car ahead in our lane within FOLLOW_RANGE_M, else None.
+        The margin is small behind a car that drives well (not off for TRUST_S), larger right after its off track.
+        A car whose speed is unknown counts as stopped."""
+        best = None
+        mine = _conf((ctx.pos or {}).get("conf"))
+        zones = self._zones(ctx)
+        single = bool(zones) and (_in_zones(zones, s)
+                                  or any((a - s) % 1.0 <= ZONE_LOOK_M / geo["length"] for a, _b in zones))
+        for o in ctx.others:
+            if o.get("off") or not isinstance(o.get("s"), (int, float)):
+                continue
+            if o.get("lane", 0) != lane and not (single and _in_zones(zones, o["s"])):
+                continue  # our own lane only; in or before a single-file zone, a car in the zone in either lane
+            if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < MIN_CONF:
+                continue  # a stale or doubtful position must not create a phantom car ahead
+            gap = ((o["s"] - s) % 1.0) * geo["length"]  # strictly ahead along the track: never symmetric
+            if gap == 0.0 and o.get("slot", 0) < ctx.slot:
+                gap = 1e-6  # an exact tie: the lower slot is ahead, so two cars never wait for each other
+            if 0 < gap <= FOLLOW_RANGE_M and (best is None or gap < best[0]):
+                v = o.get("v")
+                trust = min(1.0, (ctx.now - self._off_t.get(o.get("slot", 0), -1e9)) / TRUST_S)
+                best = (gap, float(v) if isinstance(v, (int, float)) and v == v else 0.0, o.get("slot", 0),
+                        FOLLOW_M * (1 - TRUST_CUT * trust) + UNSURE_M * ((1 - _conf(o.get("conf"))) + (1 - mine)))
+        return best
+
+    def _envelope(self, lane: int, ds: float) -> np.ndarray:
+        """Reference speed (m/s) per track sample: the corner limits of our own profile (grip learned so
+        far), pulled forward by a braking-limited envelope (a car brakes before a corner, not in it).
+        What a car of our pace would do there; the leader's is this times its pace ratio."""
+        grip = self._grip(lane)
+        top = self.gain * self._vm * max(0.0, min(15.0, self.cap)) / 15
+        key = (lane, id(self._near_np), grip.tobytes(), round(top, 3), round(self._tb, 3))
+        if self._env_cache is not None and self._env_cache[0] == key:
+            return self._env_cache[1]
+        kd, near, n = self._kd[lane], self._near_np, len(self._near_np)
+        lim = np.where(near >= 0, np.sqrt(grip[near] / np.maximum(kd, 1e-9)), top)
+        lim = np.minimum(lim, top)
+        a = LEADER_BRAKE * self._vm / self._tb
+        env = lim.copy()
+        for _ in range(2):  # twice round: the lap is periodic
+            for j in range(2 * n - 1, -1, -1):
+                i = j % n
+                env[i] = min(env[i], math.sqrt(env[(i + 1) % n] ** 2 + 2 * a * ds))
+        self._env_cache = (key, env)
+        return env
+
+    def _track_pace(self, ctx: Context, geo: dict[str, Any]) -> None:
+        """EWMA, per other car, of its speed against our reference speed where it is."""
+        n = geo["n"]
+        for o in ctx.others:
+            v, s = o.get("v"), o.get("s")
+            if o.get("off"):
+                self._off_t[o.get("slot", 0)] = ctx.now
+            if o.get("off") or not isinstance(v, (int, float)) or not isinstance(s, (int, float)) or v != v:
+                continue
+            ref = float(self._envelope(1 if o.get("lane") == 1 else 0, geo["ds"])[int(((s + geo["finish"]) % 1.0) * n) % n])
+            ratio = max(0.0, min(1.3, v / max(ref, 0.3)))
+            key = o.get("slot", 0)
+            if v < STOPPED_MS or key not in self._pace:  # a stopped car stays stopped: no smoothing
+                self._pace[key] = ratio
+            else:
+                self._pace[key] = (1 - PACE_ALPHA) * self._pace[key] + PACE_ALPHA * ratio
+
+    def _leader_track(self, lead: tuple, lane: int, geo: dict[str, Any], s0: float, H: int):
+        """The leader's predicted (path position, speed) at each planning step: its speed relaxes towards
+        pace x reference envelope at the place it will be at, with our acceleration and braking constants."""
         n, ds, length = geo["n"], geo["ds"], geo["length"]
-        cap = max(0, min(15, math.floor(self.cap)))
+        env = self._envelope(lane, ds)
+        ratio = self._pace.get(lead[2], 1.0)
+        pos, v = s0 + lead[0], lead[1]
+        ea, eb = math.exp(-PLAN_DT / self.tau_acc), math.exp(-PLAN_DT / self._tb)
+        ps, vs = np.empty(H), np.empty(H)
+        for h in range(H):
+            target = ratio * float(env[int((pos % length) / ds) % n])
+            v = target + (v - target) * (ea if target >= v else eb)
+            pos += v * PLAN_DT
+            ps[h], vs[h] = pos, v
+        return ps, vs
+
+    @staticmethod
+    def _zones(ctx: Context) -> list[tuple[float, float]]:
+        """The single-file zones of the geometry as (from, to) fractions in the positions' frame (from the
+        finish line)."""
+        geo = ctx.geometry or {}
+        fin = geo.get("finish") or 0.0
+        out = []
+        for z in geo.get("single_file") or ():
+            if len(z) == 2 and all(isinstance(v, (int, float)) for v in z):
+                out.append(((z[0] - fin) % 1.0, (z[1] - fin) % 1.0))
+        return out
+
+    def _overtake_possible(self, ctx: Context, geo: dict[str, Any], lane: int, s: float) -> bool:
+        """A lane change can really pass: a changer within REACH_M ahead and the other lane free there
+        (no car within CLEAR_M of it), or the brain wants a lane change (`lane_wish`)."""
+        if self.lane_wish:
+            return True
+        fin = geo.get("finish", 0.0)
+        raw = (ctx.geometry or {}).get("changers") or []
+        for c in raw:
+            if not isinstance(c, (int, float)):
+                continue
+            d = ((c - fin - s) % 1.0) * geo["length"]
+            if 0 < d <= REACH_M:
+                return not any(
+                    o.get("lane", 0) != lane and not o.get("off") and isinstance(o.get("s"), (int, float))
+                    and abs((o["s"] - (c - fin) + 0.5) % 1.0 - 0.5) * geo["length"] <= CLEAR_M
+                    for o in ctx.others)
+        return False
+
+    def _auto_risk(self, ctx: Context, geo: dict[str, Any], lane: int, s: float) -> float:
+        """Boldness 0..1 from what the bot knows: surer corners = bolder; a car close ahead in our lane
+        and a way past it = bolder (blocked with no way past: unchanged, it just follows); leading with nobody close behind = more careful; right after an off track = much more careful."""
+        n = len(self._spans)
+        confs = [self._conf.get((lane, c), CONF0) for c in range(n)]
+        risk = 0.2 + 0.5 * (sum(confs) / len(confs) if confs else CONF0)
+        gaps = [(((o["s"] - s) % 1.0) * geo["length"]) for o in ctx.others
+                if o.get("lane", 0) == lane and not o.get("off") and isinstance(o.get("s"), (int, float))]
+        if any(g < CLOSE_M for g in gaps):
+            # blocked: bolder when an overtake is possible; else just follow (the safe gap does it): calming
+            # down would slow our own corners below the leader's and the cars behind would pile up
+            if self._overtake_possible(ctx, geo, lane, s):
+                risk += 0.2
+        elif ctx.position == 1 and ctx.others and all(geo["length"] - g > COMFORT_M for g in gaps):
+            risk -= 0.15
+        if self._crash_t is not None:
+            risk -= 0.3 * max(0.0, 1 - (ctx.now - self._crash_t) / CRASH_RELAX_S)
+        return max(0.0, min(1.0, risk))
+
+    def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float,
+              lead: tuple | None = None, slow: list | tuple = ()) -> float:
+        n, ds, length = geo["n"], geo["ds"], geo["length"]
+        j0 = int((s0 % length) / ds) % n  # where we are: is a corner close enough that we must brake for it?
+        nc0, kd0 = self._nid[lane][j0], self._kd[lane][j0]
+        grip0 = self._grip(lane)
+        if self._near_np[j0] >= 0:
+            self._brake_now = v0 * v0 * kd0 / grip0[self._near_np[j0]] > BRAKE_NOW
+        elif nc0 >= 0:
+            ve0 = max(v0 - BRAKE_REACH * self._dn[lane][j0] / self._tb, 0.0)
+            self._brake_now = ve0 * ve0 * self._kn[lane][nc0] / grip0[nc0] > BRAKE_NOW
+        cap = max(0, min(15, math.floor(self.cap * self.level)))
         H, S, E = max(2, round(self.horizon_s / PLAN_DT)), self.samples, self.elite
         if self._mu is None or len(self._mu) != H:
             self._mu = np.full(H, min(cap, 6.0))
@@ -251,11 +522,19 @@ class MPCProfile(CornersProfile):
         from_plan = plan_idx >= 0
         kd, near, grip_c = self._kd[lane], self._near_np, self._grip(lane)
         dn, nid, kn = self._dn[lane], self._nid[lane], self._kn[lane]
-        pen = PEN_SAFE + (PEN_ATTACK - PEN_SAFE) * self.risk
-        ea, eb = math.exp(-PLAN_DT / self.tau_acc), math.exp(-PLAN_DT / self.tau_brake)
-        vgain = self.gain * self.v_max / 15
+        rf = self._rf[lane]
+        pen = PEN_SAFE + (PEN_ATTACK - PEN_SAFE) * self.risk_now
+        ea, eb = math.exp(-PLAN_DT / self.tau_acc), math.exp(-PLAN_DT / self._tb)
+        vgain = self.gain * self._vm / 15
+        cz = self._chg_zone(lane)  # a lane change is armed: its changer is one more limit
+        zones = [(cz[0], cz[1], cz[2] * self.level)] if cz is not None else []
+        for z in zones + list(slow):
+            if not self._brake_now:  # an armed changer's S bend, a wreck: braking for it is immediate too
+                vz0 = max(v0 - BRAKE_REACH * ((z[0] - s0) % length) / self._tb, 0.0)
+                self._brake_now = (vz0 / z[2]) ** 2 > BRAKE_NOW
         sd = np.full(H, 3.5)
         mu = self._mu
+        lead_p, lead_v = self._leader_track(lead, lane, geo, s0, H) if lead is not None else (None, None)
         for _ in range(self.iters):
             U = np.clip(np.rint(mu + sd * self._rng.standard_normal((S, H))), 0, cap)
             U[0] = np.clip(np.rint(mu), 0, cap)
@@ -263,6 +542,10 @@ class MPCProfile(CornersProfile):
             s = np.full(S, s0)
             v = np.full(S, max(0.0, v0))
             seg, prev, cost = np.zeros(S), np.full(S, -2), np.zeros(S)
+            segz = np.zeros((len(zones), S))
+            over = np.zeros(S)  # most m/s over the passing speed of a wreck
+            overc = np.zeros(S)  # time over a corner's or a zone's limit, weighted by how far over (v^2 ratio - 1)
+            viol = np.zeros(S)  # deepest intrusion into the safe gap behind the leader (m)
             for h in range(H):
                 vt = vgain * applied[:, h]
                 vn = vt + (v - vt) * np.where(vt >= v, ea, eb)
@@ -270,21 +553,40 @@ class MPCProfile(CornersProfile):
                 v = vn
                 j = np.floor((s % length) / ds).astype(int) % n
                 c = near[j]
-                r = np.where(c >= 0, v * v * kd[j] / grip_c[c], 0.0)
+                r = np.where(c >= 0, v * v * kd[j] / grip_c[c] / rf[j], 0.0)
                 new = c != prev
                 cost += np.where(new & (prev >= 0), pen * _logistic((seg - 1) / self.sigma), 0.0)
                 seg = np.where(new, r, np.maximum(seg, r))
+                overc += np.maximum(r - 1.0, 0.0)
                 prev = c
+                for k, z in enumerate(zones):
+                    inz = ((s % length) - z[0]) % length <= z[1]
+                    segz[k] = np.maximum(segz[k], np.where(inz, (v / z[2]) ** 2, 0.0))
+                    overc += np.where(inz, np.maximum((v / z[2]) ** 2 - 1.0, 0.0), 0.0)
+                for z in slow:
+                    inz = ((s % length) - z[0]) % length <= z[1]
+                    over = np.maximum(over, np.where(inz, v - z[2], 0.0))
+                if lead_p is not None:  # at every step: a car length + margin + 0.15 s x closing speed behind it
+                    gap = lead_p[h] - s
+                    viol = np.maximum(viol, CAR_M + lead[3] + FOLLOW_S * np.maximum(v - lead_v[h], 0.0) - gap)
             cost += np.where(prev >= 0, pen * _logistic((seg - 1) / self.sigma), 0.0)
+            cost += OVER_PEN * PLAN_DT * overc
             j = np.floor((s % length) / ds).astype(int) % n  # can the next corner still be made?
             nc = nid[j]
-            ve = np.maximum(v - BRAKE_REACH * dn[j] / self.tau_brake, 0.0)
+            ve = np.maximum(v - BRAKE_REACH * dn[j] / self._tb, 0.0)
             ratio = np.where(nc >= 0, ve * ve * kn[np.maximum(nc, 0)] / grip_c[np.maximum(nc, 0)], 0.0)
-            cost += pen * _logistic((ratio - 1) / self.sigma)
-            cost += -(s - s0) + 0.01 * np.abs(np.diff(U, axis=1)).sum(axis=1)
+            cost += _risk(pen, ratio, self.sigma)
+            for k, z in enumerate(zones):
+                dz = (z[0] - s % length) % length
+                vz = np.maximum(v - BRAKE_REACH * dz / self._tb, 0.0)
+                cost += _risk(pen, np.maximum(segz[k], (vz / z[2]) ** 2), self.sigma)
+            cost += FOLLOW_PEN * np.maximum(viol, 0.0) + WRECK_PEN * over
+            cost += -(s - s0) + self.smooth * np.abs(np.diff(U, axis=1)).sum(axis=1)
             elite = U[np.argpartition(cost, E)[:E]]
             mu, sd = elite.mean(axis=0), elite.std(axis=0) + 0.7
         self._mu = mu
+        if lead is not None:  # following: the elites' median (their mean is pulled up by the 0 floor)
+            return float(np.clip(np.rint(np.median(elite[:, 0])), 0, cap))
         return float(np.clip(np.rint(mu[0]), 0, cap))
 
 
@@ -292,8 +594,7 @@ class MPCProfile(CornersProfile):
 # before the registry is built, so this import is safe
 from .brain import Pilot  # noqa: E402
 
-PILOT = Pilot(MPCProfile, "Predictive (MPC)", "pilot.mpc.label", (
-    {"key": "risk", "label_key": "pilot.mpc.risk", "min": 0, "max": 100, "scale": 100},  # stored 0..1, shown in %
+PILOT = Pilot(MPCProfile, "Predictive (MPC)", "pilot.mpc.label", (  # risk: own control in the AI panel
     {"key": "a_lat", "label_key": "profile.a_lat", "min": 1, "max": 40},
     {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
     {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))

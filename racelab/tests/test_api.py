@@ -78,6 +78,10 @@ def test_rest_state_meta_and_errors(tmp_path):
             await op(client, "drivers.update", drivers=[{"slot": 5, "enabled": False, "driven_by": "bot"}])
             off = await op(client, "bot.take", slot=5, driver="manual")
             assert off["ok"] is False and "disabled" in off["error"]
+            learned = await op(client, "bot.learned", slot=0)
+            assert learned["ok"] is True
+            forgot = await op(client, "bot.forget", slot=0)
+            assert forgot["ok"] is True and "removed" in forgot["result"]
             index = await client.get("/")
             assert index.status == 200 and "RaceLab" in await index.text()
             js = await client.get("/ui/js/app.js")
@@ -285,5 +289,22 @@ def test_car_program_live_presses(tmp_path, monkeypatch):
         finally:
             await app.stop()
             await client.close()
+
+    run(main())
+
+
+def test_car_settings_are_stored_and_shown(tmp_path):
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            state = await (await client.get("/api/state")).json()
+            assert state["cars"][2]["settings"] == {"speed": None, "brake": None, "fuel": None}
+            done = await op(client, "car.program", slot=2, speed=9, brake=4)
+            assert done["ok"] is True
+            cars = (await (await client.get("/api/state")).json())["cars"]
+            assert cars[2]["settings"] == {"speed": 9, "brake": 4, "fuel": None}
+            assert app.cfg.car_settings == {"2": {"speed": 9, "brake": 4}}
+        finally:
+            await stopped(app, client)
 
     run(main())

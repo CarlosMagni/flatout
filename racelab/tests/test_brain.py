@@ -213,12 +213,15 @@ def test_alternate_with_the_pit_lane_on_never_asks_before_the_pit_entry():
     assert all(not PIT_IN - 0.2 < q["s"] < PIT_IN for q in r.requests)
 
 
-def test_overtake_on_the_sim_passes_a_parked_car_in_our_lane():
+def test_a_bot_stops_behind_a_parked_car_in_its_lane():
+    """The pilots' top-priority rule: a stopped car ahead within 1 m in our lane means a full stop (the lane
+    change at the next changer is out of the request window by then), and the bot never touches it."""
     r = Race(brain_profile({"policy": "overtake"}), pit_lane=False, publish=(0, 3))
     r.sim.cars[3].lane, r.sim.cars[3].s = 0, r.sim.track.arc(0, 0.30)  # parked before the first changer
-    r.run(lambda r: r.flips or r.laps >= 2)
-    assert r.flips and near_changer(r.flips[0]["s"]) and r.flips[0]["to"] == 1
-
+    r.run(lambda r: r.sim.t > 40)
+    gap = r.sim.cars[3].s - r.car.s
+    assert r.car.v < 0.05 and 0.2 < gap < 1.3 and not r.car.off
+    assert r.car.laps <= 1  # it waits there (the first line crossing is the grid start) until the car leaves
 
 def test_fastest_settles_on_the_shorter_lane():
     """Constant throttle (target pilot pinned at 8): only the lane length differs, lane 1 is ~4 % longer."""
@@ -260,7 +263,9 @@ def drive(bots, profile):
 def engine(state="running", fuel=15, pit=False, fuel_mode=True, pit_lane=True, laps=3):
     return {"session": {"state": state, "laps": None, "remaining_s": None},
             "cu": {"phase": 0, "fuel_mode": fuel_mode, "pit_lane": pit_lane},
-            "cars": [{"slot": 0, "laps": laps, "fuel": fuel, "pit": pit}]}
+            # the session's participants: bots ignore cars that are not (disabled drivers parked on the grid)
+            "cars": [{"slot": 0, "laps": laps, "fuel": fuel, "pit": pit}]
+                    + [{"slot": k, "laps": laps, "fuel": 15, "pit": False} for k in (1, 2, 3, 4, 5)]}
 
 
 ME = (0, 0.30, 0, 3.0)  # 1.53 m before the first changer, in the request window at 3 m/s
@@ -584,3 +589,53 @@ def test_the_track_map_tells_which_lane_the_pit_entry_is_taken_from(side, flips)
     before = len(r.flips)
     r.run(lambda r: r.visits or r.laps >= 3)
     assert r.visits and len(r.flips) - before == flips and r.car.lane == side
+
+
+# ------------------------------------------------------------------ pit stop on a layout with a narrowing before the pit entry
+
+
+def _narrowing_then_pit_layout():
+    from racelab.assembler import build
+    from racelab.sim.track import Track
+
+    curve = {"piece": "curve-r1-60", "turn": "left"}
+    items = ([{"piece": "cu-connecting-section"}, {"piece": "narrow-right"}, {"piece": "pit-entry"},
+              {"piece": "pit-exit"}] + [curve] * 3 + [{"piece": "straight"}] * 7 + [curve] * 3)
+    return Track(plan=build(items)["geometry"], grip=6.0)
+
+
+def test_a_bot_that_wants_a_stop_reaches_the_pit_lane_through_the_narrowing():
+    """The narrowing forces every car onto one lane and its exit goes straight unless armed; the pit entry
+    is taken from the right lane: the brain arms at the exit, then asks for the pit (within 2 laps)."""
+    r = Race(brain_profile({"policy": "keep"}, pit={"policy": "now"}), laps_target=4)
+    track = _narrowing_then_pit_layout()
+    r.sim.track = track
+    for car in r.sim.cars:
+        car.track = track
+        car.s = track.lanes[car.lane].length - 0.2
+    r.geo = r.sim.track_geometry()
+    assert track.pit_from == 1 and track.moves == ["to_right"]
+    r.run(lambda r: r.visits or r.laps >= 3)
+    assert r.visits and r.visits[0]["lap"] <= 2  # a stop made, within 2 laps
+
+
+def test_fastest_chooses_per_stretch_and_does_not_oscillate():
+    from racelab.bots.brain import _stretch_lengths
+
+    r = Race(brain_profile({"policy": "fastest"}), pit_lane=False, laps_target=8)
+    track = _narrowing_then_pit_layout()
+    r.sim.track = track
+    for car in r.sim.cars:
+        car.track = track
+        car.s = track.lanes[car.lane].length - 0.2
+    r.geo = geo = r.sim.track_geometry()
+    # the stretches tile the lap: their per-lane lengths add up to the lanes' lengths
+    stops = sorted({*geo["changers"], *(m["at"] for m in geo["merges"])})
+    parts = [_stretch_lengths(geo, a, b, 0.0) for a, b in zip(stops, stops[1:] + [stops[0]])]
+    assert abs(sum(p[0] for p in parts) - geo["length_m"][0]) < 0.05 and abs(sum(p[1] for p in parts) - geo["length_m"][1]) < 0.05
+    r.run(lambda r: r.laps >= 7)
+    assert len(r.flips) <= 2 * 7                      # at most one change per changer pass (one changer here)
+    assert not r.car.off
+    after = [f["t"] for f in r.flips][2:]
+    gaps = [b - a for a, b in zip(after, after[1:])]
+    assert not gaps or min(gaps) > 3.0                # no flip-flop: changes are a lap apart, not back to back

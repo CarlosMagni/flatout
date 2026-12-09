@@ -265,5 +265,5 @@ def test_the_corners_pilot_exposes_what_it_learnt():
     assert r.brain["learned"] is None or r.brain["learned"]["faster"] == 0
     r.run(lambda r: r.laps >= 3)
     learned = r.brain["learned"]
-    assert learned["corners"] > 0 and learned["faster"] > 0 and set(learned) == {"corners", "faster", "slower", "frozen"}
+    assert learned["corners"] > 0 and learned["faster"] > 0 and set(learned) == {"corners", "faster", "slower", "unsure", "global"}
     assert Race(brain_profile(pilot="target")).brain["learned"] is None  # nothing to show

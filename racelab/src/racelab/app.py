@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import __version__, update
+from .bots.learned import LearnedStore
 from .bots.manager import BotManager
 from .bots.brain import pilots_meta
 from .bots.reference import ReferenceRecorder, ReferenceStore
@@ -201,6 +202,9 @@ class RaceLabApp:
                                    lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout)
         self.ref_rec = ReferenceRecorder()
         self.bots.references = self.refs.get
+        self.bots.store = LearnedStore(cfg.data_path / "bots" / "learned")
+        self.bots.layout = lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout
+        self.bots.car_of = lambda slot: next((d.car for d in self.cfg.drivers if d.slot == slot), "")
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
@@ -275,7 +279,12 @@ class RaceLabApp:
             from .sim.track import Track
 
             # the layout in use was assembled: the virtual CU drives on that plan
-            self.sim = Simulator(self.cfg.sim, track=Track(plan=self._layout_plan) if self._layout_plan else None)
+            self.sim = Simulator(self.cfg.sim, track=Track(plan=self._layout_plan, grip=self.cfg.sim.grip) if self._layout_plan else None)
+            for slot, saved in self.cfg.car_settings.items():  # the cars keep what was programmed
+                if slot.isdigit() and int(slot) < len(self.sim.cars):
+                    for key, attr in (("speed", "speed"), ("brake", "brake"), ("fuel", "tank")):
+                        if key in saved:
+                            setattr(self.sim.cars[int(slot)], attr, saved[key])
             return "sim", "Virtual CU", self.sim.connect
         if c.transport == "serial":
             if not c.device:
@@ -660,9 +669,13 @@ class RaceLabApp:
             snap["bots"] = []
             for car in snap["cars"]:
                 car["controller"] = "human"
+        for car in snap["cars"]:  # the CU settings last programmed (0..15), None = never
+            saved = self.cfg.car_settings.get(str(car["slot"]), {})
+            car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
         snap["connectors"] = self.connectors()
         snap["positions"] = None
         if self.sim is not None:
+            self._sync_participants()
             snap["sim"] = self.sim.snapshot()
             snap["positions"] = self._sim_positions(snap["sim"])
         else:
@@ -673,13 +686,21 @@ class RaceLabApp:
     def _sim_positions(sim_snap: dict[str, Any]) -> dict[str, Any]:
         return {
             "source": "sim", "age_ms": 0, "stale": False,
-            "cars": [{"slot": c["slot"], "s": c["s"], "lane": c["lane"], "v": c["v"], "off": c["off"]}
-                     for c in sim_snap["cars"]],
+            "cars": [{"slot": c["slot"], "s": c["s"], "lane": c["lane"], "v": c["v"], "off": c["off"],
+                      "hit": c["contacts"]["taken"],  # contacts suffered: a pilot does not blame the corner for a hit
+                      **({"aside": c["aside"]} if c["off"] else {}),  # where it lies (drawn), and for the bots
+                      **({"blocks": c["blocks"]} if c["off"] and sim_snap.get("wreck_seen", True) else {})}
+                     for c in sim_snap["cars"] if not c.get("absent")],  # a disabled driver's car is not on the road
         }
+
+    def _sync_participants(self) -> None:
+        if self.sim is not None:
+            self.sim.set_participants({d.slot for d in self.cfg.drivers if d.enabled})
 
     def _track_inputs(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """(positions, track shape) for the software drivers: the virtual CU's or the connector's."""
         if self.sim is not None:
+            self._sync_participants()
             return self._sim_positions(self.sim.snapshot()), self.sim.track_geometry()
         return self.track_feed.snapshot(), self.track_feed.geometry or self._layout_geo
 
@@ -1234,10 +1255,16 @@ class RaceLabApp:
                     raise OpError(f"{key}: 0..15")
                 self.link.setword(word, slot, value, repeat=2)
                 done.append(key)
+                self._remember_car(slot, key, value)
         if not done:
             raise OpError("nothing to program (speed, brake, fuel)")
         settings = ", ".join(f"{k}={args[k]}" for k in done)
         self._log("info", f"Car {slot + 1} programmed: {settings}", "car_programmed", car=slot + 1, settings=settings)
+
+    def _remember_car(self, slot: int, key: str, value: int) -> None:
+        """Keep the last programmed speed/brake/fuel of a car (0..15), saved with the settings."""
+        self.cfg.car_settings.setdefault(str(slot), {})[key] = value
+        self._save()
 
     async def _op_car_program_live(self, args, client):
         """Set the level of the car ON the track by simulating the CU keys (works on
@@ -1263,6 +1290,8 @@ class RaceLabApp:
             self.link.press(button)
             await asyncio.sleep(LIVE_PRESS_GAP_S)
         self.link.press(BUTTONS["start"])  # validate + transmit to the car on the track
+        if "slot" in args and int(args["slot"]) in range(6):  # which car is on the track: the level (1..10) kept on the 0..15 scale
+            self._remember_car(int(args["slot"]), field, round((level - 1) * 15 / (LIVE_LEVELS - 1)))
         self._log("info", f"Live program: {field} {current} -> {level} ({steps} steps + START)", "live_program",
                   field=field, current=current, target=level, steps=steps)
 
@@ -1552,6 +1581,8 @@ class RaceLabApp:
         "bot.throttle": _op_bot_throttle,
         "bot.lane": _op_bot_lane,
         "bot.profile": _op_bot_profile,
+        "bot.learned": lambda self, a, c: self.bots.learned(int(a["slot"])),
+        "bot.forget": lambda self, a, c: self.bots.forget(int(a["slot"])),
         "bot.brain": _op_bot_brain,
         "bot.params": _op_bot_params,
         "bot.claim": _op_bot_claim,

@@ -6,7 +6,8 @@ import { h, s, setText, toggle } from "../dom.js";
 import { lang, locale, t } from "../i18n.js";
 import { onEvent, refreshMeta, request, store } from "../store.js";
 import { Segmented, confirmModal, run, toast } from "../ui/components.js";
-import { NUDGE_MM as MOVE_MM, ROT_STEP, draggable, grid, relative, snap } from "./track-edit.js";
+import { drawTrack } from "./track-draw.js";
+import { NUDGE_MM as MOVE_MM, ROT_STEP, draggable, grid, relative, snap, zoomAt, zoomable } from "./track-edit.js";
 
 const GROUPS = [
   ["straight", ["straight"]], ["curve", ["curve"]], ["changer", ["changer"]],
@@ -22,48 +23,8 @@ const FILE_FORMAT = "racelab-layout";
 const usable = (p) => (p.length_mm > 0 || (p.radius_mm > 0 && p.angle_deg > 0)) && p.lanes !== 1;
 const metres = (mm) => `${(mm / 1000).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
 const cm = (mm) => `${Math.round(mm / 10).toLocaleString(locale)} cm`;
-const pt = ([x, y]) => `${x},${-y}`; // plan: y up; SVG: y down
-const line = (pts) => `M${pts.map(pt).join("L")}`;
-const poseAt = ([x, y, rot]) => ({ x, y, rot }); // a drawn pose as a piece's `at`
-const lerp = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-
-// the point at fraction f of a polyline's length
-function along(pts, f) {
-  const seg = pts.slice(1).map((q, i) => Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]));
-  let left = seg.reduce((a, b) => a + b, 0) * Math.min(1, Math.max(0, f));
-  for (let i = 0; i < seg.length; i++) {
-    if (left <= seg[i] || i === seg.length - 1) return lerp(pts[i], pts[i + 1], seg[i] ? Math.min(1, left / seg[i]) : 0);
-    left -= seg[i];
-  }
-  return pts[0];
-}
-
-// Carrera's track surface: near-black asphalt with a fine light grain (a fixed tile, same on every draw)
-function asphalt() {
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const specks = Array.from({ length: 90 }, () => s("circle", {
-    cx: (rnd() * 40).toFixed(1), cy: (rnd() * 40).toFixed(1), r: (0.35 + rnd() * 0.6).toFixed(2),
-    fill: rnd() < 0.55 ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.35)",
-  }));
-  return s("defs", {}, s("pattern", { id: "tp-asphalt", patternUnits: "userSpaceOnUse", width: 40, height: 40 },
-    s("rect", { width: 40, height: 40, fill: "#26272a" }), ...specks));
-}
-
 const ease = (u) => u * u * (3 - 2 * u);
-
-// the sub-polyline between fractions f0 and f1 of a polyline's length
-function part(pts, f0, f1, n = 24) {
-  return Array.from({ length: n + 1 }, (_, i) => along(pts, f0 + ((f1 - f0) * i) / n));
-}
-
-// an S from lane `from` to lane `to` between fractions a and b of their length: the slot of a lane change
-function swerve(from, to, a, b, n = 24) {
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const f = a + ((b - a) * i) / n;
-    return lerp(along(from, f), along(to, f), ease(i / n));
-  });
-}
+const poseAt = ([x, y, rot]) => ({ x, y, rot }); // a drawn pose as a piece's `at`
 
 // a small top view of the piece for the palette, in the plan's style (not to scale; 40 x 40 units)
 function pieceIcon(p) {
@@ -210,7 +171,17 @@ export class TrackView {
 
     this.svg = s("svg", { class: "tp-svg", role: "img", "aria-label": t("track.plan") });
     draggable(this.svg, { onClick: (i) => this.select(i), onDrop: (i, dx, dy) => this.moveBy(i, dx, dy, true) });
-    this.planBox = h("div.tp-plan", {}, this.svg);
+    this.view = null; // the user's zoom and pan (viewBox), null = the whole track
+    const setView = (vb) => { this.view = vb; this.svg.setAttribute("viewBox", vb.join(" ")); };
+    const curView = () => this.view || this.fit || [0, 0, 1000, 1000];
+    zoomable(this.svg, { get: curView, set: setView });
+    const zoomBtn = (text, label, fn) => h("button.btn.tp-zoom-btn", { type: "button", text, title: label, "aria-label": label, onclick: fn });
+    const zoomBy = (f) => { const [x, y, w, hh] = curView(); zoomAt(curView(), setView, x + w / 2, y + hh / 2, f); };
+    this.zoomBar = h("div.tp-zoom", { role: "group", "aria-label": t("track.zoom") },
+      zoomBtn("+", t("track.zoom_in"), () => zoomBy(1 / 1.4)),
+      zoomBtn("−", t("track.zoom_out"), () => zoomBy(1.4)),
+      zoomBtn("⤢", t("track.zoom_fit"), () => { this.view = null; if (this.fit) this.svg.setAttribute("viewBox", this.fit.join(" ")); }));
+    this.planBox = h("div.tp-plan", {}, this.svg, this.zoomBar);
     this.closure = h("div.tp-closure", { role: "status", "aria-live": "polite" });
     this.seqList = h("ol.tp-seq", { "aria-label": t("track.sequence") });
 
@@ -234,17 +205,19 @@ export class TrackView {
     this.search.addEventListener("input", () => this.filter());
 
     this.selBox = h("div.tp-selected");
+    // the selected piece's options, right under the plan, only while a piece is selected
+    this.selPanel = h("section.panel.tp-panel.tp-sel-panel.hidden", { "aria-label": t("track.selected") }, this.selBox);
+    this.planBox.append(this.selPanel); // over the bottom of the plan: no scrolling to reach it
     this.stats = h("div.tp-stats");
     this.photoBox = h("div.tp-photo");
     this.wrap.replaceChildren(
       bar,
       h("div.tp-main", {},
-        h("div.tp-left", {}, this.planBox, this.closure, this.seqList),
+        h("div.tp-left", {}, this.planBox, this.closure, this.seqList, h("p.faint.small.tp-hint", { text: t("track.edit_hint") })),
         h("aside.tp-side", {},
           h("section.panel.tp-panel.tp-palette", {}, h("h2", { text: t("track.pieces") }),
             h("p.dim.small", { text: t("track.pieces_hint") }), this.search, this.searchNone,
             h("div.tp-palette-scroll", {}, ...groups.filter(Boolean))),
-          h("section.panel.tp-panel", {}, h("h2", { text: t("track.selected") }), this.selBox),
           h("section.panel.tp-panel", {}, h("h2", { text: t("track.summary") }), this.stats),
           h("section.panel.tp-panel", {}, h("h2", { text: t("track.photo") }), this.photoBox))));
   }
@@ -466,36 +439,18 @@ export class TrackView {
     }
     const pad = 450; // room to move pieces around
     const minx = Math.min(...xs) - pad, maxx = Math.max(...xs) + pad, miny = Math.min(...ys) - pad, maxy = Math.max(...ys) + pad;
-    this.svg.setAttribute("viewBox", `${minx} ${-maxy} ${maxx - minx} ${maxy - miny}`);
+    this.fit = [minx, -maxy, maxx - minx, maxy - miny];
+    this.svg.setAttribute("viewBox", (this.view || this.fit).join(" "));
 
-    const layers = [];
+    const under = [...grid(minx, -maxy, maxx - minx, maxy - miny)];
     if (ph?.ratio) {
       const w = ph.width, hgt = ph.width * ph.ratio;
-      layers.push(s("image", {
+      under.push(s("image", {
         href: ph.src, x: -w / 2, y: -hgt / 2, width: w, height: hgt, opacity: ph.opacity,
         transform: `translate(${ph.x} ${-ph.y}) rotate(${-ph.rot})`, preserveAspectRatio: "none", class: "tp-photo-img",
       }));
     }
-    layers.unshift(asphalt(), ...grid(minx, -maxy, maxx - minx, maxy - miny));
-    if (r.pit_lane) {
-      // the pit lane, under the track: its surface, then its single slot between two rails
-      layers.push(s("g", { class: "tp-pit" },
-        s("path", { class: "tp-body", fill: "url(#tp-asphalt)", d: `${line(r.pit_lane.band)}Z` }),
-        ...this.pitBox(r.pit_lane, true), ...this.slot(r.pit_lane.lane), ...this.pitBox(r.pit_lane)));
-    }
-    r.pieces.forEach((p, i) => {
-      const centre = p.lanes[0].map((q, k) => lerp(q, p.lanes[1][k], 0.5));
-      const g = s("g", { class: `tp-piece k-${p.kind}${i === this.sel ? " sel" : ""}`, tabindex: "-1", "data-i": i },
-        ...Object.values(p.borders || {}).flatMap((b) => this.border(b)),
-        s("path", { class: "tp-body", fill: "url(#tp-asphalt)", d: `${line(p.outline)}Z` }),
-        ...this.patch(p),
-        ...this.dashes(p, centre),
-        ...this.laneSlots(p, centre),
-        ...this.marking(p));
-      if (p.mark && p.piece.startsWith("cu-")) g.append(...this.cuBox(p));
-      if (i === this.sel) g.append(s("path", { class: "tp-sel-outline", d: `${line(p.outline)}Z` }));
-      layers.push(g);
-    });
+    const layers = drawTrack(r, this.cat, { under, sel: this.sel });
     // where the next piece goes, and the driving direction at the start
     const end = this.sel >= 0 ? r.pieces[this.sel].end : null;
     if (end) layers.push(this.arrow(end, "tp-socket"));
@@ -515,137 +470,6 @@ export class TrackView {
       : h("span.tp-open", { text: t("track.open", { gap: cm(c.gap_mm), angle: Math.round(c.angle_deg) }) }));
   }
 
-  // lane slots: all the steel first, then all the grooves, so slots that cross (an X) read as crossing
-  slots(lists) {
-    const ds = lists.map(line);
-    return [...ds.map((d) => s("path", { class: "tp-rail", d })), ...ds.map((d) => s("path", { class: "tp-slot", d }))];
-  }
-
-  slot(pts) {
-    return this.slots([pts]);
-  }
-
-  // where a lane changer's slot leaves one lane and joins the other, as fractions of the piece
-  span(p) {
-    return this.byId.get(p.piece)?.radius_mm ? [0.4, 0.82] : [0.12, 0.88]; // a curve changer switches at the end of its lead
-  }
-
-  // the white centre dashes, broken where the piece has something else there
-  dashes(p, centre) {
-    const [a, b] = this.span(p), m = (a + b) / 2;
-    const gap = p.kind === "changer" ? [m - 0.12, m + 0.1] : p.kind === "crossing" ? [0.42, 0.58]
-      : this.byId.get(p.piece)?.role === "sector" ? [0.24, 0.86] : p.piece.startsWith("narrow-") ? [0.05, 0.95] : null;
-    return this.dashRuns(centre, gap);
-  }
-
-  dashRuns(centre, gap) {
-    const runs = gap ? [[0, gap[0]], [gap[1], 1]] : [[0, 1]];
-    return runs.map(([a, b]) => s("path", { class: "tp-dash", d: line(part(centre, a, b)) }));
-  }
-
-  // the lanes of a piece, and any slot that joins them: a lane change, or the lane swap crossover's X
-  laneSlots(p, centre) {
-    const cat = this.byId.get(p.piece) || {};
-    const [l0, l1] = p.lanes;
-    if (cat.swaps_lanes) return [...this.slots([swerve(l0, l1, 0, 1), swerve(l1, l0, 0, 1)]), this.diamond(centre, 0.5, 1)];
-    if (p.kind !== "changer") return this.slots(p.lanes);
-    const [a, b] = this.span(p);
-    const to = cat.changer?.to_lane;
-    const diag = [];
-    if (to !== "right") diag.push(swerve(l1, l0, a, b)); // to the left lane
-    if (to !== "left") diag.push(swerve(l0, l1, a, b));
-    return [...this.slots([l0, l1, ...diag]), ...(to === "left" || to === "right" ? [] : [this.diamond(centre, 0.5, 0.75)])];
-  }
-
-  // the black plastic insert where two slots cross
-  diamond(centre, f, k) {
-    const [x, y] = along(centre, f), [x0, y0] = along(centre, f - 0.01), [x1, y1] = along(centre, f + 0.01);
-    return s("polygon", { class: "tp-diamond", points: `${-34 * k},0 0,${-14 * k} ${34 * k},0 0,${14 * k}`,
-      transform: `translate(${x} ${-y}) rotate(${-(Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI})` });
-  }
-
-  // the darker pad under a Check Lane's markings
-  patch(p) {
-    if (!p.mark || this.byId.get(p.piece)?.role !== "sector") return [];
-    const [x, y, deg] = p.mark;
-    const edge = (this.cat.track_width_mm || 198) / 2;
-    return [s("rect", { class: "tp-patch", x: -90, y: -edge, width: 215, height: edge * 2, transform: `translate(${x} ${-y}) rotate(${-deg})` })];
-  }
-
-  // a border: an asphalt strip with a red and white kerb on its outer edge, and a guardrail beyond it
-  border(b) {
-    const n = b.strip.length / 2;
-    const inner = b.strip.slice(0, n), outer = b.strip.slice(n).reverse();
-    const kerb = inner.map((q, k) => lerp(q, outer[k], 0.78));
-    const out = [s("path", { class: "tp-body", fill: "url(#tp-asphalt)", d: `${line(b.strip)}Z` }),
-      s("path", { class: "tp-kerb-base", d: line(kerb) }), s("path", { class: "tp-kerb", d: line(kerb) })];
-    if (b.rail) out.push(s("path", { class: "tp-guard", d: `${line(b.rail)}Z` }));
-    return out;
-  }
-
-  // what is painted on the piece: start/finish plate and chequers, Check Lane bars and arrows
-  marking(p) {
-    if (!p.mark || p.kind !== "sensor") return [];
-    const [x, y, deg] = p.mark;
-    const role = this.byId.get(p.piece)?.role;
-    const edge = (this.cat.track_width_mm || 198) / 2;
-    const g = s("g", { transform: `translate(${x} ${-y}) rotate(${-deg})` });
-    if (role === "finish") {
-      // chequers on both outer margins (outside the rails), START FINISH plate between the lanes
-      const sq = 11, rows = 3;
-      for (const side of [-1, 1]) {
-        for (let c = 0; c < rows; c++) for (let col = 0; col < 2; col++) {
-          const yy = side > 0 ? edge - (c + 1) * sq - 4 : -edge + c * sq + 4;
-          g.append(s("rect", { x: (col - 1) * sq, y: yy, width: sq, height: sq, fill: (c + col) % 2 ? "#111" : "#f2f2f2" }));
-        }
-      }
-      g.append(s("rect", { class: "tp-plate", x: -13, y: -30, width: 26, height: 60, rx: 2 }),
-        s("text", { class: "tp-plate-text", x: 0, y: -2, transform: "rotate(90)" }, "START"),
-        s("text", { class: "tp-plate-text", x: 0, y: 9, transform: "rotate(90)" }, "FINISH"));
-    } else if (role === "sector") {
-      // thin sector lines, a block of thick bars between the lanes, arrow tips on the margins, two sensor holes
-      const bar = (cx, w) => s("path", { class: "tp-stripe", d: `M${cx - 9},16L${cx + 9},-16`, "stroke-width": w });
-      for (const cx of [-62, -40]) g.append(bar(cx, 1.4));
-      for (const cx of [10, 26, 42]) g.append(bar(cx, 7));
-      for (const cx of [-76, 120]) for (const side of [-1, 1]) {
-        g.append(s("polygon", { class: "tp-arrow", points: `${cx - 11},${side * (edge - 17)} ${cx + 11},${side * (edge - 10)} ${cx - 11},${side * (edge - 3)}` }));
-      }
-      g.append(s("circle", { class: "tp-hole", cx: -6, cy: -edge + 18, r: 3.2 }), s("circle", { class: "tp-hole", cx: 76, cy: edge - 18, r: 3.2 }));
-    }
-    return [g];
-  }
-
-  // the Control Unit beside its connecting section, on the left of the driving direction: a silver
-  // box on the outer edge with its keys, and the arch of start lights bridging over the track margin
-  cuBox(p) {
-    const [x, y, deg] = p.mark;
-    const e = -(this.cat.track_width_mm || 198) / 2; // the left edge, in the piece's frame
-    const bez = (t) => { const u = 1 - t; return [-78 * (u * u - t * t), (e - 2) * (u * u + t * t) + 2 * u * t * (e + 64)]; };
-    const arch = `M-78,${e - 2}Q0,${e + 64} 78,${e - 2}`;
-    const keys = [0, 1, 2].flatMap((c) => [0, 1].map((r) => s("rect", { class: "tp-cu-key", x: -33 + c * 24, y: e - 42 + r * 17, width: 20, height: 12, rx: 3 })));
-    return [s("g", { class: "tp-cu", transform: `translate(${x} ${-y}) rotate(${-deg})` },
-      s("rect", { class: "tp-cu-panel", x: -52, y: e - 74, width: 104, height: 82, rx: 9 }),
-      s("rect", { class: "tp-cu-pad", x: -42, y: e - 64, width: 84, height: 56, rx: 6 }),
-      s("rect", { class: "tp-cu-screen", x: -33, y: e - 59, width: 66, height: 9, rx: 2 }),
-      ...keys,
-      s("path", { class: "tp-cu-arch", d: arch }),
-      ...[0.1, 0.3, 0.5, 0.7, 0.9].map((t) => { const [cx, cy] = bez(t); return s("circle", { class: "tp-cu-led", cx, cy, r: 6 }); }))];
-  }
-
-  // the pit box between the pit switches: a flat patch under the slot (`under`), and over it four corner
-  // ticks, the FUEL fan and its label, on the outer half where there is no slot
-  pitBox(pit, under) {
-    if (!pit || pit.length_mm < 500) return [];
-    const [x, y] = along(pit.lane, 0.5), [x0, y0] = along(pit.lane, 0.46), [x1, y1] = along(pit.lane, 0.54);
-    const w = 78, hh = 46; // half length, half width: the pit lane's own strip
-    const g = s("g", { transform: `translate(${x} ${-y}) rotate(${-(Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI})` });
-    if (under) { g.append(s("rect", { class: "tp-pitbox", x: -w, y: -hh, width: w * 2, height: hh * 2, rx: 3 })); return [g]; }
-    const c = (sx, sy) => `M${sx * (w - 14)},${sy * hh}H${sx * w}V${sy * (hh - 14)}`;
-    g.append(...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => s("path", { class: "tp-fuel-tick", d: c(sx, sy) })),
-      ...[-2, -1, 0, 1, 2].map((k) => s("path", { class: "tp-fuel-line", d: `M${-w + 14},14L${-w + 58},${14 + 16 + k * 11}` })),
-      s("text", { class: "tp-fuel-text", x: 22, y: 33 }, "FUEL"));
-    return [g];
-  }
 
   arrow([x, y, deg], cls) {
     return s("path", { class: cls, d: "M-40,-34L34,0L-40,34Z", transform: `translate(${x} ${-y}) rotate(${-deg})` });
@@ -667,53 +491,53 @@ export class TrackView {
 
   drawSelected(r) {
     const it = this.pieces[this.sel];
-    if (!it) {
-      this.selBox.replaceChildren(h("p.dim.small", { text: this.pieces.length ? t("track.select_hint") : t("track.select_none") }));
-      return;
-    }
+    toggle(this.selPanel, "hidden", !it);
+    if (!it) return;
     const p = this.byId.get(it.piece);
     const built = r.pieces[this.sel];
+    const i = this.sel;
+    const act = (text, label, keys, fn, cls = "") =>
+      h(`button.btn.tp-act${cls}`, { type: "button", text, title: `${label} (${keys})`, "aria-label": label, "aria-keyshortcuts": keys, onclick: fn });
+    const more = h("details.tp-more", { open: Boolean(it.level) || this.moreOpen },
+      h("summary", { text: t("track.more") }),
+      this.levelControls(it),
+      h("div.tp-border-row", {}, h("span.dim.small", { text: t("track.order") }),
+        h("div.tp-order", {},
+          h("button.btn.sm", { type: "button", text: t("track.order_earlier"), title: t("track.order_earlier_title"), disabled: i <= 0, onclick: () => this.reorder(i, -1) }),
+          h("button.btn.sm", { type: "button", text: t("track.order_later"), title: t("track.order_later_title"), disabled: i >= this.pieces.length - 1, onclick: () => this.reorder(i, 1) }))));
+    more.addEventListener("toggle", () => { this.moreOpen = more.open; });
     this.selBox.replaceChildren(...[
-      h("p.tp-sel-title", {}, h("strong", { text: `${this.sel + 1}. ${p ? this.label(p) : it.piece}` }),
+      h("button.btn.ghost.tp-sel-close", { type: "button", text: "×", title: t("common.close"), "aria-label": t("common.close"), onclick: () => this.select(-1) }),
+      h("p.tp-sel-title", {}, h("strong", { text: `${i + 1}. ${p ? this.label(p) : it.piece}` }),
         it.turn ? h("span.dim", { text: ` · ${t(it.turn === "left" ? "track.turn_left" : "track.turn_right")}` }) : null),
       p?.parts?.length ? h("p.dim.small", { text: this.refs(p) }) : null,
       built ? h("p.dim.small.num", { text: t("track.piece_lanes", { a: cm(built.lanes_mm[0]), b: cm(built.lanes_mm[1]) }) }) : null,
-      this.borderControls(it),
-      this.placeControls(),
-      h("div.tp-sel-actions", {},
-        h("button.btn.sm", { type: "button", text: t("track.prev"), "aria-keyshortcuts": "ArrowLeft", disabled: this.sel <= 0, onclick: () => this.select(this.sel - 1) }),
-        h("button.btn.sm", { type: "button", text: t("track.next"), "aria-keyshortcuts": "ArrowRight", disabled: this.sel >= this.pieces.length - 1, onclick: () => this.select(this.sel + 1) }),
-        it.turn ? h("button.btn.sm", { type: "button", text: t("track.flip"), "aria-keyshortcuts": "F", onclick: () => this.flip() }) : null,
-        h("button.btn.sm.danger", { type: "button", text: t("track.remove"), "aria-keyshortcuts": "Delete", onclick: () => this.remove() })),
-      h("p.faint.small", { text: t("track.insert_hint") }),
-      h("p.faint.small", { text: t("track.place_hint") })].filter(Boolean));
-  }
-
-  placeControls() {
-    const i = this.sel;
-    const b = (text, label, keys, fn, disabled = false) =>
-      h("button.btn.sm", { type: "button", text, "aria-label": label, title: label, "aria-keyshortcuts": keys, disabled, onclick: fn });
-    return h("div.tp-place", { role: "group", "aria-label": t("track.place") },
-      h("span.dim.small", { text: t("track.place") }),
-      b("←", t("track.move_left"), "Shift+ArrowLeft", () => this.moveBy(i, -MOVE_MM, 0, false)),
-      b("↑", t("track.move_up"), "Shift+ArrowUp", () => this.moveBy(i, 0, MOVE_MM, false)),
-      b("↓", t("track.move_down"), "Shift+ArrowDown", () => this.moveBy(i, 0, -MOVE_MM, false)),
-      b("→", t("track.move_right"), "Shift+ArrowRight", () => this.moveBy(i, MOVE_MM, 0, false)),
-      b("⟲", t("track.rotate_left"), "R", () => this.rotate(i, ROT_STEP)),
-      b("⟳", t("track.rotate_right"), "Shift+R", () => this.rotate(i, -ROT_STEP)),
-      b(t("track.connect"), t("track.connect_title"), "C", () => this.connect(i)),
-      b(t("track.order_earlier"), t("track.order_earlier_title"), "Alt+ArrowLeft", () => this.reorder(i, -1), i <= 0),
-      b(t("track.order_later"), t("track.order_later_title"), "Alt+ArrowRight", () => this.reorder(i, 1), i >= this.pieces.length - 1));
+      h("div.tp-acts", { role: "group", "aria-label": t("track.place") },
+        act("⟲", t("track.rotate_left"), "R", () => this.rotate(i, ROT_STEP), ".tp-icon-btn"),
+        act("⟳", t("track.rotate_right"), "Shift+R", () => this.rotate(i, -ROT_STEP), ".tp-icon-btn"),
+        act(t("track.connect"), t("track.connect_title"), "C", () => this.connect(i)),
+        it.turn ? act(t("track.flip"), t("track.flip"), "F", () => this.flip()) : null,
+        act(t("track.remove"), t("track.remove"), "Delete", () => this.remove(), ".danger")),
+      this.borderControls(it), // the borders: always in view
+      more].filter(Boolean));
   }
 
   // run-off strip or guardrail on each side of the selected piece (where a car leaving the slot lands)
   borderControls(it) {
     const opts = [{ value: "", label: t("track.border.none") }, { value: "strip", label: t("track.border.strip") },
-      { value: "rail", label: t("track.border.rail") }];
+      { value: "rail", label: t("track.border.rail") }, { value: "end", label: t("track.border.end") }];
     const row = (sideKey) => h("div.tp-border-row", {}, h("span.dim.small", { text: t(`track.border.${sideKey}`) }),
       Segmented(opts, it.border?.[sideKey] || "", (v) => this.setBorder(this.sel, sideKey, v || null),
         t(`track.border.${sideKey}`)).el);
     return h("div.tp-borders", {}, row("left"), row("right"));
+  }
+
+  // floor or bridge: a bridge piece is drawn over the floor pieces it crosses
+  levelControls(it) {
+    const opts = [{ value: "0", label: t("track.level.floor") }, { value: "1", label: t("track.level.bridge") }];
+    return h("div.tp-border-row", {}, h("span.dim.small", { text: t("track.level") }),
+      Segmented(opts, String(it.level || 0), (v) => this.change(() => { if (v === "1") it.level = 1; else delete it.level; }),
+        t("track.level")).el);
   }
 
   setBorder(i, sideKey, kind) {
@@ -913,6 +737,7 @@ export class TrackView {
     this.name = doc.name;
     this.nameInput.value = doc.name;
     this.pieces = doc.pieces;
+    this.view = null;
     this.sel = doc.pieces.length - 1;
     this.photo = doc.photo ? { ...doc.photo } : null;
     this.undo = [];
@@ -989,6 +814,7 @@ export class TrackView {
           piece: it.piece,
           ...(it.turn ? { turn: it.turn === "right" ? "right" : "left" } : {}),
           ...(it.border && typeof it.border === "object" ? { border: it.border } : {}),
+          ...(it.level === 1 ? { level: 1 } : {}),
           ...(it.at && typeof it.at === "object" ? { at: { x: +it.at.x || 0, y: +it.at.y || 0, rot: +it.at.rot || 0 } } : {}),
         }));
         this.sel = this.pieces.length - 1;

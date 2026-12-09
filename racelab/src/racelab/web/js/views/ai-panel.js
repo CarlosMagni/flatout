@@ -183,10 +183,29 @@ export function aiPanel(v, slot, current) {
       }
       return field(tOr(spec.label_key, spec.key), select(options, v.pilot_params[spec.key], (x) => { v.pilot_params[spec.key] = x; }));
     };
+    // Niveau (simple panel): scales every target speed of the bot, 0.5..1
+    const levelText = h("span");
+    const level = h("input", { type: "range", min: "0.5", max: "1", step: "0.05", "aria-label": t("ai.level", { pct: "" }) });
+    level.value = String(v.pilot_params.level ?? 1);
+    const showLevel = () => setText(levelText, t("ai.level", { pct: Math.round(parseFloat(level.value) * 100) }));
+    level.addEventListener("input", () => { v.pilot_params.level = parseFloat(level.value); showLevel(); });
+    showLevel();
+    // Boldness (advanced only, MPC): automatic by default, a number to override it
+    const manual = typeof v.pilot_params.risk === "number";
+    const riskSel = select([{ value: "auto", label: t("ai.risk.auto") }, { value: "manual", label: t("ai.risk.manual") }], manual ? "manual" : "auto", (x) => {
+      v.pilot_params.risk = x === "auto" ? "auto" : 0.5;
+      renderPilot();
+    });
+    const riskBox = v.pilot === "mpc" ? h("details", {}, h("summary", { text: t("ai.risk.title") }),
+      h("div", { style: STACK }, field(t("ai.risk.mode"), riskSel),
+        manual ? number(v.pilot_params, { key: "risk", min: 0, max: 100, scale: 100 }, tOr("pilot.mpc.risk", "risk")) : null)) : null;
+    if (riskBox && manual) riskBox.open = true;
     pilotBox.replaceChildren(
       field(t("brain.pilot"), pilotSel),
+      h("label.field", {}, levelText, level, h("span.faint", { text: t("ai.level_hint") })),
       h("div", { style: GRID }, ...(pilot?.params || []).map((spec) => (spec.type === "reference"
         ? referencePick(spec) : number(v.pilot_params, spec, tOr(spec.label_key, spec.key))))),
+      ...(riskBox ? [riskBox] : []),
       pilotWhy);
   }
   function renderRace() {
@@ -251,7 +270,7 @@ export function aiPanel(v, slot, current) {
     const brain = state?.bots?.find((b) => b.slot === slot)?.brain;
     const mine = brain && current?.kind === "brain" && brain.pilot === v.pilot ? brain.learned : null;
     setText(learned, mine
-      ? t("ai.learn.corners", { n: mine.corners ?? "–", faster: mine.faster, slower: mine.slower, frozen: mine.frozen })
+      ? t("ai.learn.corners", { n: mine.corners ?? "–", faster: mine.faster, slower: mine.slower, unsure: mine.unsure })
       : t(["corners", "mpc"].includes(v.pilot) ? "ai.learn.idle" : "ai.learn.none"));
     toggle(learned, "faint", !mine);
   }

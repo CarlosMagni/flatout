@@ -242,14 +242,24 @@ def test_moving_a_piece_opens_the_loop_and_a_second_track_is_another_loop():
 
 def test_a_narrowing_squeezes_the_track_and_merges_the_lanes():
     cat = {**CAT, "pieces": CAT["pieces"] + [{"id": "nl", "kind": "other", "length_mm": 1380,
-                                             "narrow": {"side": "left", "width_mm": 110, "from": 0.25, "to": 0.75}}]}
+                                             "narrow": {"side": "left", "width_mm": 100, "from": 0.25, "to": 0.75}}]}
     p = build([{"piece": "nl"}], cat)["pieces"][0]
     n = len(p["outline"]) // 2
     left = [y for _, y in p["outline"][:n]]
-    assert left[0] == 100 and min(left) == pytest.approx(10, abs=0.5)  # 200 wide -> 110 at the middle
+    assert left[0] == 100 and min(left) == pytest.approx(0, abs=0.5)  # 200 wide -> one lane at the middle
     mid = len(p["lanes"][0]) // 2
-    assert p["lanes"][0][mid][1] == p["lanes"][1][mid][1] == pytest.approx(-45, abs=0.5)  # one slot
-    assert p["lanes"][0][0][1] == 50 and p["lanes"][1][-1][1] == -50  # two lanes at both ends
+    assert p["lanes"][0][mid][1] == p["lanes"][1][mid][1] == pytest.approx(-50, abs=0.5)  # one slot
+    assert {y for _, y in p["lanes"][1]} == {-50}  # the other slot stays straight
+    assert all(y - ly == pytest.approx(50, abs=0.5) for y, (_, ly) in zip(left, p["lanes"][0]))  # rides the edge
+    assert p["lanes"][0][0][1] == 50 and p["lanes"][0][-1][1] == 50
+    assert len(p["joints"]) == 3  # sold as 4 sections
+
+
+def test_a_bridge_piece_is_kept_and_checked():
+    b = build([{"piece": "lap", "level": 1}], CAT)
+    assert b["pieces"][0]["level"] == 1
+    with pytest.raises(AssemblerError):
+        build([{"piece": "lap", "level": 2}], CAT)
 
 
 def test_a_chicane_squeezes_the_track_but_keeps_both_slots():
@@ -262,3 +272,24 @@ def test_a_chicane_squeezes_the_track_but_keeps_both_slots():
     assert gap == pytest.approx(34, abs=1)  # closer, never merged
     n = len(p["outline"]) // 2
     assert min(y for _, y in p["outline"][:n]) == pytest.approx(20, abs=1)  # left edge at -100 + 120
+
+
+def test_the_hairpin_widens_the_road_and_brings_the_slots_closer():
+    b = build([{"piece": "hairpin-entry", "turn": "right"}, {"piece": "hairpin-r1-60", "turn": "right"},
+               {"piece": "hairpin-exit", "turn": "right"}])
+    gap = lambda p, k: math.dist(p["lanes"][0][k], p["lanes"][1][k])  # noqa: E731
+    entry, mid, exit_ = b["pieces"]
+    assert gap(entry, 0) == pytest.approx(99, abs=0.5) and gap(mid, 5) == pytest.approx(37, abs=0.5)
+    assert gap(exit_, -1) == pytest.approx(99, abs=0.5)
+    n = len(mid["outline"]) // 2
+    assert math.dist(mid["outline"][5], mid["outline"][-6]) == pytest.approx(198, abs=1)  # normal width: the wide asphalt is the shoulders
+    assert math.dist(entry["outline"][0], entry["outline"][-1]) == pytest.approx(198, abs=0.5)  # joins normal track
+    assert exit_["end"][2] == pytest.approx(180, abs=0.1)  # 180 degrees in all
+    # right turn: the outer slot (left, lane 0) moves in, far from the outer edge; the inner one barely moves
+    assert math.dist(mid["lanes"][0][5], mid["outline"][5]) == pytest.approx(113, abs=1)
+    assert math.dist(mid["lanes"][1][5], mid["outline"][-6]) == pytest.approx(48, abs=1)
+
+
+def test_an_end_piece_is_a_border_kind():
+    b = build([{"piece": "lap", "border": {"left": "end"}}], CAT)
+    assert b["pieces"][0]["borders"]["left"]["kind"] == "end"

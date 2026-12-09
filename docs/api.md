@@ -67,11 +67,13 @@ is `hello.client`),
 | `bot.lane` | `slot` | one-shot lane change |
 | `bot.profile` | `slot`, `profile: {kind, …}` | autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
 | `bot.brain` | `slot`, `request: pit\|lane` | race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
-| `bot.params` | `slot`, `params: {risk}` | race brain only: live parameters applied in place (the MPC's `risk`, 0..1); everything learned is kept, unknown keys are refused |
+| `bot.params` | `slot`, `params: {risk?, level?}` | race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed) and the MPC's `risk` (`"auto"`, the default, or 0..1); everything learned is kept, unknown keys are refused |
+| `bot.learned` | `slot` | what is stored for the slot's layout and car (`stored`, the file's content, or null) and what the profile holds now (`live`); needs the manager's `store`, `layout` and `car_of` wired (see [learning](#what-a-bot-learns)) |
+| `bot.forget` | `slot` | wipes the stored learning of the slot's layout and car, and what the profile learned: `{removed}` |
 | `estop` / `estop.clear` | | emergency stop: throttle 0 on every bot |
 | `mode.set` | `mode: classic\|advanced` | outside a session only |
-| `car.program` | `slot`, `speed?`, `brake?`, `fuel?` (0..15) | program a car (outside a session) |
-| `car.program_live` | `field?`, `level`, `current?` (1..10) | set the level of the car on the track with the CU keys (SPEED/BRAKE/FUEL + START; the way that works on hardware 8) |
+| `car.program` | `slot`, `speed?`, `brake?`, `fuel?` (0..15) | program a car (outside a session); the values are kept per slot (saved with the settings) and shown in `cars[].settings` |
+| `car.program_live` | `field?`, `level`, `current?` (1..10), `slot?` (0..5: also stored in `cars[].settings`, level mapped to 0..15) | set the level of the car on the track with the CU keys (SPEED/BRAKE/FUEL + START; the way that works on hardware 8) |
 | `laps` | `slot?` | all the laps of the session |
 | `results` | | ranking + laps |
 | `sessions.list` / `sessions.get` | `session_id` | recorded sessions (also `GET /api/sessions/<id>`) |
@@ -153,6 +155,13 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
 }
 ```
 
+The virtual CU's `sim.cars[]` also carry `contacts: {caused, taken}` and `sim.contact_log` the last
+contacts (`{t, by, hit, kind: rear|lane, closing, hard}`) when `[sim] contacts` is on (the `maison` preset).
+
+`cars[].settings` = `{"speed", "brake", "fuel"}`, the last CU settings programmed on that car through
+`car.program` / `car.program_live` (0..15; `null` for one never programmed from RaceLab): RaceLab cannot
+read them back from the car. Saved with the settings, so they survive a restart.
+
 `cars[].since_cross_ms` = time since the last line crossing, computed when the
 state is emitted; `null` until the car has crossed the line in the session.
 `lane: true` arms a lane change at the next switch (one-shot on the firmware
@@ -174,6 +183,33 @@ Autopilot `corners` ("Corner speed (map)") is a built-in Auto profile that drive
 (m/s², start), `margin_pct`, `cap` (highest throttle), `latency_s` (0.1), `v_max`,
 `tau_acc`, `tau_brake` (motor model), `f_max` (highest per-corner speed factor learned, default 1.2, hard ceiling 1.5: raise it once the real car's grip is measured), plus the `target` ones used by the fallback. When the positions go stale, the output never exceeds the last position-driven throttle for 1 s before falling back to target pace.
 
+#### What a bot learns
+
+Each corner (and each lane changer, see below) keeps a learned **limit** (a speed factor, 0.5..1.5) and a
+**confidence** 0..1. The target speed is the limit minus a margin that shrinks as confidence grows. A clean
+pass at the target raises confidence and nudges the limit up (+3 % when unsure, less when confident, smaller
+after each crash there); a pass slower than predicted lowers confidence a little. An off track lowers the limit
+under the speed it crashed at, records that crash speed and drops confidence a lot; confidence then regrows pass
+after pass, and the limit stays under the recorded crash speed until it is full again: no permanent freeze. In
+the first two laps, if every corner comes out consistently faster or slower than predicted, all the limits shift
+together (one global factor, `learned.global`).
+
+A **lane change** (`bot.lane`, the brain's own, a strategist's) arms the next changer: it counts as one more
+corner (an S bend of twice the lane offset over `changer_len_m` of the track map, 0.8 m by default), so the
+pilot slows enough before switching, learns that limit and records a crash there like in any corner.
+
+The learning is saved per (layout name, car) in `<data dir>/bots/learned/<layout>__<car>.json` after each lap
+(atomic write: corners' limits, confidences, crash speeds, last update, and for the MPC the motor model), and
+reloaded when a bot is taken on the same layout with the same car. Confidence halves per week since the last
+session; limits are kept. A file whose corner count differs from the track's is ignored.
+
+`level` (0.5..1, default 1, a parameter of every pilot but the manual ones) scales every target speed, corners and
+straights. Under 0.9 the bot also gets human-like imperfections, seeded per bot: its braking point is off by a few
+cm and it reacts slowly to the start lights. `risk` of the `mpc` pilot is `"auto"` by default (from the corners'
+confidences and the race: bolder with a car close ahead, calmer when leading comfortably or right after a crash);
+a number 0..1 overrides it. When `state.cars[].settings` = `{speed, brake, fuel}` (0..15) is present, `speed` scales
+the motor model's top speed prior (x0.85..1.15) and `brake` the braking prior (x1.25..0.75).
+
 ### Race brain (profile `brain`)
 
 "Race brain" ("Cerveau de course") is an Auto profile made of a **pilot** (the throttle), a **lane
@@ -187,7 +223,7 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
           "every": 1,           // alternate: a change every N laps
           "gap_m": 0.8,         // overtake: a slower car ahead in our lane, closer than this
           "clear_m": 0.4,       // a change needs the target lane free this far around the car
-          "hysteresis_pct": 2.0, // fastest: the other lane must be this much faster (best clean laps)
+          "hysteresis_pct": 2.0, // fastest: the other lane must be this much faster (shorter path, or the clock's best clean timings, per stretch)
           "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25},  // request timing, see below
  "pit": {"policy": "auto",      // off | auto | now
          "reserve_laps": 2.0,   // auto: pit when the fuel left after the next lap < reserve × fuel per lap
@@ -210,6 +246,11 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
   zone; without a usable position, 0.5 s after the pit flag) until the tank reads 15 or `max_stop_s`,
   then leaves at the cap.
 - **Arbiter**: the manager's gates (E-STOP, link, lights, session, finished) come first and are
+  `fastest` chooses per stretch: at each lane changer it picks the lane whose path to the next decision point (next
+  changer, forced move or pit entry) is shorter on the drawn track, or measured faster there once both lanes have 2
+  clean timings, with `hysteresis_pct`, from the lane it will be on after the forced moves (a narrowing's merge) on the
+  way. A pit stop plans through the switch points the same way (it arms at a narrowing's exit to reach the right lane,
+  and asks for the pit entry right after it); the narrowing's exit changer is never refused as "in a single-file zone".
   unchanged, then pit (planned or requested) > a requested lane change > overtake > fastest lane >
   alternate > keep.
 - **Timing**: a lane request goes out at most once per lane changer / pit entry pass, when that point is
@@ -233,7 +274,7 @@ planner**, a **pit planner** and a small arbiter ([`bots/brain.py`](../racelab/s
  "fuel_per_lap": 0.74,       // measured, null until known
  "lane_why": null, "pit_why": "brain.why.positions",   // why a planner is stopped (dictionary key), else null
  "pilot_why": null,          // why the pilot cannot do its best (copy: no reference, no speed...), else null
- "learned": {"corners": 9, "faster": 4, "slower": 1, "frozen": 1}}   // corners / mpc pilots, else null
+ "learned": {"corners": 9, "faster": 4, "slower": 1, "unsure": 1, "global": 1.0}}   // corners / mpc pilots, else null
 ```
 
 ### Reference laps and the copy pilot
@@ -280,7 +321,7 @@ for the simulator therefore reads the same fields on the real track.
 | op | arguments | effect |
 |---|---|---|
 | `track.set` | `geometry: {points, y_axis?, finish?, pit?, changers?, lane_offset?, name?, length_m?}` | declare the shape; returns the normalised shape |
-| `track.positions` | `cars: [{slot, s, lane?, v?, off?}]` | current positions, at the connector's rate (20-60 Hz) |
+| `track.positions` | `cars: [{slot, s, lane?, v?, off?, conf?}]` | current positions, at the connector's rate (20-60 Hz) |
 | `track.clear` | | remove the shape and the positions |
 
 Conventions:
@@ -289,11 +330,23 @@ Conventions:
   units (pixels of a top-down image, centimetres…), 8 to 4000 points.
   `y_axis: "down"` for image coordinates. RaceLab maps everything into [0, 1]²,
   y axis pointing up.
+- `single_file: [[from, to], ...]` (optional): stretches where the two slots come closer than a car is wide
+  (assembled layouts: the narrowing and the hairpin set; computed by `assembler.build`, `CAR_WIDTH_MM` 80):
+  two cars cannot be side by side there. Lap fractions like `changers` (`from` > `to` = across the line);
+  `single_file_merging`: per zone the slot that rides into the other (0 left, 1 right) or `null`. The
+  virtual CU collides cars overlapping in a zone whatever their lane (`[sim] contacts`), the MPC pilot
+  follows the car ahead in either lane there and the race brain never asks for a lane change ending in one.
+- `merges: [{at, from_lane, to_lane}]` (optional): forced merges, a car on `from_lane` is put on `to_lane` at
+  the lap fraction `at`, no choice. Carrera's digital narrowing is one slot in its middle: the slot on its
+  narrowing side runs into the straight one (the merge), and its exit is a digital switch like a lane
+  changer, published as an ordinary entry of `changers` with `changer_moves` `to_left` / `to_right` (the
+  moving-side slot): a car goes straight unless its lane-change request is on. `changer_estimated[i]` is true
+  when that changer's sensor position is an estimate (the narrowing's exit: 100 mm before the split).
 - `finish`, `pit: [start, end]`, `changers`: fractions **along the path**,
   starting from the first point.
 - `s` of the cars: fraction of a lap **from the finish line** (0 = line), like
   the CU timing. `lane`: 0 = left lane in the driving direction. `v` in m/s,
-  `off` = off the track (both optional). The published car also carries `lane_known: false` when the
+  `off` = off the track, `conf` = the connector's confidence in the position, 0..1 (all optional; `conf` is passed on only when sent). The published car also carries `lane_known: false` when the
   connector sent no `lane` (it then reads as 0).
 - `lane_offset`: distance between the centre line and a lane, in the units of
   the points.

@@ -84,6 +84,21 @@ def normalize_geometry(data: dict[str, Any]) -> dict[str, Any]:
             raise TrackError("changer_moves: one of to_left, to_right, both per changer")
         out["changer_moves"] = list(moves)
     out["sectors"] = [_fraction(u, "sectors") for u in data.get("sectors") or []]
+    merges = data.get("merges") or []
+    if not isinstance(merges, list) or not all(
+            isinstance(m, dict) and m.get("from_lane") in (0, 1) and m.get("to_lane") in (0, 1) for m in merges):
+        raise TrackError("merges: list of {at, from_lane, to_lane}")
+    out["merges"] = [{"at": _fraction(m.get("at"), "merges"), "from_lane": m["from_lane"], "to_lane": m["to_lane"]}
+                     for m in merges]
+    zones = data.get("single_file") or []
+    if not isinstance(zones, list) or not all(isinstance(z, (list, tuple)) and len(z) == 2 for z in zones):
+        raise TrackError("single_file: list of [from, to] fractions")
+    out["single_file"] = [[_fraction(a, "single_file"), _fraction(b, "single_file")] for a, b in zones]
+    merging = data.get("single_file_merging")
+    if merging is not None:
+        if not isinstance(merging, list) or len(merging) != len(zones) or any(m not in (0, 1, None) for m in merging):
+            raise TrackError("single_file_merging: 0, 1 or null per zone")
+        out["single_file_merging"] = list(merging)
     if data.get("pit_lane_from") in (0, 1):
         out["pit_lane_from"] = data["pit_lane_from"]
     borders = data.get("borders") or []
@@ -107,7 +122,7 @@ def normalize_positions(cars: Any) -> list[dict[str, Any]]:
     out, seen = [], set()
     for c in cars:
         if not isinstance(c, dict):
-            raise TrackError("cars: objects {slot, s, lane, v?, off?} expected")
+            raise TrackError("cars: objects {slot, s, lane, v?, off?, conf?} expected")
         slot = c.get("slot")
         if not isinstance(slot, int) or isinstance(slot, bool) or not 0 <= slot <= 7 or slot in seen:
             raise TrackError("slot: integer 0..7, once per car")
@@ -123,6 +138,11 @@ def normalize_positions(cars: Any) -> list[dict[str, Any]]:
             if not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
                 raise TrackError("v: speed in m/s, positive")
             car["v"] = round(float(v), 3)
+        conf = c.get("conf")  # optional: the connector's confidence in this position, 0..1
+        if conf is not None:
+            if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
+                raise TrackError("conf: confidence between 0 and 1")
+            car["conf"] = round(float(conf), 3)
         out.append(car)
     return out
 

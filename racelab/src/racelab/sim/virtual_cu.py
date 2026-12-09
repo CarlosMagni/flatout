@@ -51,22 +51,29 @@ class Simulator:
 
     def __init__(self, cfg: SimConfig, *, realtime: bool = True, track: Track | None = None) -> None:
         self.cfg = cfg
-        self.track = track or (default_track() if cfg.track_seed is None else track_for(cfg.track_seed))
+        self.track = track or (default_track(cfg.grip) if cfg.track_seed is None
+                               else track_for(cfg.track_seed, cfg.grip))
         self._lock = threading.RLock()
         rng = random.Random(cfg.seed)
         self._rng = rng
         self.cars = [
             Car(slot, self.track, random.Random(rng.getrandbits(64)),
-                fuel_mode=cfg.fuel_mode, pit_lane=cfg.pit_lane)
+                fuel_mode=cfg.fuel_mode, pit_lane=cfg.pit_lane, top_speed=cfg.top_speed,
+                drift_loss=cfg.drift_loss, slip_limit=cfg.slip_limit, switch_m=cfg.lane_switch_m,
+                accel_tau=cfg.accel_tau, marshal_s=cfg.marshal_s,
+                drift_room=cfg.drift_room, fuel_laps=cfg.fuel_laps)
             for slot in range(NUM_CARS)
         ]
-        self._humans = {slot: Human(self.cars[slot], random.Random(rng.getrandbits(64)))
+        self._humans = {slot: Human(self.cars[slot], random.Random(rng.getrandbits(64)), cfg.human_skill,
+                        self.cars, cfg.car_length_m if cfg.contacts else 0.0)
                         for slot in cfg.humans}
         # "firmware" state (see docs/bot-protocol.md)
         self.bot_mask = 0  # bit addr = slot in bot mode
         self.bot_gas = [0] * 8
         self.lane_pending = 0  # bit addr = lane change armed
         self.bot_fed_at = [0.0] * 8  # simulated time of each slot's last throttle command (watchdog)
+        self.contact_log: list[dict] = []  # who hit whom (cfg.contacts), newest last
+        self._touching: set[tuple[int, int]] = set()
         self.bot_watchdog_s: float | None = BOT_WATCHDOG_S  # None: no watchdog (low-level tests)
         # stock C table (firmware V339: word_cycle_step reads it instead of the controller)
         self.ctl_table = [0] * 6  # low nibble throttle, bit 4 lane button, 0 = no host value
@@ -144,12 +151,18 @@ class Simulator:
                     "v": round(c.v, 3),
                     "throttle": c.throttle,
                     "off": c.off,
+                    "blocks": c.blocks,  # lanes it is in the way of while off
+                    "aside": c.aside if c.off else 0.0,  # where it lies across, in lane gaps (drawing)
                     "pit": c.in_pit,
                     "fuel": round(c.fuel, 2),
                     "controller": self._controller(c.slot),
                     "laps": c.laps,
                     "armed": c.armed,
+                    "contacts": {"caused": c.contacts_caused, "taken": c.contacts_taken},
+                    "absent": c.absent,
                 } for c in self.cars],
+                "contact_log": list(self.contact_log[-20:]),
+                "wreck_seen": self.cfg.wreck_seen,  # the bots may be told where a deslotted car lies
                 "tower": {"positions": dict(self.tower["positions"]), "lap": self.tower["lap"]},
             }
 
@@ -180,6 +193,7 @@ class Simulator:
                     self.cars[slot].armed = True
         self._advance_phase(h)
 
+        lanes = [car.lane for car in self.cars]
         raw = [self._raw_throttle(car, h) for car in self.cars]
         if 2 <= self.phase <= 6 and any(raw):
             self._set_phase(8)  # false start
@@ -188,9 +202,134 @@ class Simulator:
             back = car.step(h, 0 if hold else throttle, hold=hold, pace=self.pace)
             if back is not None and not self.ignore_mask >> car.slot & 1:
                 self._events.append((car.slot, self._clock_ms(self.t - back), 1))
+        self._pit_queue()
+        if self.cfg.contacts:
+            self._contacts(lanes)
+
+    def _pit_queue(self) -> None:
+        """The pit lane is one slot: a car never gets closer than a car length to the one ahead in it, and only
+        refuels at the stop once that one has left (pushed back from it, it stops there again later)."""
+        reach = max(self.cfg.car_length_m, 0.2)
+        cars = sorted((c for c in self.cars if c.in_pit and not c.absent), key=lambda c: c.s)
+        for a, b in zip(cars, cars[1:]):  # a behind b (one lane's arc lengths: the pit lane hangs off one lane)
+            if b.s - a.s < reach:
+                a.s, a.v = b.s - reach, 0.0
+                if a.stop_left > 0 and b.stop_left > 0:  # it took b's place at the stop: not refuelled yet
+                    a.stop_left, a.pit_stopped = 0.0, False
+
+    def _contacts(self, lanes: list[int]) -> None:
+        """Car-to-car contacts (cfg.contacts): a follower reaching the car ahead in its lane, or a lane
+        change into a car alongside. A pair touching is counted once until it separates."""
+        reach = self.cfg.car_length_m
+        # cars on the road: a slot nobody drives (no human, no bot, no controller, not moving) is not there
+        cars = [c for c in self.cars if not c.off and not c.in_pit and not c.absent
+                and (c.slot in self._humans or self.bot_mask >> c.slot & 1 or c.v > 0
+                     or (c.slot < 6 and self.ctl_table[c.slot]))]
+        for a in cars:
+            if a.lane == lanes[a.slot]:
+                continue
+            length = self.track.lanes[a.lane].length  # a lane change: who is alongside or just ahead
+            for b in cars:
+                if b is not a and b.lane == a.lane and abs((b.s - a.s + length / 2) % length - length / 2) < reach:
+                    self._hit(a, b, abs(a.v - b.v), "lane")
+                    break
+        touching = set()
+        for a in cars:
+            length = self.track.lanes[a.lane].length
+            for b in cars:
+                if b is a or b.lane != a.lane:
+                    continue
+                gap = (b.s - a.s) % length  # b ahead of a
+                if 0 < gap < reach and a.v > b.v:
+                    touching.add((a.slot, b.slot))
+                    if (a.slot, b.slot) not in self._touching:
+                        self._hit(a, b, a.v - b.v, "rear")
+                elif 0 < gap < 1.5 * reach and (a.slot, b.slot) in self._touching:
+                    touching.add((a.slot, b.slot))
+        # single file: where the slots merge the two lanes are one road, a car in either lane is in the way
+        track = self.track
+        if track.single_file:
+            lap = track.lanes[0].length
+            for i, a in enumerate(cars):
+                za = track.zone_at(track.fraction(a.lane, a.s))
+                if za is None:
+                    continue
+                for b in cars[i + 1:]:
+                    if b.lane == a.lane or track.zone_at(track.fraction(b.lane, b.s)) != za:
+                        continue
+                    d = ((track.fraction(b.lane, b.s) - track.fraction(a.lane, a.s) + 0.5) % 1.0 - 0.5) * lap
+                    key = (min(a.slot, b.slot), max(a.slot, b.slot), "sf")
+                    if abs(d) >= reach:
+                        continue
+                    touching.add(key)
+                    if key in self._touching:
+                        continue
+                    if abs(d) < reach / 2:  # alongside: the car merging into the other is the one that hits
+                        merging = track.single_file[za][2]
+                        hitter, hit = (a, b) if (a.lane == merging if merging is not None else a.slot > b.slot) else (b, a)
+                    else:  # one behind the other: the rear one runs into the front one
+                        hitter, hit = (a, b) if d > 0 else (b, a)  # d > 0: b is ahead, so a is the rear one
+                    self._hit(hitter, hit, max(hitter.v - hit.v, 0.0), "single_file")
+        # a car lying on the road after an off: whoever reaches it in a lane it blocks runs into it and is held
+        lap = track.lanes[0].length
+        for b in self.cars:
+            blocks = b.blocks if b.off and not b.absent and not b.in_pit else []
+            if not blocks:
+                continue
+            ub = track.fraction(b.lane, b.s)
+            for a in cars:
+                if a.lane not in blocks:
+                    continue
+                gap = ((ub - track.fraction(a.lane, a.s)) % 1.0) * lap
+                if not 0 < gap < reach:
+                    continue
+                key = (a.slot, b.slot, "debris")
+                touching.add(key)
+                knocked = any(e["by"] == a.slot and e["hit"] == b.slot and self.t - e["t"] < 1.0
+                              for e in self.contact_log[-10:])  # the car that just knocked it off: one contact
+                if key not in self._touching and not knocked:
+                    self._hit(a, b, a.v, "debris")
+                if not a.off:  # held behind it: no creeping through
+                    a.v = 0.0
+                    a.s = (a.s - max(0.0, 0.9 * reach - gap)) % track.lanes[a.lane].length
+        self._touching = touching
+
+    def _hit(self, a: Car, b: Car, closing: float, kind: str) -> None:
+        """`a` hits `b`. Gentle: the hitter drops to the other's speed, the other gets a small push.
+        Hard (closing speed over cfg.contact_speed): the hit car deslots, the hitter too half of the time."""
+        a.contacts_caused += 1
+        b.contacts_taken += 1
+        hard = closing > self.cfg.contact_speed
+        self.contact_log.append({"t": round(self.t, 3), "by": a.slot, "hit": b.slot, "kind": kind,
+                                 "closing": round(closing, 2), "hard": hard})
+        del self.contact_log[:-200]
+        if b.off:  # a car lying on the road: the hitter is stopped by it, or goes off too if it came in hard
+            a.contacts_taken += 1  # an obstacle hit it as much as it hit the obstacle (fair learning)
+            if hard:
+                a.deslot(self._rng)
+            else:
+                a.v = 0.0
+            return
+        if not hard:
+            a.v = min(a.v, b.v)
+            b.v += 0.3 * closing
+            return
+        for car in (b, a) if self._rng.random() < 0.5 else (b,):
+            car.deslot(self._rng)
+        if not a.off:
+            a.v *= 0.5
+
+    def set_participants(self, slots) -> None:
+        """The slots taking part (enabled drivers); the others are not on the road: not driven, no
+        contacts, not published. None = everybody."""
+        with self._lock:
+            for car in self.cars:
+                car.absent = slots is not None and car.slot not in slots
 
     def _raw_throttle(self, car: Car, h: float) -> int:
         """Throttle requested before the CU hold: bot, otherwise controller (simulated human or nothing)."""
+        if car.absent:
+            return 0
         ctl = self.ctl_table[car.slot] if car.slot < 6 else 0
         if ctl and not self.bot_mask >> car.slot & 1:
             return ctl & 0x0F  # the C value replaces the controller (B, if any, rewrites the word later)

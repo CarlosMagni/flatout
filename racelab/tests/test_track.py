@@ -40,6 +40,11 @@ def test_geometry_validation(data, message):
 
 def test_positions_validation():
     assert normalize_positions([{"slot": 2, "s": 0.5, "lane": 1, "v": 2}])[0]["v"] == 2.0
+    assert "conf" not in normalize_positions([{"slot": 2, "s": 0.5}])[0]
+    assert normalize_positions([{"slot": 2, "s": 0.5, "conf": 0.8}])[0]["conf"] == 0.8
+    for bad in (1.5, -0.1, "x", True):
+        with pytest.raises(TrackError):
+            normalize_positions([{"slot": 2, "s": 0.5, "conf": bad}])
     for bad in ([{"slot": 9, "s": 0}], [{"slot": 1, "s": 1.5}], [{"slot": 1, "s": 0.1, "lane": 2}],
                 [{"slot": 1, "s": 0.1}, {"slot": 1, "s": 0.2}], [{"slot": 1, "s": 0.1, "v": -1}]):
         with pytest.raises(TrackError):

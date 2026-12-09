@@ -11,8 +11,9 @@ heading +x). Pieces join where an end meets a start: the circuit is the loop thr
 - the loop check: how far the circuit's last end lands from its first start; the other loops (a
   second track beside the first) and the free connectors;
 - the length of each lane, the parts list;
-- the borders put along each piece's sides (`"border": {"left": "strip" | "rail", "right": …}`):
-  a run-off strip, or a strip with a guardrail that stops a car leaving the slot;
+- the borders put along each piece's sides (`"border": {"left": "strip" | "rail" | "end", "right": …}`):
+  a run-off strip, a strip with a guardrail that stops a car leaving the slot, or an end piece (a strip
+  that tapers off);
 - once the loop closes, the track shape in RaceLab's format (`track.set`, see track.py):
   metres, lane 0 = left of the driving direction, `changers` / `pit` / `finish` as fractions of
   the centre line from the start of the first piece, `length_m` = [lane 0, lane 1].
@@ -38,8 +39,14 @@ STEP_MM = 25.0  # centre line sampling
 CLOSE_MM, CLOSE_DEG = 15.0, 3.0  # the loop is closed when its end meets its start within this
 MAX_PHOTO = 900_000  # characters of the photo's data URL (the WebSocket takes 1 MB per message)
 NAME_MAX = 40  # same limit as layout.set
-STRIP_MM, RAIL_MM = 50.0, 12.0  # border strip width, guardrail thickness (drawing)
-BORDERS = ("strip", "rail")
+# a Carrera shoulder (border): ~70 mm of black run-off then a ~40 mm red and white kerb, measured on the
+# user's photos with the 99 mm slot spacing as the ruler; guardrail thickness (drawing)
+STRIP_MM, RAIL_MM = 110.0, 12.0
+BORDERS = ("strip", "rail", "end")  # end: Carrera's end piece, a shoulder that tapers off
+NARROW_SENSOR_MM = 100.0  # ESTIMATE: the narrowing's exit switch reads the lane-change request this far before the split
+CAR_WIDTH_MM = 80.0  # a 1:24 car: two slots closer than this are single file (nobody side by side)
+SECTION_MM = 345.0  # a standard straight: long pieces come as several of these
+LEVELS = (0, 1)  # 0 on the floor, 1 on a bridge over what is on the floor
 
 
 MARKED = ("changer", "sensor", "pit_entry", "pit_exit")  # pieces drawn with their acting point
@@ -67,7 +74,7 @@ def _segments(p: dict[str, Any]) -> list[tuple[float, float, float]]:
     if p.get("radius_mm") and p.get("angle_deg"):
         r, a = float(p["radius_mm"]), math.radians(float(p["angle_deg"]))
         segs.append((r * a, r, a))
-    return segs
+    return segs[::-1] if p.get("lead") == "after" else segs  # the straight part after the curve
 
 
 def _advance(pose: tuple[float, float, float], seg: tuple[float, float, float], sign: float,
@@ -112,6 +119,12 @@ def _squeeze(u: float, a0: float, a1: float) -> float:
     return t * t * (3 - 2 * t)
 
 
+def _sections(p: dict[str, Any]) -> int:
+    """How many 345 mm track sections a long straight-like piece is sold as (joints drawn between)."""
+    n = round((p.get("length_mm") or 0) / SECTION_MM)
+    return n if not p.get("radius_mm") and n > 1 and abs(p["length_mm"] - n * SECTION_MM) < 1 else 1
+
+
 def _at(raw: Any, i: int) -> tuple[float, float, float] | None:
     """A piece placed by hand: {"x", "y" (mm), "rot" (degrees, its heading at its start)}."""
     if raw is None:
@@ -144,7 +157,10 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     border = it.get("border") or {}
     if not isinstance(border, dict) or set(border) - {"left", "right"} or any(
             v not in (None, *BORDERS) for v in border.values()):
-        raise AssemblerError(f"piece {i + 1}: border is {{left, right}}: 'strip', 'rail' or null")
+        raise AssemblerError(f"piece {i + 1}: border is {{left, right}}: 'strip', 'rail', 'end' or null")
+    level = it.get("level", 0)
+    if level not in LEVELS or isinstance(level, bool):
+        raise AssemblerError(f"piece {i + 1}: level is 0 (floor) or 1 (bridge)")
     sign = 1.0 if turn != "right" else -1.0
     length = sum(seg[0] for seg in segs)
     at = _mark(p, length)
@@ -152,7 +168,7 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     for seg in segs:
         seg_len, r, a = seg
         # straights need 2 points, except the pit switches: the pit lane bends away along them
-        n = max(2, math.ceil(seg_len / STEP_MM)) if r or p["kind"] in ("pit_entry", "pit_exit") or p.get("narrow") else 1
+        n = max(2, math.ceil(seg_len / STEP_MM)) if r or p["kind"] in ("pit_entry", "pit_exit") or p.get("narrow") or p.get("cross_section") or _sections(p) > 1 else 1
         poses += [_advance(cur, seg, sign, seg_len * k / n) for k in range(1, n + 1)]
         if mark is None and at <= walked + seg_len:
             mark = _advance(cur, seg, sign, at - walked)
@@ -171,30 +187,44 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
         return [[round(px - o * math.sin(ph), 1), round(py + o * math.cos(ph), 1)] for (px, py, ph), o in zip(poses, offs)]
 
     outline, lanes_drawn = side(edge) + side(-edge)[::-1], [side(half), side(-half)]
+    edges = None  # [left, right] edge offset per sample, where they are not the usual ±edge
+    prof = p.get("cross_section")
+    if prof:  # hairpin set: a wider road, its slots closer together: [u, outer edge, outer slot, inner slot, inner edge]
+        walked_at = [0.0]
+        for (x0, y0, _), (x1, y1, _) in zip(poses, poses[1:]):
+            walked_at.append(walked_at[-1] + math.hypot(x1 - x0, y1 - y0))
+        out = -sign  # offsets are taken towards the outer side: left (+) in a right turn
+        cols = [[out * _interp([[r[0], r[k]] for r in prof], w / walked_at[-1]) for w in walked_at] for k in (1, 2, 3, 4)]
+        e_out, l_out, l_in, e_in = cols
+        edges = [e_out, e_in] if out > 0 else [e_in, e_out]
+        outline = side_at(edges[0]) + side_at(edges[1])[::-1]
+        lanes_drawn = [side_at(l_out), side_at(l_in)] if out > 0 else [side_at(l_in), side_at(l_out)]
     narrow = p.get("narrow")
-    if narrow:  # the track narrows on one side; its slots merge into one (narrowing) or come closer (chicane)
+    if narrow:  # one edge comes in; the slot on that side rides along it, the other slot stays straight
         sgn = 1.0 if narrow["side"] == "left" else -1.0
         w, a0, a1 = float(narrow["width_mm"]), float(narrow["from"]), float(narrow["to"])
         us = [j / (len(poses) - 1) for j in range(len(poses))]
         prof = narrow.get("edge_profile")
         widths = [_interp(prof, u) if prof else 2 * edge - _squeeze(u, a0, a1) * (2 * edge - w) for u in us]
         moved = [sgn * (-edge + wd) for wd in widths]            # the narrowed edge; the other one stays
-        centre = [sgn * (-edge + wd / 2) for wd in widths]        # the middle of what is left
-        if "merge_from" in narrow:
-            k = [_squeeze(u, float(narrow["merge_from"]), float(narrow["merge_to"])) for u in us]
-        else:
-            k = [(2 * edge - wd) / (2 * edge - w) for wd in widths]
-        gap = float(narrow.get("slot_gap_mm", 0)) / 2
-
-        def merge(lane: float, side_: float) -> list[float]:
-            return [lane + kk * (c + side_ * gap - lane) for kk, c in zip(k, centre)]
-
+        # how far the moving slot keeps from the moving edge: half a lane, less where the slots stay
+        # apart at the narrowest (chicane: slot_gap_mm); they meet when the track is one lane wide
+        d_min = w - half - float(narrow.get("slot_gap_mm", 0))
+        ride = [sgn * (-edge + wd - half - (d_min - half) * (2 * edge - wd) / (2 * edge - w)) for wd in widths]
+        stay = [-sgn * half] * len(poses)
         outline = (side_at(moved) + side(-sgn * edge)[::-1]) if sgn > 0 else (side(edge) + side_at(moved)[::-1])
-        lanes_drawn = [side_at(merge(half, 1.0)), side_at(merge(-half, -1.0))]
+        lanes_drawn = [side_at(ride), side_at(stay)] if sgn > 0 else [side_at(stay), side_at(ride)]
 
     def band(a: float, b: float) -> list[list[float]]:
+        if edges:  # along the piece's own edges, which move
+            base = edges[0] if a > 0 else edges[1]
+            return side_at([o + a - (edge if a > 0 else -edge) for o in base]) + \
+                side_at([o + b - (edge if a > 0 else -edge) for o in base])[::-1]
         return side(a) + side(b)[::-1]
 
+    n_sec, m = _sections(p), len(outline) // 2
+    joints = [[outline[j], outline[len(outline) - 1 - j]] for j in
+              (round(k * (m - 1) / n_sec) for k in range(1, n_sec))]  # across the road, between sections
     borders = {}
     for name_, sgn in (("left", 1.0), ("right", -1.0)):
         kind = border.get(name_)
@@ -205,9 +235,127 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     drawn = {"piece": p["id"], "kind": p["kind"], "turn": turn, "pose": _pose(pose), "end": _pose(poses[-1]),
              "placed": "at" in it, "loop": None, "lanes_mm": [round(v, 1) for v in lane_len],
              "outline": outline, "lanes": lanes_drawn,
-             "borders": borders, "mark": _pose(mark or pose) if p["kind"] in MARKED else None}
+             "borders": borders, "joints": joints, "level": level, "mark": _pose(mark or pose) if p["kind"] in MARKED else None}
+    # room to slide on the outside of each slot, per sample: (mm, held by a guardrail)
+    m_ = len(poses)
+    left_edge, right_edge = outline[:m_], outline[m_:][::-1]
+    room: list[list[tuple[float, bool]]] = [[], []]
+    for k in range(m_):
+        dh = (poses[min(k + 1, m_ - 1)][2] - poses[max(k - 1, 0)][2] + math.pi) % (2 * math.pi) - math.pi
+        for ln in (0, 1):
+            pt = lanes_drawn[ln][k]
+            sides = {"left": math.dist(pt, left_edge[k]), "right": math.dist(pt, right_edge[k])}
+            # outside of the turn: a left turn slides off to the right; on a straight the closer edge counts
+            out = "right" if dh > 1e-3 else "left" if dh < -1e-3 else min(sides, key=sides.get)
+            kind = border.get(out)
+            r = sides[out] + (STRIP_MM if kind in ("strip", "rail") else 0.0)
+            if narrow and math.dist(left_edge[k], right_edge[k]) < 0.9 * 2 * edge:
+                r = max(5.0, r - CAR_WIDTH_MM / 2)  # the road narrows: a slot on a one-lane road has no room beyond the car
+            room[ln].append((r, kind == "rail"))
+    # distance between the two drawn slots at each sample, and where along the piece (mm)
+    gaps = [math.dist(a, b) for a, b in zip(*lanes_drawn)]
+    walk = [0.0]
+    for (x0, y0, _), (x1, y1, _) in zip(poses, poses[1:]):
+        walk.append(walk[-1] + math.hypot(x1 - x0, y1 - y0))
+    along = [length * w / walk[-1] for w in walk] if walk[-1] else [0.0] * len(poses)
+    merge = ({"left": 0, "right": 1}[narrow["side"]]) if narrow else None  # the slot that rides into the other
     return {"p": p, "poses": poses, "length": length, "lane_len": lane_len, "at": at, "border": border,
-            "drawn": drawn}
+            "drawn": drawn, "gaps": gaps, "along": along, "merge": merge, "room": room}
+
+
+def _slots_of(p: dict[str, Any], length: float) -> list[dict[str, Any]]:
+    """The slot-topology points of a piece (catalog `slots.points`); a catalog without them (older, or a test's)
+    gets them from the piece's `changer` / `narrow` fields."""
+    if p.get("slots"):
+        return list(p["slots"].get("points") or [])
+    ident = {"0": "0", "1": "1"}
+    ch, narrow = p.get("changer") or {}, p.get("narrow")
+    if p.get("swaps_lanes"):  # a crossover: the slots swap sides, no choice
+        return [{"kind": "swap", "at": 0.5, "default": {"0": "1", "1": "0"}, "switched": None, "sensor_at": None}]
+    if p["kind"] == "changer":
+        to = ch.get("to_lane")
+        sm = {"1": "0"} if to == "left" else {"0": "1"} if to == "right" else {"0": "1", "1": "0"}
+        at = ch.get("switch_at_mm")
+        sensor = ch.get("sensor_at_mm")
+        return [{"kind": "switch", "at": (at or 0.3 * length) / length, "default": ident, "switched": sm,
+                 "sensor_at": (sensor or 0.0) / length, "sensor_estimated": sensor is None}]
+    if narrow and narrow.get("side") in ("left", "right"):
+        moving, straight = ("0", "1") if narrow["side"] == "left" else ("1", "0")
+        return [{"kind": "merge", "at": narrow["from"], "default": {moving: straight, straight: straight},
+                 "switched": None, "sensor_at": None},
+                {"kind": "switch", "at": narrow["to"], "default": ident, "switched": {straight: moving},
+                 "sensor_at": max(0.0, narrow["to"] - NARROW_SENSOR_MM / length), "sensor_estimated": True}]
+    return []
+
+
+def _thin(pts: list[tuple[float, float, bool]], dist: float) -> list[list[Any]]:
+    """Keep the samples where the room changes by 3 mm or more or the guardrail flag flips."""
+    out: list[list[Any]] = []
+    for d, r, h in pts:
+        if not out or abs(r - out[-1][1]) >= 3.0 or h != out[-1][2]:
+            out.append([round(d / dist, 5) % 1.0, round(r, 1), h])
+    return out
+
+
+def _lanes(raw: dict[str, Any]) -> dict[Any, Any]:
+    """A catalog lane map ({"0": "1", ...}) with lanes as 0 / 1 / "pit"."""
+    def lane(v: Any) -> Any:
+        return v if v == "pit" else int(v)
+    return {lane(k): lane(v) for k, v in raw.items()}
+
+
+def _network(points: list[dict[str, Any]]) -> tuple[list[float], list[str], list[bool], list[dict[str, Any]]]:
+    """From the slot network: the lane changers (where a request does something, at their IR sensor), where each
+    can send a car (to_left / to_right / both), whether its sensor position is an estimate, and the forced merges."""
+    changers, moves, estimated, merges = [], [], [], []
+    for sp in sorted(points, key=lambda q: q["at"]):
+        if sp["kind"] == "switch" and sp["switched"]:
+            to = {v for k, v in sp["switched"].items() if k != v and v in (0, 1)}
+            if not to:
+                continue
+            changers.append(sp["sensor_at"] if sp["sensor_at"] is not None else sp["at"])
+            moves.append("both" if to == {0, 1} else "to_left" if to == {0} else "to_right")
+            estimated.append(sp["sensor_estimated"])
+        elif sp["kind"] == "merge":
+            for frm, to in sp["default"].items():
+                if frm != to and frm in (0, 1):
+                    merges.append({"at": sp["at"], "from_lane": frm, "to_lane": to})
+    return changers, moves, estimated, merges
+
+
+def _single_file(placed: list[dict[str, Any]], order: list[int], nominal: float,
+                 width: float = CAR_WIDTH_MM) -> list[dict[str, Any]]:
+    """Stretches of the circuit where two cars cannot be side by side: the slots come closer than a car's
+    `width`. Each is the run of samples where the slots are closer than they normally are, around at least
+    one sample under `width` (so the merging ramp is in). Returns [{"from", "to", "merging_lane"}] in mm
+    from the start of the first piece (`from` may be > `to`: it crosses the start); `merging_lane` is the
+    slot that rides into the other (0 left, 1 right), None when both close in (the hairpin set)."""
+    pts: list[tuple[float, float, int | None]] = []  # (distance, slot gap, merging lane) round the circuit
+    dist = 0.0
+    for j in order:
+        g = placed[j]
+        pts += [(dist + a, gap, g["merge"]) for a, gap in zip(g["along"], g["gaps"])]
+        dist += g["length"]
+    n, zones, i = len(pts), [], 0
+    tight = [gap < nominal - 1.0 for _, gap, _ in pts]
+    if not any(tight) or all(tight):
+        return []
+    start = next(k for k in range(n) if not tight[k])  # walk the circuit from a normal sample
+    k = 0
+    while k < n:
+        a = (start + k) % n
+        if not tight[a]:
+            k += 1
+            continue
+        run = []
+        while k < n and tight[(start + k) % n]:
+            run.append((start + k) % n)
+            k += 1
+        if min(pts[r][1] for r in run) < width:
+            lo, hi = pts[run[0]][0], pts[run[-1]][0]
+            lane = next((pts[r][2] for r in run if pts[r][2] is not None), None)
+            zones.append({"from": lo, "to": hi, "merging_lane": lane})
+    return zones
 
 
 def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict[str, Any]:
@@ -274,6 +422,8 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
     swapped = 0
     center: list[tuple[float, float]] = []
     changers, moves, sectors, runs = [], [], [], []
+    switch_points: list[dict[str, Any]] = []  # the slot network: see _network()
+    room_pts: list[list[tuple[float, float, bool]]] = [[], []]  # per lane (distance, room mm, held) round the lap
     finish = pit_in = pit_out = pit_from = None
     pit_idx: list[int | None] = [None, None]  # positions in `order` of the pit entry and exit switches
     for k, j in enumerate(order):
@@ -290,10 +440,16 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
         center += [(px, py) for px, py, _ in g["poses"][:-1]]
         at = dist + g["at"]
         role = p.get("role")
-        if p["kind"] == "changer":
-            changers.append(at)
-            moves.append(MOVES.get((p.get("changer") or {}).get("to_lane"), "both"))
-        elif p["kind"] == "pit_entry" and pit_in is None:
+        for ln in (0, 1):
+            room_pts[ln] += [(dist + a, r, h) for a, (r, h) in zip(g["along"], g["room"][ln])]
+        for pt in _slots_of(p, length):  # the slot topology at this piece's switch points
+            sensor = pt.get("sensor_at")
+            switch_points.append({
+                "at": dist + float(pt["at"]) * length, "kind": pt["kind"],
+                "default": _lanes(pt["default"]), "switched": _lanes(pt["switched"]) if pt.get("switched") else None,
+                "sensor_at": None if sensor is None else dist + float(sensor) * length,
+                "sensor_estimated": bool(pt.get("sensor_estimated"))})
+        if p["kind"] == "pit_entry" and pit_in is None:
             pit_idx[0], pit_in = k, at
             pit_from = {"left": 0, "right": 1}.get((p.get("changer") or {}).get("from_lane"))
         elif p["kind"] == "pit_exit" and pit_out is None:
@@ -307,6 +463,7 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             swapped = 1 - swapped
         dist += length
 
+    changers, moves, estimated, merges = _network(switch_points)
     head = placed[first]["poses"][0] if order else (0.0, 0.0, 0.0)
     x, y, h = placed[order[-1]]["poses"][-1] if order else head
     gap = math.hypot(x - head[0], y - head[1])
@@ -329,6 +486,7 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
     if closed and len(center) >= 8:
         frac = [round(d / dist, 5) % 1.0 for d in changers]
         fin = finish or 0.0
+        zones = _single_file(placed, order, 2 * half)
         out["geometry"] = {
             "name": name,
             "points": [[round(px / 1000, 4), round(py / 1000, 4)] for px, py in center],
@@ -337,6 +495,29 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             "changers": frac,
             # per changer, where a car can go: to_left (lane 0), to_right (lane 1) or both
             "changer_moves": moves,
+            # per changer: True when its sensor position is an estimate (the narrowing exit's)
+            "changer_estimated": estimated,
+            # forced merges (the narrowing's): `at` lap fraction, the lane a car is on and the one it is put on
+            "merges": [{"at": round(m["at"] / dist, 5) % 1.0, "from_lane": m["from_lane"], "to_lane": m["to_lane"]}
+                       for m in merges],
+            # the slot network, in driving order: where a car's lane is decided. `default` = what happens without a
+            # lane-change request (identity at a switch; the forced move of a merge or a crossover), `switched` = with
+            # it (null = no choice); lanes 0 / 1 / "pit"; `at` and `sensor_at` lap fractions
+            # room to slide outside each slot, per lane [[u, room_mm, held], ...] (a point where it changes by 3 mm or
+            # more, or where a guardrail starts / ends): the road edge's distance on the outside of the turn (the
+            # closer edge on a straight) plus a border strip (110 mm) on that side; held = a guardrail there.
+            # `room_ref_mm`: a plain road's outside room plus one border, what the simulator's slip limit is set for
+            "room": [_thin(pts, dist) for pts in room_pts],
+            "room_ref_mm": round(half + STRIP_MM, 1),
+            "switch_points": [{"at": round(sp["at"] / dist, 5) % 1.0, "kind": sp["kind"], "default": sp["default"],
+                               "switched": sp["switched"],
+                               "sensor_at": None if sp["sensor_at"] is None else round(sp["sensor_at"] / dist, 5) % 1.0,
+                               "sensor_estimated": sp["sensor_estimated"]} for sp in switch_points],
+            # where two cars cannot be side by side (the slots closer than a car, CAR_WIDTH_MM): [from, to]
+            # fractions of the centre line (from > to = across the start), and per zone the slot that
+            # rides into the other (0 / 1) or None (both close in)
+            "single_file": [[round(z["from"] / dist, 5) % 1.0, round(z["to"] / dist, 5) % 1.0] for z in zones],
+            "single_file_merging": [z["merging_lane"] for z in zones],
             "finish": round(fin / dist, 5) % 1.0,
             # Check Lanes (CU sectors 2, 3…), in driving order from the finish line
             "sectors": sorted((round(d / dist, 5) % 1.0 for d in sectors), key=lambda u: (u - fin / dist) % 1.0),
@@ -440,7 +621,7 @@ class LayoutStore:
         if not name:
             raise AssemblerError("name: the layout needs a name")
         build(pieces)  # validates the pieces
-        doc = {"name": name, "pieces": [{"piece": it["piece"], **{k: it[k] for k in ("turn", "border", "at") if it.get(k)}}
+        doc = {"name": name, "pieces": [{"piece": it["piece"], **{k: it[k] for k in ("turn", "border", "at", "level") if it.get(k)}}
                                         for it in pieces],
                "photo": _photo(photo), "updated": time.strftime("%Y-%m-%dT%H:%M:%S")}
         self.folder.mkdir(parents=True, exist_ok=True)

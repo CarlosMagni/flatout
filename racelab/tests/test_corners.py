@@ -18,6 +18,7 @@ from racelab.bots.profiles import (
     CornersProfile,
     F_MAX,
     F_MIN,
+    CONF0,
     FALLBACK_HOLD_S,
     Profile,
     curvature,
@@ -126,7 +127,7 @@ def test_profile_schema():
 
 def test_laps_get_faster_without_runaway():
     p = CornersProfile(a_lat=10, f_max=1.5)  # the virtual CU tolerates more than the real-car default
-    times, offs, _ = drive(p, 24)
+    times, offs, _ = drive(p, 36)  # confident corners learn in small steps: it takes a while
     assert offs == 0
     assert times[0] > 1.2 * min(times)  # slow first laps (standing start, careful corners)
     assert sum(times[-4:]) / 4 < 0.85 * sum(times[:3]) / 3  # then faster
@@ -148,7 +149,7 @@ def test_too_optimistic_start_loses_a_few_laps_then_settles():
     assert 1 <= offs <= 4
     clean = times[-10:]
     assert max(clean) < 1.05 * min(clean)  # the last laps are clean and steady
-    assert p._frozen and all(p._f[k] < 1.5 for k in p._frozen)
+    assert p._crash and all(p._f[k] < 1.5 for k in p._crash)  # crashed corners keep a lower limit
 
 
 def test_cap_is_respected():
@@ -169,37 +170,136 @@ def test_reset_forgets_what_was_learned():
     drive(p, 4)
     assert p._f
     p.reset()
-    assert not p._f and not p._frozen
+    assert not p._f and not p._conf and not p._crash
 
 
 # ------------------------------------------------------------------ per-corner factors
 
 
-def test_off_track_lowers_that_corner_and_freezes_it():
+def test_off_track_lowers_the_limit_under_the_crash_speed_and_confidence_drops():
     p = CornersProfile(ramp_s=0)
     use_once(p)
     t = 0.0
     p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, 2, off=True), geometry=GEO))
-    assert p._f[(0, 2)] == pytest.approx(0.92) and (0, 2) in p._frozen
+    ref = p._ref((0, 2))
+    assert p._crash[(0, 2)] == pytest.approx(3.0)  # the speed it had just before leaving the track
+    assert p._f[(0, 2)] <= 0.92 and p._f[(0, 2)] * ref <= max(0.5 * ref, 0.97 * 3.0) + 1e-9  # under what it crashed at
+    assert p._conf[(0, 2)] < 0.2 and p._ncrash[(0, 2)] == 1
     assert not [k for k in p._f if k != (0, 2)]  # nothing else moved
     # still off, 1 s later: one incident is counted once; the car is told to stop
     t += 1.0
     assert p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, 2, off=True), geometry=GEO)) == 0
-    assert p._f[(0, 2)] == pytest.approx(0.92)
-    # back on track: clean passes through that corner never raise a frozen factor
-    for _ in range(3):
-        for c in (1, 2, 3):
-            t += 0.1
-            p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, c, v=9.0), geometry=GEO))
-        t += 0.1
-        p.output(Context(now=t, since_cross_s=None, laps=0, pos={**FRESH, "s": 0.0}, geometry=GEO))
-    assert p._f[(0, 2)] == pytest.approx(0.92)
+    assert p._ncrash[(0, 2)] == 1
     # other offs in that corner keep lowering it, down to the floor
     for _ in range(12):
         for off in (True, False):
             t += 0.1
             p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, 2, off=off), geometry=GEO))
     assert p._f[(0, 2)] == pytest.approx(0.5)
+
+
+def laps_through(p, c, v, n, t0=0.0):
+    """`n` clean passes of corner `c` at speed `v` (each ends on the straight); returns the clock."""
+    t = t0
+    for _ in range(n):
+        t += 0.1
+        p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, c, v=v), geometry=GEO))
+        t += 0.1
+        p.output(Context(now=t, since_cross_s=None, laps=0, pos={**FRESH, "s": 0.0}, geometry=GEO))
+    return t
+
+
+def test_after_a_crash_it_never_goes_back_to_the_crash_speed_and_only_slowly_looks_higher():
+    p = CornersProfile(ramp_s=0, f_max=1.5)
+    use_once(p)
+    p.output(Context(now=0.0, since_cross_s=None, laps=0, pos=at_corner(p, 2, v=5.0, off=True), geometry=GEO))
+    key, ref = (0, 2), p._ref((0, 2))
+    after = p._f[key]
+    assert p._crash[key] == pytest.approx(5.0) and after * ref <= 0.97 * 5.0 + 1e-9
+    t, seen = 1.0, []
+    for _ in range(profiles.FORGIVE_PASSES - 1):  # clean passes at the target speed
+        t = laps_through(p, 2, 9.0, 1, t)
+        seen.append((p._conf[key], p._f[key]))
+        assert p._f[key] * ref <= 0.97 * 5.0 + 1e-9  # under the crash speed, confident or not
+    assert seen[0][0] < seen[5][0] < seen[-1][0] and seen[-1][0] == pytest.approx(1.0)  # confidence regrows
+    for _ in range(3):  # a few more clean passes: forgiven a little
+        t = laps_through(p, 2, 9.0, 1, t)
+    assert p._crash[key] == pytest.approx(5.0 * profiles.FORGIVE)
+    assert after < p._f[key] and p._f[key] * ref <= 0.97 * 5.0 * profiles.FORGIVE + 1e-9  # no freeze, slowly
+
+
+def test_repeated_crashes_at_a_corner_make_the_retries_smaller():
+    def regrow(crashes):
+        p = CornersProfile(ramp_s=0, f_max=1.5)
+        use_once(p)
+        t = 0.0
+        for _ in range(crashes):
+            t += 0.1
+            p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, 2, v=5.0, off=True), geometry=GEO))
+            t += 0.1
+            p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, 2, v=5.0), geometry=GEO))
+        c0 = p._conf[(0, 2)]
+        laps_through(p, 2, 9.0, 3, t)
+        return p._conf[(0, 2)] - c0
+    assert regrow(1) > regrow(2) > regrow(3) > 0
+
+
+def test_a_confident_corner_nudges_its_limit_less_than_an_unsure_one():
+    p = CornersProfile(ramp_s=0, f_max=1.5)
+    use_once(p)
+    laps_through(p, 1, 9.0, 1)
+    first = p._f[(0, 1)] - 1
+    laps_through(p, 1, 9.0, 8)
+    f = p._f[(0, 1)]
+    laps_through(p, 1, 9.0, 1)
+    assert first == pytest.approx(0.03, abs=1e-3) and p._conf[(0, 1)] == pytest.approx(1.0)
+    assert p._f[(0, 1)] / f - 1 < first
+
+
+def test_a_pass_slower_than_predicted_only_lowers_confidence_a_little():
+    p = CornersProfile(ramp_s=0)
+    use_once(p)
+    laps_through(p, 1, 9.0, 1)
+    f, c = p._f[(0, 1)], p._conf[(0, 1)]
+    laps_through(p, 1, 0.75 * p._table(GEO_OF(p), 0)[p._spans[1].start + 5], 1)
+    assert p._f[(0, 1)] == f and p._conf[(0, 1)] == pytest.approx(c - 0.03)
+
+
+def GEO_OF(p):
+    return p._geo
+
+
+def test_the_target_speed_loses_a_margin_that_shrinks_with_confidence():
+    p = CornersProfile(ramp_s=0)
+    use_once(p)
+    i = p._spans[1].start + 5
+    p._conf[(0, 1)] = 0.0
+    low = p._speeds(p._geo, 0)[i]
+    p._conf[(0, 1)] = 1.0
+    assert p._speeds(p._geo, 0)[i] > low
+
+
+def test_first_laps_shift_every_corner_together_when_all_are_off_the_same_way():
+    p = CornersProfile(ramp_s=0, f_max=1.5)
+    use_once(p)
+    # every corner is taken ~15 % slower than predicted (a weaker car): one global factor, not per-corner steps
+    t = 0.0
+    for c in range(len(p._spans)):
+        t = laps_through(p, c, 0.85 * min(p._table(p._geo, 0)[i % p._geo["n"]] for i in p._spans[c]), 1, t)
+    p.on_lap(1, 6000, False)
+    assert p._gf == pytest.approx(0.85, abs=0.03) and p._gdone
+    assert all(f <= 1.0 for f in p._f.values())  # no corner went up on its own
+
+
+def test_a_wrong_corner_among_others_is_not_a_global_shift():
+    p = CornersProfile(ramp_s=0)
+    use_once(p)
+    t = 0.0
+    for c in range(len(p._spans)):
+        v = 5.0 if c == 2 else 9.0
+        t = laps_through(p, c, v, 1, t)
+    p.on_lap(1, 6000, False)
+    assert p._gf == 1.0
 
 
 def test_clean_passes_raise_only_corners_that_ran_at_the_target():
@@ -224,7 +324,7 @@ def test_slow_lap_without_off_flag_blames_the_corner_where_time_was_lost():
         t += 0.1
         p.output(Context(now=t, since_cross_s=None, laps=1, pos=at_corner(p, 4, v=0.0), geometry=GEO))
     p.on_lap(2, 9500, False)
-    assert p._f[(0, 4)] == pytest.approx(0.92) and (0, 4) in p._frozen and len(p._f) == 1
+    assert p._f[(0, 4)] == pytest.approx(0.97) and p._conf[(0, 4)] < CONF0 and len(p._f) == 1  # a small step down
     # a neutralised slow lap (empty tank...) teaches nothing
     p.output(Context(now=t + 0.1, since_cross_s=None, laps=2, pos=at_corner(p, 5, v=0.0), geometry=GEO))
     p.on_lap(3, 20000, True)
@@ -254,7 +354,8 @@ def ctx(pos, geometry=GEO):
 
 def test_missing_or_stale_inputs_fall_back_to_target_pace():
     p = target_pace()
-    assert p.output(ctx(FRESH)) != 8  # driving from the positions (standing start: full cap)
+    p.output(ctx(FRESH))
+    assert p.source == "map"  # driving from the positions
     for context in (
         ctx(None),  # no position for this car
         ctx(FRESH, None),  # no shape
@@ -266,7 +367,8 @@ def test_missing_or_stale_inputs_fall_back_to_target_pace():
         ctx(FRESH, {"points": [[0, 0]] * 12}),  # no extent
     ):
         assert p.output(context) == 8
-    assert p.output(ctx(FRESH)) != 8  # and back to driving when the inputs come back
+    p.output(ctx(FRESH))
+    assert p.source == "map"  # and back to driving when the inputs come back
 
 
 def test_losing_the_positions_never_jumps_to_a_hotter_throttle(monkeypatch):
@@ -323,7 +425,7 @@ def tick(bots, positions, geometry=GEO, **kw):
 def test_manager_drives_from_positions_and_falls_back_when_stale(env):
     bots, link, _ = env
     tick(bots, good_positions())
-    assert link.sent[0] not in (0, 8)
+    assert bots.slots[0].profile.source == "map"
     tick(bots, None)
     assert link.sent[0] == 8  # no positions: target pace
     tick(bots, {**good_positions(), "stale": True})
@@ -331,7 +433,7 @@ def test_manager_drives_from_positions_and_falls_back_when_stale(env):
     tick(bots, {**good_positions(), "age_ms": 700})
     assert link.sent[0] == 8
     tick(bots, good_positions())
-    assert link.sent[0] not in (0, 8)
+    assert bots.slots[0].profile.source == "map"
     bots.tick(snap(cars=[{"slot": 0}]))  # positions no longer given at all
     assert link.sent[0] == 8
     tick(bots, {"source": "x", "age_ms": 0, "stale": False, "cars": [{"slot": 3, "s": 0.1}]})
@@ -416,9 +518,9 @@ def test_the_default_factor_ceiling_is_the_cautious_real_car_one():
     p = CornersProfile(a_lat=10)
     assert p.f_max == F_MAX == 1.2
     for _ in range(40):
-        p._bump((0, 0), 1.10)
+        p._set_f((0, 0), p._f.get((0, 0), 1.0) * 1.10)
     assert p._f[(0, 0)] == pytest.approx(1.2)
     q = CornersProfile(a_lat=10, f_max=9.0)
     for _ in range(40):
-        q._bump((0, 0), 1.10)
+        q._set_f((0, 0), q._f.get((0, 0), 1.0) * 1.10)
     assert q._f[(0, 0)] == pytest.approx(1.5)

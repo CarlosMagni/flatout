@@ -107,6 +107,15 @@ class ApiConfig:
     allowed_origins: list[str] = field(default_factory=list)
 
 
+# calibrations of the virtual CU: knobs applied first, a [sim] section's own keys win.
+# maison: the user's own track ("Maison (brouillon)", 19 V): humans lap 8.1-9.5 s, the bot 8.6-10.3 s.
+SIM_PRESETS: dict[str, dict[str, Any]] = {
+    "maison": {"grip": 6.0, "top_speed": 5.2, "drift_loss": 6.0, "slip_limit": 0.2,
+               "human_skill": (0.98, 1.12), "lane_switch_m": 1.0, "contacts": True,
+               "marshal_s": (6.0, 15.0), "drift_room": True},
+}
+
+
 @dataclass
 class SimConfig:
     bot_firmware: bool = True  # False = simulate the stock firmware (no B command)
@@ -120,6 +129,27 @@ class SimConfig:
     pit_lane: bool = True
     duplicate_rate: float = 0.02  # the real CU sometimes repeats a timing event
     track_seed: int | None = None  # generated track (sim/track.track_for); None = the default track
+    # physics knobs; the defaults are sim/physics.py's and sim/track.py's constants (a test checks it)
+    preset: str = ""  # a name of SIM_PRESETS, applied first when it comes from a [sim] section / settings.json
+    grip: float = 20.0  # m/s², max lateral acceleration (track.A_MAX)
+    top_speed: float = 4.2  # m/s at speed setting 15 (physics.VMAX)
+    drift_loss: float = 0.0  # 1/s, speed scrubbed while sliding over the critical speed (physics.DRIFT_LOSS)
+    slip_limit: float = 0.08  # m, slip accumulated before leaving the track (physics.SLIP_LIMIT)
+    human_skill: tuple[float, float] = (0.88, 0.97)  # simulated humans: share of the critical speed aimed for
+    lane_switch_m: float = 0.0  # m of road a lane change takes (S of the lane offset: lower critical speed); 0 = instant
+    drift_room: bool = False  # the slip tolerance follows the room outside the slot (borders, the narrowing); needs an assembled layout
+    marshal_s: tuple[float, float] = (2.0, 4.0)  # s, time before a deslotted car is put back (physics.MARSHAL_S)
+    accel_tau: float = 0.45  # s, acceleration time constant (physics.TAU_ACC): higher = lazier acceleration
+    contacts: bool = False  # cars touch: a follower reaching the car ahead, or a lane change into a car
+    car_length_m: float = 0.20  # m, a 1:24 car: closer than this in the same lane = contact
+    contact_speed: float = 1.0  # m/s closing speed above which a contact deslots the hit car
+    fuel_laps: float = 0.0  # laps of this track a full tank lasts at race pace; 0 = 20 laps of the default track
+    wreck_seen: bool = True  # the bots are told where a deslotted car lies; false = like the real track: only
+    # where it left the track (an accident zone they slow through)
+
+
+SIM_KNOBS = ("preset", "grip", "top_speed", "drift_loss", "slip_limit", "human_skill", "lane_switch_m",
+             "contacts", "car_length_m", "contact_speed", "accel_tau", "marshal_s", "drift_room", "fuel_laps", "wreck_seen")
 
 
 @dataclass
@@ -153,6 +183,8 @@ class Config:
     bots: dict[str, Any] = field(default_factory=dict)  # profiles per slot ("0".."5")
     # saved drivers ({name, color, car}): who can be put on a controller, kept when not racing
     roster: list[dict[str, str]] = field(default_factory=list)
+    # last CU settings programmed per car slot ("0".."5": {"speed", "brake", "fuel"}, 0..15), kept with the settings
+    car_settings: dict[str, dict[str, int]] = field(default_factory=dict)
     layout: str = ""  # name of the track layout in use: records are kept per layout
     debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
     record_references: bool = True  # learn reference laps from the people driving (bots/reference.py)
@@ -199,7 +231,12 @@ def _merge_section(obj: Any, values: dict[str, Any], where: str) -> None:
         if key not in names:
             raise ConfigError(f"unknown key [{where}] {key}")
         current = getattr(obj, key)
-        if isinstance(current, bool) and not isinstance(value, bool):
+        if key in ("human_skill", "marshal_s"):
+            if (not isinstance(value, (list, tuple)) or len(value) != 2
+                    or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)):
+                raise ConfigError(f"[{where}] {key} must be two numbers")
+            value = (float(value[0]), float(value[1]))
+        elif isinstance(current, bool) and not isinstance(value, bool):
             raise ConfigError(f"[{where}] {key} must be true/false")
         if isinstance(current, (int, float)) and not isinstance(current, bool):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -231,6 +268,12 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, str):
                 raise ConfigError(f"invalid track layout: {value!r}")
             cfg.layout = value
+        elif key == "car_settings":
+            if not isinstance(value, dict):
+                raise ConfigError("invalid car_settings")
+            cfg.car_settings = {
+                str(k): {f: int(v[f]) for f in ("speed", "brake", "fuel") if isinstance(v.get(f), int) and 0 <= v[f] <= 15}
+                for k, v in value.items() if isinstance(v, dict)}
         elif key == "layout_rules":
             if not isinstance(value, dict):
                 raise ConfigError("invalid layout_rules")
@@ -254,6 +297,12 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if value not in ("classic", "advanced"):
                 raise ConfigError(f"invalid saved mode: {value!r}")
             cfg.app.mode = cfg.mode_choice = value
+        elif key == "sim" and isinstance(value, dict) and value.get("preset"):
+            name = value["preset"]
+            if name not in SIM_PRESETS:
+                raise ConfigError(f"[sim] unknown preset {name!r} ({', '.join(SIM_PRESETS)})")
+            _merge_section(cfg.sim, SIM_PRESETS[name], "sim")
+            _merge_section(cfg.sim, value, "sim")
         elif hasattr(cfg, key) and dataclasses.is_dataclass(getattr(cfg, key)):
             _merge_section(getattr(cfg, key), value, key)
         else:
@@ -279,6 +328,12 @@ def validate(cfg: Config) -> None:
         value = getattr(cfg.api, key)
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ConfigError(f"[api] {key} must be a list of strings")
+    sim = cfg.sim
+    if not (sim.grip > 0 and sim.top_speed > 0 and sim.slip_limit > 0 and sim.drift_loss >= 0
+            and sim.lane_switch_m >= 0):
+        raise ConfigError("[sim] grip, top_speed, slip_limit > 0; drift_loss, lane_switch_m >= 0")
+    if not 0 < sim.human_skill[0] <= sim.human_skill[1]:
+        raise ConfigError("[sim] human_skill: two numbers, low <= high")
     for slot in cfg.sim.humans:
         if slot not in range(6):
             raise ConfigError("[sim] humans: slots 0..5")
@@ -341,6 +396,12 @@ def save_overrides(cfg: Config) -> Path:
         "record_references": cfg.record_references,
         "layout_rules": cfg.layout_rules,
     }
+    sim_default = SimConfig()
+    sim = {k: getattr(cfg.sim, k) for k in SIM_KNOBS if getattr(cfg.sim, k) != getattr(sim_default, k)}
+    if sim:
+        data["sim"] = sim
+    if cfg.car_settings:
+        data["car_settings"] = cfg.car_settings
     if cfg.interface_choice is not None:
         data["interface_choice"] = cfg.interface_choice
     if cfg.connection_choice:
