@@ -6,7 +6,9 @@ track connector. RaceLab itself does not change: the add-on is an outside progra
 
 ## 1. Car node -> receiver (ESP-NOW, ESP32-C3)
 
-One packet per sample, 100 Hz, little-endian, 20 bytes:
+One packet every 10 ms (100 Hz), little-endian, 20 bytes. The node reads the MPU-6050 at 500 Hz (its own low-pass at
+~94 Hz) and sends the mean of 5 readings, stamped at their middle: clean raw data, no aliasing of the motor and wheel
+vibrations, barely smoothed. The filtering that depends on the car is the add-on's (below, "Per-car IMU filtering").
 
 | offset | type | field |
 |---|---|---|
@@ -87,6 +89,24 @@ Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s]
 <= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (50 cm), linear between. It is published in `track.positions`
 (optional field, see docs/api.md) and in `GET /api/status` (`cars[].conf`, plus `sources[]`: name, state ok / stale / idle,
 records, outliers gated, age, extras).
+
+### Per-car IMU filtering (vibration.py)
+
+Each IMU sample goes through one straight pipeline (`ImuSource.ingest`): convert (counts -> SI, axis signs, gyro bias
+learnt while standing) -> filter the yaw rate and the three accelerations -> crash test -> emit `off` / `accel` / `yaw`
+/ `ay`. The filter of each signal is one `AdaptiveLowPass` per car:
+
+- vibration level: the second difference of the samples (zero for a smoothly moving signal, a corner entry included)
+  averaged over `vib_tau_s` gives the RMS of the car's fast noise;
+- low-pass: a 2nd-order Butterworth whose cut-off is set from that level so that about `yaw_noise` / `acc_noise` is
+  left, between `*_fc_min` and `*_fc_max`: a smooth car keeps a high cut-off (little delay), a shaky one is smoothed more;
+- the filter's delay is given back (the value is emitted at the sample time minus its group delay), and the noise it
+  leaves is added to the measurement's sigma: a shaky car's IMU counts for less;
+- crash: the high-passed acceleration (input minus low-pass) above both `impact_ms2` and `impact_k` times the car's own
+  vibration = `off`. A car that has always shaken does not set it off; a jolt does. No IMU sample for `off_silence_s` is
+  `off` too (a deslotted car loses its power: with the node's 100 µF hold-up capacitor, a braid bounce does not).
+
+The page shows per node its vibration (yaw, accel) and the cut-offs it got.
 
 ### Time, late data, learnt accuracy, calibration
 

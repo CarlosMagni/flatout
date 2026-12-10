@@ -44,8 +44,9 @@ async function status(){
     const src=$("sources");src.replaceChildren(row(["source","state","records","outliers","last","delay","accuracy","calibration","details"],1));
     for(const x of s.sources){const {name,state,n,gated,age_s,delay_ms,accuracy,calibration,...rest}=x;const st=document.createElement("span");st.className=state==="ok"?"ok":state==="stale"?"warn":"dim";st.textContent=state;
       src.appendChild(row([name,st,n,gated,age_s==null?"-":age_s+" s",delay_ms==null?"-":delay_ms+" ms",accuracy||"-",calibration||"-",Object.entries(rest).map(([k,v])=>k+" "+(v==null?"-":v)).join("  ")]))}
-    const nodes=$("nodes");nodes.replaceChildren(row(["node","slot","rate","lost","age","gyro (rad/s)","bias","still"],1));
-    for(const n of s.nodes)nodes.appendChild(row([n.node,n.slot==null?"-":n.slot,n.rate_hz+" Hz",n.lost,fmt(n.age_s,1)+" s",n.gyro.map(x=>fmt(x,2)).join(" "),n.bias.map(x=>fmt(x,3)).join(" "),n.still?"yes":""]));
+    const nodes=$("nodes");nodes.replaceChildren(row(["node","slot","rate","lost","age","gyro (rad/s)","bias","still","vibration yaw / accel","filter yaw / accel"],1));
+    for(const n of s.nodes)nodes.appendChild(row([n.node,n.slot==null?"-":n.slot,n.rate_hz+" Hz",n.lost,fmt(n.age_s,1)+" s",n.gyro.map(x=>fmt(x,2)).join(" "),n.bias.map(x=>fmt(x,3)).join(" "),n.still?"yes":"",
+      n.vib_yaw==null?"-":fmt(n.vib_yaw,3)+" rad/s / "+fmt(n.vib_acc,2)+" m/s²",n.fc_yaw==null?"-":fmt(n.fc_yaw,0)+" / "+fmt(n.fc_acc,0)+" Hz"]));
     if(!s.nodes.length)nodes.appendChild(row(["no IMU node yet: positions come from the crossings and the speed model"]));
   }catch(e){$("top").textContent="add-on not reachable"}
 }

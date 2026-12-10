@@ -1,4 +1,5 @@
-// RaceLab IMU node: MPU-6050 at 100 Hz -> 20-byte packet (addons/imu_fusion/SPEC.md §1)
+// RaceLab IMU node: MPU-6050 read at 500 Hz, the mean of 5 readings in each 100 Hz 20-byte packet
+// (addons/imu_fusion/SPEC.md §1)
 // over ESP-NOW (broadcast, no pairing) and/or a BLE GATT notify characteristic.
 #include <Arduino.h>
 #include <Wire.h>
@@ -41,8 +42,8 @@ static bool mpuInit() {
   bool ok = mpuWrite(0x6B, 0x80);  // reset
   delay(100);
   ok &= mpuWrite(0x6B, 0x01);      // wake, clock = gyro X PLL
-  ok &= mpuWrite(0x1A, 0x03);      // DLPF ~44 Hz accel / 42 Hz gyro
-  ok &= mpuWrite(0x19, 9);         // sample rate div (unused: we poll)
+  ok &= mpuWrite(0x1A, 0x02);      // DLPF ~94 Hz accel / 98 Hz gyro: anti-aliasing for the 500 Hz reads
+  ok &= mpuWrite(0x19, 1);         // sample rate 1 kHz / (1 + 1) = 500 Hz: the registers refresh as fast as we read
   ok &= mpuWrite(0x1B, 0x08);      // gyro  +-500 deg/s
   ok &= mpuWrite(0x1C, 0x08);      // accel +-4 g
   return ok;
@@ -128,24 +129,41 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t next = micros() + SAMPLE_PERIOD_US;
-  static uint8_t fails = 0;
-  // Pace on micros(); sleep most of the wait (light on battery), spin the last ~1 ms.
+  static uint32_t next = micros() + READ_PERIOD_US;
+  static uint16_t fails = 0;
+  static int32_t sa[3], sg[3];  // sums of the readings of the current packet
+  static uint32_t t0 = 0;       // time of its first reading
+  static uint8_t n = 0;         // readings summed
+  static uint8_t reads = 0;     // read slots used (a failed read still uses one: packets stay at 100 Hz)
+  // Pace on micros(); spin the last part of the wait.
   int32_t wait = (int32_t)(next - micros());
-  if (wait > 1500) { delay((wait - 1000) / 1000); return; }
+  if (wait > 1500) { delay(1); return; }
   if (wait > 0) return;
-  next += SAMPLE_PERIOD_US;
-  if ((int32_t)(micros() - next) > 0) next = micros() + SAMPLE_PERIOD_US;  // fell behind: resync, don't burst
+  next += READ_PERIOD_US;
+  if ((int32_t)(micros() - next) > 0) next = micros() + READ_PERIOD_US;  // fell behind: resync, don't burst
 
+  // 1. read
+  int16_t a[3], g[3];
+  uint32_t t = micros();
+  if (mpuRead(a, g)) {
+    if (n == 0) { t0 = t; for (int i = 0; i < 3; i++) sa[i] = sg[i] = 0; }
+    for (int i = 0; i < 3; i++) { sa[i] += a[i]; sg[i] += g[i]; }
+    n++;
+    fails = 0;
+  } else if (++fails == 250) {
+    mpuInit();  // sensor dropped out for 0.5 s (brown-out / bumped wire): re-init
+    fails = 0;
+  }
+  if (++reads < READS_PER_PACKET) return;
+  // 2. every 5 read slots: send the mean, stamped at the middle of the readings it averages
+  reads = 0;
+  if (n == 0) return;
   Packet p;
   p.magic = 0xA5;
   p.node = NODE_ID;
-  p.t_us = micros();
-  if (!mpuRead(p.a, p.g)) {
-    if (++fails == 50) { mpuInit(); fails = 0; }  // sensor dropped out (brown-out / bumped wire): re-init
-    return;
-  }
-  fails = 0;
+  p.t_us = t0 + (t - t0) / 2;
+  for (int i = 0; i < 3; i++) { p.a[i] = (int16_t)(sa[i] / n); p.g[i] = (int16_t)(sg[i] / n); }
+  n = 0;
   p.seq = seq++;
   transportSend(p);
 }

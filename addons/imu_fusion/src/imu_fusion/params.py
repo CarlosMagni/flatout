@@ -32,6 +32,16 @@ class Params:
     ay_sigma: float = 2.0             # m/s², lower weight than the gyro
     kappa_rel_err: float = 0.05       # map curvature error (share): inflates both noises in curves
     gate_sigma: float = 6.0           # IMU innovations beyond this many sigmas are skipped
+    # per-car IMU filtering (vibration.py): a low-pass whose cut-off, between min and max, follows each car's
+    # vibration so that about this much noise is left; that noise also lowers the IMU's weight for that car
+    imu_hz: float = 100.0             # the node's sample rate (it averages 500 Hz readings by 5)
+    yaw_fc_min: float = 4.0
+    yaw_fc_max: float = 15.0
+    yaw_noise: float = 0.02           # rad/s
+    acc_fc_min: float = 2.0
+    acc_fc_max: float = 10.0
+    acc_noise: float = 0.3            # m/s²
+    vib_tau_s: float = 2.0            # how fast a car's vibration level is learnt
     init_speed: float = 1.5           # m/s before anything is known
     # absolute fixes
     fix_sigma_m: float = 0.01         # a CU crossing is the ground truth: near-certain, never gated
@@ -61,7 +71,8 @@ class Params:
     lane_llr_hyst: float = 2.0        # the published lane flips only past this log-odds, else it is "unknown"
     lane_armed_hold_s: float = 2.5    # a bot's lane request counts for the next changer this long
     # off the track
-    impact_ms2: float = 30.0          # |a| above this = off (the chip clips at 39)
+    impact_ms2: float = 20.0          # a jolt (high-passed |a|, gravity and slow moves removed) above this = off ...
+    impact_k: float = 8.0             # ... and above this many times the car's own vibration (a shaky car: higher)
     off_silence_s: float = 0.3        # no IMU sample for this long = off ...
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3

@@ -18,6 +18,7 @@ from .clock import ClockMap
 from .measure import Measurement
 from .params import Params
 from .sources import RawSample, SourceUnavailable
+from .vibration import AdaptiveLowPass
 
 log = logging.getLogger(__name__)
 G = 9.80665
@@ -40,13 +41,26 @@ class Node:
         self.gyro = [0.0, 0.0, 0.0]
         self.last_rx: float | None = None
         self.t_node = 0.0
+        self.dt = 0.0
+        self._f: dict[str, AdaptiveLowPass] = {}
+        self._f_key: tuple | None = None
+
+    def filters(self, p: Params) -> dict[str, AdaptiveLowPass]:
+        """This car's low-passes (yaw rate, accel x / y / z), rebuilt when their parameters change."""
+        key = (p.imu_hz, p.yaw_fc_min, p.yaw_fc_max, p.yaw_noise, p.acc_fc_min, p.acc_fc_max, p.acc_noise, p.vib_tau_s)
+        if key != self._f_key:
+            self._f_key = key
+            acc = (p.acc_fc_min, p.acc_fc_max, p.acc_noise, p.imu_hz, p.vib_tau_s)
+            self._f = {"gz": AdaptiveLowPass(p.yaw_fc_min, p.yaw_fc_max, p.yaw_noise, p.imu_hz, p.vib_tau_s),
+                       "ax": AdaptiveLowPass(*acc), "ay": AdaptiveLowPass(*acc), "az": AdaptiveLowPass(*acc)}
+        return self._f
 
     def convert(self, s: RawSample, p: Params, throttle_zero: bool | None) -> tuple[float, tuple, tuple]:
         """-> (capture time on the add-on's clock, accel m/s², gyro rad/s minus the learnt bias). `throttle_zero`: the
         slot's throttle is known to be 0 (True), known non-zero (False) or unknown (None)."""
         if s.t_us < self.t_prev - 2 ** 31:
             self.wraps += 1
-        dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
+        dt = self.dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
         self.t_prev = s.t_us
         self.t_node = (s.t_us + self.wraps * 2 ** 32) / 1e6
         self.clock.observe(self.t_node, s.rx, p.clock_window_s)
@@ -77,7 +91,15 @@ class Node:
         return {"node": self.node, "slot": slot, "rate_hz": len(self.rx), "lost": self.lost, "n": self.n,
                 "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
                 "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias], "accel_bias": [round(b, 3) for b in self.abias],
-                "still": self.still}
+                "still": self.still, **self._vib()}
+
+    def _vib(self) -> dict:
+        """How much this car shakes (RMS of the fast noise in its yaw rate and accelerations) and the cut-offs it got."""
+        f = self._f
+        if not f:
+            return {}
+        return {"vib_yaw": round(f["gz"].noise, 3), "vib_acc": round(max(f[k].noise for k in ("ax", "ay", "az")), 2),
+                "fc_yaw": round(f["gz"].fc, 1), "fc_acc": round(f["ay"].fc, 1)}
 
 
 class _Base:
@@ -212,11 +234,17 @@ class ImuSource(_Base):
         if slot is None:
             return
         emit, n = hub.emit, self.name
-        if math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2) > p.impact_ms2:
+        f, dt = node.filters(p), node.dt
+        yaw, ax, ay, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
+        # a crash is a jolt: the high-passed acceleration (gravity and the car's own moves removed) far above
+        # both a floor and this car's usual vibration
+        jolt = math.sqrt(sum(f[k].r ** 2 for k in ("ax", "ay", "az")))
+        if jolt > max(p.impact_ms2, p.impact_k * max(f[k].noise for k in ("ax", "ay", "az"))):
             emit(Measurement(slot, t, "off", 1.0, 0.0, n, raw.rx))
-        emit(Measurement(slot, t, "accel", a[0], 0.0, n, raw.rx))
-        emit(Measurement(slot, t, "yaw", g[2], p.gyro_sigma, n, raw.rx))
-        emit(Measurement(slot, t, "ay", a[1], p.ay_sigma, n, raw.rx))
+        # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
+        emit(Measurement(slot, t - f["ax"].delay, "accel", ax, 0.0, n, raw.rx))
+        emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx))
+        emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
 
     def health(self) -> dict[str, Any]:
         now = time.monotonic()

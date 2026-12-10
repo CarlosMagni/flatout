@@ -52,7 +52,7 @@ def test_off_on_impact_and_silence(world):
     assert car.off(car.imu_t + 0.5)  # no samples for 300 ms
     assert not car.off(car.imu_t + 5.0)  # the IMU is simply gone
     from .synth import raw_sample
-    t = car.imu_t + 0.01
+    t = hub.nodes[1].t_node + 0.01  # the next sample (imu_t is the filtered values' time: a little earlier)
     hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))
     assert car.off(t)
     hub.crossing(0, 1, t + 1)  # back on the track: a fix clears it
