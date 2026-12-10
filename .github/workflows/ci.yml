@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           py=.venv/bin/python; [ -f .venv/Scripts/python.exe ] && py=.venv/Scripts/python.exe
-          "$py" -c "import sys, racelab.app, racelab.bots.mpc; print('RaceLab imports on Python', sys.version.split()[0])"
+          "$py" -c "import sys, racelab.app, racelab_bots.mpc; print('RaceLab imports on Python', sys.version.split()[0])"
 
   front:
     name: Front — syntax + serve smoke test
