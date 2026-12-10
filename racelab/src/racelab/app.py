@@ -1148,7 +1148,7 @@ class RaceLabApp:
         self._op_drivers({"drivers": [{"slot": int(args["slot"]), "driven_by": "human"}]}, client)
 
     def _op_bot_throttle(self, args, client):
-        self.bots.set_manual(int(args["slot"]), args["value"])
+        self.bots.set_manual(int(args["slot"]), args["value"], client)
 
     def _op_bot_lane(self, args, client):
         self.bots.lane(int(args["slot"]))

@@ -62,7 +62,7 @@ export class SettingsView {
 
   destroy() {
     clearInterval(this._meter);
-    this._capture = null;
+    this._capture?.();
   }
 
   // ------------------------------------------------------------ full debug log (debuglog.py)
@@ -330,7 +330,9 @@ export class SettingsView {
   captureKey(btn, repaint, cb) {
     if (this._capture) this._capture();
     setText(btn, t("ctl.press_key"));
-    const onKey = (ev) => { ev.preventDefault(); ev.stopPropagation(); cleanup(); cb(ev.code); };
+    const onKey = (ev) => {
+      if (ev.code === "Escape") { cleanup(); return; } // Escape stays the E-STOP: cancel, let it through
+      ev.preventDefault(); ev.stopPropagation(); cleanup(); cb(ev.code); };
     const cleanup = () => {
       removeEventListener("keydown", onKey, true);
       if (this._capture === cleanup) this._capture = null;

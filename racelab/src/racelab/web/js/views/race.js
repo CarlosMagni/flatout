@@ -32,6 +32,7 @@ export class RaceView {
 
   destroy() {
     this.off.forEach((f) => f());
+    this.botCards.forEach((c) => c.stop());
   }
 
   build() {
@@ -104,6 +105,7 @@ export class RaceView {
 
   hello() {
     this.track = null;
+    plans.clear();
     this.mapBox.querySelector(".trackmap").replaceChildren();
     this.fillFeed();
   }
@@ -422,7 +424,7 @@ export class RaceView {
   updateBots(state) {
     const link = state.link;
     const advanced = state.mode === "advanced" && link.transport !== "none";
-    const idle = ["idle", "grid", "finished"].includes(state.session?.state);
+    const idle = IDLE_STATES.has(state.session?.state);
     // invitation: a CU is connected, bots are off, and no session is running
     const invite = !advanced && idle && link.state === "connected" && link.bots_supported != null;
     toggle(this.bots, "hidden", !advanced && !invite);
@@ -486,6 +488,10 @@ class BotCard {
     this.slot = slot;
     this.inflight = false;
     this.queued = null;
+    this.held = 0;       // last manual value sent; re-sent every KEEPALIVE_MS (the server drops a stale manual value to 0)
+    this.keepalive = null;
+    this._hide = () => { if (document.hidden) this.stopKeepalive(); };
+    document.addEventListener("visibilitychange", this._hide);
     this.carno = h("span.carno");
     this.name = h("span.name");
     this.toggle = Toggle(false, (on) => run("drivers.update", { drivers: [{ slot, driven_by: on ? "bot" : "human" }] }).catch(() => {}));
@@ -588,7 +594,30 @@ class BotCard {
     } catch { /* toast already shown */ }
   }
 
+  stopKeepalive() {
+    clearInterval(this.keepalive);
+    this.keepalive = null;
+  }
+
+  stop() {
+    this.stopKeepalive();
+    document.removeEventListener("visibilitychange", this._hide);
+  }
+
   sendThrottle(v) {
+    this.held = v;
+    if (v > 0) {
+      this.keepalive ||= setInterval(() => {
+        if (document.hidden || !this.held) this.stopKeepalive();
+        else this.sendThrottle(this.held);
+      }, 400);
+    } else {
+      this.stopKeepalive();
+      this.queued = null;
+      // a 0 never waits behind a stalled request
+      request("bot.throttle", { slot: this.slot, value: 0 }).catch((e) => toast(e.message, "error"));
+      return;
+    }
     if (this.inflight) { this.queued = v; return; }
     this.inflight = true;
     request("bot.throttle", { slot: this.slot, value: v })
@@ -762,13 +791,15 @@ const plans = new Map();
 let catalog = null;
 function planOf(name) {
   if (!plans.has(name)) {
-    plans.set(name, (async () => {
+    const p = (async () => {
       try {
         catalog ||= await request("assembler.catalog");
         const { build } = await request("assembler.get", { name });
         return build?.geometry?.points?.length ? build : null;
       } catch { return null; }
-    })());
+    })();
+    plans.set(name, p);
+    p.then((b) => { if (!b && plans.get(name) === p) plans.delete(name); }); // a failed/empty load is retried
   }
   return plans.get(name);
 }

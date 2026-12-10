@@ -1,5 +1,5 @@
 // Shell: router, top bar, keyboard shortcuts.
-import { h, setText, toggle } from "./dom.js";
+import { IDLE_STATES, h, setText, toggle } from "./dom.js";
 import { t, translateStatic } from "./i18n.js";
 import { botsUnavailable, connect, onEvent, onState, refreshMeta, request, store } from "./store.js";
 import { estopButton, noteEstop, run, toast } from "./ui/components.js";
@@ -88,7 +88,7 @@ function updateTopbar(state) {
   pill.href = link.transport === "none" ? "#/race" : "#/system";
 
   // single mode selector: "with bots" only if the CU can take software drivers
-  const busy = !["idle", "grid", "finished"].includes(state.session?.state);
+  const busy = !IDLE_STATES.has(state.session?.state);
   const why = botsUnavailable(state);
   modeSwitch.querySelectorAll("button").forEach((b) => {
     toggle(b, "on", b.dataset.mode === state.mode);
@@ -140,8 +140,9 @@ estopBtn.addEventListener("click", () => estopButton()); // engage at once; rele
 // in a select. Engage only: releasing is a deliberate click on STOP. If it is already on, say so.
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || store.state?.mode !== "advanced") return;
+  if (ev.repeat) return;
   if (!store.state.estop) run("estop").catch(() => {});
-  else if (!ev.repeat) toast(t("estop.already"), "stop");
+  else toast(t("estop.already"), "stop");
 });
 
 // Space = start / pause / resume the session, on the race page and on the big screen. Not on a

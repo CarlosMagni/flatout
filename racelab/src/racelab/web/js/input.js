@@ -126,6 +126,8 @@ export class ControllerHub {
     addEventListener("keydown", this._key);
     addEventListener("keyup", this._key);
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.zeroAll(); });
+    // focus lost (alt-tab, dialog): the keyup never arrives, drop the held keys
+    addEventListener("blur", () => { this.keys.clear(); this.zeroAll(); });
     requestAnimationFrame(this._frame);
   }
 

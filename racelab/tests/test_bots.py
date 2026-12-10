@@ -279,3 +279,28 @@ def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
     assert bots.dump_profiles()["0"] == saved and bots.dump_profiles()["1"]["value"] == 4
     bots.set_profile(0, {"kind": "constant", "value": 2})  # changed by hand: that one is saved
     assert bots.dump_profiles()["0"]["value"] == 2
+
+
+def test_the_manual_slider_has_a_dead_man_and_follows_its_client(env):
+    bots, link, clock = env
+    bots.take(0, "manual")
+    bots.tick(snap(), None)
+    bots.set_manual(0, 9, "tablet")
+    bots.tick(snap(), None)
+    assert link.sent[0] == 9
+    clock.t += 1.0; bots.tick(snap(), None)
+    assert link.sent[0] == 9                    # refreshed within 1.5 s: still driving
+    clock.t += 1.0; bots.tick(snap(), None)
+    assert link.sent[0] == 0 and bots.slots[0].manual == 0  # silent: stopped, and stays stopped
+    bots.set_manual(0, 7, "tablet")
+    bots.tick(snap(), None)
+    bots.agent_gone("tablet")                   # the tablet's connection drops
+    assert link.sent[0] == 0
+
+
+def test_a_short_circuit_stops_the_bots(env):
+    bots, link, _clock = env
+    bots.take(0, "manual")
+    bots.set_manual(0, 9)
+    bots.tick(snap(phase=10), None)
+    assert link.sent[0] == 0 and bots.slots[0].gate == "short"

@@ -342,6 +342,7 @@ class CULink:
                 self._set_state("lost", str(e), getattr(e, "code", None))
             except Exception:
                 logger.exception("unexpected error in the CU link")
+                self._bots.hold_at_zero()
                 self._set_state("lost", "internal error (see the log)")
             finally:
                 self._bench_end("link lost")

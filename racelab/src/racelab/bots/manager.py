@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 DRIVERS = ("manual", "profile", "api")
 RUNNING_STATES = ("running", "finishing")
 LIGHT_PHASES = (1, 2, 3, 4, 5, 6, 8, 9)  # lights on / false start: throttle 0
+SHORT_PHASES = (10, 11)  # the CU's short-circuit protection (track power cut a few seconds): throttle 0
+MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (keys every 500 ms): silent longer -> throttle 0
 
 
 class BotLink(Protocol):
@@ -42,6 +44,8 @@ class BotSlot:
     slot: int
     driver: str | None = None  # None = human (physical controller)
     manual: int = 0
+    manual_t: float = 0.0  # when the manual value was last set (dead man)
+    manual_by: str | None = None  # the client that set it: it leaving drops the throttle to 0
     profile: Profile = field(default_factory=ConstantProfile)
     agent: str | None = None
     api_value: int = 0
@@ -112,11 +116,12 @@ class BotManager:
             if s.driver is not None:
                 self.release(s.slot)
 
-    def set_manual(self, slot: int, value: int) -> None:
+    def set_manual(self, slot: int, value: int, client: str | None = None) -> None:
         s = self._slot(slot)
         if s.driver != "manual":
             raise ValueError("the slot is not under manual control")
         s.manual = _clamp(value)
+        s.manual_t, s.manual_by = self._clock(), client
         self._push(s)
 
     def set_profile(self, slot: int, data: dict[str, Any]) -> dict[str, Any]:
@@ -196,8 +201,11 @@ class BotManager:
             self.release(slot)
 
     def agent_gone(self, agent: str) -> None:
-        """Agent disconnected: its slots drop to 0 (the bot stays in charge of the slot)."""
+        """Agent (or UI client) disconnected: its slots drop to 0 (the bot stays in charge of the slot)."""
         for s in self.slots:
+            if s.driver == "manual" and s.manual_by == agent and s.manual:
+                s.manual = 0
+                self._push(s)
             if s.driver == "api" and s.agent == agent:
                 s.api_value = 0
                 s.agent = None
@@ -254,7 +262,7 @@ class BotManager:
         for s in self.slots:
             if s.driver is None:
                 continue
-            self._push(s, now=now)
+            self._push(s, now=now, force=True)  # every tick: the link's watchdog sees the manager alive
             if s.driver == "profile" and s.output and s.profile.take_lane_request():
                 self.lane(s.slot)
 
@@ -355,6 +363,11 @@ class BotManager:
             return "link"
         if self._phase in LIGHT_PHASES:
             return "lights"
+        if self._phase in SHORT_PHASES:
+            return "short"
+        if s.driver == "manual" and s.manual and now - s.manual_t > MANUAL_DEADMAN_S:
+            s.manual = 0  # the slider went silent (tablet off, browser gone): never resume at the old value
+            return "deadman"
         car = self._cars.get(s.slot, {})
         if s.driver in ("profile", "api"):
             if car.get("finished") or car.get("eliminated"):
@@ -363,6 +376,7 @@ class BotManager:
                 if s.agent is None:
                     return "agent"
                 if (now - s.api_last) * 1000 > self._safety.deadman_ms:
+                    s.api_value = 0  # a later act without a throttle must not revive the stale one
                     return "deadman"
                 if not s.api_free and self._session_state not in RUNNING_STATES:
                     return "session"

@@ -37,6 +37,7 @@ from ..config import SafetyConfig
 from ..events import BOT_SLOTS
 
 LANE_PRESS_S = 0.12  # a lane press held at least one rail cycle (~75 ms), counted from its frame
+FEED_MAX_S = 1.0  # the app sets the targets every tick (20 Hz): silent this long (stalled loop) -> throttle 0
 HB_PAUSE_MAX_S = 3.0  # hard ceiling of the hand-back test's heartbeat pause (it expires by itself)
 
 
@@ -75,6 +76,8 @@ class BotModel:
         self._hb_pause_until = 0.0  # hand-back test: no idle heartbeat until then, 0 = off
         self._last: tuple | None = None  # (values, lanes) of the last frame sent; None = device state unknown
         self._sent_at = 0.0
+        self._fed = True  # set_bot was called since the last frame: the app's bot loop is alive
+        self._fed_seen: float | None = None  # frame time at which it was last seen alive
 
     # ------------------------------------------------------------ the app's side
 
@@ -88,6 +91,7 @@ class BotModel:
             if value is not None and self._holds:
                 value = 0
             self._target[slot] = value
+            self._fed = True
         self._wake()
 
     def lane(self, slot: int) -> None:
@@ -185,6 +189,10 @@ class BotModel:
                     self._zero_targets()  # the test is over (or forgotten): never resume at the old throttle
                 self._hb_pause_until = 0.0
             paused = self._hb_pause_until > 0.0
+            if self._fed or self._fed_seen is None:
+                self._fed, self._fed_seen = False, now
+            elif now - self._fed_seen > FEED_MAX_S and any(self._target):
+                self._zero_targets()  # the app stopped driving (loop stalled, crashed): stop, never coast
             values = tuple(self._target)
             self._presses = {s for s in self._presses if values[s] is not None}  # handed back meanwhile: gone
             lanes = frozenset(s for s in BOT_SLOTS

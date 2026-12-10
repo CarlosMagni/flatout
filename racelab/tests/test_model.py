@@ -88,6 +88,7 @@ def test_lane_press_is_held_from_the_press_and_only_for_a_bot():
     send(m, t + 0.05)
     m.lane(3)                                               # not a bot: ignored
     assert send(m, t + 1.0) is None
+    m.set_bot(0, 5)                                         # the app's tick (it sets the targets every tick)
     m.lane(0)
     f = send(m, t + 1.1)
     assert f.lanes == {0}
@@ -333,3 +334,15 @@ def test_changes_are_what_the_recording_needs():
     assert Frame((None, 9, None, None, None, None), frozenset(), prev).changes() == [(1, 9, False)]
     assert Frame(z, frozenset(), prev).changes() == [(1, None, False)]                      # handed back, once
     assert Frame(z, frozenset(), (z, frozenset())).changes() == []
+
+
+def test_a_stalled_app_loop_stops_the_bots():
+    m = make()
+    t = time.monotonic()
+    started(m, t)
+    m.set_bot(1, 8)
+    assert send(m, t + 0.05).values[1] == 8
+    assert send(m, t + 0.6).values[1] == 8      # heartbeat, still fed recently enough
+    assert send(m, t + 1.2).values[1] == 0      # nobody set the targets for over 1 s: stop
+    m.set_bot(1, 8)                             # the loop is back
+    assert send(m, t + 1.3).values[1] == 8
