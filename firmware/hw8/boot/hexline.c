@@ -1,11 +1,16 @@
 /* hexline.c - bootloader logic without registers (host-testable, see boot/test_e2e.py).
  *
- * Frames: '"' <letter> <payload> '$' (docs/protocol.md section 2; '"' restarts a frame).
- *   GB<chk>          -> "G$"   (already in the bootloader)
- *   E<line><chk>     -> "E$"   serial: one HMF line
- *   F<len><bytes>    -> "F$"   BLE: append 1..18 raw bytes to the line
- *   E<chk>           -> "E$"   BLE: commit the line
- *   anything else, any error -> "#"   (no version answer: the host sees "stuck in bootloader")
+ * Frames: '"' <letter> <payload> '$' (docs/protocol.md section 2; '"' restarts a frame). As V339,
+ * the letter is echoed as soon as it arrives and "$" follows once the frame is done: the Carrera BLE
+ * module sends the parameters only after that echo (bench 2026-12-14: with the reply at the end
+ * only, it never sent them and no update reached the flash). A refused frame ends "!$" (after the
+ * echo a "#" would read as "E" on a serial host, as "E$" does).
+ *   GB<chk>          -> "G" "$"   (already in the bootloader)
+ *   E<line><chk>     -> "E" "$"   one HMF line (serial; also what the BLE module sends)
+ *   F<len><bytes>    -> "F" "$"   append 1..18 raw bytes to the line (a host sending raw BLE blocks)
+ *   E<chk>           -> "E" "$"   commit the line
+ *   G/E/F frame refused -> "G" "!$"...; any other letter -> "#" at once (no version answer: the host
+ *   sees "stuck in bootloader"); bytes outside a frame are ignored
  * HMF line -> Intel HEX record as tools/hmf.py; 16-bit record address = offset from 0x08000000.
  * Records may land in [APP_START, app_end()): the last page (the app's settings) is refused.
  */
@@ -25,7 +30,7 @@ void loader_init(loader_t *l, uint32_t flash_end)
 void loader_idle(loader_t *l)
 {
     l->len = l->line_len = 0;
-    l->overflow = false;
+    l->overflow = l->open = false;
 }
 
 uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n)
@@ -175,7 +180,8 @@ const char *loader_window_byte(loader_t *l, uint8_t c)
     const char *r = loader_byte(l, c);
     if (!r || r[0] == '#')
         return NULL;
-    l->stay = true;
+    if (r[0] == '$')
+        l->stay = true;
     return r;
 }
 
@@ -184,18 +190,33 @@ const char *loader_byte(loader_t *l, uint8_t c)
     if (c == '"') {
         l->len = 0;
         l->overflow = false;
+        l->open = true;
         return NULL;
     }
+    if (!l->open)                         /* outside a frame, or refused at its letter */
+        return NULL;
     if (c != '$') {
         if (l->len < FRAME_MAX)
             l->frame[l->len++] = c;
         else
             l->overflow = true;
-        return NULL;
+        if (l->len != 1)
+            return NULL;
+        if (c == 'G')
+            return "G";
+        if (c == 'E')
+            return "E";
+        if (c == 'F')
+            return "F";
+        l->open = false;
+        return "#";
     }
     unsigned n = l->len;
-    bool bad = l->overflow || !n;
+    bool bad = l->overflow;
     l->len = 0;
     l->overflow = false;
-    return bad ? "#" : frame(l, l->frame, n);
+    l->open = false;
+    if (!n)
+        return "#";                       /* `"$`: no letter, nothing echoed */
+    return bad || frame(l, l->frame, n)[0] == '#' ? "!$" : "$";
 }

@@ -110,19 +110,19 @@ def main():
         avr.append(rec + [-sum(rec) & 0xFF])
     avr_lines = [l.strip('"').encode() for l in encode_records(avr + [[0, 0, 0, 1, 0xFF]])]
     r, valid, fl = run(serial(avr_lines), good)
-    check("image from address 0 refused, app intact", r == "#" * len(avr_lines) and valid and fl == good)
+    check("image from address 0 refused, app intact", r == "E!$" * len(avr_lines) and valid and fl == good)
 
     bad = bytearray(lines[4])
     bad[10] = ord("0") if bad[10] != ord("0") else ord("1")
     r, valid, _ = run(serial(lines[:4] + [bytes(bad)]), good)
-    check("corrupted line 5 -> # (app already invalidated)", r == "E$" * 4 + "#" and not valid)
+    check("corrupted line 5 -> E!$ (app already invalidated)", r == "E$" * 4 + "E!$" and not valid)
     r, valid, fl = run(serial(lines[:4] + [bytes(bad)]) + serial(lines), good)
-    check("corrupted line 5, then restart from line 1", r == "E$" * 4 + "#" + "E$" * n + "!" and valid and flashed(fl))
+    check("corrupted line 5, then restart from line 1", r == "E$" * 4 + "E!$" + "E$" * n + "!" and valid and flashed(fl))
 
     tail = [[16, 0x20, 0x00, 0] + [0] * 16, [16, 0x80, 0x00, 0] + [0] * 16]
     tail_lines = [l.strip('"').encode() for l in encode_records([r + [-sum(r) & 0xFF] for r in tail])]
     r, _, fl = run(serial(tail_lines), good, size=0x8000)
-    check("G031C6: record at 0x08008000 refused", r == "E$#" and fl[0x8000:] == good[0x8000:])
+    check("G031C6: record at 0x08008000 refused", r == "E$E!$" and fl[0x8000:] == good[0x8000:])
 
     def records(recs):
         return [l.strip('"').encode() for l in encode_records([r + [-sum(r) & 0xFF] for r in recs])]
@@ -132,7 +132,7 @@ def main():
                         [16, page >> 8, page & 0xFF, 0] + [0] * 16])
         r, _, fl = run(serial(recs), good, size=size)
         check("%d KB: record below the settings page ok, at 0x%08X refused" % (size >> 10, 0x08000000 + page),
-              r == "E$E$#" and fl[page:page + 16] == good[page:page + 16])
+              r == "E$E$E!$" and fl[page:page + 16] == good[page:page + 16])
 
     gb = frame(protocol.pack("ccC", b"G", b"B"))
     r, valid, fl = run(b"", good, window=True)
@@ -155,8 +155,13 @@ def main():
               + frame(b"E" + line + b"X") + frame(b"F" + bytes([19]) + b"0" * 19) + frame(b"E0")
               + frame(b"F" + bytes([4]) + b"012") + b"garbage" + frame(b"T22"))
     r, valid, fl = run(stream, good)
-    check("0 ? GB2 GB3 bad-checksum F19 empty-E0 short-F T -> # # G$ # # # # # #",
-          r == "##G$######" and valid and fl == good)
+    check("0 ? GB2 GB3 bad-checksum F19 empty-E0 short-F garbage T -> # # G$ G!$ E!$ F!$ E!$ F!$ #",
+          r == "##G$G!$E!$F!$E!$F!$#" and valid and fl == good)
+
+    # the Carrera BLE module sends '"' + letter, then waits for the echo before the parameters
+    # (bench 2026-12-14): only those 2 bytes in, the echo must already be out
+    echoes = [run(b'"' + c, good)[0] for c in (b"G", b"E", b"F")] + [run(b'"G', good, window=True)[0]]
+    check("echo: G E F answered at the letter, also in the window", echoes == ["G", "E", "F", "GJ"])
 
     print(f"{n} lines, app {len(img)} bytes: " + ("all passed" if not failures else f"{len(failures)} FAILED"))
     sys.exit(1 if failures else 0)

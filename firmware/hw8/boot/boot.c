@@ -7,6 +7,9 @@
  * back to their reset state and the app is started. So an app that passes its CRC but hangs before
  * it answers GB is recovered with RaceLab's recovery flash and a power cycle, without SWD.
  * Here: HSI16, polling UART 19200 8N1, no interrupts, IWDG kicked in case option bytes start it.
+ * With BOARD_UART_RX_TIMER (hw8: receive on PA6, no USART RX pin) the receive line is TIM3_CH1:
+ * its edge captures are polled and decoded by drivers/softrx.h, as the app does by interrupt.
+ * The track power gate is driven off first thing: this loop may wait for an update for ever.
  * The last flash page holds the app's settings: never erased nor written here (app_end()).
  */
 #include <string.h>
@@ -26,8 +29,39 @@
 #else
 #error "BOARD_UART_INDEX must be 1 or 2"
 #endif
-#if defined(BOARD_MAPPED) && (BOARD_UART_TX == BOARD_TODO || BOARD_UART_RX == BOARD_TODO || BOARD_UART_AF == BOARD_TODO)
+#if defined(BOARD_MAPPED) && (BOARD_UART_TX == BOARD_TODO || BOARD_UART_RX == BOARD_TODO || BOARD_UART_AF == BOARD_TODO \
+    || BOARD_UART_RX_AF == BOARD_TODO)
 #error "board.h: map the UART pins (the bootloader could not be reached)"
+#endif
+#if defined(BOARD_MAPPED) && BOARD_TRACK_POWER == BOARD_TODO
+#error "board.h: BOARD_TRACK_POWER is BOARD_TODO (the bootloader must hold the rails off)"
+#endif
+
+#if BOARD_UART_RX_TIMER
+#include "softrx.h"
+#define RX_TIMER_RESET() (RCC->APBRSTR1 |= RCC_APBRSTR1_TIM3RST, RCC->APBRSTR1 &= ~RCC_APBRSTR1_TIM3RST, \
+                          RCC->APBENR1 &= ~RCC_APBENR1_TIM3EN)
+static softrx_t softrx;
+
+static int uart_getc(void)                /* next received byte, or -1 */
+{
+    uint16_t now = (uint16_t)TIM3->CNT;
+    uint32_t sr = TIM3->SR;
+    if (!(sr & TIM_SR_CC1IF))
+        return softrx_idle(&softrx, now);
+    uint16_t t = (uint16_t)TIM3->CCR1;    /* the read clears CC1IF */
+    if (sr & TIM_SR_CC1OF) {
+        TIM3->SR = ~(uint32_t)TIM_SR_CC1OF;
+        softrx_lost(&softrx);
+    }
+    return softrx_edge(&softrx, t, gpio_read(BOARD_UART_RX) == BOARD_UART_RX_IDLE_HIGH);
+}
+#else
+#define RX_TIMER_RESET() ((void)0)
+static int uart_getc(void)
+{
+    return (UART->ISR & USART_ISR_RXNE_RXFNE) ? (int)(uint8_t)UART->RDR : -1;
+}
 #endif
 
 #define HSI_HZ 16000000u
@@ -138,11 +172,24 @@ __attribute__((noreturn)) static void jump_to_app(void)
 static void uart_init(void)
 {
     UART_CLOCK_ON();
+    if (BOARD_UART_TX_OPEN_DRAIN)
+        gpio_open_drain(BOARD_UART_TX);
     gpio_setup(BOARD_UART_TX, GPIO_AF, GPIO_NOPULL, BOARD_UART_AF);
-    gpio_setup(BOARD_UART_RX, GPIO_AF, GPIO_PULLUP, BOARD_UART_AF);
+    gpio_setup(BOARD_UART_RX, GPIO_AF, BOARD_UART_RX_IDLE_HIGH ? GPIO_PULLUP : GPIO_PULLDOWN, BOARD_UART_RX_AF);
     UART->BRR = (HSI_HZ + 19200u / 2) / 19200u;
     UART->CR3 = USART_CR3_OVRDIS;
+#if BOARD_UART_RX_TIMER
+    UART->CR1 = USART_CR1_TE | USART_CR1_UE;
+    RCC->APBENR1 |= RCC_APBENR1_TIM3EN;
+    TIM3->PSC = HSI_HZ / SOFTRX_TICK_HZ - 1u;   /* 1 MHz, as the app */
+    TIM3->CCMR1 = TIM_CCMR1_CC1S_0 | 3u << TIM_CCMR1_IC1F_Pos;
+    TIM3->CCER = TIM_CCER_CC1P | TIM_CCER_CC1NP | TIM_CCER_CC1E;   /* both edges */
+    TIM3->EGR = TIM_EGR_UG;
+    TIM3->SR = 0;
+    TIM3->CR1 = TIM_CR1_CEN;
+#else
     UART->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+#endif
 }
 
 static void uart_puts(const char *s)
@@ -156,6 +203,17 @@ static void uart_puts(const char *s)
 
 int main(void)
 {
+#if BOARD_TRACK_POWER != BOARD_TODO
+    RCC->IOPENR |= 1u << (BOARD_TRACK_POWER >> 4);    /* port clock first, so the off level is set before it drives */
+    gpio_write(BOARD_TRACK_POWER, !BOARD_TRACK_POWER_ACTIVE_HIGH);
+    gpio_setup(BOARD_TRACK_POWER, GPIO_OUT, GPIO_NOPULL, 0);
+#endif
+    /* The panel supply also feeds the Carrera BLE module (bench 2026-12-14: PB14 off = BLE link
+     * lost in ~4 s): on here, else an update over AppConnect dies at GB. Speaker held off first. */
+    gpio_setup(BOARD_SPEAKER, GPIO_OUT, GPIO_NOPULL, 0);          /* ODR resets to 0: low */
+    gpio_write(BOARD_SPEAKER, false);
+    gpio_setup(BOARD_PANEL_POWER, GPIO_OUT, GPIO_NOPULL, 0);
+    gpio_write(BOARD_PANEL_POWER, BOARD_PANEL_POWER_ACTIVE_HIGH);
     /* ES0487 2.2.11: a power-on may miss the RTC-domain reset and leave garbage there (e.g. LSCO
      * driving PA2, the UART TX). Reset that domain at power-on unless standby left its marker. */
     RCC->APBENR1 |= RCC_APBENR1_PWREN | RCC_APBENR1_RTCAPBEN;
@@ -181,8 +239,9 @@ int main(void)
             IWDG->KR = 0xAAAAu;
             if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk)
                 ms++;
-            if (UART->ISR & USART_ISR_RXNE_RXFNE) {
-                const char *reply = loader_window_byte(&loader, (uint8_t)UART->RDR);
+            int c = uart_getc();
+            if (c >= 0) {
+                const char *reply = loader_window_byte(&loader, (uint8_t)c);
                 if (reply)
                     uart_puts(reply);
             }
@@ -190,6 +249,7 @@ int main(void)
         if (!loader.stay) {
             SysTick->CTRL = 0;            /* the app expects reset state */
             UART_RESET();
+            RX_TIMER_RESET();
             jump_to_app();
         }
     }
@@ -198,10 +258,11 @@ int main(void)
         IWDG->KR = 0xAAAAu;
         if ((SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) && ++idle == IDLE_MS)
             loader_idle(&loader);
-        if (!(UART->ISR & USART_ISR_RXNE_RXFNE))
+        int c = uart_getc();
+        if (c < 0)
             continue;
         idle = 0;
-        const char *reply = loader_byte(&loader, (uint8_t)UART->RDR);   /* flash work done here */
+        const char *reply = loader_byte(&loader, (uint8_t)c);   /* flash work done here */
         if (!reply)
             continue;
         uart_puts(reply);

@@ -101,14 +101,18 @@ static void uart_init(void) {}
 static void uart_pump(void) {}
 #endif
 
-/* "It runs": 300 ms of 2 kHz on the speaker (PB0), then lamp PB13, then lamp PB9, 300 ms each. */
+/* "It runs": lamp PB13, then lamp PB9, 300 ms each; with -DPF_BEEP first 300 ms of 2 kHz on the
+ * speaker (PB0). Silent by default: every flash restarts the board. */
 static void boot_feedback(void)
 {
+    wait_ticks(TICK_HZ / 10u);                          /* let the panel supply (PB14) come up */
+#ifdef PF_BEEP
     for (uint32_t t = 0; t < TICK_HZ * 3u / 10u; t++) {
         GPIOB->BSRR = (t & 1u) ? 1u << 16 : 1u;         /* PB0 toggles every 250 us */
         wait_ticks(1);
     }
     GPIOB->BRR = 1u << 0;
+#endif
     wait_ticks(TICK_HZ / 5u);
     GPIOB->BSRR = 1u << 13;
     wait_ticks(TICK_HZ * 3u / 10u);

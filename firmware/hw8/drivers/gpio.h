@@ -12,7 +12,7 @@
 enum { GPIO_IN = 0, GPIO_OUT = 1, GPIO_AF = 2, GPIO_ANALOG = 3 };
 enum { GPIO_NOPULL = 0, GPIO_PULLUP = 1, GPIO_PULLDOWN = 2 };
 
-static inline bool gpio_valid(uint8_t pin) { return pin != BOARD_TODO; }
+static inline bool gpio_valid(uint8_t pin) { return (pin >> 4) <= 5; }   /* ports A..F; not BOARD_TODO / _NONE */
 
 static inline GPIO_TypeDef *gpio_port(uint8_t pin)
 {
@@ -29,6 +29,12 @@ static inline void gpio_setup(uint8_t pin, uint32_t mode, uint32_t pull, uint32_
     g->AFR[n >> 3] = (g->AFR[n >> 3] & ~(0xFu << s)) | ((af & 0xFu) << s);
     g->PUPDR = (g->PUPDR & ~(3u << (2u * n))) | (pull << (2u * n));
     g->MODER = (g->MODER & ~(3u << (2u * n))) | (mode << (2u * n));
+}
+
+static inline void gpio_open_drain(uint8_t pin)   /* before gpio_setup: no push-pull glitch */
+{
+    if (gpio_valid(pin))
+        gpio_port(pin)->OTYPER |= 1u << (pin & 0xFu);
 }
 
 static inline void gpio_write(uint8_t pin, bool high)

@@ -41,6 +41,10 @@ void pf_pins_init(GPIO_TypeDef *const gpio[PF_PORTS])
             set2(&b->PUPDR, n, 0);
             set2(&b->MODER, n, 1);                   /* output, push-pull, low speed */
         }
+    b->BSRR = PF_PWR_B;                              /* front-panel supply on, before it drives */
+    b->OTYPER &= ~PF_PWR_B;
+    set2(&b->PUPDR, 14, 0);
+    set2(&b->MODER, 14, 1);
 #ifdef PF_UART
     GPIO_TypeDef *a = gpio[0];
     a->AFR[0] = (a->AFR[0] & ~(0xFu << 8)) | 1u << 8;   /* PA2 AF1 = USART2_TX */

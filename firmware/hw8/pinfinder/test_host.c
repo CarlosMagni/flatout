@@ -18,7 +18,7 @@ static int in(const char *list, int p, int n)
     return strstr(padded, name) != NULL;
 }
 
-#define OUTPUTS "B0 B9 B13"
+#define OUTPUTS "B0 B9 B13 B14"
 #define ANALOG "B2 B10 B11 B12"
 #define NOT_BONDED "C0 C1 C2 C3 C4 C5 C8 C9 C10 C11 C12 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13 D14 D15 " \
     "F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15"
@@ -69,7 +69,8 @@ static void check_pins(void)
             }
             outputs += mode == 1;
         }
-    assert(outputs == 3);
+    assert(outputs == 4);
+    assert(port[1].BSRR == 0x4000u && (port[1].OTYPER & 0x4000u) == 0);  /* PB14 panel supply driven high */
     assert(port[1].BRR == 0x2201u && (port[1].OTYPER & 0x2201u) == 0);   /* driven low, push-pull */
 #ifdef PF_UART
     assert((port[0].AFR[0] >> 8 & 0xFu) == 1);                       /* PA2 AF1 = USART2_TX */

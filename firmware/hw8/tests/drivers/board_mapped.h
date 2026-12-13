@@ -26,10 +26,14 @@
 #define BOARD_TODO 0xFF                  /* not mapped yet */
 
 /* serial link to the PC UNIT socket (USART + its TX/RX pins and alternate function) */
-#define BOARD_UART_INDEX 1               /* TODO confirm: USART1 or USART2 */
-#define BOARD_UART_TX BOARD_PIN(A, 9)
-#define BOARD_UART_RX BOARD_PIN(A, 10)
+#define BOARD_UART_INDEX 2
+#define BOARD_UART_TX BOARD_PIN(A, 2)
 #define BOARD_UART_AF 1
+#define BOARD_UART_TX_OPEN_DRAIN 1
+#define BOARD_UART_RX BOARD_PIN(A, 6)
+#define BOARD_UART_RX_TIMER 1            /* receive decoded from TIM3 captures (drivers/softrx.h) */
+#define BOARD_UART_RX_AF 1
+#define BOARD_UART_RX_IDLE_HIGH 1
 
 /* track: power switch and rail data (V339: one pin, PD4, does both), shunt and rail sense on the ADC */
 #define BOARD_TRACK_POWER BOARD_PIN(B, 3)     /* gate of the rails' power switch */
@@ -66,6 +70,9 @@
 #define BOARD_BTN_CODE BOARD_PIN(F, 1)        /* key 8 */
 #define BOARD_SW_FUEL BOARD_PIN(C, 14)         /* direct mode only: fuel switch "fuel" contact */
 #define BOARD_SW_FUEL_REAL BOARD_PIN(C, 15)    /* direct mode only: fuel switch "real" contact */
+#define BOARD_PANEL_POWER BOARD_PIN(C, 13)   /* lamps and speaker supply */
+#define BOARD_PANEL_POWER_ACTIVE_HIGH 1
+#define BOARD_MUTE 0
 #define BOARD_SPEAKER BOARD_PIN(A, 8)         /* output to the speaker transistor (V339 PD7/OC2) */
 #define BOARD_LAP_COUNTER BOARD_PIN(A, 12)     /* lap counter / position tower detect (V339 PB1) */
 #define BOARD_START_PULSE BOARD_PIN(A, 11)     /* 150 ms pulse at lights out to the lap counter (V339 PD5) */
@@ -76,6 +83,8 @@
 #define BOARD_TRACK_INRUSH_MS 8          /* after power-on only the hard limit applies (V339: one word). TODO measure */
 #define BOARD_TRACK_HARD_LIMIT_MA (2 * BOARD_TRACK_LIMIT_MA)  /* instant cut, even during inrush. TODO measure */
 #define BOARD_TRACK_TRIP_SAMPLES 1       /* samples over the limit within 1 ms before the cut; raise if rail edges trip it. TODO measure */
+#define BOARD_TRACK_COLLAPSE_MS 10       /* rail sense under half its average this many ms in a row = short circuit */
+#define BOARD_RAIL_SENSE_MIN_RAW 1000    /* or under this */
 #define BOARD_ADC_SAMPLE_TIME 6          /* ADC SMPR code 0..7 = 1.5..160.5 cycles at 16 MHz (6 = 79.5, for pots). TODO measure */
 
 /* rail back channel: rail sense sample (12-bit) that reads as "held up by an accessory" */
@@ -88,6 +97,7 @@
 #define BOARD_CTRL_V339_SOCKETS 0        /* 1: 4 sockets as hw5, entries 2-3 drive addresses 4-5 while a receiver
                                           * answers the burst, else 2-3; 0: entry n = address n. TODO measure */
 #define BOARD_CTRL_SYNC_IDLE_HIGH 0      /* BOARD_CTRL_SYNC level between bursts (V339 low). TODO measure */
+#define BOARD_CTRL_DATA_PULL 1
 
 /* lap sensor */
 #define BOARD_SENSOR_EDGE_FALLING 0      /* 0: rising edges, idle low (V339); 1: inverted front end. TODO measure IC3 */

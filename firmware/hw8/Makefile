@@ -1,10 +1,10 @@
 # hw8 firmware (STM32G031): bootloader boot/ at 0x08000000, app at 0x08002000 (include/image.h).
 #   make               build/boot.bin, build/app.bin (header patched), build/app.HMF, sizes
-#   make combined      build/full.bin = boot + app, for the first SWD flash of a new board
+#   make combined BOARD_MAPPED=1   build/full.bin = boot + app, for the first SWD flash (refused otherwise)
 #   make test          CU logic on the PC
 #   make drivers-test  driver logic on the PC (tests/drivers/host_check.c, mocked registers)
 #   make boot-test     bootloader logic on the PC, end to end (boot/test_e2e.py)
-#   make BOARD_MAPPED=1   refuse any BOARD_TODO pin (make clean first when switching)
+#   make BOARD_MAPPED=1   refuse any BOARD_TODO pin (objects are rebuilt when it changes)
 
 CROSS ?= arm-none-eabi-
 CC := $(CROSS)gcc
@@ -14,6 +14,13 @@ HOSTCC ?= cc
 PYTHON ?= python3
 BOARD_MAPPED ?= 0
 B := build
+
+# The first-flash image only from a fully mapped board: an unmapped image has no track power gate.
+ifneq ($(filter combined $(B)/full.bin,$(MAKECMDGOALS)),)
+ifneq ($(BOARD_MAPPED),1)
+$(error make combined is the first-flash image: run `make combined BOARD_MAPPED=1` (every pin mapped))
+endif
+endif
 
 CFLAGS := -mcpu=cortex-m0plus -mthumb -Os -ffunction-sections -fdata-sections -ffreestanding \
 	-fno-tree-loop-distribute-patterns -Wall -Wextra -std=c11 -DSTM32G031xx -MMD -MP \
@@ -36,6 +43,11 @@ all: $(B)/boot.bin $(B)/app.HMF
 	@echo "app.bin  $$(wc -c < $(B)/app.bin | tr -d ' ') bytes (max 22528: fits G031C6 and C8, the last flash page holds the settings)"
 
 combined: $(B)/full.bin
+
+# objects follow BOARD_MAPPED: else `make; make combined BOARD_MAPPED=1` would link unmapped objects
+$(B)/mapped.$(BOARD_MAPPED):
+	@mkdir -p $(B); rm -f $(B)/mapped.*; touch $@
+$(APP_OBJ) $(BOOT_OBJ): $(B)/mapped.$(BOARD_MAPPED)
 
 $(B)/app/%.o: %.c
 	@mkdir -p $(@D)

@@ -10,8 +10,9 @@
  * (7510 us for 9 bits after 6600, cycle 75.1 ms).
  *
  * Edges: G0 GPIOs sit on the CPU's IOPORT bus, which the DMA cannot reach, and BOARD_RAIL_DATA is
- * not known to be a timer channel, so TIM3 (free-running, 1 us) compare 1 interrupts at each event
- * and writes the pin first thing: a constant ~0.4 us late. Priority 0 is shared only with the sync
+ * driven as a GPIO (hw8: PA8, which is TIM1_CH1, but its output stage is not known yet), so TIM1
+ * (free-running, 1 us) compare 1 interrupts at each event and writes the pin first thing: a constant
+ * ~0.4 us late. TIM3 is the PC UNIT receiver's (uart.c). Priority 0 is shared only with the sync
  * burst (TIM14), which never runs during a word or a probe. Flash programming stalls the CPU, so
  * settings.c programs only in a quiet stretch (rails_quiet) and erases with the timing held.
  *
@@ -50,7 +51,7 @@ static volatile bool pend_ok;
 static volatile uint8_t ev;          /* the next compare event */
 static uint8_t half;                 /* EV_HALF: half bit starting, 0 = start bit's second half */
 static bool next_on, now_on;         /* rail level of the next event / now, before track_on */
-static uint16_t t0;                  /* TIM3 at the gap start */
+static uint16_t t0;                  /* TIM1 at the gap start */
 static uint8_t probe_j;              /* next probe, > PROBE_LAST = none */
 static uint16_t probe_bits;
 
@@ -104,12 +105,12 @@ static uint16_t gap_next(void)
     return (uint16_t)(t0 + check);
 }
 
-void TIM3_IRQHandler(void)
+void TIM1_CC_IRQHandler(void)
 {
     gpio_write(BOARD_RAIL_DATA, (next_on && track_on) == BOARD_RAIL_IDLE_HIGH);   /* the edge */
-    TIM3->SR = ~(uint32_t)TIM_SR_CC1IF;
+    TIM1->SR = ~(uint32_t)TIM_SR_CC1IF;
     now_on = next_on;
-    uint16_t at = (uint16_t)TIM3->CCR1;              /* this event's time */
+    uint16_t at = (uint16_t)TIM1->CCR1;              /* this event's time */
     switch (ev) {
     case EV_HALF:                                    /* half bit `half` has just started */
         at = (uint16_t)(at + ((half & 1u) ? HALF1_US : HALF2_US));
@@ -169,10 +170,10 @@ void TIM3_IRQHandler(void)
         at = (uint16_t)(at + CHECK_US);
         break;
     }
-    uint16_t cnt = (uint16_t)TIM3->CNT;
+    uint16_t cnt = (uint16_t)TIM1->CNT;
     if ((int16_t)(at - cnt) < 2)                      /* late (stalled): as soon as possible */
         at = (uint16_t)(cnt + 2u);
-    TIM3->CCR1 = at;
+    TIM1->CCR1 = at;
 }
 
 void hal_rail_load(const rail_word_t *w)
@@ -227,9 +228,9 @@ static bool quiet(uint16_t us)
     __disable_irq();
     uint8_t e = ev;
     bool loaded = pend_ok;
-    uint16_t dt = (uint16_t)(TIM3->CCR1 - TIM3->CNT);
+    uint16_t dt = (uint16_t)(TIM1->CCR1 - TIM1->CNT);
     __set_PRIMASK(pm);
-    if (!(TIM3->DIER & TIM_DIER_CC1IE))
+    if (!(TIM1->DIER & TIM_DIER_CC1IE))
         return true;                                 /* held */
     if (dt > 0xF000u || ctrl_sync_busy())
         return false;                                /* the event is being served, or the burst runs */
@@ -245,7 +246,7 @@ void rails_quiet(uint16_t us)
 
 void rails_hold(void)
 {
-    TIM3->DIER = 0;
+    TIM1->DIER = 0;
 }
 
 void rails_resume(void)
@@ -255,9 +256,9 @@ void rails_resume(void)
     ev = EV_CHECK;
     next_on = true;
     probe_j = PROBE_LAST + 1u;
-    TIM3->CCR1 = (uint16_t)(TIM3->CNT + CHECK_US);
-    TIM3->SR = 0;
-    TIM3->DIER = TIM_DIER_CC1IE;
+    TIM1->CCR1 = (uint16_t)(TIM1->CNT + CHECK_US);
+    TIM1->SR = 0;
+    TIM1->DIER = TIM_DIER_CC1IE;
     __set_PRIMASK(pm);
 }
 
@@ -269,16 +270,16 @@ void railtx_init(void)
 #endif
     now_on = true;
     probe_j = PROBE_LAST + 1u;
-    RCC->APBENR1 |= RCC_APBENR1_TIM3EN;
-    TIM3->PSC = TICKS_PER_US - 1u;                  /* 1 MHz, free-running 16 bits */
-    TIM3->ARR = 0xFFFFu;
-    TIM3->EGR = TIM_EGR_UG;
+    RCC->APBENR2 |= RCC_APBENR2_TIM1EN;
+    TIM1->PSC = TICKS_PER_US - 1u;                  /* 1 MHz, free-running 16 bits */
+    TIM1->ARR = 0xFFFFu;
+    TIM1->EGR = TIM_EGR_UG;
     ev = EV_CHECK;                                  /* nothing loaded yet: look every 100 us */
     next_on = true;
-    TIM3->CCR1 = CHECK_US;
-    TIM3->SR = 0;
-    TIM3->DIER = TIM_DIER_CC1IE;
-    NVIC_SetPriority(TIM3_IRQn, PRIO_EDGE);
-    NVIC_EnableIRQ(TIM3_IRQn);
-    TIM3->CR1 = TIM_CR1_CEN;
+    TIM1->CCR1 = CHECK_US;
+    TIM1->SR = 0;
+    TIM1->DIER = TIM_DIER_CC1IE;
+    NVIC_SetPriority(TIM1_CC_IRQn, PRIO_EDGE);
+    NVIC_EnableIRQ(TIM1_CC_IRQn);
+    TIM1->CR1 = TIM_CR1_CEN;
 }

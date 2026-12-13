@@ -4,7 +4,9 @@ from .connection import BufferTooShort, Connection, TimeoutError
 
 
 class SerialConnection(Connection):
-    def __init__(self, url, timeout=None):
+    # timeout: seconds without a byte before recv raises TimeoutError (None waits
+    # for ever); 1.0 as BLEConnection
+    def __init__(self, url, timeout=1.0):
         self.__serial = serial_for_url(url, baudrate=19200, timeout=timeout)
 
     def close(self):

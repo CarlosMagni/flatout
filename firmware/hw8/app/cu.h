@@ -91,6 +91,8 @@ typedef struct {
     uint8_t pulse_ticks;
     uint8_t fault_timer, fault_pattern;
     uint8_t rail_off, standby_blink, restart;
+    uint16_t sense[2];               /* hal_track_senses, latched for the `?` status bytes 15-16 */
+    uint8_t sense_k;                 /* next of their 6 nibbles */
     uint16_t idle;
 
     /* rails (§5.1) */

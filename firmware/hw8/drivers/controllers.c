@@ -200,7 +200,7 @@ void ctrl_init(void)
     gpio_write(BOARD_CTRL_SYNC, BOARD_CTRL_SYNC_IDLE_HIGH);
     gpio_setup(BOARD_CTRL_SYNC, GPIO_OUT, GPIO_NOPULL, 0);
     for (int l = 0; l < 2; l++) {
-        gpio_setup(data_pin[l], GPIO_IN, GPIO_PULLUP, 0);           /* V339 pull-ups */
+        gpio_setup(data_pin[l], GPIO_IN, BOARD_CTRL_DATA_PULL ? GPIO_PULLUP : GPIO_NOPULL, 0);
         exti_setup(data_pin[l], true, true);
     }
     RCC->APBENR2 |= RCC_APBENR2_TIM14EN;

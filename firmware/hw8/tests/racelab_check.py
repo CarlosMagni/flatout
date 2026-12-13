@@ -18,4 +18,29 @@ c = parse_message(countdown)
 assert c is not None and c.start == 2, c
 t = parse_message(timer)
 assert t is not None and (t.address, t.timestamp, t.sector) == (2, 226287, 1), t
-print("RaceLab parses version, status (19 bytes), countdown phase 2 and the timer event")
+
+# bytes 15-16 carry the track senses (k 0..5, any nibble): every such status still parses, the same,
+# in RaceLab and in carreralib's own poll
+from carreralib import ControlUnit  # noqa: E402
+from carreralib.connection import Connection  # noqa: E402
+
+
+class Reply(Connection):
+    def __init__(self, frame):
+        self.frame = frame
+
+    def send(self, buf, offset=0, size=None):
+        pass
+
+    def recv(self, maxlength=None):
+        return self.frame
+
+
+for k in range(6):
+    for n in range(16):
+        f = status[:15] + bytes([0x30 + k, 0x30 + n])
+        f += bytes([0x30 + (sum(f[1:]) & 15)])
+        for m in (parse_message(f), ControlUnit(Reply(f)).poll()):
+            assert m is not None and (m.fuel, m.start, m.mode, m.pit, m.display) == (
+                s.fuel, s.start, s.mode, s.pit, s.display), (f, m)
+print("RaceLab parses version, status (19 bytes, every sense nibble), countdown phase 2 and the timer event")

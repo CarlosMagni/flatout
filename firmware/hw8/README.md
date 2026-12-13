@@ -6,8 +6,9 @@ the behaviour of the stock hardware 5 firmware **V339**, ported from its byte-ex
 serial port or the AppConnect Bluetooth dongle, exactly like the official updates.
 
 > **Status: builds and passes its tests on a PC; never run on a board.** The pins of the hw8 board are
-> not mapped yet (`include/board.h`, all `BOARD_TODO`), so the image does nothing useful on real
-> hardware until they are. **Never flash it on a CU whose stock firmware has not been dumped and
+> partly mapped (continuity, 2026-12-12: `include/board.h`, `docs/hw8-pins.md`); the track power
+> gate, its polarity and most panel/socket pins are still `BOARD_TODO`, so `make BOARD_MAPPED=1` and
+> `make combined` refuse to build. **Never flash it on a CU whose stock firmware has not been dumped and
 > checked** (`~/Desktop/cu-hw8/read_cu.sh` reads it without writing anything).
 
 ## What it does
@@ -36,8 +37,11 @@ Deliberate differences from V339:
 | event queue | 16, in order | V339's 8-record ring overwrites out of order |
 | incoming checksums | not checked | as V339 |
 | `G` other than `GB`, `E` stream | ignored | the rail update stream has no use here |
-| rail edges | timer interrupt at priority 0 | the hw8 rail pin may not be a timer channel |
-| overcurrent detection | shunt R49 current | V339 measures a voltage drop |
+| rail edges | TIM1 compare interrupt at priority 0, PA8 driven as a GPIO | PA8 is TIM1_CH1, but what its stage does to the rails is not measured yet |
+| overcurrent detection | shunt R49 current, and a rail voltage collapse (either cuts) | V339 measures a voltage drop; which hw8 ADC line is the current is not settled |
+| no overcurrent protection (shunt unmapped or uncalibrated) | rails never powered, status phase 10 | never power rails nothing watches |
+| serial receive | PA6 edges captured by TIM3, decoded in software (app and bootloader) | the hw8 receive line is no USART RX pin |
+| status bytes 15-16 | the raw shunt and rail sense samples, one nibble per `?` (`app/protocol.c`) | bring-up: tell the current from the voltage |
 | rail clock stall | the app steps anyway after 20 ms; `0`, `?`, `GB` always answered | a pacing bug must never block a firmware update |
 
 ## Layout
@@ -68,16 +72,19 @@ make drivers-test  # drivers against mocked registers
 make boot-test     # update path end to end, frames exactly as RaceLab sends them
 ```
 
-`make BOARD_MAPPED=1` refuses to build while a pin is still `BOARD_TODO`. `make combined` gives
-`build/full.bin` (bootloader + application) for the first SWD flash of a board.
+`make BOARD_MAPPED=1` refuses to build while a pin is still `BOARD_TODO`. `make combined
+BOARD_MAPPED=1` gives `build/full.bin` (bootloader + application) for the first SWD flash of a board;
+without `BOARD_MAPPED=1` it refuses.
 
 ## RaceLab
 
-The firmware answers `08400`; the bootloader answers nothing to `0`, which RaceLab reads as "stuck in
-update mode" and offers the recovery flash. RaceLab drives bots on it through the `C` table and only
-offers it images built here (first record at 0x2000); a hardware 5 image is refused, and the
-bootloader itself refuses any record outside the application area. If an application ever hangs,
-start RaceLab's recovery flash and power-cycle the CU: the bootloader listens 1.2 s at every reset.
+The firmware answers `08400`; the bootloader answers `#` to `0`, which RaceLab reads as "stuck in
+update mode" and offers the recovery flash. RaceLab drives bots on it through the `C` table on a
+serial link, through `E` ("A" + the table as F blocks) over the Carrera BLE module, which drops `C`,
+or through a controller interface (the Pico). It only offers it images built here (first record at
+0x2000); a hardware 5 image is refused, and the bootloader itself refuses any record outside the
+application area. If an application ever hangs, start RaceLab's recovery flash and power-cycle the
+CU: the bootloader listens 1.2 s at every reset.
 
 ## Bring-up
 
@@ -92,11 +99,35 @@ start RaceLab's recovery flash and power-cycle the CU: the bootloader listens 1.
    `tests/v339_diff/`.
 5. First flash on a **second CU**, no car: power, lamps, keys, serial with RaceLab; then one car.
 
+## On the real CU (2026-12-13/14)
+
+The stock 8339 was erased (RDP 1 -> 0) and this firmware runs on Charles's CU, updated over SWD or
+over the Carrera BLE module (OTA). Bench findings, the details are in the code comments:
+
+- Rails: same words as the 8339 (cycle 75.13 ms vs 75.18 ms), captured with an ESP32 rail sniffer.
+- WIRELESS+ receiver data: PA6 (socket 1), PA7 (socket 2); the lane bit is the button (pressed = 1).
+- PB14 feeds the lamps, the speaker **and the Carrera BLE module**: the bootloader holds it high,
+  else an OTA dies at `GB`.
+- The Carrera BLE module relays only `0 ? : = G J T E`, re-packs every frame with its own parameter
+  count and checksum, accepts F blocks only after a bare `G` (an F before it hangs the module until
+  a power cycle), turns F blocks + `E` into one `E<line><cs>` frame to the CU, and sends a frame's
+  parameters only after the CU echoed its letter (V339 echoes at once): the bootloader echoes too.
+- Latency, RaceLab command to the throttle in the CU (median of 8): Pico 64 ms, BLE module `E`
+  ~470 ms (one command at a time, ~127 ms per exchange). OTA over the module: ~0.75 s per line,
+  ~13 min for the app.
+- The Pico interface syncs on the CU's burst only with a supply of ~14-15 V or more (at 10 V the
+  burst on contact 6 peaks at 1.9 V); 21 V is the limit of its divider.
+- The speaker transistor must never be left driven (a stray TIM16 interrupt once held PB0 high,
+  ~100 mA DC, hot buzzer): fixed in panel.c.
+
 ## Not done yet
 
+- Wired controllers: lane buttons (PC6/PC7?), empty-socket reading, throttle law.
+- Current sense (PB2) calibration and a real short-circuit test; wake by key from standby; lap
+  counter and start pulse pins.
+- Mute as a user setting; the 8339's own startup tune (ours is a stand-in).
 - A port runner for `tests/v339_diff/` (play the same scenarios on the host build and diff them
   against the V339 recordings): the recordings exist, the comparison is not written.
-- Everything that needs the board: pins, polarities, calibration, timings on a real STM32.
 
 ## Board photos
 

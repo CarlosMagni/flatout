@@ -188,6 +188,12 @@ into `firmware/build/` (tags and SHA-256 in `firmware/manifest.json`).
    length) + the block, followed by `E` + checksum to commit the line.
 3. After the last line the CU restarts on the new firmware.
 
+Through the Carrera BLE module (AppConnect), the CU itself never sees the F
+blocks: the module acknowledges them, then sends the whole line to the CU as one
+`E<line><checksum>` frame on the `E` commit. It sends the `"` and the letter of
+every frame first and the rest only once the CU has echoed that letter, as V339
+does at once (firmware/hw8's bootloader too: a refused frame there ends `!$`).
+
 If the process is interrupted, the CU stays in its bootloader; the image has to
 be sent again from the first line (without `GB`).
 

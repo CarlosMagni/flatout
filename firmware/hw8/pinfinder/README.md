@@ -19,12 +19,14 @@ carte tourne. Tu appuies sur une touche, tu bouges une manette : la broche qui r
   PB4 -> 1 (12.890 s)
   ADC PB12 = 2210 (~1.78 V)
   ```
-- Au démarrage : un bip de 300 ms, puis la lampe de **PB13** s'allume 300 ms, puis celle de **PB9**.
+- Au démarrage : la lampe de **PB13** s'allume 300 ms, puis celle de **PB9** (et d'abord un bip de 300 ms avec
+  `-DPF_BEEP`, coupé par défaut pour ne pas biper à chaque flash).
   Ça prouve qu'il tourne, et ça dit quelle LED est sur quelle broche.
 
 ## Ce qu'il ne fait jamais
 
-- **Sorties : PB0, PB9, PB13 seulement**, les trois broches suivies sur le cuivre jusqu'à la
+- **Sorties : PB0, PB9, PB13, plus PB14 tenue à l'état haut** (alimentation du panneau avant via T2, comme le
+  8339 : sans elle, ni feux ni haut-parleur, testé le 13 décembre)., les trois broches suivies sur le cuivre jusqu'à la
   résistance de base d'un transistor (R16 3,3 kΩ haut-parleur, R5 et R4 3,3 kΩ lampes). Elles
   restent au niveau bas (transistor bloqué) en dehors du bip et du clignotement de départ.
 - **Toutes les autres broches restent des entrées**, sans tirage : c'est l'état électrique de la

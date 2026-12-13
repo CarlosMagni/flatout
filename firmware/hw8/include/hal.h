@@ -64,9 +64,13 @@ bool hal_rail_sent(uint8_t *id, uint32_t *end_ms);   /* a word has left the rail
  * bits 0-4 and 13 only (5-12 read 0), 2 all of them. Boards without a rail sense never reply. */
 bool hal_rail_reply(uint8_t *id, uint16_t *bits);
 
-void hal_track_power(bool on);           /* off = rails unpowered, word timing kept */
-bool hal_track_fault(void);              /* latched: the driver cut the rails on overcurrent itself */
+void hal_track_power(bool on);           /* off = rails unpowered, word timing kept; on is refused
+                                          * (rails stay off) while hal_track_armed() is false */
+bool hal_track_armed(void);              /* overcurrent protection running (shunt mapped and calibrated) */
+bool hal_track_fault(void);              /* latched: the driver cut the rails itself (overcurrent or
+                                          * rail voltage collapse) */
 void hal_track_fault_clear(void);        /* does not power the rails: hal_track_power(true) does */
+void hal_track_senses(uint16_t raw[2]);  /* latest 12-bit samples, [0] shunt, [1] rail sense; 0xFFFF = none */
 
 /* ---- controllers ---------------------------------------------------------------------------
  * Wired sockets: throttle 0..15 and lane button, already scaled and mapped to addresses 0..5 by the

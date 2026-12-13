@@ -19,7 +19,9 @@
 /* LQFP48 bonded pins (DS12992 table 12); PF2 is NRST and stays out */
 #define PF_BONDED { 0xFFFFu, 0xFFFFu, 0xE0C0u, 0x000Fu, 0x0003u }
 #define PF_SWD_A 0x6000u                 /* PA13 SWDIO, PA14 SWCLK */
-#define PF_OUT_B 0x2201u                 /* PB0, PB9, PB13: the only outputs */
+#define PF_OUT_B 0x2201u                 /* PB0, PB9, PB13: driven low except in the boot signal */
+#define PF_PWR_B 0x4000u                 /* PB14 -> R2 -> T2: front-panel supply (lamps, speaker), held HIGH as the
+                                          * stock 8339 does; without it lamps and speaker are dead (SWD test 2026-12-13) */
 #define PF_ADC_A 0x00FFu                 /* PA0..PA7 = ADC_IN0..7 */
 #define PF_ADC_B 0x1C06u                 /* PB1 IN9, PB2 IN10, PB10 IN11, PB11 IN15, PB12 IN16 (PB0 IN8 is the speaker) */
 
@@ -60,7 +62,7 @@
 
 #define PF_ANALOG { PF_ANALOG_A, PF_ANALOG_B, 0u, 0u, 0u }
 #define PF_PULLUP { PF_PANEL_A, PF_PANEL_B, 0u, PF_PANEL_D | PF_SENSOR_D, 0u }
-#define PF_TAKEN { PF_SWD_A | PF_UART_A | PF_ANALOG_A, PF_OUT_B | PF_ANALOG_B, 0u, 0u, 0u }
+#define PF_TAKEN { PF_SWD_A | PF_UART_A | PF_ANALOG_A, PF_OUT_B | PF_PWR_B | PF_ANALOG_B, 0u, 0u, 0u }
 
 _Static_assert((PF_ANALOG_A & ~PF_ADC_A) == 0 && (PF_ANALOG_B & ~PF_ADC_B) == 0, "PF_ANALOG_x: not an ADC pin");
 _Static_assert((PF_ANALOG_A & PF_UART_A) == 0, "PA2 cannot be analog and UART TX");

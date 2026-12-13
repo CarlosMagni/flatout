@@ -292,16 +292,31 @@ class ControlUnit:
             raise ValueError("Bot address out of range")
 
     def fwu_start(self):
-        """Initiate a CU firmware update."""
+        """Initiate a CU firmware update.
+
+        Raises :class:`connection.ConnectionError` if the CU refuses it.
+        """
         # G: start update, B: control unit
-        self.request(protocol.pack("ccC", b"G", b"B"))
+        self.__fwu_request(protocol.pack("ccC", b"G", b"B"))
 
     def fwu_write(self, data):
-        """Write CU firmware update data."""
+        """Write CU firmware update data.
+
+        Raises :class:`connection.ConnectionError` if the CU refuses a
+        frame (``#``): the update must then be aborted.
+        """
         if self.__connection.max_fwu_block_size is None:
-            self.request(protocol.pack(f"c{len(data)}sC", b"E", data))
+            self.__fwu_request(protocol.pack(f"c{len(data)}sC", b"E", data))
         else:
             n = self.__connection.max_fwu_block_size
             for block in (data[i : i + n] for i in range(0, len(data), n)):
-                self.request(protocol.pack(f"cr{len(block)}s", b"F", len(block), block))
-            self.request(protocol.pack("cC", b"E"))
+                self.__fwu_request(protocol.pack(f"cr{len(block)}s", b"F", len(block), block))
+            self.__fwu_request(protocol.pack("cC", b"E"))
+
+    def __fwu_request(self, buf):
+        # an accepted frame is acknowledged with its letter ("E$"); "#" arrives empty
+        res = self.request(buf)
+        if not res or res[:1] != buf[:1]:
+            raise connection.ConnectionError(
+                "CU refused firmware update frame %r: %r" % (buf[:1], res or b"#")
+            )

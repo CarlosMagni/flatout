@@ -1,14 +1,17 @@
-# hw8 pin map from the board itself (videos + photos, 2026-12-06)
+# hw8 pin map from the board itself (videos + photos 2026-12-06, meter 2026-12-12)
 
 Which STM32G031C6T7 pin does what on the Carrera Control Unit "hardware 8" board, read from the
 copper: Charles's two videos (IMG_3228 component side, IMG_3229 other face), the ten close-up photos
 and the stills IMG_3219/IMG_3220. It replaces `hw8-pins-guess.md`; where the two disagree, this one
 was traced and the old one was not (speaker, lap sensor, crystal: section 6).
 
-**Nothing here has been checked with a meter.** Each row says how it was obtained:
+**Sections 1 to 7 were read from images; section 0 was measured with a meter (2026-12-12) and wins
+where they differ.** Rows it contradicts are marked **Wrong** or **Corrected 2026-12-12**. Each row
+says how it was obtained:
 
 | Level | Meaning |
 |---|---|
+| **measured** | continuity / ohms on the unpowered board, 2026-12-12 (section 0) |
 | **traced end to end** | copper followed on the images from the IC1 pad to the part, every hop seen (vias included) |
 | **traced + pin constraint** | copper followed, but one hop is weak (a blurry jumper, a part hiding the end); the pin's peripheral agrees |
 | **constraint only** | the trace is lost (under IC1, or into a bundle); the pin is what remains once directions and peripherals are applied |
@@ -16,6 +19,52 @@ was traced and the old one was not (speaker, lap sensor, crystal: section 6).
 
 Pin data (alternate functions, ADC channels, 5 V tolerance) is copied from DS12992 Rev 4:
 `ds12992-g031-lqfp48.md`. Annotated crops: `pins2/`. Machine-readable nets: `hw8-netlist.json`.
+
+## 0. Measured 2026-12-12 (continuity / ohms, CU unpowered)
+
+Source: `~/Desktop/cu-hw8/bipbip/RESULTATS.md` and the photos next to it, plus the readings sent the
+same day for R30, socket T-A and IC3. Pad = LQFP48 number; functions and AF numbers from
+`ds12992-g031-lqfp48.md`. `include/board.h` carries each value with the same source.
+
+| Pad | Pin (functions) | Measured | Role | board.h |
+|---|---|---|---|---|
+| 28 | PA8 (TIM1_CH1 AF2) | R41 -> T12 | rail data drive: confirmed | `BOARD_RAIL_DATA` |
+| 8 | PF0 (TIM14_CH1 AF2) | R37 | 38 kHz sync burst to the controller sockets: confirmed | `BOARD_CTRL_SYNC` |
+| 13 | PA2 (USART2_TX AF1) | R56, PC UNIT side | serial TX to the PC UNIT | `BOARD_UART_TX` |
+| 14 | PA3 (USART2_RX) | no trace | unused | - |
+| 17 | PA6 (TIM3_CH1 AF1, TIM16_CH1 AF5, ADC_IN6, TIM1_BKIN) | R15 (1 k) with zener D3 | most likely the receive line from the PC UNIT. PA6 is no USART RX pin: the stock firmware presumably decodes it with a timer; here TIM3_CH1 captures its edges (`BOARD_UART_RX_TIMER`) | `BOARD_UART_RX` |
+| 12 | PA1 (USART2_RTS_DE_CK, TIM2_CH2, ADC_IN1) | R9 (~0 ohm), PC UNIT side | unknown (driver enable? input?) | not configured |
+| 11 | PA0 (USART2_CTS, WKUP1, ADC_IN0) | R17 + R12, a 2-resistor network, PC UNIT side | unknown (wake-up, presence?) | not configured |
+| 38 | PD0 (TIM16_CH1 AF2) | IC3 (LM339) pin 1 = OUT2 | lap sensor | `BOARD_SENSOR_A` (A/B: assumption) |
+| 39 | PD1 (TIM17_CH1 AF2) | IC3 pin 2 = OUT1 | lap sensor | `BOARD_SENSOR_B` |
+| - | - | IC3 pins 13, 14 (OUT4, OUT3) | reach no MCU pad: unused | - |
+| 21 | PB2 (ADC_IN10) | ~0 ohm to one end of R30 (100 ohm, "101"), whose other end is on the hot side of the shunt R49 (R025, 0.02 ohm to ground); R28 (1 k) on the same pad-21 node | current sense, no amplifier. The ohm readings around the shunt are ambiguous: **assumption, to verify** (powered voltage test) | `BOARD_SHUNT_ADC_CH 10`, `BOARD_SHUNT_MA_PER_LSB 35.45` (computed: (3300 mV / 4096) / (0.025 ohm x 1000 / 1100); verify with a known load) |
+| 22 | PB10 (ADC_IN11) | R34 | voltage sense, separate from pad 21: the rails after the switch or the supply before it, unknown. **Assumption, to verify** | `BOARD_RAIL_SENSE_ADC_CH 11` |
+| 23 | PB11 (ADC_IN15) | socket T-A, R6 | wired throttle T-A | comment only: the car address of a socket is unknown |
+| 16 | PA5 (ADC_IN5) | socket B-A, R10 | wired throttle B-A | comment only |
+| 30 | PC6 (TIM3_CH1 AF1, TIM2_CH3 AF2) | socket T-A, R13 (1 k, "102"); contact 1 has a 1 k pull-up to contact 3 (~4.4 V) | data line, contact 1 | `BOARD_CTRL_DATA_A` (A: assumption, the socket of the Pico bot interface); `BOARD_CTRL_DATA_PULL 0` (over 4 V the internal pulls must be off) |
+| 20 | PB1 | D6 reaches **no** MCU pad (it sits by T12: 1.68 k to R41's left end, beeps with R48's right end) | **not** the track power gate | `BOARD_TRACK_POWER` stays `BOARD_TODO` |
+| 26 | PB14 | - | still unknown | - |
+
+Read over SWD the same week (read-only, 2026-12-05, `~/Desktop/cu-hw8/dumps/20261205-202311/openocd.log`):
+`DBGMCU_IDCODE = 0x10016466` (DEV_ID 0x466, REV_ID 0x1001); `FLASH_OPTR = 0xFFFFFFBB`: RDP 0xBB =
+level 1, every other bit 1 (boot from flash, software watchdogs, RAM parity check off, nRST_SHDW = 1,
+NRST_MODE = 11). With RDP 1 the first SWD flash erases the stock 8339 for good.
+
+Since the two analog lines are not settled, both are scanned, both go to the host (`?` status bytes
+15-16, one nibble per status, `app/protocol.c`) and either signature cuts the rails: current over the
+limit, or the voltage under half its level, or under a floor, for 10 ms (`drivers/track.c`).
+
+Timers: the rails run on TIM1 (PA8's timer; the pin is driven as a GPIO), TIM3_CH1 captures the
+receive line on PA6, so PC6 (also TIM3_CH1) stays an EXTI input; TIM2 is the 1 us clock and the
+receiver timeout, TIM14 the burst, TIM16 the speaker; the lap sensors PD0/PD1 are EXTI inputs, which
+leaves TIM16_CH1/TIM17_CH1 free for a capture version later (TIM17 is unused, the speaker can move).
+
+**Still unknown**: the track power gate (pin and polarity); what PA8 high does to the rails
+(`BOARD_RAIL_IDLE_HIGH`); which ADC line is the current; the shunt calibration on a known load; the
+roles of PA1 and PA0; the receive line's idle level; sensor A/B order; which car address each socket
+drives and what an empty socket reads; sockets T-B and B-B; data line B; the lane buttons; lamps L1, L4,
+L5 (PB14?); the key order; lap counter detect and start pulse.
 
 ## 1. The two faces
 
@@ -62,9 +111,9 @@ to right along the bottom. The silk pads confirm the count: "PA11" = pin 33, "PB
 | Speaker | **19 PB0** (TIM3_CH3 AF1) | `BOARD_SPEAKER` | traced end to end | IMG_3219: pad 19 -> through the "I" of the silk "IC1" -> R16 (3.3 k) -> T7 base; T7 -> R39 (470) -> speaker pads (`pins2/07`, photo 5f07fd71) | NPN low-side stage: pin high = current in the speaker, idle low |
 | Lamp at R18 (LED3 by position) | **25 PB13** | `BOARD_LAMP[2]` | traced end to end | pad 25 -> VL2 -> J2 bar -> VR2 -> R4 (3.3 k) -> T5 base; T5 -> R18 (1.5 k) -> lamp pads beside the big hole. Top face: "LED3" is the LED beside that hole | NPN stage: high = lit |
 | Lamp at R24 (LED2 by position) | **48 PB9** | `BOARD_LAMP[1]` | traced end to end | pad 48 -> left of X1 -> diagonal -> L3 -> J3 -> single via -> R5 (3.3 k) -> T3 base; T3 -> R24 (1.5 k) -> lamp pads by C33 (`pins2/10`, IMG_3220) | high = lit |
-| Rail drive | **28 PA8** (TIM1_CH1 AF2) | `BOARD_RAIL_DATA` | traced + pin constraint | pad 28 -> upper bus (5th trace) -> VA5 -> J1 (second arch) -> VB8 -> node N1 = R35 (2.7 k) + D6 + R41 (3.3 k) -> T12 base (`pins2/04`, `pins2/08`). Weak hop: the J1 jumper. PA8 is the only TIM1 main output of the four lines that reach the driver | high turns T12 (NPN) on. What T12 does to the rails is **not traced** (power stage) |
-| Second driver line | **20 PB1** (TIM3_CH4 AF1, TIM14_CH1 AF0, ADC_IN9) | `BOARD_TRACK_POWER` ? | wiring: traced + pin constraint; role: guess | pad 20 -> upper bus -> VA10 -> J1 -> VB9 -> lower pad of D6; D6's other pad is on N1 | a diode between this pin and N1: with the cathode on the pin, pin low holds T12 off (diode AND). Diode direction not readable |
-| 38 kHz sync burst | **8 PF0** (TIM14_CH1 AF2) | `BOARD_CTRL_SYNC` | traced + pin constraint | pad 8 -> around C9 -> **under the body of R57** -> L1 -> J3 -> R1 -> top pad of R37 (3.3 k), next to T10 (`pins2/06`, `pins2/10`, `pins2/11`). Not followed from R37 to the transistor | 3.3 k into a base: idle low expected, as V339 |
+| Rail drive | **28 PA8** (TIM1_CH1 AF2) | `BOARD_RAIL_DATA` | **measured** (R41) | pad 28 -> upper bus (5th trace) -> VA5 -> J1 (second arch) -> VB8 -> node N1 = R35 (2.7 k) + D6 + R41 (3.3 k) -> T12 base (`pins2/04`, `pins2/08`). Weak hop: the J1 jumper. PA8 is the only TIM1 main output of the four lines that reach the driver | high turns T12 (NPN) on. What T12 does to the rails is **not traced** (power stage) |
+| Second driver line | **Wrong (measured 2026-12-12): D6 reaches no MCU pad.** 20 PB1 (TIM3_CH4 AF1, TIM14_CH1 AF0, ADC_IN9) | ~~`BOARD_TRACK_POWER` ?~~ | wiring: traced + pin constraint; role: guess | pad 20 -> upper bus -> VA10 -> J1 -> VB9 -> lower pad of D6; D6's other pad is on N1 | a diode between this pin and N1: with the cathode on the pin, pin low holds T12 off (diode AND). Diode direction not readable |
+| 38 kHz sync burst | **8 PF0** (TIM14_CH1 AF2) | `BOARD_CTRL_SYNC` | **measured** (R37) | pad 8 -> around C9 -> **under the body of R57** -> L1 -> J3 -> R1 -> top pad of R37 (3.3 k), next to T10 (`pins2/06`, `pins2/10`, `pins2/11`). Not followed from R37 to the transistor | 3.3 k into a base: idle low expected, as V339 |
 | NRST | 10 | - | traced end to end | pad 10 -> NRST pad; R57 (10 k) from the pad to the C9/3.3 V node | - |
 | SWD | 35 PA13, 36 PA14 | - | traced end to end (and Charles's continuity) | JP1: end pad nearest IC1 = PA13, middle = GND, far end = PA14 | - |
 | Test pads | 33 PA11, 27 PB15 | - | traced end to end | each trace ends on its silk pad, nothing else | - |
@@ -73,26 +122,26 @@ to right along the bottom. The silk pads confirm the count: "PA11" = pin 33, "PB
 
 | Signal | Pin(s) | board.h | Why |
 |---|---|---|---|
-| UART to the PC UNIT socket | **TX 13 PA2, RX 14 PA3** = USART2, AF1 | `BOARD_UART_INDEX 2`, `_TX`, `_RX`, `_AF 1` | Four traces stay together down the left edge into the lower strip (socket B-B, PC UNIT): pad 12, T2, T1, pad 13. T1 and T2 come out from **under IC1** at its bottom-right corner; the only pads there without an outer trace are 14 (PA3) and 11 (PA0), and each comes out on its own side (`pins2/07`). PA2/PA3 is the one USART pair of that bundle. Not followed to T19/T20 |
-| Lap sensor A, B | **38 PD0 (TIM16_CH1 AF2), 39 PD1 (TIM17_CH1 AF2)**; 9 PF1 not excluded | `BOARD_SENSOR_A`, `_B` | IC3 pins 1 and 2 (LM339 outputs) -> two traces -> VR4, VR5 -> J2 bars -> VL3, VL4 -> **under IC1** at its top-right corner (`pins2/05`, `pins2/09`). Pads with no outer trace: 9, 11, 14, 38, 39; 11 and 14 are taken above. PD0/PD1 are two timer capture channels on plain FT pins. Which output is which lane: unknown |
-| Throttle, sockets T-A / T-B | **24 PB12 (ADC_IN16), 23 PB11 (ADC_IN15)** | `BOARD_CTRL_ADC_CH` | The five lines that J1 sends to the top strip are PB12, PB11, PC7, PC6, PA9; only these two have an ADC. Which socket is which: unknown |
-| Button / data, sockets T-A / T-B | among **31 PC7, 30 PC6, 29 PA9** | `BOARD_CTRL_BUTTON`, `BOARD_CTRL_DATA_*` | the three digital lines of that group; one may be the T6 lamp instead |
-| Rail / supply / shunt senses | **22 PB10 (ADC_IN11), 21 PB2 (ADC_IN10)** | `BOARD_RAIL_SENSE_ADC_CH`, `BOARD_SHUNT_ADC_CH` | J1 sends four lines to the driver area: PA8, PB1 (above) and these two ADC pins. VB7 (PB10) passes D5 toward the divider R34 (3.9 k) / R28 (1 k) with C37; VB6 (PB2) goes straight up. Which measures what: unknown |
-| Throttle, socket B-A | one of **15 PA4, 16 PA5, 18 PA7** (ADC_IN4/5/7) | `BOARD_CTRL_ADC_CH` | these three end on socket B-A's R10 (100 k) / C28 / R19 (10 k) group (`pins2/11`); not separated |
-| Throttle, socket B-B | **11 PA0 or 12 PA1** (ADC_IN0/1) | `BOARD_CTRL_ADC_CH` | they run past socket B-A to the B-B / PC UNIT end with the UART pair |
+| UART to the PC UNIT socket | **Stock 8339 over SWD (2026-12-13): RX = 14 PA3 (USART2_RX, pull-up), TX = 13 PA2 open-drain; PA6/PA7 are TIM3 captures, role unknown.** Before: TX 13 PA2 (USART2, AF1) measured; 14 PA3 has no trace; receive most likely 17 PA6 (TIM3_CH1 capture) | `BOARD_UART_INDEX 2`, `_TX`, `_RX`, `_AF 1`, `_RX_TIMER 1`, `_RX_AF 1` | Was: TX 13 PA2, RX 14 PA3. Four traces stay together down the left edge into the lower strip (socket B-B, PC UNIT): pad 12, T2, T1, pad 13. T1 and T2 come out from **under IC1** at its bottom-right corner; the only pads there without an outer trace are 14 (PA3) and 11 (PA0), and each comes out on its own side (`pins2/07`). PA2/PA3 is the one USART pair of that bundle. Not followed to T19/T20 |
+| Lap sensor A, B | **38 PD0 (TIM16_CH1 AF2), 39 PD1 (TIM17_CH1 AF2)**, measured 2026-12-12: OUT2 -> PD0, OUT1 -> PD1 | `BOARD_SENSOR_A`, `_B` | IC3 pins 1 and 2 (LM339 outputs) -> two traces -> VR4, VR5 -> J2 bars -> VL3, VL4 -> **under IC1** at its top-right corner (`pins2/05`, `pins2/09`). Pads with no outer trace: 9, 11, 14, 38, 39; 11 and 14 are taken above. PD0/PD1 are two timer capture channels on plain FT pins. Which output is which lane: unknown |
+| Throttle, sockets T-A / T-B | **24 PB12 (ADC_IN16), 23 PB11 (ADC_IN15)**; measured 2026-12-12: T-A = 23 PB11 | `BOARD_CTRL_ADC_CH` | The five lines that J1 sends to the top strip are PB12, PB11, PC7, PC6, PA9; only these two have an ADC. Which socket is which: unknown |
+| Button / data, sockets T-A / T-B | among **31 PC7, 30 PC6, 29 PA9**; measured 2026-12-12: T-A data (contact 1) = 30 PC6 | `BOARD_CTRL_BUTTON`, `BOARD_CTRL_DATA_*` | the three digital lines of that group; one may be the T6 lamp instead |
+| Rail / supply / shunt senses | **22 PB10 (ADC_IN11), 21 PB2 (ADC_IN10)**. **Corrected 2026-12-12:** 21 = current (on R30 to the shunt), 22 = voltage via R34 (assumption, to verify); R28 is on pad 21's node, not under R34 | `BOARD_RAIL_SENSE_ADC_CH 11`, `BOARD_SHUNT_ADC_CH 10` | J1 sends four lines to the driver area: PA8, PB1 (above) and these two ADC pins. VB7 (PB10) passes D5 toward the divider R34 (3.9 k) / R28 (1 k) with C37; VB6 (PB2) goes straight up. Which measures what: unknown |
+| Throttle, socket B-A | one of **15 PA4, 16 PA5, 18 PA7** (ADC_IN4/5/7); measured 2026-12-12: 16 PA5 via R10 | `BOARD_CTRL_ADC_CH` | these three end on socket B-A's R10 (100 k) / C28 / R19 (10 k) group (`pins2/11`); not separated |
+| Throttle, socket B-B | **Wrong (measured 2026-12-12):** 11 PA0 and 12 PA1 go to the PC UNIT side. B-B: not found | `BOARD_CTRL_ADC_CH` | they run past socket B-A to the B-B / PC UNIT end with the UART pair |
 | Front panel: 6 keys + 2 slide-switch contacts | **34 PA12, 37 PA15, 40 PD2, 41 PD3, 42 PB3, 43 PB4, 44 PB5, 45 PB6** | `BOARD_KEYS_MATRIX 0`, `BOARD_BTN_*`, `BOARD_SW_FUEL*` | exactly eight lines leave IC1 toward the key pads (`pins2/12`). Each key has two footprints (SWn.1, SWn.2) on one net, the other pad in a pour: one pin per key, no matrix. Key numbers on the silk are V339's codes: SW1, SW2, SW5, SW6, SW7, SW8. Which pin is which key: not traced. PB4/PB5 go to the far column (SW5 to SW8); PB6 ends near SW1.1; PD3/PB3, PA15/PD2 and PA12 run up toward SW2 and the slide switches |
 
 ### 2.3 Guess
 
 | Signal | Candidate | board.h | Note |
 |---|---|---|---|
-| Track power gate | 20 PB1 through D6 (2.1) | `BOARD_TRACK_POWER` | or PA8 does both, as V339's single pin |
+| Track power gate | **Wrong (measured 2026-12-12):** not 20 PB1 through D6, D6 reaches no MCU pad | `BOARD_TRACK_POWER` | not found; or PA8 does both, as V339's single pin |
 | Lamp at T9 / R33 (lower strip, LED1 by position) | 1 PC13 -> left of X1 -> L2 -> J3 -> R2 -> R32 (3.3 k) | `BOARD_LAMP[0]` | traced to R32's top pad; R32 -> T9 base assumed (T9 has no 3.3 k of its own). The start of this trace at the chip corner is in shadow: pad 1 rather than pad 2 because pad 2 goes to X1 |
 | Lamps at T8 / R42 (LED4) and T6 / R29 (LED5) | 26 PB14 and 32 PA10 | `BOARD_LAMP[3]`, `[4]` | J1 sends these two around R1's pad; one ends on R25 (3.3 k, T8 base), the other goes on up |
 | Lane button / data, sockets B-A, B-B | 46 PB7 (-> R26, 1 k), 47 PB8 (-> R31, 0 ohm), 17 PA6 (via pair), the rest of PA4/PA5/PA7, PA0/PA1 | `BOARD_CTRL_BUTTON`, `BOARD_CTRL_DATA_*` | PB7/PB8 traced to the resistor's top pad only |
 | Lap counter detect, start pulse | among PA6, PB7, PB8 and the PC UNIT transistors T4/T19/T20 | `BOARD_LAP_COUNTER`, `BOARD_START_PULSE` | not found |
 
-**Count.** board.h asks for 35 signals (2 UART, rail data, track power, 2 senses, 4 throttles,
+**Count** (images only, before section 0). board.h asks for 35 signals (2 UART, rail data, track power, 2 senses, 4 throttles,
 4 lane buttons, 2 data lines, burst, 2 sensors, 5 lamps, 6 keys, 2 fuel contacts, speaker, lap
 counter detect, start pulse): **3 traced end to end** (speaker, two lamps), **2 traced + pin
 constraint** (rail drive, burst), **18 constraint only** (2 UART, 2 sensors, 4 throttles, 2 senses,
@@ -111,29 +160,29 @@ which key is still open. Infrastructure traced end to end: NRST, SWD, the two te
 | 2 | PC14-OSC32_IN | S-shaped trace to the left, under C6, to X1 | **crystal X1** |
 | 3 | PC15-OSC32_OUT | curve to C6's right terminal and X1 | **crystal X1** |
 | 4 to 7 | VBAT, VREF+, VDD, VSS | short traces to C7/C8 (which pad on which capacitor end not separated) | supply, ground |
-| 8 | PF0-OSC_IN | around C9, under R57's body, L1 -> R1 -> R37 (3.3 k) top pad | sync burst (TIM14_CH1) |
+| 8 | PF0-OSC_IN | around C9, under R57's body, L1 -> R1 -> R37 (3.3 k) top pad | sync burst (TIM14_CH1); **measured** (R37) |
 | 9 | PF1-OSC_OUT | **no trace** leaves the pad | unused, or under the chip |
 | 10 | PF2-NRST | NRST pad, R57 10 k to 3.3 V | reset |
-| 11 | PA0 | **no outer trace**; T2 comes out from under the chip beside pad 12 | to the lower strip (throttle B-B?) |
-| 12 | PA1 | lower bundle, first trace, continues past socket B-A down the left edge | lower strip (throttle B-B?) |
-| 13 | PA2 | lower bundle, 4th trace, same route | UART TX (USART2) |
-| 14 | PA3 | **no outer trace**; T1 comes out from under the chip beside pad 13 | UART RX (USART2) |
+| 11 | PA0 | **no outer trace**; T2 comes out from under the chip beside pad 12 | **Measured:** R17 + R12, PC UNIT side; role unknown (not a throttle) |
+| 12 | PA1 | lower bundle, first trace, continues past socket B-A down the left edge | **Measured:** R9, PC UNIT side; role unknown (not a throttle) |
+| 13 | PA2 | lower bundle, 4th trace, same route | UART TX (USART2); **measured** (R56) |
+| 14 | PA3 | **no outer trace**; T1 comes out from under the chip beside pad 13 | **Wrong:** no trace at all (measured); unused |
 | 15 | PA4 | lower bundle -> socket B-A (R10 / C28 / R19 group) | socket B-A |
-| 16 | PA5 | idem | socket B-A |
-| 17 | PA6 | lower bundle -> via (ends there) -> top-face link -> second via 3 mm lower | lower strip, not followed |
+| 16 | PA5 | idem | socket B-A throttle, **measured** (R10) |
+| 17 | PA6 | lower bundle -> via (ends there) -> top-face link -> second via 3 mm lower | **Measured:** R15 (1 k) + zener D3, PC UNIT side: most likely the receive line |
 | 18 | PA7 | lower bundle, outermost -> socket B-A group | socket B-A |
 | 19 | PB0 | R16 -> T7 -> R39 -> speaker | **speaker** |
-| 20 | PB1 | up, between VL and VR -> A10 -> J1 -> B9 -> D6 | rail driver, second line |
-| 21 | PB2 | up -> A9 -> J1 -> B6 -> straight up | analog sense |
-| 22 | PB10 | up -> A8 -> J1 -> B7 -> past D5 to R28/C37/R34 | analog sense |
-| 23 | PB11 | up -> A7 -> J1 -> B3 (jumper not clear) -> top strip | throttle T-A/T-B |
+| 20 | PB1 | up, between VL and VR -> A10 -> J1 -> B9 -> D6 | **Wrong:** D6 reaches no MCU pad (measured); role unknown |
+| 21 | PB2 | up -> A9 -> J1 -> B6 -> straight up | current sense: R30 to the shunt, R28 on the node (**measured**; assumption) |
+| 22 | PB10 | up -> A8 -> J1 -> B7 -> past D5 to R28/C37/R34 | voltage sense via R34 (**measured**; assumption); R28 is on pad 21, not here |
+| 23 | PB11 | up -> A7 -> J1 -> B3 (jumper not clear) -> top strip | throttle T-A, **measured** (R6) |
 | 24 | PB12 | up -> A6 -> J1 -> B1 (jumper not clear) -> top strip | throttle T-A/T-B |
 | 25 | PB13 | VL2 -> VR2 -> R4 -> T5 -> R18 -> lamp | **lamp (LED3)** |
 | 26 | PB14 | VL1 -> VR1 -> joins the upper bus as A11 -> J1 -> B10 -> around R1's pad | lamp T8 or T6? |
 | 27 | PB15 | "PB15" pad only | test pad |
-| 28 | PA8 | upper bus -> A5 -> J1 -> B8 -> N1 (R35, D6, R41) | **rail drive** |
+| 28 | PA8 | upper bus -> A5 -> J1 -> B8 -> N1 (R35, D6, R41) | **rail drive**, **measured** (R41) |
 | 29 | PA9 | upper bus -> A4 -> J1 -> B5 -> top strip | socket T-A/T-B, digital |
-| 30 | PC6 | upper bus -> A3 -> J1 -> B4 -> top strip | idem |
+| 30 | PC6 | upper bus -> A3 -> J1 -> B4 -> top strip | socket T-A data (contact 1), **measured** (R13) |
 | 31 | PC7 | upper bus -> A2 -> J1 -> B2 -> top strip | idem |
 | 32 | PA10 | upper bus, outermost -> A1 -> J1 outer loop -> B11 -> around R1's pad | lamp T8 or T6? |
 | 33 | PA11 | "PA11" pad only | test pad |
@@ -141,8 +190,8 @@ which key is still open. Infrastructure traced end to end: NRST, SWD, the two te
 | 35 | PA13 | JP1 | SWDIO |
 | 36 | PA14 | JP1 | SWCLK |
 | 37 | PA15 | left, then up | panel |
-| 38 | PD0 | **no outer trace** | lap sensor (under the chip from VL3/VL4)? |
-| 39 | PD1 | **no outer trace** | lap sensor? |
+| 38 | PD0 | **no outer trace** | lap sensor, **measured** (IC3 OUT2) |
+| 39 | PD1 | **no outer trace** | lap sensor, **measured** (IC3 OUT1) |
 | 40 | PD2 | left, then up | panel |
 | 41 | PD3 | left, then up between the pad columns | panel |
 | 42 | PB3 | idem | panel |
@@ -198,15 +247,18 @@ Three traces arrive from J1 (`pins2/08`): VB8 ends on node N1, where R35 (2.7 k)
 end goes to the single pad (collector) of the SOT-23 beside R40 (3.3 k, T16 by its position). The
 power stage itself (what T12 and T16 switch, the MOSFETs near D8) is outside the sharp images.
 So: one timer pin drives T12 through 3.3 k (active high at the base), and a second pin can act on
-the same node through a diode. **Rail level versus pin level is not known.** V339 says "pin high =
+the same node through a diode. **Wrong (measured 2026-12-12):** D6 reaches no MCU pad, so PB1 does
+not act on N1; the track power control pin is unknown. **Rail level versus pin level is not known.** V339 says "pin high =
 rails powered"; measure before trusting `BOARD_TRACK_POWER_ACTIVE_HIGH` and `BOARD_RAIL_IDLE_HIGH`.
 Sense divider beside it: R34 (3.9 k) on top of R28 (1 k) in parallel with C37, ratio 1/4.9 if
-R28 is the ground leg (14.8 V -> 3.0 V), D5 as clamp.
+R28 is the ground leg (14.8 V -> 3.0 V), D5 as clamp. **Corrected 2026-12-12:** R28 is on pad 21's
+node with R30 (current sense), so this 1/4.9 divider does not hold; the ratio on R34 (pad 22) is unknown.
 
 ### 4.4 Lap sensor front end (IC3 = LM339)
 
 `pins2/09`. Dot = pin 1. Pins 1 and 2 (OUT2, OUT1) leave the dot corner as a pair of traces to VR5
-and VR4 (which is which: not resolved). Pin 3 = VCC, pin 12 = GND, C36 across. R21 (10 k) and R22
+and VR4 (which is which: not resolved). Measured 2026-12-12: OUT2 (pin 1) -> pad 38 PD0, OUT1
+(pin 2) -> pad 39 PD1; OUT3/OUT4 reach no MCU pad. Pin 3 = VCC, pin 12 = GND, C36 across. R21 (10 k) and R22
 (1.8 k) sit at the pin 7 / pin 8 end: the threshold, 0.153 x VCC = 0.76 V on 5 V. Comparators 3
 and 4 (pins 8 to 14) show only stubs: unused. The four big pads take the two blue/yellow pairs
 from the track's IR sensor; **R36 and R43 (1 k) are on those pads**, from a small supply island
@@ -231,7 +283,8 @@ Four sockets (modular jacks), each a 2 x 3 pad group with 100 k, 10 k, 1 k and t
 T-A (R6, R13), T-B (R7, R14), B-A (R10, R19, R26), B-B (R11, R20, R27, R8, R15). Burst stage:
 T10 (NPN), T13 and T14 (marked 2F, PNP), R46/R47 (4.7 k), R51/R52 (330 ohm, one per output),
 R45 (0 ohm); its input is R37 or R32 (3.3 k), reached by PF0 and PC13. PC UNIT socket: 8 pads,
-T19, T20, T4 with R56, R17, R12 (4.7 k) and D3: level shifting, not traced.
+T19, T20, T4 with R56, R17, R12 (4.7 k) and D3: level shifting, not traced. Measured 2026-12-12:
+R56 -> PA2 (TX), R15 (1 k) + D3 -> PA6 (receive, most likely), R9 -> PA1, R17 + R12 -> PA0.
 
 ### 4.6 Front panel
 
@@ -258,6 +311,8 @@ V339's "PC1 high at boot" (power hold). R1, the power resistor on the top face, 
 the octagonal pad next to J1.
 
 ## 5. Feuille de bips (FR) : seulement ce qui reste flou, environ 27 min
+
+Faite le 2026-12-12 : résultats en section 0 (et `~/Desktop/cu-hw8/bipbip/RESULTATS.md`).
 
 **Préparation.** CU débranchée (alimentation, piste, manettes). Multimètre en continuité, pointe
 fine. Numéros de broches d'IC1 : photo `pins2/03` (point en bas à gauche ; rangée du bas 1→12 de
@@ -297,28 +352,31 @@ haut (attendu) et ordre des feux.
 
 ## 6. Proposed board.h block (text only, nothing edited)
 
+Superseded by `include/board.h` (2026-12-12). Lines contradicted by section 0 are corrected below
+and marked.
+
 ```c
 /* hw8-pins.md, 2026-12-06. Read on photos, nothing measured. Level after each value. */
 /* HSE_HZ: X1 is on PC14/PC15 (pins 2/3), not PF0/PF1: no HSE. Run HSI16 -> PLL 64 MHz.   traced end to end */
 
 #define BOARD_UART_INDEX 2                       /* constraint only: USART2 */
 #define BOARD_UART_TX BOARD_PIN(A, 2)            /* constraint only: pin 13 */
-#define BOARD_UART_RX BOARD_PIN(A, 3)            /* constraint only: pin 14, routed under IC1 */
+#define BOARD_UART_RX BOARD_PIN(A, 6)            /* corrected 2026-12-12: pin 14 has no trace; pin 17 (R15/D3), TIM3_CH1 capture */
 #define BOARD_UART_AF 1                          /* DS12992 Table 13: USART2 on PA2/PA3 = AF1 */
 
 #define BOARD_RAIL_DATA BOARD_PIN(A, 8)          /* traced + pin constraint: pin 28, TIM1_CH1 = AF2 */
 #define BOARD_RAIL_IDLE_HIGH 1                   /* not seen: V339 value, measure */
-#define BOARD_TRACK_POWER BOARD_PIN(B, 1)        /* guess: pin 20, reaches the driver node through D6 */
+#define BOARD_TRACK_POWER BOARD_TODO              /* corrected 2026-12-12: D6 reaches no MCU pad, PB1 excluded */
 #define BOARD_TRACK_POWER_ACTIVE_HIGH 1          /* not seen: measure */
-#define BOARD_RAIL_SENSE_ADC_CH 11               /* constraint only: PB10 pin 22 (else 10) */
-#define BOARD_SHUNT_ADC_CH 10                    /* guess: PB2 pin 21 (else 11) */
+#define BOARD_RAIL_SENSE_ADC_CH 11               /* measured 2026-12-12: PB10 pin 22 via R34 (assumption, to verify) */
+#define BOARD_SHUNT_ADC_CH 10                    /* measured 2026-12-12: PB2 pin 21 on R30 to the shunt (assumption) */
 
-#define BOARD_CTRL_ADC_CH { 16, 15, 4, 0, BOARD_TODO, BOARD_TODO }
-        /* constraint only, as sets: top sockets = IN16 (PB12) and IN15 (PB11) in unknown order;
-         * socket B-A = one of IN4, IN5, IN7; socket B-B = IN0 or IN1 */
+#define BOARD_CTRL_ADC_CH { BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO }
+        /* corrected 2026-12-12: T-A = IN15 (PB11), B-A = IN5 (PA5) measured; B-B is not IN0/IN1 (PC UNIT
+         * side); left TODO while the car address of each socket is unknown */
 #define BOARD_CTRL_BUTTON { BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO, BOARD_TODO }
         /* guess: top among PC7, PC6, PA9; bottom among PB7, PB8, PA6 and the rest of PA4/PA5/PA7 */
-#define BOARD_CTRL_DATA_A BOARD_TODO             /* guess: same candidates */
+#define BOARD_CTRL_DATA_A BOARD_PIN(C, 6)        /* measured 2026-12-12: socket T-A contact 1, R13 */
 #define BOARD_CTRL_DATA_B BOARD_TODO             /* guess: same candidates */
 #define BOARD_CTRL_SYNC BOARD_PIN(F, 0)          /* traced + pin constraint: pin 8, TIM14_CH1 = AF2 */
 #define BOARD_CTRL_SYNC_IDLE_HIGH 0              /* expected (3.3 k into an NPN base), not seen */
@@ -342,7 +400,8 @@ haut (attendu) et ordre des feux.
 #define BOARD_START_PULSE BOARD_TODO             /* not found */
 ```
 
-EXTI check for the inputs proposed: PD0 (line 0), PD1 (1), PA3 (3) do not collide. The eight panel
+EXTI check for the inputs proposed: PD0 (line 0), PD1 (1), PC6 (6, data A) do not collide; the
+receive line PA6 uses TIM3 capture, no EXTI line. The eight panel
 lines use numbers 12, 15, 2, 3, 3 (PB3 with PD3), 4, 5, 6: **PD3 and PB3 share EXTI line 3**, so the
 panel is polled (as V339 does), not interrupt driven. PA0 (line 0) collides with PD0 if both were
 interrupt inputs: use timer capture for the sensors.

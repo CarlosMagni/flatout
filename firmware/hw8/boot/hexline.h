@@ -31,6 +31,7 @@ typedef struct {
     uint16_t len;                         /* bytes in frame */
     uint16_t line_len;                    /* bytes in line (BLE blocks) */
     bool overflow;
+    bool open;                            /* inside a frame whose letter was accepted (echoed) */
     bool reset;                           /* EOF accepted: send the reply, then reset into the app */
     bool stay;                            /* window: a valid update frame came, do not start the app */
     uint8_t frame[FRAME_MAX];
@@ -39,12 +40,13 @@ typedef struct {
 } loader_t;
 
 void loader_init(loader_t *l, uint32_t flash_end);
-/* One received byte. Returns the reply to send once a frame is complete ("E$", "#"...), else NULL.
+/* One received byte. Returns what to send now, else NULL: the echo of an update letter (G, E, F) at
+ * once, then "$" (done) or "!$" (refused) at the frame's end; "#" at once for any other letter.
  * All flash work is done before it returns. */
 const char *loader_byte(loader_t *l, uint8_t c);
 void loader_idle(loader_t *l);            /* link silent for a while: drop partial frame and line */
-/* Same, during the window before a valid app is started: replies only to valid update frames
- * (GB, an E line, an F block), which set l->stay; anything else is ignored without a "#". */
+/* Same, during the window before a valid app is started: a valid update frame (GB, an E line, an
+ * F block) sets l->stay; no "#" (the app's host gets no answer to its other commands). */
 const char *loader_window_byte(loader_t *l, uint8_t c);
 
 uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n);      /* zlib.crc32 */

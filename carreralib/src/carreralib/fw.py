@@ -3,7 +3,7 @@ import contextlib
 import logging
 import time
 
-from . import ControlUnit
+from . import ControlUnit, connection
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="python -m carreralib.fw")
@@ -49,13 +49,18 @@ if __name__ == "__main__":
                 lines = [line for line in lines if len(line)]
             if lines:
                 print("Starting firmware update")
-                cu.fwu_start()
-                time.sleep(2.0)  # wait for two seconds...
-                for n, line in enumerate(lines):
-                    # encode to bytes and write to CU
-                    cu.fwu_write(line.encode())
-                    # print progress
-                    print("Writing firmware update block %d/%d" % (n + 1, len(lines)))
+                n = -1
+                try:
+                    cu.fwu_start()
+                    time.sleep(2.0)  # wait for two seconds...
+                    for n, line in enumerate(lines):
+                        # encode to bytes and write to CU: refused or unanswered = abort
+                        cu.fwu_write(line.encode())
+                        # print progress
+                        print("Writing firmware update block %d/%d" % (n + 1, len(lines)))
+                except connection.ConnectionError as e:
+                    where = "block %d/%d" % (n + 1, len(lines)) if n >= 0 else "entering update mode"
+                    raise SystemExit("Firmware update FAILED (%s): %s" % (where, e))
                 print("Firmware update done")
         else:
             print("CU firmware version %s" % cu.version())

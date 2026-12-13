@@ -503,11 +503,12 @@ class RaceLabApp:
     def _link_log(self, msg: LinkState) -> None:
         if msg.state == "connected":
             how = {"C": "bots ready (the CU as it is, no firmware update needed)",
+                   "E": "bots ready (through the Carrera Bluetooth module, ~8 updates/s)",
                    "B": "bots ready (bot firmware module)",
                    "I": "bots through the controller interface"}.get(
                 msg.bot_transport, "bots unavailable on this CU")
             self._log("info", f"CU connected ({self.link_info['transport']}, v{msg.version}) — {how}",
-                      "cu_connected." + (msg.bot_transport if msg.bot_transport in ("C", "B", "I") else "none"),
+                      "cu_connected." + (msg.bot_transport if msg.bot_transport in ("C", "E", "B", "I") else "none"),
                       transport=self.link_info["transport"], version=msg.version)
             if self.preferred_mode == "advanced" and msg.bots_supported is False:
                 self._log("warn", "Bots unavailable on this CU: normal mode", "bots_unavailable")

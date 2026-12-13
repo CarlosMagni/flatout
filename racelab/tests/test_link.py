@@ -18,8 +18,14 @@ from racelab.events import BotSent, LinkState, StatusMsg, TimerMsg
 class FakeCU:
     """Minimal CU shared between connections (the firmware state survives outages)."""
 
-    def __init__(self, bots=True, version=b"5339", ctl=True, g_misses=0):
+    def __init__(self, bots=True, version=b"5339", ctl=True, g_misses=0, ble_module=False):
         self.bots = bots
+        # the Carrera BLE module (bench 2026-12-14): drops B and C, needs a bare G before any F
+        # (else it hangs), stacks F blocks and hands them to the CU as one E line
+        self.ble_module = ble_module
+        self.stream_open = False
+        self.stream: bytes = b""
+        self.lines: list[bytes] = []  # E lines the CU received through the module
         self.g_misses = g_misses  # `GB` frames lost before one is answered (hw8 recovery)
         self.version = version
         self.ctl = ctl  # the CU (and its adapter) accepts the C table
@@ -64,7 +70,23 @@ class FakeConnection(Connection):
             self.cu.frames.append(buf)
             self.cu.times.append(time.monotonic())
         letter = buf[:1]
-        if letter == b"0":
+        if self.cu.ble_module and letter in (b"B", b"C"):
+            self.reply = None            # dropped by the module, without a word
+        elif self.cu.ble_module and letter == b"G":
+            self.cu.stream_open = True
+            self.reply = b"G"
+        elif self.cu.ble_module and letter == b"F":
+            if not self.cu.stream_open:
+                self.cu.broken = True    # the module hangs until a power cycle
+                raise ConnectionError("module hung")
+            self.cu.stream += buf[2:2 + buf[1]]
+            self.reply = b"F"
+        elif self.cu.ble_module and letter == b"E":
+            with self.cu.lock:
+                self.cu.lines.append(self.cu.stream)
+            self.cu.stream = b""
+            self.reply = b"E"
+        elif letter == b"0":
             self.reply = protocol.pack("c4sC", b"0", self.cu.version)
         elif letter == b"?":
             if self.cu.timers:
@@ -73,9 +95,9 @@ class FakeConnection(Connection):
             else:
                 self.reply = protocol.pack("cc8YYYBYC", b"?", b":", *[9] * 8, 0, 5, 0, 6)
         elif letter == b"B":
-            self.reply = b"B" if self.cu.bots else b""
+            self.reply = None if self.cu.bots == "drop" else b"B" if self.cu.bots else b""
         elif letter == b"C":
-            self.reply = b"C" if self.cu.ctl else b""
+            self.reply = None if self.cu.ctl == "drop" else b"C" if self.cu.ctl else b""
         elif letter == b"G" and self.cu.g_misses > 0:
             self.cu.g_misses -= 1        # a hung application: silence
         else:
@@ -110,11 +132,11 @@ def wait_for(cond, timeout=2.0):
 def make_link():
     links = []
 
-    def make(cu, bot_transport="B", **safety):
+    def make(cu, bot_transport="B", link_transport="sim", **safety):
         """bot_transport "B" by default: most tests here check the bot module's protocol."""
         events = []
         s = SafetyConfig(**{"heartbeat_ms": 200, "min_bot_interval_ms": 40, **safety})
-        link = CULink(cu.connect, transport="sim", device=None,
+        link = CULink(cu.connect, transport=link_transport, device=None,
                       conn_cfg=ConnectionConfig(timeout=0.2, reconnect_delay=0.05,
                                                 bot_transport=bot_transport),
                       safety=s, emit=events.append)
@@ -382,6 +404,28 @@ def test_hw8_recovery_repeats_gb_until_the_bootloader_answers(make_link):
     gb = [i for i, f in enumerate(frames) if f[:2] == b"GB"]
     first_e = next(i for i, f in enumerate(frames) if f[:1] == b"E")
     assert len(gb) == 4 and gb[-1] < first_e
+
+
+def test_hw8_bots_through_the_ble_module(make_link):
+    # firmware/hw8 on the Carrera BLE module: the table goes as G once, then F "A..." + E per frame
+    cu = FakeCU(bots="drop", ctl="drop", version=b"8400", ble_module=True)
+    link, _ = make_link(cu, bot_transport="auto", link_transport="ble")
+    assert link.bot_transport == "E" and link.bots_supported is True
+    link.set_bot(2, 7)
+    assert wait_for(lambda: any(line[:1] == b"A" and line[3:4] == b"7" for line in cu.lines))
+    assert not cu.broken and not cu.ctl_frames()
+    frames = [f[:1] for f in cu.frames]
+    assert frames.index(b"G") < frames.index(b"F")       # the stream is opened before any F
+
+
+def test_c_dropped_by_the_ble_module_keeps_the_link(make_link):
+    # the Carrera BLE module relays 0 and ? but drops B and C without a word (bench 2026-12-14)
+    cu = FakeCU(bots="drop", ctl="drop", version=b"8400")
+    link, _ = make_link(cu, bot_transport="auto")
+    assert wait_for(lambda: link.state == "connected", timeout=6)
+    assert link.bot_transport is None and link.bots_supported is False
+    time.sleep(0.3)
+    assert link.state == "connected"
 
 
 def test_c_rejected_falls_back(make_link):

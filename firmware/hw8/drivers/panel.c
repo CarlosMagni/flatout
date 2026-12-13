@@ -86,7 +86,8 @@ uint8_t hal_buttons(void) { return (uint8_t)key_state; }
 uint8_t hal_switches(void)
 {
     uint16_t k = key_state;
-    return (uint8_t)(((k >> 8) & 1u ? SW_FUEL_ON : 0u) | ((k >> 9) & 1u ? SW_FUEL_REAL : 0u)
+    /* real mode is fuel mode too (status bits 0 and 1 both set): the hw8 switch closes only the real contact */
+    return (uint8_t)(((k >> 8 | k >> 9) & 1u ? SW_FUEL_ON : 0u) | ((k >> 9) & 1u ? SW_FUEL_REAL : 0u)
                      | (gpio_active(BOARD_LAP_COUNTER, !BOARD_LAP_COUNTER_ACTIVE_HIGH) ? SW_LAP_COUNTER : 0u));
 }
 
@@ -103,6 +104,13 @@ void hal_start_pulse(bool on) { gpio_write(BOARD_START_PULSE, on == BOARD_START_
 void TIM16_IRQHandler(void)
 {
     TIM16->SR = 0;
+    if (beep_left == 0) {                   /* no beep running (a stray update): never leave the coil driven.
+                                             * Bench 2026-12-14: one stray IRQ at init held PB0 high, ~100 mA DC */
+        TIM16->CR1 = 0;
+        spk = false;
+        gpio_write(BOARD_SPEAKER, false);
+        return;
+    }
     spk = !spk;
     gpio_write(BOARD_SPEAKER, spk);         /* BSRR: an ODR read-modify-write could undo a rail edge */
     if (--beep_left == 0)
@@ -119,7 +127,7 @@ void hal_beep(uint16_t hz, uint16_t ms)
     if (hz > 20000u)
         hz = 20000u;
     beep_left = ((uint32_t)hz * ms / 500u) & ~1u;   /* 2*hz toggles per second */
-    if (hz < 8u || !beep_left || !gpio_valid(BOARD_SPEAKER))
+    if (BOARD_MUTE || hz < 8u || !beep_left || !gpio_valid(BOARD_SPEAKER))
         return;                             /* hz 0 = silence; below 8 Hz the period overflows */
     TIM16->ARR = 500000u / hz - 1u;
     TIM16->CNT = 0;
@@ -146,8 +154,11 @@ void panel_init(void)
 
     gpio_write(BOARD_SPEAKER, false);
     gpio_setup(BOARD_SPEAKER, GPIO_OUT, GPIO_NOPULL, 0);
+    gpio_write(BOARD_PANEL_POWER, BOARD_PANEL_POWER_ACTIVE_HIGH);   /* lamps and speaker supply, once both are off */
+    gpio_setup(BOARD_PANEL_POWER, GPIO_OUT, GPIO_NOPULL, 0);
     RCC->APBENR2 |= RCC_APBENR2_TIM16EN;
     TIM16->PSC = SYSCLK_HZ / 1000000u - 1u;     /* 1 MHz */
+    TIM16->CR1 = TIM_CR1_URS;                   /* UG below loads PSC without setting UIF (hal_beep clears URS) */
     TIM16->EGR = TIM_EGR_UG;
     TIM16->SR = 0;
     TIM16->DIER = TIM_DIER_UIE;
@@ -174,4 +185,5 @@ void board_tick_1ms(void)
     track_tick();
     sensors_tick();
     panel_tick();
+    uart_tick();
 }

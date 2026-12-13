@@ -66,9 +66,42 @@ class RaceControlUnit(ControlUnit):
         self.last_rtt: float | None = None
         self.firmware_mode = False  # update in progress: G/E/F allowed
 
-    def setctl(self, throttles, lanes=()):
-        """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339)."""
-        return self.request(self.ctl_frame(throttles, lanes), _ctl=True)
+    def setctl(self, throttles, lanes=(), *, stream=False):
+        """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339).
+
+        `stream`: the same table for firmware/hw8 through the Carrera BLE module, which drops `C`
+        (it relays only the stock letters): an `F` block "A" + one char per address, then `E`, which
+        the module turns into one `E` line for the CU. Needs `stream_open` first on the connection.
+        """
+        if not stream:
+            return self.request(self.ctl_frame(throttles, lanes), _ctl=True)
+        data = self.stream_frame(throttles, lanes)
+        f = b"F" + bytes([len(data)]) + data
+        self._on_raw("tx", f)
+        self._conn.send(f)        # no wait: its "F" ack is skipped by the E request below, one
+        return self.request(protocol.pack("cC", b"E"), _ctl=True)   # exchange for both (bench 2026-12-14)
+
+    @staticmethod
+    def stream_frame(throttles, lanes=()):
+        """firmware/hw8's compact C table (app/protocol.c, case 'E'): "A", then per address '0' +
+        value (throttle 0..15, + 16 lane button down, + 32 host-held throttle 0, like C's 'P'; '0'
+        alone: no host value), then a pad: 8 bytes, under the module's 12-byte F limit."""
+        if len(throttles) != 6:
+            raise ValueError("the table needs 6 values (addresses 0..5)")
+        data = bytearray(b"A")
+        for address, value in enumerate(throttles):
+            if value is None:
+                data.append(ord("0"))
+                continue
+            if value < 0 or value > 15:
+                raise ValueError("Throttle value out of range")
+            data.append(ord("0") + (value or 32) + (16 if address in lanes else 0))
+        return bytes(data + b"0")
+
+    def stream_open(self):
+        """Bare `G`: opens the Carrera BLE module's F/E stream (an F before it hangs the module until
+        a power cycle, bench 2026-12-14). firmware/hw8 leaves the race alone on a bare G."""
+        return self.request(b"G", _ctl=True)
 
     def fwu_catch(self, timeout: float) -> None:
         """`GB` with a short wait: recovery of a CU on firmware/hw8 (8400+), whose bootloader
@@ -81,7 +114,7 @@ class RaceControlUnit(ControlUnit):
         Raises CommandRejected on `#` / empty response, TimeoutError if nothing
         usable arrives before the deadline.
         """
-        allowed = (self.firmware_mode and buf[0] in FIRMWARE_LETTERS) or (_ctl and buf[0:1] == b"C")
+        allowed = (self.firmware_mode and buf[0] in FIRMWARE_LETTERS) or (_ctl and buf[0:1] in (b"C", b"G", b"F", b"E"))
         if buf[0] in FORBIDDEN_LETTERS and not allowed:
             raise ValueError(f"command forbidden from the app: {buf[:1]!r}")
         letter = buf[0:1]
@@ -99,7 +132,9 @@ class RaceControlUnit(ControlUnit):
                     continue  # wait longer for the response, resending nothing
                 raise
             self._on_raw("rx", res)
-            if not res or res == b"#":
+            if not res or res == b"#" or (self.firmware_mode and b"!" in res):
+                # firmware/hw8's bootloader echoes the letter at once, so a refused frame ends "!$"
+                # (read "E!" on serial, "?!" over BLE) instead of a lone "#"
                 raise CommandRejected(letter.decode(errors="replace"))
             msg = parse_message(res)
             if msg is not None:

@@ -7,7 +7,7 @@
 #include "gpio.h"
 #include "hal.h"
 
-/* NVIC priorities (M0+: 0 highest .. 3). 0 = edges only: rail words (TIM3) and the sync burst
+/* NVIC priorities (M0+: 0 highest .. 3). 0 = edges only: rail words (TIM1) and the sync burst
  * (TIM14), which never overlap; every other ISR is lower and every __disable_irq section in the
  * drivers is a few cycles, so a rail edge is never late by more than ~0.5 us. */
 enum { PRIO_EDGE = 0, PRIO_INPUT = 1, PRIO_UART = 2, PRIO_TICK = 2, PRIO_SOUND = 3 };
@@ -22,7 +22,7 @@ uint16_t adc_raw(uint8_t ch);             /* latest 12-bit sample of an ADC chan
 void adc_probe_start(void);  /* back channel, rail just released: rail sense converted 9 times */
 bool adc_probe_end(void);    /* rail reconnected: >= 5 of the 9 over the threshold; scan restarted */
 
-/* rails.c (TIM3) */
+/* rails.c (TIM1) */
 void railtx_init(void);
 void rails_regate(void);     /* track_on changed: rail pin to its level now (caller masks irqs) */
 void rails_quiet(uint16_t us);            /* wait until no rail edge nor burst is due for `us` */
@@ -45,8 +45,9 @@ void sensors_edges(uint32_t lines, uint32_t now_us);
 void panel_init(void);
 void panel_tick(void);       /* 1 ms: key scan and debounce */
 
-/* uart.c */
+/* uart.c (USART, TIM3 capture when BOARD_UART_RX_TIMER) */
 void uart_init(void);
+void uart_tick(void);        /* 1 ms: ends a received frame whose last bits had no edge */
 
 /* system.c: flash for settings.c (the settings page = last 2 KB page of the part) */
 uint32_t settings_base(void);

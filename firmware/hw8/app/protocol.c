@@ -84,13 +84,21 @@ static void status(uint8_t *b)       /* `?` without event: 19 bytes on the wire 
     /* V339 reports 0 during an overcurrent; the stock hw8 firmware reports 10..11, which is what
      * RaceLab's short-circuit event waits for: 10 while the rails are off, 11 while cars are held */
     uint8_t phase = cu.fault_pattern ? (cu.fault_pattern >= 4 ? 10 : 11)
-                                     : cu.state >= 24 ? cu.state - 23 : 0;
+                  : !hal_track_armed() ? 10                    /* no overcurrent protection: rails kept off */
+                  : cu.state >= 24 ? cu.state - 23 : 0;
     b[10] = (uint8_t)('0' + phase);
     b[11] = nib((uint32_t)(cu.fuel_on | cu.fuel_real << 1 | cu.pit_adapter << 2 | lap_counter() << 3));
     b[12] = nib(pit);
     b[13] = nib(pit >> 4);
     b[14] = (uint8_t)('0' + cu.cfg.car_count);
-    b[15] = b[16] = '0';             /* V339 RAM 0x0219: never written */
+    /* V339 RAM 0x0219, never written ('0' '0'): here the raw track senses, for the bring-up (which of
+     * ADC_IN10 / IN11 is the current). One nibble per status: b[15] = k 0..5, b[16] = nibble k % 3 (low
+     * first) of the shunt sample (k < 3) or the rail sense (k >= 3), both latched at k = 0. */
+    if (cu.sense_k == 0)
+        hal_track_senses(cu.sense);
+    b[15] = nib(cu.sense_k);
+    b[16] = nib((uint32_t)cu.sense[cu.sense_k / 3u] >> (4u * (cu.sense_k % 3u)));
+    cu.sense_k = cu.sense_k == 5 ? 0 : (uint8_t)(cu.sense_k + 1u);
     reply(b, 17);
 }
 
@@ -165,14 +173,36 @@ void serial_exec(uint32_t now)
             cu.ctl_words = CTL_WORDS;
             break;
         case 'G':                    /* forces idle; GB: firmware update (V339's stream mode not ported) */
+            if (p[0] == 0 || p[0] == '0')   /* the Carrera BLE module's bare G ("G" + 0x00 or '0'):
+                                      * it only opens the module's F/E stream (the bot channel), the
+                                      * race must not stop */
+                break;
             cu.state = 5;
             boot = p[0] == 'B';
             break;
         case 'J':
             cmd_j(p);
             break;
+        case 'E':                    /* "EA" + 6 chars: the C table through the Carrera BLE module, which
+                                      * relays only stock letters (E arrives as F blocks + E). It accepts F
+                                      * blocks only once a bare G has opened its update stream, and hangs
+                                      * (until a power cycle) on an F before that (bench 2026-12-14). One
+                                      * char per address,
+                                      * '0' + the C table's value: throttle 0..15, + 16 lane button down,
+                                      * + 32 host-held throttle 0 (C's 'P'); '0' = no host value. The
+                                      * module relays only the E echo back: no reply (a status or a lap
+                                      * event sent here would be lost) */
+            if (p[0] == 'A') {
+                for (uint8_t i = 0; i < 6; i++)
+                    cu.ctl[i] = (uint8_t)((p[1 + i] - '0') & 0x3Fu);
+                cu.ctl_words = CTL_WORDS;
+            }
+            break;
         }
-        if (letter != 'E')           /* `E`: only meaningful in V339's update stream */
+        if (letter != 'E' || p[0] == 'A')   /* `E`: only meaningful in V339's update stream, except our
+                                      * bot table, which the BLE module waits on until `$` like an
+                                      * update line: without it, the module stays busy and drops
+                                      * the next frames (bench 2026-12-14) */
             put("$", 1);
         if (boot) {                  /* never waits for the rails: the way back to an update */
             hal_track_power(false);

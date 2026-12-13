@@ -1,15 +1,25 @@
 /* track.c - rails power switch, ADC scan, overcurrent protection on the shunt R49, back-channel
  * samples of the rail sense.
  *
- * The one ADC scans the shunt and the controller channels continuously (bitmask mode: ascending
- * channel order) into adc_buf by circular DMA. Analog watchdog 1 watches the shunt against
- * BOARD_TRACK_LIMIT_MA (ignored for BOARD_TRACK_INRUSH_MS after power-on, V339: one word),
+ * The one ADC scans the shunt, the rail sense and the controller channels continuously (bitmask
+ * mode: ascending channel order) into adc_buf by circular DMA. Analog watchdog 1 watches the shunt
+ * against BOARD_TRACK_LIMIT_MA (ignored for BOARD_TRACK_INRUSH_MS after power-on, V339: one word),
  * watchdog 2 against BOARD_TRACK_HARD_LIMIT_MA (always). The ADC interrupt cuts the rails itself and
  * latches the fault; recovery is the app's job. This is a hw8 extra: V339 judges a voltage drop
  * once per word (physical 6.2).
  * Deliberate cuts (Manchester halves, back-channel probes, the Code key cut, track off) stop the
  * current, so a current watchdog never trips on them; it may on the recharge spike after a cut
  * (cars' capacitors): BOARD_TRACK_TRIP_SAMPLES.
+ * Second signature, independent of the shunt (owner's rule, 2026-12-12: which of ADC_IN10/IN11 is
+ * the current is not settled): with the rails on and the inrush over, the rail sense under half its
+ * level just before (average of the 1 ms samples, ~32 ms, low ones left out while on), or under
+ * BOARD_RAIL_SENSE_MIN_RAW (powering into a short: no level before, if the sense is after the
+ * switch), for BOARD_TRACK_COLLAPSE_MS in a row also cuts and latches. The deliberate cuts never last
+ * that long: after every word the rails stay powered >= 2.3 ms (no probe before +2369 us), so any
+ * 9 ms holds a powered sample. Swapped channels fail closed: the voltage then sits on the current
+ * watchdog, which cuts at every power-on, and the current reads far under the floor (35 A for 1000).
+ * No protection armed (shunt not mapped or not calibrated): hal_track_power(true) is refused and the
+ * app reports the rails off (hal_track_armed).
  * Back channel: rails.c calls adc_probe_start/end from its ISR around each 40 us release; the scan
  * stops, the rail sense is converted 9 times by DMA (SMP2 39.5 cycles: 3.25 us each), then the
  * scan restarts aligned. All ADC reconfiguration happens there or at init, except the overrun
@@ -41,10 +51,13 @@ _Static_assert(SHUNT_UA_PER_LSB > 0, "BOARD_SHUNT_MA_PER_LSB is 0: calibrate the
 
 volatile bool track_on;
 static volatile bool track_fault;
+static bool track_armed;             /* overcurrent watchdogs running: no power without */
 static volatile uint16_t blank_ms;   /* inrush time left */
 static volatile uint8_t trip_hits;   /* shunt samples over the limit in this ms */
+static uint32_t sense_avg;           /* rail sense average x32 */
+static uint8_t collapse_ms;          /* ms in a row with the rail sense under half its average */
 
-static volatile uint16_t adc_buf[7];
+static volatile uint16_t adc_buf[8];
 static uint8_t adc_n;                /* channels scanned */
 static uint32_t adc_mask;
 static uint8_t adc_slot[ADC_CHANNELS];   /* channel -> 1 + index in adc_buf, 0 = not scanned */
@@ -98,10 +111,10 @@ static void adc_start(void)
 static void adc_init(void)
 {
     static const uint8_t ctrl[6] = BOARD_CTRL_ADC_CH;
-    adc_mask = ch_bit(BOARD_SHUNT_ADC_CH);
+    adc_mask = ch_bit(BOARD_SHUNT_ADC_CH) | ch_bit(BOARD_RAIL_SENSE_ADC_CH);
     for (int i = 0; i < 6; i++)
         adc_mask |= ch_bit(ctrl[i]);
-    if (!adc_mask && !ch_bit(BOARD_RAIL_SENSE_ADC_CH))
+    if (!adc_mask)
         return;                                         /* nothing mapped: ADC stays off */
     for (uint8_t ch = 0; ch < ADC_CHANNELS; ch++)
         if (adc_mask >> ch & 1u)
@@ -136,6 +149,7 @@ static void adc_init(void)
     DMAMUX1_Channel0->CCR = ADC_DMA_REQ;                /* DMAMUX channel 0 feeds DMA1 channel 1 */
     DMA1_Channel1->CPAR = (uint32_t)&ADC1->DR;
     adc_start();
+    track_armed = awd && (ADC1->CR & ADC_CR_ADSTART);   /* the scan runs: the watchdogs see the shunt */
     NVIC_SetPriority(ADC1_IRQn, PRIO_INPUT);            /* enabled while the rails are powered */
 }
 
@@ -186,17 +200,35 @@ static void track_cut(void)
     NVIC_DisableIRQ(ADC1_IRQn);                         /* no AWD storm while off (IER is locked while converting) */
 }
 
+static void trip(void)                  /* short circuit: rails off, fault latched (from an ISR) */
+{
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
+    track_cut();
+    track_fault = true;
+    __set_PRIMASK(pm);
+}
+
 void ADC1_IRQHandler(void)
 {
     uint32_t f = ADC1->ISR & (ADC_ISR_AWD3 | ADC_ISR_AWD2);
     ADC1->ISR = f;
-    if ((f & ADC_ISR_AWD2) || ((f & ADC_ISR_AWD3) && !blank_ms && ++trip_hits >= BOARD_TRACK_TRIP_SAMPLES)) {
-        uint32_t pm = __get_PRIMASK();
-        __disable_irq();
-        track_cut();
-        track_fault = true;
-        __set_PRIMASK(pm);
-    }
+    if ((f & ADC_ISR_AWD2) || ((f & ADC_ISR_AWD3) && !blank_ms && ++trip_hits >= BOARD_TRACK_TRIP_SAMPLES))
+        trip();
+}
+
+static void collapse_check(void)       /* 1 ms: the rail sense signature (top of file) */
+{
+    uint16_t v = adc_raw(BOARD_RAIL_SENSE_ADC_CH);
+    if (v == 0xFFFFu)
+        return;                                         /* not scanned */
+    bool low = (uint32_t)v * 64u < sense_avg || v < BOARD_RAIL_SENSE_MIN_RAW;   /* v < average / 2 */
+    if (!track_on || !low)                              /* rails on: a low sample never drags the reference */
+        sense_avg = sense_avg - sense_avg / 32u + v;
+    if (!track_on || blank_ms || !low)
+        collapse_ms = 0;
+    else if (++collapse_ms >= BOARD_TRACK_COLLAPSE_MS)
+        trip();
 }
 
 void track_init(void)
@@ -209,6 +241,7 @@ void track_init(void)
 void track_tick(void)
 {
     trip_hits = 0;
+    collapse_check();
     if (blank_ms)
         blank_ms--;
     if (adc_n && !probing && (ADC1->ISR & ADC_ISR_OVR)) {
@@ -226,7 +259,7 @@ void hal_track_power(bool on)
     __disable_irq();                                    /* a few cycles: the AWD ISR must not interleave */
     if (!on) {
         track_cut();
-    } else if (!track_on && !track_fault) {             /* refused while a fault is latched */
+    } else if (track_armed && !track_on && !track_fault) {   /* refused while a fault is latched or unprotected */
         blank_ms = BOARD_TRACK_INRUSH_MS;
         trip_hits = 0;
         ADC1->ISR = ADC_ISR_AWD3 | ADC_ISR_AWD2;
@@ -239,6 +272,14 @@ void hal_track_power(bool on)
     __set_PRIMASK(primask);
 }
 
+bool hal_track_armed(void) { return track_armed; }
+
 bool hal_track_fault(void) { return track_fault; }
+
+void hal_track_senses(uint16_t raw[2])
+{
+    raw[0] = adc_raw(BOARD_SHUNT_ADC_CH);
+    raw[1] = adc_raw(BOARD_RAIL_SENSE_ADC_CH);
+}
 
 void hal_track_fault_clear(void) { track_fault = false; }   /* power stays off: the app turns it on */

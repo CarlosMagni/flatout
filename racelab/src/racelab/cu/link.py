@@ -130,7 +130,7 @@ class CULink:
         self.state = "closed"
         self.version: str | None = None
         self.bots_supported: bool | None = None  # software drivers available (C or B)
-        self.bot_transport: str | None = None  # "C" | "B" | None
+        self.bot_transport: str | None = None  # "C" | "E" (C through the BLE module) | "B" | None
         self.bot_module: bool | None = None  # the bot firmware module answers B
         self.trace = False  # raw frames to the console (excluding polls)
         self.trace_polls = False
@@ -177,7 +177,7 @@ class CULink:
         ~750 ms expiry hands the slots back. Only the idle heartbeat is held: a changed frame
         or an E-STOP still goes out. The pause ends by itself; when it does, the active bots are
         zeroed, never resumed at their old throttle."""
-        if self.bot_transport != "C":
+        if self.bot_transport not in ("C", "E"):
             raise ValueError("heartbeat pause: only with the C command")
         self._bots.pause_heartbeat(seconds)
 
@@ -196,7 +196,7 @@ class CULink:
             if self._bench is not None:
                 raise RuntimeError("a latency test is already running")
             idle = all(t is None for t in self._bots.targets())
-            c_target = min(n, C_PROBES) if self.bot_transport == "C" and idle else 0
+            c_target = min(n, C_PROBES) if self.bot_transport in ("C", "E") and idle else 0
             self._bench = Bench(n, c_target, on_done)
         self._wake.set()
 
@@ -408,14 +408,23 @@ class CULink:
             self.bots_supported = transport is not None
         self._bots.forget()
         target = self._bots.targets()
-        if transport == "C":
+        if transport in ("C", "E"):
             # throttle 0 on the app's bots, every other slot on its controller
             frame = self._bots.frame(time.monotonic())
             try:
-                cu.setctl(list(frame.values))
-            except CommandRejected:
-                # e.g. an adapter that filters C: fall back to the bot module if there is one
-                logger.error("the CU (or its adapter) rejects the C command")
+                if transport == "E":
+                    cu.stream_open()
+                cu.setctl(list(frame.values), stream=transport == "E")
+            except (CommandRejected, CUTimeoutError) as e:
+                # an adapter that filters C: it refuses it ('#'), or drops it silently like the Carrera
+                # BLE module (AppConnect) does, which only relays the stock commands (bench 2026-12-14).
+                # A silent drop must not pass for a dead link: the status poll proves the CU answers.
+                if isinstance(e, CUTimeoutError):
+                    try:
+                        cu.poll_message()
+                    except (CUTimeoutError, CommandRejected) as e2:
+                        raise LinkLost("the CU does not answer at all (powered off?)") from e2
+                logger.error("the CU (or its adapter) rejects or drops the C command: no C table")
                 transport = "B" if module else None
                 with self._lock:
                     self.bot_transport = transport
@@ -444,7 +453,7 @@ class CULink:
         self._set_state("connected")
 
     def _service(self, cu: RaceControlUnit) -> None:
-        if self.bot_transport == "C":
+        if self.bot_transport in ("C", "E"):
             self._service_ctl(cu)
         elif self.bot_transport == "B":
             self._service_bots(cu)
@@ -508,12 +517,15 @@ class CULink:
         (8339) is mute to C, A and B (probed 2026-10-18)."""
         ctl = bool(version) and ((version[0] == "5" and version[1:4] in CTL_FIRMWARES)
                                  or custom_hw8(version))
+        # the Carrera BLE module relays only the stock letters: on it, firmware/hw8 takes the table
+        # through the module's F/E stream instead ("E"); a stock V338/V339 has no way around it
+        table = "E" if ctl and self._transport == "ble" and custom_hw8(version) else "C"
         pref = self._cfg.bot_transport
         if pref == "C":
-            return "C" if ctl else None
+            return table if ctl else None
         if pref == "B":
             return "B" if module else None
-        return "C" if ctl else ("B" if module else None)
+        return table if ctl else ("B" if module else None)
 
     def _service_ctl(self, cu: RaceControlUnit) -> None:
         """Software drivers through the stock C table: one frame for the 6 controllers."""
@@ -523,7 +535,7 @@ class CULink:
         if frame is None:
             return
         try:
-            cu.setctl(list(frame.values), frame.lanes)
+            cu.setctl(list(frame.values), frame.lanes, stream=self.bot_transport == "E")
         except CommandRejected:
             logger.error("the CU (or its adapter) rejects the C command")
             with self._lock:
@@ -591,9 +603,9 @@ class CULink:
             transport = self.bot_transport
         if not supported:
             return
-        if transport == "C":
+        if transport in ("C", "E"):
             try:
-                cu.setctl(list(self._bots.final_frame().values))
+                cu.setctl(list(self._bots.final_frame().values), stream=transport == "E")
             except Exception:
                 logger.warning("could not release the C table (it expires by itself in ~0.75 s)")
             return
@@ -620,8 +632,8 @@ class CULink:
                 self._high.clear()
                 self._low.clear()
                 self._bots.clear()
-            if not job.recovery and self.bot_transport == "C":
-                cu.setctl([None] * 6)  # rails: no host value during the flash
+            if not job.recovery and self.bot_transport in ("C", "E"):
+                cu.setctl([None] * 6, stream=self.bot_transport == "E")  # rails: no host value during the flash
             if not job.recovery and self.bot_module:
                 for slot in BOT_SLOTS:  # rails: no active bot during the flash
                     cu.setbot(slot, 0)
@@ -686,7 +698,7 @@ class CULink:
 
         None with the C table: the CU drops it by itself ~0.75 s after the last frame."""
         with self._lock:
-            if self.bot_transport == "C":
+            if self.bot_transport in ("C", "E"):
                 return []
             return [s for s in BOT_SLOTS if self._last_known[s] not in (None, 0)]
 

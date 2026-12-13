@@ -67,6 +67,10 @@ bool hal_rail_reply(uint8_t *id, uint16_t *bits)
     return true;
 }
 void hal_track_power(bool on) { power = on; }
+static bool unarmed;
+static uint16_t senses[2];
+bool hal_track_armed(void) { return !unarmed; }
+void hal_track_senses(uint16_t raw[2]) { raw[0] = senses[0], raw[1] = senses[1]; }
 bool hal_track_fault(void) { return fault; }
 void hal_track_fault_clear(void) { fault = false; }
 void hal_controllers_read(controller_input_t out[6]) { memcpy(out, ctl, sizeof ctl); }
@@ -563,6 +567,27 @@ static void test_ctl_table(void)        /* docs/bot-protocol.md example and its 
     CHECK(n[0] == 15 && w_thr[1] == 7 && w_sw[1] == 1);
 }
 
+static void test_ctl_stream(void)       /* the same table as "EA" + one char per address (BLE module) */
+{
+    static const uint8_t thr[6] = { 7, 8, 5, 12, 0, 15 };
+    boot(true);
+    for (int i = 0; i < 6; i++)
+        ctl[i].throttle = 7;
+    steps(2);
+    /* C008150<0P0?0 as chars: none, 8 + lane (16), 5, 12, held 0 (32), 15; then a pad */
+    const char *r = ask("EA0H5<P?0");
+    CHECK(strcmp(r, "E$") == 0);        /* echo + `$`: the module frees itself at `$` */
+    int n[6] = { 0 };
+    for (int k = 0; k < 15; k++) {
+        step();
+        for (int i = 0; i < 6; i++)
+            n[i] += w_thr[i] == thr[i] && (i != 1 || w_sw[1] == 0);
+    }
+    for (int i = 1; i < 6; i++)
+        CHECK(n[i] == 10);
+    CHECK(n[0] == 15 && w_thr[1] == 7 && w_sw[1] == 1);
+}
+
 static void test_stall(void)            /* the rails never report a word: serial, GB, SM still run */
 {
     boot(true);
@@ -611,6 +636,24 @@ static void test_fault(void)            /* overcurrent: 7.5 s countdown, power b
     CHECK(ask("?")[10] == '0');
 }
 
+static void test_senses(void)           /* `?` bytes 15-16: raw senses, one nibble each; unprotected: phase 10 */
+{
+    boot(true);
+    senses[0] = 0x123, senses[1] = 0xABC;
+    static const char want[6][3] = { "03", "12", "21", "3<", "4;", "5:" };
+    for (int k = 0; k < 6; k++) {
+        const char *f = ask("?");
+        CHECK(strlen(f) == 19 && f[15] == want[k][0] && f[16] == want[k][1]);
+    }
+    senses[0] = 0x456;                  /* latched at k = 0 only */
+    CHECK(ask("?")[16] == '6');
+    senses[0] = senses[1] = 0;
+    unarmed = true;
+    CHECK(ask("?")[10] == ':');         /* rails kept off by the driver: phase 10, as a short circuit */
+    unarmed = false;
+    CHECK(ask("?")[10] == '0');
+}
+
 static void test_idle(void)
 {
     boot(true);
@@ -656,8 +699,10 @@ int main(int argc, char **argv)
     test_pace();
     test_t_quirk();
     test_ctl_table();
+    test_ctl_stream();
     test_stall();
     test_fault();
+    test_senses();
     test_idle();
     printf(failures ? "%d FAILED\n" : "all app tests passed\n", failures);
     return failures != 0;

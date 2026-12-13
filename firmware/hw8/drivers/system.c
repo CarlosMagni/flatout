@@ -2,13 +2,16 @@
  * (include/hal.h "system" part).
  *
  * Timers and IRQs, all drivers (priority 0 highest):
- *   TIM3  rail words and back channel, CC1 events          0  (rails.c)
+ *   TIM1  rail words and back channel, CC1 events          0  (rails.c; pin PA8 driven as a GPIO)
  *   TIM14 38 kHz sync burst, update                        0  (controllers.c; never during a word)
  *   TIM2  32-bit 1 us clock (sensors, receivers, ms); CC1 receiver timeout   1
  *   EXTI  lap sensor A/B, receiver data A/B                1  (sensors.c dispatches)
  *   ADC1  analog watchdogs on the shunt (DMA1 ch1 scan)    1  (track.c)
- *   USART, SysTick                                         2
+ *   USART (TX), TIM3 (PC UNIT receive, CH1 capture), SysTick   2  (uart.c)
  *   TIM16 speaker                                          3
+ * Pins with a timer function used another way: PD0/PD1 (lap sensors, TIM16_CH1/TIM17_CH1) and
+ * PC6 (receiver data A, TIM3_CH1) are EXTI inputs; PB0 (speaker, TIM3_CH3) and PF0 (burst,
+ * TIM14_CH1) are toggled as GPIOs. TIM17 is free. Only BOARD_UART_RX may be in TIM3_CH1's AF.
  * HardFault and unhandled IRQs reset the MCU (startup.c Default_Handler); the drivers switch
  * track power off at init. NMI: flash ECC double error (torn settings record) is noted, not fatal.
  */
@@ -72,6 +75,7 @@ __attribute__((noreturn)) static void shutdown(void)
     for (int i = 0; i < 5; i++)
         hold_pin(lamps[i], !BOARD_LAMP_ACTIVE_HIGH);
     hold_pin(BOARD_SPEAKER, false);
+    hold_pin(BOARD_PANEL_POWER, !BOARD_PANEL_POWER_ACTIVE_HIGH);
     hold_pin(BOARD_CTRL_SYNC, BOARD_CTRL_SYNC_IDLE_HIGH);
     hold_pin(BOARD_START_PULSE, !BOARD_START_PULSE_ACTIVE_HIGH);
     PWR->CR3 |= PWR_CR3_APC;
