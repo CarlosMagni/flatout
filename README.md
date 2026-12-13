@@ -29,13 +29,16 @@ from C, byte for byte, with an optional bot module ([`firmware/`](firmware/READM
 
 Its stock firmware has no bot command. Two ways around it:
 
-- a **controller interface**: a Raspberry Pi Pico on a controller socket plays the hand controllers; the CU
-  stays stock ([`controller_interfaces/pico/`](controller_interfaces/pico/README.md));
+- **build your own controller**: anything plugged into a controller socket can play a hand controller, and
+  the CU stays stock. Everything is described ([`docs/controller-interface.md`](docs/controller-interface.md)),
+  with a Raspberry Pi Pico as the worked example ([`controller_interfaces/pico/`](controller_interfaces/pico/README.md));
 - **our own firmware** for the CU, running on a real one: bots, over-the-air updates, same track signal as
   the original ([`firmware/hw8/`](firmware/hw8/README.md)). Installing it erases the stock firmware.
 
-The Carrera Bluetooth module is the weak link: it only relays the commands the Carrera app uses, one at a
-time (~127 ms each), so bots reach the car in ~470 ms through it, against 64 ms with the Pico
+## The Carrera Bluetooth module, on both CUs
+
+It is the weak link: it only relays the commands the Carrera app uses, one at a time (~127 ms each). Measured
+on a hardware 8 CU, bots reach the car in ~470 ms through it, against 64 ms with the Pico controller
 ([why](docs/protocol.md#7-firmware-update)). Next step: an ESP32 inside the CU on an ESP-NOW network
 ([design](docs/superpowers/specs/2026-12-14-cu-espnow-design.md)).
 
