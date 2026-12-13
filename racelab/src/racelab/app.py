@@ -23,7 +23,7 @@ from .bots.learned import LearnedStore
 from .bots.manager import BotManager
 from .bots.reference import ReferenceRecorder, ReferenceStore
 from .bots.profiles import META, PROFILE_LABELS, PROFILES, load_extensions
-from .config import DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
+from .config import BOT_SOURCES, DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
@@ -170,7 +170,7 @@ class RaceLabApp:
             "error": None, "rtt_ms": None, "rx_per_s": 0.0, "tx_per_s": 0.0, "bot_tx_per_s": 0.0, "queue": 0,
             # the controller interface (racelab/drive/), when one drives the bots instead of the CU
             "interface": None, "interface_kind": None, "interface_device": None, "interface_error": None,
-            "interface_info": {},
+            "interface_info": {}, "bot_source": cfg.connection.bot_source,
         }
         self._cu_bots: tuple[bool | None, str | None] = (None, None)  # what the CU link itself offers
 
@@ -248,7 +248,8 @@ class RaceLabApp:
         self._iface_gen += 1
         gen = self._iface_gen
         port = self.cfg.interface.port
-        on = bool(port) and self.link_info["transport"] in ("ble", "serial")
+        on = bool(port) and self.link_info["transport"] in ("ble", "serial") \
+            and self.cfg.connection.bot_source != "cu"  # "cu": the interface is ignored for bots
         self.interface = SerialInterface(
             port, self.cfg.safety, emit=lambda msg: self._from_link(msg, gen, "interface"),
             baud=self.cfg.interface.baud) if on else None
@@ -1038,6 +1039,18 @@ class RaceLabApp:
         self._save()
         return self.debug.status()
 
+    async def _op_bots_source(self, args, client):
+        source = args.get("source")
+        if source not in BOT_SOURCES:
+            raise OpError("source: auto | interface | cu")
+        self._check_relink("changing the bots' source")
+        # the link re-chooses its transport and the interface starts or stops: a reconnect, as for the CU
+        await self._relink(lambda: (setattr(self.cfg.connection, "bot_source", source),
+                                    self.link_info.update(bot_source=source)))
+        self._log("info", f"Bots source: {source}", "bots_source", source=source)
+        self._event("link", dict(self.link_info))
+        return {"source": source, "bot_transport": self.link_info["bot_transport"]}
+
     # track assembler: layouts built from catalog pieces (assembler.py)
     def _assembled_geometry(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """(plan in metres, RaceLab shape) of the layout in use, if it was assembled and closes."""
@@ -1564,6 +1577,7 @@ class RaceLabApp:
         "layout.set": _op_layout_set,
         "layout.rule": _op_layout_rule,
         "debug.set": _op_debug_set,
+        "bots.source": _op_bots_source,
         "ops.list": _op_ops_list,
         "debug.status": lambda self, a, c: self.debug.status(),
         "assembler.catalog": lambda self, a, c: piece_catalog(),

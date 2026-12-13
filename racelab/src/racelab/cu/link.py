@@ -520,6 +520,8 @@ class CULink:
         # the Carrera BLE module relays only the stock letters: on it, firmware/hw8 takes the table
         # through the module's F/E stream instead ("E"); a stock V338/V339 has no way around it
         table = "E" if ctl and self._transport == "ble" and custom_hw8(version) else "C"
+        if self._cfg.bot_source == "interface":
+            return None  # the controller interface drives the bots: no CU table
         pref = self._cfg.bot_transport
         if pref == "C":
             return table if ctl else None

@@ -132,13 +132,13 @@ def wait_for(cond, timeout=2.0):
 def make_link():
     links = []
 
-    def make(cu, bot_transport="B", link_transport="sim", **safety):
+    def make(cu, bot_transport="B", link_transport="sim", bot_source="auto", **safety):
         """bot_transport "B" by default: most tests here check the bot module's protocol."""
         events = []
         s = SafetyConfig(**{"heartbeat_ms": 200, "min_bot_interval_ms": 40, **safety})
         link = CULink(cu.connect, transport=link_transport, device=None,
                       conn_cfg=ConnectionConfig(timeout=0.2, reconnect_delay=0.05,
-                                                bot_transport=bot_transport),
+                                                bot_transport=bot_transport, bot_source=bot_source),
                       safety=s, emit=events.append)
         link.start()
         links.append(link)
@@ -749,3 +749,11 @@ def test_c_bot_sent_events(make_link):
     assert sent() == [(2, 9, False), (2, 9, True), (2, 9, False)]
     link.estop()
     assert wait_for(lambda: sent()[-1] == (2, 0, False))
+
+
+def test_bot_source_interface_leaves_the_cu_table_off(make_link):
+    # "interface": the CU link stays up but offers no bot path; "cu" and "auto" choose as before
+    link, _ = make_link(FakeCU(bots=True, version=b"5338"), bot_transport="auto", bot_source="interface")
+    assert link.state == "connected" and link.bot_transport is None and link.bots_supported is False
+    link2, _ = make_link(FakeCU(bots=True, version=b"5338"), bot_transport="auto", bot_source="cu")
+    assert link2.bot_transport == "C"

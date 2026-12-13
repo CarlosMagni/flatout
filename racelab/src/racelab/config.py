@@ -45,6 +45,9 @@ class AppConfig:
     log_level: str = "info"
 
 
+BOT_SOURCES = ("auto", "interface", "cu")
+
+
 @dataclass
 class ConnectionConfig:
     transport: str = "none"  # "none" (chosen in the UI) | "ble" | "serial" | "sim" | "auto"
@@ -56,6 +59,9 @@ class ConnectionConfig:
     # how software drivers reach the cars: "auto" = the stock C table on a V339 CU
     # (no custom firmware needed), else the B command of the bot module; "C" / "B" force one
     bot_transport: str = "auto"
+    # where the bots' throttle goes: "auto" = the interface when connected, else the CU's own link;
+    # "interface" = the controller interface only; "cu" = the CU's link only (C/E/B), interface ignored
+    bot_source: str = "auto"
 
 
 @dataclass
@@ -282,6 +288,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid debug_log: {value!r}")
             cfg.debug_log = value
+        elif key == "bot_source":
+            if value not in BOT_SOURCES:
+                raise ConfigError(f"invalid bot_source: {value!r}")
+            cfg.connection.bot_source = value
         elif key == "record_references":
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid record_references: {value!r}")
@@ -316,6 +326,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[connection] transport: none | auto | ble | serial | sim")
     if cfg.connection.bot_transport not in ("auto", "C", "B"):
         raise ConfigError("[connection] bot_transport: auto | C | B")
+    if cfg.connection.bot_source not in BOT_SOURCES:
+        raise ConfigError("[connection] bot_source: auto | interface | cu")
     if not 300 <= cfg.interface.baud <= 4_000_000:
         raise ConfigError("[interface] baud: a serial rate, e.g. 115200")
     if not 0 <= cfg.safety.max_throttle <= 15:
@@ -393,6 +405,7 @@ def save_overrides(cfg: Config) -> Path:
         "roster": cfg.roster,
         "layout": cfg.layout,
         "debug_log": cfg.debug_log,
+        "bot_source": cfg.connection.bot_source,
         "record_references": cfg.record_references,
         "layout_rules": cfg.layout_rules,
     }

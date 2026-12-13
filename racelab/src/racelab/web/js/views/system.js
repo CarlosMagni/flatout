@@ -144,10 +144,15 @@ export class SystemView {
     this.simBox = h("div.sim-box.hidden", {}, this.drop,
       h("p.note", { text: t("sys.drop_note") }));
     this.chooser = new ConnectChooser({ compact: true });
+    this.sourceSel = h("select.input", { "aria-label": t("sys.source.title"), onchange: () => this.setSource() },
+      ["auto", "interface", "cu"].map((v) => h("option", { value: v, text: t(`sys.source.${v}`) })));
+    this.sourceNow = h("span.faint");
     this.buildInterface();
     this.connPanel = panel(t("sys.connection"), [
       h("dl.kv-list", {}, ...Object.values(rows).map((r) => r.row)), this.simBox,
       h("div.eyebrow", { text: t("sys.change_cu"), style: { margin: "18px 0 10px" } }), this.chooser.el,
+      h("div.eyebrow", { text: t("sys.source.title"), style: { margin: "18px 0 10px" } }),
+      h("div", {}, this.sourceSel, " ", this.sourceNow), h("p.note", { text: t("sys.source.note") }),
       h("div.eyebrow", { text: t("sys.iface.eyebrow"), style: { margin: "18px 0 10px" } }), this.ifaceBox]);
   }
 
@@ -230,6 +235,14 @@ export class SystemView {
     }
   }
 
+  async setSource() {
+    try {
+      await run("bots.source", { source: this.sourceSel.value });
+    } catch {
+      /* toast already shown */
+    }
+  }
+
   async setInterface(port) {
     try {
       await run("interface.set", { port });
@@ -273,6 +286,8 @@ export class SystemView {
     const sim = link.transport === "sim";
     toggle(this.simBox, "hidden", !sim);
     if (state) this.chooser.update(state);
+    if (link.bot_source && document.activeElement !== this.sourceSel) this.sourceSel.value = link.bot_source;
+    setText(this.sourceNow, t("sys.source.now", { now: { C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none") }));
     this.updateInterface(link);
     this.drop.disabled = !online || link.state !== "connected";
   }

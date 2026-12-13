@@ -51,3 +51,18 @@ def test_debug_log_survives_a_restart(tmp_path):
             await stopped(app, client)
 
     run(main())
+
+
+def test_bots_source_op_validates_applies_and_persists(tmp_path):
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            assert app.link_info["bot_source"] == "auto"
+            assert not (await op(client, "bots.source", source="nope"))["ok"]
+            r = await op(client, "bots.source", source="cu")
+            assert r["ok"] and r["result"]["source"] == "cu" and app.link_info["bot_source"] == "cu"
+        finally:
+            await stopped(app, client)
+        assert load_config(None, data_dir=str(tmp_path)).connection.bot_source == "cu"
+
+    run(main())
