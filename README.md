@@ -25,7 +25,24 @@ Race management and software drivers ("bots") for **Carrera Digital 124/132** sl
   (car positions from IMUs in the cars, ESP32 + MPU-6050, fused with the CU's crossings),
   [`trackloc`](trackloc/README.md) (camera tracking).
 
-Next: one ESP-NOW network for the CU and the cars instead of the Carrera Bluetooth module
+### The Carrera Bluetooth module is a filter
+
+The AppConnect module (item 30369) is not a transparent cable: it only lets through what the Carrera app
+uses. Measured on a hardware 8 CU (2026-12-14):
+
+- **Letters**: it relays only `0 ? : = G J T E`. Every other command, including the bot commands `C` and
+  `B`, is silently dropped. Each frame is re-packed with the module's own parameter count and checksum.
+- **One command at a time**, ~127 ms per exchange; whatever arrives meanwhile is dropped.
+- **Its update channel** (`F` blocks then `E`) is the only way to carry arbitrary bytes: the blocks are
+  accepted only after a bare `G` (an `F` before it hangs the module until a power cycle), and the CU
+  receives them as one `E` frame. The module sends a frame's parameters only once the CU has echoed its
+  letter.
+
+So over this module our hw8 firmware takes the bot table as `E` + "A" + the table (~470 ms from command to
+car, against 64 ms through the Pico interface). Details: [`docs/protocol.md`](docs/protocol.md) section 7,
+[`firmware/hw8/README.md`](firmware/hw8/README.md).
+
+Next: one ESP-NOW network for the CU and the cars instead of this module
 ([design draft](docs/superpowers/specs/2026-12-14-cu-espnow-design.md)).
 
 ## Install
