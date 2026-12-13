@@ -24,6 +24,21 @@ log = logging.getLogger(__name__)
 G = 9.80665
 
 
+def _rotation_to_z(u: tuple) -> tuple:
+    """Rotation matrix (rows) turning the unit vector u onto +z by the shortest way (Rodrigues)."""
+    vx, vy, c = u[1], -u[0], u[2]  # v = u x z
+    if c < -0.999:
+        return ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))  # upside down: half turn about x
+    f = 1.0 / (1.0 + c)
+    return ((1.0 - vy * vy * f, vx * vy * f, vy),
+            (vx * vy * f, 1.0 - vx * vx * f, -vx),
+            (-vy, vx, 1.0 - (vx * vx + vy * vy) * f))
+
+
+def _apply(r: tuple, x) -> tuple:
+    return tuple(sum(r[i][j] * x[j] for j in range(3)) for i in range(3))
+
+
 class Node:
     """One IMU node: raw -> SI with its axis signs, gyro bias learnt while the car stands still,
     node clock -> host clock, link statistics."""
@@ -31,7 +46,8 @@ class Node:
     def __init__(self, node: int) -> None:
         self.node = node
         self.bias = [0.0, 0.0, 0.0]
-        self.abias = [0.0, 0.0]  # accel x, y offset, learnt with the gyro bias
+        self.up = (0.0, 0.0, 1.0)  # gravity direction in the chip's axes, learnt while the car stands still
+        self.rot = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))  # chip -> level car axes
         self.last_seq: int | None = None
         self.lost = self.n = 0
         self.rx: deque[float] = deque()
@@ -83,14 +99,24 @@ class Node:
         if self.still:
             k = min(1.0, dt / p.bias_tau_s)
             self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
-            self.abias = [b + (x - b) * k for b, x in zip(self.abias, a[:2])]
-        a = (a[0] - self.abias[0], a[1] - self.abias[1], a[2])
-        return self.clock.to_local(self.t_node, p.link_latency_s), a, tuple(g - b for g, b in zip(graw, self.bias))
+            self.level(a, 1.0 if self.still_t - dt < p.still_min_s and self.up == (0.0, 0.0, 1.0) else k)
+        g = tuple(g - b for g, b in zip(graw, self.bias))
+        return self.clock.to_local(self.t_node, p.link_latency_s), _apply(self.rot, a), _apply(self.rot, g)
+
+    def level(self, a: tuple, k: float) -> None:
+        """Standing car: its gravity is the vertical. However the chip sits (tilted on its mount), accel and gyro
+        are turned so that z is up and x stays as close as it can to the chip's x (the car's forward)."""
+        n = math.sqrt(sum(x * x for x in a))
+        u = [b + (x / n - b) * k for b, x in zip(self.up, a)]
+        n = math.sqrt(sum(x * x for x in u))
+        self.up = tuple(x / n for x in u)
+        self.rot = _rotation_to_z(self.up)
 
     def info(self, now: float, slot: int | None) -> dict:
         return {"node": self.node, "slot": slot, "rate_hz": len(self.rx), "lost": self.lost, "n": self.n,
                 "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
-                "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias], "accel_bias": [round(b, 3) for b in self.abias],
+                "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias],
+                "tilt_deg": round(math.degrees(math.acos(max(-1.0, min(1.0, self.up[2])))), 1),
                 "still": self.still, **self._vib()}
 
     def _vib(self) -> dict:
