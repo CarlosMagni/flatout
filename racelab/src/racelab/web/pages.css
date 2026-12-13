@@ -729,3 +729,15 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .crop-canvas { max-width: 100%; border-radius: var(--r); cursor: crosshair; touch-action: none; background: var(--raised); align-self: flex-start; }
 .crop-slider input { width: 100%; }
 .rec-link .car-thumb { width: 36px; height: 26px; }
+
+/* system: sub-blocks of the connection panels */
+.sys-sub { margin: 18px 0 10px; }
+.sys-lead { margin: 0 0 8px; }
+.sys-more { margin-top: 6px; border-top: 1px solid var(--line); }
+.sys-more summary, .sys-log > summary { cursor: pointer; color: var(--text-2); font-size: 12px; padding: 8px 0; }
+.sys-log > summary { display: flex; align-items: center; gap: 10px; list-style: none; padding: 14px 16px; }
+.sys-log > summary h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.sys-log:not([open]) > summary { padding-bottom: 14px; }
+.sys-log > summary::before { content: "▸"; color: var(--text-3); }
+.sys-log[open] > summary::before { content: "▾"; }
+.sys-log > summary:focus-visible, .sys-more summary:focus-visible { outline: 2px solid var(--text-2); outline-offset: 2px; }

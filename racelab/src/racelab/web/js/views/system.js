@@ -3,10 +3,9 @@
 import { IDLE_STATES, h, inkOn, setText, toggle, wallTime } from "../dom.js";
 import { LANGUAGES, lang, locale, logText, setLang, t } from "../i18n.js";
 import { onEvent, readJson, request, store, writeJson } from "../store.js";
-import { Segmented, Stepper, Toggle, confirmModal, copyText, fillConnectors, panel, run, toast } from "../ui/components.js";
+import { Segmented, Stepper, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { FirmwarePanel } from "./firmware.js";
 import { ConnectChooser } from "./connect.js";
-import { HwTestPanel } from "./hwtest.js";
 
 const TRANSPORT = {
   ble: t("sys.transport.ble"), serial: t("sys.transport.serial"), sim: t("sys.transport.sim"), none: t("sys.transport.none"),
@@ -40,20 +39,6 @@ const REFUSED = /^[GEFCB]/; // bootloader, firmware, CU settings, bots
 const CONSOLE_MAX = 300;
 const LOG_MAX = 200;
 const GARAGE_KEY = "racelab.garage";
-// minimal example with the real client (racelab/client); the URL is this page's
-function pythonSnippet(url, token) {
-  return `import asyncio
-from racelab.client import RaceLabClient
-
-async def main():
-    async with RaceLabClient("${url}", agent="${t("api.snippet_agent")}"${token ? ', token="…"' : ""}) as c:
-        await c.claim(0, free=True)        # ${t("api.snippet_claim")}
-        for _ in range(40):
-            await c.act(0, throttle=6)     # ${t("api.snippet_act")}
-            await asyncio.sleep(0.25)
-
-asyncio.run(main())`;
-}
 
 // ------------------------------------------------------------ small helpers
 
@@ -84,20 +69,17 @@ export class SystemView {
     this.buildButtons();
     this.buildGarage();
     this.buildConsole();
-    this.buildApi();
     this.buildUpdate();
     this.buildConnectors();
     this.buildLog();
     this.fwPanel = new FirmwarePanel();
-    this.hwPanel = new HwTestPanel();
     this.buildFoot();
 
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
-        h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.consolePanel),
-        h("div.sys-col", {}, this.updatePanel, this.apiPanel, this.connectorsPanel, this.fwPanel.el)),
-      this.hwPanel.el,
+        h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.updatePanel),
+        h("div.sys-col", {}, this.botsPanel, this.ifacePanel, this.connectorsPanel, this.fwPanel.el, this.consolePanel)),
       this.logPanel,
       this.foot));
 
@@ -109,7 +91,6 @@ export class SystemView {
 
   destroy() {
     this.off.forEach((f) => f());
-    this.hwPanel.destroy();
     // the raw trace must not keep running once the screen is left
     if (this.tracing) request("subscribe", { raw: false }).catch(() => {});
   }
@@ -122,7 +103,6 @@ export class SystemView {
     this.applyMeta();
     this.renderLog();
     this.fwPanel.hello();
-    this.hwPanel.hello();
   }
 
   // ------------------------------------------------------------ connection
@@ -146,14 +126,21 @@ export class SystemView {
     this.chooser = new ConnectChooser({ compact: true });
     this.sourceSel = h("select.input", { "aria-label": t("sys.source.title"), onchange: () => this.setSource() },
       ["auto", "interface", "cu"].map((v) => h("option", { value: v, text: t(`sys.source.${v}`) })));
-    this.sourceNow = h("span.faint");
+    this.sourceNow = h("span");
     this.buildInterface();
+    // three blocks, each with its own title: CU link, bots source, controller interface
+    const diag = h("details.sys-more", {}, h("summary", { text: t("sys.diag") }),
+      h("dl.kv-list", {}, rows.rtt.row, rows.rate.row, rows.queue.row, rows.error.row));
     this.connPanel = panel(t("sys.connection"), [
-      h("dl.kv-list", {}, ...Object.values(rows).map((r) => r.row)), this.simBox,
-      h("div.eyebrow", { text: t("sys.change_cu"), style: { margin: "18px 0 10px" } }), this.chooser.el,
-      h("div.eyebrow", { text: t("sys.source.title"), style: { margin: "18px 0 10px" } }),
-      h("div", {}, this.sourceSel, " ", this.sourceNow), h("p.note", { text: t("sys.source.note") }),
-      h("div.eyebrow", { text: t("sys.iface.eyebrow"), style: { margin: "18px 0 10px" } }), this.ifaceBox]);
+      h("dl.kv-list", {}, rows.state.row, rows.transport.row, rows.device.row, rows.version.row), diag, this.simBox,
+      h("div.eyebrow.sys-sub", { text: t("sys.change_cu") }), this.chooser.el]);
+    const sourceRow = kv(t("sys.source.used"));
+    sourceRow.value.append(this.sourceNow);
+    this.botsPanel = panel(t("sys.source.title"), [
+      h("p.note.sys-lead", { text: t("sys.source.note") }),
+      h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row)]);
+    this.botsPanel.querySelector("dd").append(this.sourceSel);
+    this.ifacePanel = panel(t("sys.iface.eyebrow"), [this.ifaceBox]);
   }
 
   // the controller interface (racelab/drive/, docs/controller-interface.md): hardware on a controller
@@ -287,7 +274,7 @@ export class SystemView {
     toggle(this.simBox, "hidden", !sim);
     if (state) this.chooser.update(state);
     if (link.bot_source && document.activeElement !== this.sourceSel) this.sourceSel.value = link.bot_source;
-    setText(this.sourceNow, t("sys.source.now", { now: { C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none") }));
+    setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
     this.updateInterface(link);
     this.drop.disabled = !online || link.state !== "connected";
   }
@@ -424,37 +411,6 @@ export class SystemView {
     this.line(msg.dir === "rx" ? "rx" : "tx", msg.data, msg.dir === "rx" ? "rx" : "tx");
   }
 
-  // ------------------------------------------------------------ API
-
-  buildApi() {
-    const ws = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
-    const rest = `${location.origin}/api`;
-    const copyRow = (label, text) => {
-      const btn = h("button.btn.ghost.sm", { type: "button", "aria-label": t("api.copy_aria", { label }) }, t("common.copy"));
-      btn.addEventListener("click", () => copyText(text, btn));
-      return h("div.copy-row", {}, h("span.eyebrow", { text: label }), h("div.copy-line", {}, h("code.mono", { text }), btn));
-    };
-    this.wsUrl = ws;
-    this.snippet = pythonSnippet(ws, false);
-    this.pyCode = h("code.mono", { text: this.snippet });
-    const pyBtn = h("button.btn.ghost.sm", { type: "button", "aria-label": t("api.python_copy_aria") }, t("common.copy"));
-    pyBtn.addEventListener("click", () => copyText(this.snippet, pyBtn));
-    this.apiMode = h("span");
-    this.apiDeadman = h("span");
-    this.apiAuth = h("span");
-    this.apiAuthItem = h("li.hidden", {}, this.apiAuth);
-    this.apiPanel = panel(t("sys.api"), [
-      copyRow("WebSocket", ws),
-      copyRow("REST", rest),
-      h("div.copy-row", {}, h("div.copy-head", {}, h("span.eyebrow", { text: t("api.python") }), pyBtn),
-        h("pre.code", {}, this.pyCode)),
-      h("ul.api-notes", {},
-        h("li", {}, this.apiMode),
-        h("li", {}, this.apiDeadman),
-        this.apiAuthItem),
-    ]);
-  }
-
   // ------------------------------------------------------------ update (update.py)
 
   buildUpdate() {
@@ -517,7 +473,10 @@ export class SystemView {
 
   buildLog() {
     this.feed = h("ul.feed.log");
-    this.logPanel = h("section.panel.sys-panel", {}, h("div.panel-head", {}, h("h2", { text: t("sys.log") })), this.feed);
+    // collapsed: a plain timestamped list is noise until something needs explaining
+    this.logPanel = h("details.panel.sys-panel.sys-log", {},
+      h("summary.panel-head", {}, h("h2", { text: t("sys.log") }), h("span.faint", { text: t("sys.log.hint") })),
+      h("div.panel-body", {}, this.feed));
     this.renderLog();
   }
 
@@ -546,13 +505,6 @@ export class SystemView {
     const meta = store.meta;
     if (!meta) return;
     this.metaRef = meta;
-    const ms = meta.safety?.deadman_ms ?? 600;
-    setText(this.apiDeadman, t("api.deadman", { ms }));
-    this.snippet = pythonSnippet(this.wsUrl, !!meta.api?.auth);
-    setText(this.pyCode, this.snippet);
-    toggle(this.apiAuthItem, "hidden", !meta.api?.auth);
-    setText(this.apiAuth, t("api.auth"));
-
     setText(this.footVersion, `RaceLab ${meta.version ? "v" + meta.version : ""}`.trim());
     setText(this.footConfig, meta.config_file || t("foot.config_none"));
     setText(this.footData, meta.data_dir || "—");
@@ -604,7 +556,6 @@ export class SystemView {
     if (this.metaRef !== store.meta) this.applyMeta();
     this.updateLink(state);
     this.fwPanel.update(state);
-    this.hwPanel.update(state);
     this.updateUpdate(state.update);
     fillConnectors(this.connectorChips, state.connectors);
     toggle(this.connectorHint, "hidden", !!state.connectors?.length);
@@ -628,8 +579,6 @@ export class SystemView {
       this.traceToggle.input.checked = false;
       request("subscribe", { raw: false }).catch(() => {});
     }
-
-    setText(this.apiMode, advanced ? t("api.mode_advanced") : t("api.mode_classic"));
   }
 }
 
