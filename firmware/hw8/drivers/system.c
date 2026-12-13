@@ -54,7 +54,7 @@ static void clock_init(void)
         ;
 }
 
-/* Shutdown: only NRST or a power cycle leaves it. Pins float there, so the PWR pulls hold the
+/* Shutdown: only NRST, a power cycle or the Speed key (WKUP6, below) leaves it. Pins float there, so the PWR pulls hold the
  * safe levels (rails off, lamps off). */
 static void hold_pin(uint8_t pin, bool high)
 {
@@ -78,6 +78,12 @@ __attribute__((noreturn)) static void shutdown(void)
     hold_pin(BOARD_PANEL_POWER, !BOARD_PANEL_POWER_ACTIVE_HIGH);
     hold_pin(BOARD_CTRL_SYNC, BOARD_CTRL_SYNC_IDLE_HIGH);
     hold_pin(BOARD_START_PULSE, !BOARD_START_PULSE_ACTIVE_HIGH);
+#if BOARD_BTN_SPEED == BOARD_PIN(B, 5)
+    /* the Speed key is on WKUP6, the only key on a wake-up pin: pressing it restarts the CU */
+    hold_pin(BOARD_BTN_SPEED, true);            /* its pull-up, the key pulls it low */
+    PWR->CR4 |= PWR_CR4_WP6;                    /* wake on low */
+    PWR->CR3 |= PWR_CR3_EWUP6;
+#endif
     PWR->CR3 |= PWR_CR3_APC;
     PWR->CR1 |= PWR_CR1_DBP;
     TAMP->BKP0R = STANDBY_MAGIC;

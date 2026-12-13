@@ -123,8 +123,8 @@ over the Carrera BLE module (OTA). Bench findings, the details are in the code c
 ## Not done yet
 
 - Wired controllers: lane buttons (PC6/PC7?), empty-socket reading, throttle law.
-- Current sense (PB2) calibration and a real short-circuit test; wake by key from standby; lap
-  counter and start pulse pins.
+- Current sense (PB2) calibration and a real short-circuit test; lap counter and start pulse
+  pins. (Standby: the Speed key, on WKUP6, wakes the CU; frames from an app keep it awake.)
 - Mute as a user setting; the 8339's own startup tune (ours is a stand-in).
 - A port runner for `tests/v339_diff/` (play the same scenarios on the host build and diff them
   against the V339 recordings): the recordings exist, the comparison is not written.

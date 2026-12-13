@@ -83,6 +83,8 @@
 #define BOARD_TRACK_INRUSH_MS 8          /* after power-on only the hard limit applies (V339: one word). TODO measure */
 #define BOARD_TRACK_HARD_LIMIT_MA (2 * BOARD_TRACK_LIMIT_MA)  /* instant cut, even during inrush. TODO measure */
 #define BOARD_TRACK_TRIP_SAMPLES 1       /* samples over the limit within 1 ms before the cut; raise if rail edges trip it. TODO measure */
+#define BOARD_TRACK_TRIP_MS 5            /* ticks over the limit in a row before the cut */
+#define BOARD_TRACK_HARD_MS 3            /* ticks over the hard limit in a row before the cut */
 #define BOARD_TRACK_COLLAPSE_MS 10       /* rail sense under half its average this many ms in a row = short circuit */
 #define BOARD_RAIL_SENSE_MIN_RAW 1000    /* or under this */
 #define BOARD_ADC_SAMPLE_TIME 6          /* ADC SMPR code 0..7 = 1.5..160.5 cycles at 16 MHz (6 = 79.5, for pots). TODO measure */

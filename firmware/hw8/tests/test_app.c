@@ -567,6 +567,17 @@ static void test_ctl_table(void)        /* docs/bot-protocol.md example and its 
     CHECK(n[0] == 15 && w_thr[1] == 7 && w_sw[1] == 1);
 }
 
+static void test_host_keeps_awake(void)   /* ours: any frame from the app reloads the idle timeout */
+{
+    boot(true);
+    cu.idle = 5;
+    ask("?");
+    CHECK(cu.idle == IDLE_CYCLES);
+    cu.idle = 5;
+    ask("X");                           /* unknown letter: `#`, no reload */
+    CHECK(cu.idle <= 5);
+}
+
 static void test_ctl_stream(void)       /* the same table as "EA" + one char per address (BLE module) */
 {
     static const uint8_t thr[6] = { 7, 8, 5, 12, 0, 15 };
@@ -700,6 +711,7 @@ int main(int argc, char **argv)
     test_t_quirk();
     test_ctl_table();
     test_ctl_stream();
+    test_host_keeps_awake();
     test_stall();
     test_fault();
     test_senses();

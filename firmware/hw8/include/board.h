@@ -151,10 +151,15 @@
 /* ---- added by the drivers -------------------------------------------------------------------- */
 
 /* track current (shunt R49); V339 judges a voltage drop once per word instead (physical 6.2) */
-#define BOARD_TRACK_INRUSH_MS 8          /* after power-on only the hard limit applies (V339: one word). TODO measure */
-#define BOARD_TRACK_HARD_LIMIT_MA (2 * BOARD_TRACK_LIMIT_MA)  /* instant cut, even during inrush. TODO measure */
-#define BOARD_TRACK_TRIP_SAMPLES 1       /* samples over the limit within 1 ms before the cut; raise if rail edges trip it. TODO measure */
-#define BOARD_TRACK_COLLAPSE_MS 10       /* rail sense under half its average this many ms in a row = short circuit
+/* Bench 2026-12-14: with 1 sample / 8 ms / 10 ms the CU cut in a loop on every recharge spike (a car
+ * with a 100 uF capacitor, a controller charger plugged on the track, the cars after each re-power,
+ * a lab supply in current limit): a short now has to last. The shunt is still not calibrated. */
+#define BOARD_TRACK_INRUSH_MS 50         /* after power-on only the hard limit applies (V339: one word). TODO measure */
+#define BOARD_TRACK_HARD_LIMIT_MA (2 * BOARD_TRACK_LIMIT_MA)  /* cut even during inrush... TODO measure */
+#define BOARD_TRACK_HARD_MS 3            /* ...when exceeded in this many 1 ms ticks in a row (a spike < 1 ms can straddle two) */
+#define BOARD_TRACK_TRIP_SAMPLES 1       /* samples over the limit for a 1 ms tick to count as over */
+#define BOARD_TRACK_TRIP_MS 5            /* ticks over the limit in a row before the cut */
+#define BOARD_TRACK_COLLAPSE_MS 30       /* rail sense under half its average this many ms in a row = short circuit
                                           * (> the 7.6 ms word cycle: deliberate cuts never last that long). TODO measure */
 #define BOARD_RAIL_SENSE_MIN_RAW 1000    /* rail sense below this (12-bit) counts as collapsed too, whatever its average:
                                           * powering into a short with the sense after the switch. Too high fails closed

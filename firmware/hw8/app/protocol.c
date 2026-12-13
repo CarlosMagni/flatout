@@ -55,7 +55,9 @@ void serial_rx(uint32_t now)
             } else {
                 put("#", 1);
                 cu.rx_state = RX_IDLE;
+                break;
             }
+            idle_reload();           /* ours, not V339: a connected app (RaceLab polls) keeps the CU awake */
             break;
         case RX_PARAMS:
             if (cu.rx_len == sizeof cu.rx_buf) {

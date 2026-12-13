@@ -344,9 +344,16 @@ int main(void)
     /* ---- overcurrent ---- */
     hal_track_power(true);
     assert(track_on && pin_level[BOARD_TRACK_POWER] && irq_on[ADC1_IRQn] && !primask);
-    adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler();                    /* over the limit during inrush: kept */
+    adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();      /* over the limit during inrush: kept */
     assert(track_on && !hal_track_fault());
-    adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler();                    /* hard limit: cut even during inrush */
+    adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler(); track_tick();      /* a capacitor's recharge spike over the hard */
+    adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler(); track_tick();      /* limit, straddling two 1 ms ticks, then */
+    track_tick();                                                  /* normal: kept */
+    assert(track_on && !hal_track_fault());
+    for (int i = 0; i < BOARD_TRACK_HARD_MS; i++) {                /* hard limit held: cut even during inrush */
+        assert(track_on);
+        adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler(); track_tick();
+    }
     assert(!track_on && hal_track_fault() && !irq_on[ADC1_IRQn] && !pin_level[BOARD_RAIL_DATA]);
     hal_track_power(true);                                         /* refused while latched */
     assert(!track_on && !pin_level[BOARD_TRACK_POWER]);
@@ -354,7 +361,15 @@ int main(void)
     assert(!hal_track_fault() && !track_on);
     hal_track_power(true);
     for (int i = 0; i < BOARD_TRACK_INRUSH_MS; i++) track_tick();
-    adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler();                    /* after the blanking: normal limit cuts */
+    for (int i = 0; i < BOARD_TRACK_TRIP_MS - 1; i++) {            /* after the blanking: a spike shorter than */
+        adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();  /* BOARD_TRACK_TRIP_MS is kept... */
+    }
+    track_tick();
+    assert(track_on && !hal_track_fault());
+    for (int i = 0; i < BOARD_TRACK_TRIP_MS; i++) {                /* ...held that long, the normal limit cuts */
+        assert(track_on);
+        adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();
+    }
     assert(!track_on && hal_track_fault());
     hal_track_fault_clear();
     track_armed = false;                                           /* shunt not mapped / not calibrated */

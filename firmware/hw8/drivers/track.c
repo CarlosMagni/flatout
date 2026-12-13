@@ -54,6 +54,8 @@ static volatile bool track_fault;
 static bool track_armed;             /* overcurrent watchdogs running: no power without */
 static volatile uint16_t blank_ms;   /* inrush time left */
 static volatile uint8_t trip_hits;   /* shunt samples over the limit in this ms */
+static volatile bool hard_hit;       /* a sample over the hard limit in this ms */
+static uint8_t over_ms, hard_ms;     /* ms in a row with such samples (track_tick) */
 static uint32_t sense_avg;           /* rail sense average x32 */
 static uint8_t collapse_ms;          /* ms in a row with the rail sense under half its average */
 
@@ -213,7 +215,22 @@ void ADC1_IRQHandler(void)
 {
     uint32_t f = ADC1->ISR & (ADC_ISR_AWD3 | ADC_ISR_AWD2);
     ADC1->ISR = f;
-    if ((f & ADC_ISR_AWD2) || ((f & ADC_ISR_AWD3) && !blank_ms && ++trip_hits >= BOARD_TRACK_TRIP_SAMPLES))
+    if (f & ADC_ISR_AWD2)
+        hard_hit = true;
+    if ((f & ADC_ISR_AWD3) && !blank_ms && trip_hits < 255u)
+        trip_hits++;                    /* judged in track_tick: a capacitor's recharge spike (a car, a
+                                         * charger: 10-25 A for ~0.1 ms) must not cut, a short lasts */
+}
+
+static uint8_t inc(uint8_t n) { return n < 255u ? (uint8_t)(n + 1u) : n; }
+
+static void overcurrent_check(void)    /* 1 ms: limits held for BOARD_TRACK_TRIP_MS / _HARD_MS in a row */
+{
+    over_ms = trip_hits >= BOARD_TRACK_TRIP_SAMPLES ? inc(over_ms) : 0;
+    hard_ms = hard_hit ? inc(hard_ms) : 0;
+    trip_hits = 0;
+    hard_hit = false;
+    if (track_on && (over_ms >= BOARD_TRACK_TRIP_MS || hard_ms >= BOARD_TRACK_HARD_MS))
         trip();
 }
 
@@ -240,7 +257,7 @@ void track_init(void)
 
 void track_tick(void)
 {
-    trip_hits = 0;
+    overcurrent_check();
     collapse_check();
     if (blank_ms)
         blank_ms--;
@@ -262,6 +279,8 @@ void hal_track_power(bool on)
     } else if (track_armed && !track_on && !track_fault) {   /* refused while a fault is latched or unprotected */
         blank_ms = BOARD_TRACK_INRUSH_MS;
         trip_hits = 0;
+        hard_hit = false;
+        over_ms = hard_ms = 0;
         ADC1->ISR = ADC_ISR_AWD3 | ADC_ISR_AWD2;
         NVIC_ClearPendingIRQ(ADC1_IRQn);
         NVIC_EnableIRQ(ADC1_IRQn);
