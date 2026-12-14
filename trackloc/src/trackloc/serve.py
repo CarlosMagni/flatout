@@ -45,7 +45,7 @@ import numpy as np
 from aiohttp import web
 
 from . import preview as pv
-from .actions import Ctx, TracklocError, connect_link, do_calibrate, do_identify, do_map, do_record, do_run, slots_of
+from .actions import RACELAB_DATA, Ctx, TracklocError, connect_link, do_calibrate, do_identify, do_map, do_record, do_run, slots_of
 from .preview import ALLOWED_HOSTS, Preview
 
 log = logging.getLogger("trackloc.serve")
@@ -1433,7 +1433,7 @@ def make_app(sv: Serve) -> web.Application:
 
 def run_serve(args: argparse.Namespace) -> int:
     lang = args.lang or ("fr" if os.environ.get("LANG", "").lower().startswith("fr") else "en")
-    out_dir = Path(args.out_dir) if args.out_dir else Path.home() / ".racelab" / "trackloc" / "serve"
+    out_dir = Path(args.out_dir) if args.out_dir else RACELAB_DATA / "trackloc" / "serve"
     sv = Serve(args, lang, out_dir)
     if args.map:
         try:

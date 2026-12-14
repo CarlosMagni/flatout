@@ -209,7 +209,8 @@ class RaceLabApp:
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
-        self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "")
+        self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "",
+                                    data_dir=cfg.data_path)
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}

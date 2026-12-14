@@ -13,6 +13,7 @@ import importlib
 import importlib.metadata
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -104,8 +105,10 @@ def is_installed(dist: str) -> bool:
 class PluginRunner:
     """Installs plugins, starts / stops the process ones; their output goes to <log_dir>/<id>.log."""
 
-    def __init__(self, manifests: dict[str, Manifest], log_dir: Path, port: int, token: str = ""):
+    def __init__(self, manifests: dict[str, Manifest], log_dir: Path, port: int, token: str = "",
+                 data_dir: Path | None = None):
         self.manifests = manifests
+        self.data_dir = data_dir  # passed to the plugins (RACELAB_DATA_DIR): their files stay with this RaceLab's
         self.log_dir = log_dir
         self.port = port
         self.token = token
@@ -156,8 +159,9 @@ class PluginRunner:
             raise RuntimeError(f"{pid} is not installed")
         self.log_dir.mkdir(parents=True, exist_ok=True)
         with open(self.log_dir / f"{pid}.log", "w", encoding="utf-8") as out:
+            env = {**os.environ, **({"RACELAB_DATA_DIR": str(self.data_dir)} if self.data_dir else {})}
             self.procs[pid] = subprocess.Popen(self.command(pid), stdout=out, stderr=subprocess.STDOUT,
-                                               stdin=subprocess.DEVNULL)
+                                               stdin=subprocess.DEVNULL, env=env)
 
     def stop(self, pid: str) -> None:
         proc = self.procs.pop(pid, None)

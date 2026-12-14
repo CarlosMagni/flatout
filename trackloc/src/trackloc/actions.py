@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -54,8 +55,12 @@ def slots_of(text: str) -> tuple[int, ...]:
     return tuple(int(x) for x in text.split(",") if x.strip() != "")
 
 
+# RaceLab's data folder: the one of the RaceLab that started this program (RACELAB_DATA_DIR), else ~/.racelab
+RACELAB_DATA = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expanduser()
+
+
 def data_dir(name: str) -> Path:
-    return Path.home() / ".racelab" / "trackloc" / (time.strftime("%Y%m%d-%H%M%S") + "-" + name)
+    return RACELAB_DATA / "trackloc" / (time.strftime("%Y%m%d-%H%M%S") + "-" + name)
 
 
 # ----------------------------------------------------------------------------- shared pieces
@@ -392,7 +397,7 @@ def do_map(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------- calibrate (the circuit drawn in RaceLab)
 
-PLAN_MAP = Path.home() / ".racelab" / "trackloc" / "plan_map.json"  # where `calibrate` writes, and `run` looks, by default
+PLAN_MAP = RACELAB_DATA / "trackloc" / "plan_map.json"  # where `calibrate` writes, and `run` looks, by default
 
 
 def do_calibrate(args: argparse.Namespace, ctx: Ctx) -> dict[str, Any]:

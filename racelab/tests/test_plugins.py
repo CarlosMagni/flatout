@@ -317,3 +317,13 @@ def test_the_plugins_are_worked_out_once_per_state(tmp_path, monkeypatch):
             await stopped(app, client)
 
     run(main())
+
+
+def test_a_plugin_gets_the_racelab_data_folder(tmp_path):
+    found = plugins.discover()
+    runner = plugins.PluginRunner(found, tmp_path / "logs", 8130, data_dir=tmp_path / "data")
+    runner.installed["camera"] = True
+    runner.command = lambda pid: [sys.executable, "-c", "import os; print(os.environ['RACELAB_DATA_DIR'])"]
+    runner.start("camera")
+    runner.procs["camera"].wait(5)
+    assert (tmp_path / "logs" / "camera.log").read_text().strip() == str(tmp_path / "data")

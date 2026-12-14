@@ -1,14 +1,16 @@
-"""Every tunable of the add-on, in one dataclass, saved to ~/.racelab/addons/imu_fusion.json."""
+"""Every tunable of the add-on, in one dataclass, saved to <RaceLab data>/addons/imu_fusion.json."""
 
 from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import MISSING, asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-PATH = Path.home() / ".racelab" / "addons" / "imu_fusion.json"
+# the data folder of the RaceLab that started this program (RACELAB_DATA_DIR), else ~/.racelab
+PATH = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expanduser() / "addons" / "imu_fusion.json"
 
 
 @dataclass
