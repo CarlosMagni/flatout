@@ -1,6 +1,7 @@
 # RaceLab plugins: a race app, customised by plugins (design)
 
-Status: approach A chosen by the owner on 2026-12-14. This document is for whoever builds it.
+Status: approach A chosen by the owner on 2026-12-14. Phase 1 done (commits 2fdc4a4..2d9a2aa). Phase 2 planned
+(`docs/superpowers/plans/2026-12-14-plugins-phase2.md`), **on hold** by the owner's choice (2026-12-14); not started in the code.
 
 ## Intent
 
