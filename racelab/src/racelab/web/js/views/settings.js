@@ -52,7 +52,6 @@ export class SettingsView {
   constructor(root) {
     this.root = root;
     this.sig = null;
-    this.liveDirty = false;
     this.list = readControllers();
     this._meter = null;
     this._capture = null;
@@ -149,7 +148,7 @@ export class SettingsView {
     const mem = readJson(LIVE_KEY, {});
     this.liveSliders = {};
     this.liveRecal = {};
-    this.liveDirty = false;
+    this.liveGo = {};
     const rows = LIVE_FIELDS.map((f) => {
       const start = String(mem[f.id] ?? f.def);
       const value = h("output.live-val", { text: start });
@@ -157,7 +156,7 @@ export class SettingsView {
         type: "range", min: "1", max: "10", step: "1", value: start,
         "aria-label": t(`garage.${f.id}`),
       });
-      slider.addEventListener("input", () => { value.textContent = slider.value; paintFill(slider); sync(); });
+      slider.addEventListener("input", () => { value.textContent = slider.value; paintFill(slider); this.paintPlan(f.id); });
       paintFill(slider);
       // re-sync: move the slider until these lights look like the CU's, then confirm
       const leds = LevelLights();
@@ -170,35 +169,28 @@ export class SettingsView {
       const no = h("button.recal-no", { type: "button", title: t("live.recal_cancel"), onclick: () => this.recalibrate(f.id, false) }, "\u2715");
       const edit = h("div.recal-edit", { hidden: true },
         h("span.recal-hint", { text: t("live.recal_match") }), leds.el, sel, selVal, ok, no);
-      const recal = h("button.recal-btn", { type: "button", title: t("live.recal_tip"), "aria-label": t("live.recal_tip"), onclick: () => this.recalibrate(f.id) }, "\u21bb " + t("live.recal"));
+      const recal = h("button.recal-btn", { type: "button", title: t("live.recal_tip"), "aria-label": t("live.recal_tip"), onclick: () => this.recalibrate(f.id) }, "\u21bb");
+      // each setting is programmed on its own, at the slider's level, changed or not (re-sends it to the car)
+      const go = h("button.btn.sm.primary.live-go", { type: "button", disabled: true, onclick: () => this.liveProgram(f.id) }, t("live.go"));
       this.liveRecal[f.id] = { sel, edit, recal, leds, selVal };
       this.liveSliders[f.id] = slider;
+      this.liveGo[f.id] = go;
       return h("div.live-field", {},
-        h("div.live-row", {}, h("span.live-name", { text: t(`garage.${f.id}`) }), slider, value, recal), edit);
+        h("div.live-row", {}, h("span.live-name", { text: t(`garage.${f.id}`) }), slider, value, go, recal), edit);
     });
-    this.liveGo = h("button.btn.primary", { type: "button", disabled: true, onclick: () => this.liveProgram() }, t("live.go"));
-    this.liveHint = h("p.live-hint");
-    const sync = () => {
-      const mem2 = readJson(LIVE_KEY, {});
-      const dirty = LIVE_FIELDS.filter((f) => Number(this.liveSliders[f.id].value) !== (mem2[f.id] ?? f.def));
-      this.liveDirty = dirty.length > 0;
-      this.liveGo.disabled = !this.liveDirty;
-      setText(this.liveHint, dirty.length
-        ? dirty.map((f) => {
-            const from = mem2[f.id] ?? f.def;
-            const steps = (Number(this.liveSliders[f.id].value) - from + 10) % 10;
-            return t("live.plan", { field: t(`garage.${f.id}`), from, to: this.liveSliders[f.id].value, n: steps });
-          }).join("   \u00b7   ")
-        : t("live.clean"));
-    };
-    this.liveSync = sync;
-    sync();
+    LIVE_FIELDS.forEach((f) => this.paintPlan(f.id));
     this.livePanel = panel(t("sys.live_program"), h("div.car-setup", {},
-      ...rows,
-      h("div.live-actions", {}, this.liveGo, this.liveHint),
       h("p.warn-line", { text: t("live.warn") }),
+      ...rows,
       h("p.note", { text: t("live.note") })));
     return this.livePanel;
+  }
+
+  // what a press on a row's Programmer does, in its tooltip: from the level last set, the key presses
+  paintPlan(field) {
+    const from = readJson(LIVE_KEY, {})[field] ?? LIVE_FIELDS.find((f) => f.id === field).def;
+    const to = Number(this.liveSliders[field].value);
+    this.liveGo[field].title = t("live.plan", { field: t(`garage.${field}`), from, to, n: (to - from + 10) % 10 });
   }
 
   async recalibrate(field, confirm) {
@@ -225,28 +217,23 @@ export class SettingsView {
     r.edit.hidden = true;
     r.recal.classList.remove("on");
     await run("cu.press", { button: "pace" });     // leave the display, nothing validated
-    this.liveSync();
-    this.sig = null;
-    if (store.state) this.update(store.state);
+    this.paintPlan(field);
   }
 
-  async liveProgram() {
+  async liveProgram(field) {
     const mem = readJson(LIVE_KEY, {});
-    const dirty = LIVE_FIELDS.filter((f) => Number(this.liveSliders[f.id].value) !== (mem[f.id] ?? f.def));
-    if (!dirty.length) return;
-    this.liveGo.disabled = true;
-    for (const f of dirty) {
-      const current = mem[f.id] ?? f.def;
-      const level = Number(this.liveSliders[f.id].value);
-      try {
-        await run("car.program_live", { field: f.id, level, current },
-          t("live.done", { field: t(`garage.${f.id}`), from: current, to: level }));
-        mem[f.id] = level;
-        writeJson(LIVE_KEY, mem);
-      } catch { break; /* toast already shown */ }
-    }
-    this.liveSync();
-    this.sig = null;  // force the next update to re-evaluate the button state
+    const current = mem[field] ?? LIVE_FIELDS.find((f) => f.id === field).def;
+    const level = Number(this.liveSliders[field].value);
+    const go = this.liveGo[field];
+    go.disabled = true;
+    try {
+      await run("car.program_live", { field, level, current },
+        t("live.done", { field: t(`garage.${field}`), from: current, to: level }));
+      mem[field] = level;
+      writeJson(LIVE_KEY, mem);
+    } catch { /* toast already shown */ }
+    this.paintPlan(field);
+    this.sig = null;  // the next update re-enables the buttons
     if (store.state) this.update(store.state);
   }
 
@@ -432,11 +419,11 @@ export class SettingsView {
     fillConnectors(this.connectorChips, state.connectors);
     this.paintPlugins(state);
     const padsSig = padList().map((g) => g.id).join("|");
-    const sig = `${state.mode}|${connected}|${busy}|${this.liveDirty}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
+    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
     if (sig === this.sig) return;
     this.sig = sig;
 
-    this.liveGo.disabled = !connected || busy || !this.liveDirty;
+    Object.values(this.liveGo).forEach((b) => { b.disabled = !connected || busy; });
     this.livePanel.classList.toggle("locked", busy);
 
     // the controllers drive through the software drivers: usable only with a
