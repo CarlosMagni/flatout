@@ -188,7 +188,12 @@ class BotCard {
   }
 
   sendThrottle(v) {
-    if (this.bot?.driver !== "manual") return;  // the slot was handed back: the server would refuse it
+    // the slot was handed back, or the bots were switched off (the card is no longer updated then):
+    // the server would refuse it, so nothing goes out and the resend stops
+    if (this.bot?.driver !== "manual" || store.state?.mode !== "advanced") {
+      this.stopKeepalive(); this.held = 0; this.queued = null;
+      return;
+    }
     this.held = v;
     if (v > 0) {
       this.keepalive ||= setInterval(() => {

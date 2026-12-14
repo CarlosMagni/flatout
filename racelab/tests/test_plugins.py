@@ -470,6 +470,9 @@ def test_racelab_bots_failing_at_import_leaves_the_race_working(tmp_path, monkey
         app, client = await started(make_config(tmp_path))
         try:
             assert entry(app.snapshot()["plugins"], "bots")["error"]
+            # a plugin that failed to load ships no screens and is not shown on (no "unknown command" toasts)
+            assert not entry(app.snapshot()["plugins"], "bots")["on"]
+            assert next(m for m in app.meta()["plugins"] if m["id"] == "bots")["web_url"] is None
             assert "practice" in app.meta()["session_types"]
             assert (await op(client, "race.setup", type="practice"))["ok"]
             assert (await op(client, "race.start"))["ok"]

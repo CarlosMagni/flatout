@@ -725,7 +725,8 @@ class RaceLabApp:
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
             "extensions": {"bots": "bots" in load_extensions()},
-            "plugins": [m.texts(self.plugins.installed[pid]) for pid, m in self.plugins.manifests.items()],  # idempotent; shown read-only in System
+            "plugins": [m.texts(self.plugins.installed[pid] and not self.plugin_failed(pid))
+                        for pid, m in self.plugins.manifests.items()],  # idempotent; shown read-only in System
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
@@ -877,7 +878,7 @@ class RaceLabApp:
         off = self._off_session_types()
         if settings.type in off:
             raise OpError(f"this session type needs the {off[settings.type]} plugin, which is off" if off[settings.type]
-                          else "this session type needs a plugin that is not installed")
+                          else "this session type needs a plugin that is not installed or failed to load")
         self.engine.configure(settings)
         if settings.type == "rival":
             self._setup_rival(settings)
@@ -1581,7 +1582,14 @@ class RaceLabApp:
                             else "old_cu" if link["bots_supported"] is False else "wait")
         return out
 
+    def plugin_failed(self, pid: str) -> bool:
+        """An installed python plugin whose import or register(api) failed: no screens, never on."""
+        return (self.plugins.manifests[pid].kind == "python" and pid in self.plugins.install_errors
+                and pid not in self.plugin_apis)
+
     def plugin_on(self, pid: str) -> bool:
+        if self.plugin_failed(pid):
+            return False
         if pid == "bots":  # an old mode_choice cannot show bots on that are not installed
             return self.mode == "advanced" and self.plugins.installed[pid]
         return pid in self.cfg.plugins_on
