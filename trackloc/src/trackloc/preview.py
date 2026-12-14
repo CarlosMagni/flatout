@@ -297,6 +297,9 @@ class Preview:
         self.quality = jpeg_quality
         self.motion = Motion()
         self._lock = threading.Lock()
+        self._fresh = threading.Event()  # a new frame arrived: run() processes it at once
+        self._raw_at = 0.0
+        self.pipeline_ms: float | None = None  # frame arrival -> JPEG ready, smoothed
         self._raw: np.ndarray | None = None
         self._raw_seq = self._done_seq = 0
         self._arrivals: deque[float] = deque(maxlen=30)
@@ -317,8 +320,10 @@ class Preview:
         with self._lock:
             self._raw = image
             self._raw_seq += 1
+            self._raw_at = time.monotonic()  # when it reached us (the pipeline delay is measured from here)
             self.frames += 1
             self._arrivals.append(time.monotonic() if t is None else t)
+        self._fresh.set()
 
     def set_model(self, model: MapModel | None) -> None:
         """Draw this map's lanes from now on (a map just built by `serve`)."""
@@ -369,22 +374,30 @@ class Preview:
         with self._lock:
             if self._raw is None or self._raw_seq == self._done_seq:
                 return False
-            image, self._done_seq = self._raw, self._raw_seq
+            image, self._done_seq, arrived = self._raw, self._raw_seq, self._raw_at
         out, st = self.process(image, self.measured_fps())
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
         if ok:
+            ms = (time.monotonic() - arrived) * 1000
+            self.pipeline_ms = ms if self.pipeline_ms is None else self.pipeline_ms * 0.9 + ms * 0.1
+            st = dict(st, pipeline_ms=round(self.pipeline_ms, 1))
             with self._lock:
                 self._jpeg, self._status, self._seq = bytes(buf), st, self._seq + 1
         return True
 
     def run(self, stop: threading.Event) -> None:
-        nxt = time.monotonic()
+        """Process each new frame as soon as it arrives (no fixed tick: a tick adds up to one period of delay),
+        never faster than `period`."""
+        last = 0.0
         while not stop.is_set():
+            if not self._fresh.wait(0.2):
+                continue
+            self._fresh.clear()
+            wait = last + self.period - time.monotonic()
+            if wait > 0:
+                stop.wait(wait)
+            last = time.monotonic()
             self.step()
-            nxt += self.period
-            stop.wait(max(0.0, nxt - time.monotonic()))
-            if nxt < time.monotonic() - 1.0:
-                nxt = time.monotonic()
 
     def latest(self) -> tuple[bytes, int]:
         with self._lock:
