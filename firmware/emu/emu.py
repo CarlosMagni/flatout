@@ -50,11 +50,6 @@ def unavailable(image=IMAGE):
     return None
 
 
-def adc_mv(level):
-    """ADC voltage (mV, AREF 5 V) that adc_to_throttle_level() reads as throttle `level` 0..15."""
-    return 0 if level == 0 else round((0x1E + 16 * level + 8) * 5000 / 1023)
-
-
 class Emulator:
     def __init__(self, image=IMAGE, boot_ms=BOOT_MS):
         tag = docker_tag()
@@ -105,11 +100,6 @@ class Emulator:
 
     def set_adc(self, channel, mv):
         self.proc.stdin.write("adc %d %d\n" % (channel, mv))
-
-    def set_controller(self, slot, level=0, lane=False):
-        """Wired controller of slot 0..3: throttle `level` (ADC channel slot), lane button (PB4+slot)."""
-        self.set_adc(slot, adc_mv(level))
-        self.proc.stdin.write("pin B%d %d\n" % (4 + slot, 0 if lane else 1))
 
     def mem(self, addr, n=1):
         """n bytes of SRAM at data address `addr` (the addresses of docs/glossary.md)."""

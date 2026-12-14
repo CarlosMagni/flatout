@@ -13,7 +13,7 @@ python3 firmware/hw8/tests/v339_diff/decode.py diff A.jsonl B.jsonl
 python3 firmware/hw8/tests/v339_diff/decode.py --selftest
 ```
 
-It needs Docker. The first run builds the emulator image (`emu.docker_tag()`, ~30 s). Do not use
+The recordings are not stored in the repository: `run.py` writes them (`v339/`, git-ignored). It needs Docker. The first run builds the emulator image (`emu.docker_tag()`, ~30 s). Do not use
 the older `flatout-cu-emu:latest`: it predates the GIFR fix in `simavr.patch`. Runs are
 deterministic: a re-run gives byte-identical recordings (checked on `idle` and `start_sequence`).
 

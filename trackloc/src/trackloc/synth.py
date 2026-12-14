@@ -558,10 +558,6 @@ class Session:
 
     # ----------------------------------------------------------------- truth helpers
 
-    def truth_x(self, slot: int, host_t: float) -> dict[str, Any]:
-        """Truth at a host time (what a perfect tracker would publish then)."""
-        return self.at(slot, host_t - T0)
-
     def marker_corners_world(self) -> np.ndarray:
         """World (x, y) of the marker's four corners (tl, tr, br, bl), as the detector orders them."""
         s = self.sc.marker_size / 2
