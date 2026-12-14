@@ -51,6 +51,7 @@ from .race.recorder import SessionRecorder
 from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
 from .debuglog import DebugLog
+from .addons import ADDONS, AddonRunner
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
 from .garage import GarageStore
 from .track import TrackError, TrackFeed, normalize_geometry
@@ -208,6 +209,7 @@ class RaceLabApp:
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
+        self.addons = AddonRunner(cfg.data_path / "addons", cfg.app.port, cfg.api.token or "")
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
@@ -392,6 +394,11 @@ class RaceLabApp:
         self._ticker = asyncio.create_task(self._tick_loop(), name="racelab-tick")
         self._log("info", f"RaceLab {__version__} — {self._mode_label()} mode",
                   f"started.{self._mode_label()}", version=__version__)
+        for name in [n for n in self.cfg.addons_on if n in ADDONS]:  # switched on last time
+            try:
+                self._start_addon(name)
+            except OpError:
+                pass  # logged; the switch stays on, its card says why
 
     async def stop(self) -> None:
         if self._ticker:
@@ -405,6 +412,7 @@ class RaceLabApp:
             logger.error("WARNING: link lost, the CU may still hold a throttle on slots %s", unsafe)
         if self.sim is not None:
             self.sim.close()
+        await asyncio.get_running_loop().run_in_executor(None, self.addons.stop_all)
         self._debug_switch(False)
 
     # ------------------------------------------------------------ subscriptions
@@ -675,6 +683,7 @@ class RaceLabApp:
             saved = self.cfg.car_settings.get(str(car["slot"]), {})
             car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
         snap["connectors"] = self.connectors()
+        snap["addons"] = self.addons.snapshot(self.cfg.addons_on)
         snap["positions"] = None
         if self.sim is not None:
             self._sync_participants()
@@ -1553,6 +1562,51 @@ class RaceLabApp:
         self._log("info", "Quit requested from the interface", "quit")
         self.loop.call_later(0.3, self.request_quit)  # time for the reply to go out
 
+    # add-ons (addons.py): separate programs RaceLab starts and stops, one switch each
+    def _start_addon(self, name: str) -> None:
+        try:
+            self.addons.start(name)
+            self._log("info", f"Add-on {name} started", "addon_on", name=name)
+        except (OSError, RuntimeError) as e:
+            self._log("warn", f"Add-on {name} not started: {e}", "addon_failed", name=name, error=str(e))
+            raise OpError(f"{name}: {e}") from e
+
+    def _op_addon_set(self, args, client):
+        name = args.get("addon")
+        if name not in ADDONS:
+            raise OpError(f"addon: one of {', '.join(ADDONS)}")
+        on = bool(args.get("on"))
+        if on and not self.addons.installed[name]:
+            # first time: install it in the background (a minute or more), then start it
+            if name not in self.addons.installing:
+                self.loop.create_task(self._install_addon(name))
+            return self.addons.snapshot(self.cfg.addons_on)
+        if on:
+            self._start_addon(name)
+        else:
+            self.addons.stop(name)
+            self.addons.install_errors.pop(name, None)
+            self._log("info", f"Add-on {name} stopped", "addon_off", name=name)
+        self._remember_addon(name, on)
+        return self.addons.snapshot(self.cfg.addons_on)
+
+    async def _install_addon(self, name: str) -> None:
+        self._log("info", f"Installing add-on {name}", "addon_installing", name=name)
+        try:
+            await self.loop.run_in_executor(None, self.addons.install, name)
+        except RuntimeError as e:
+            self._log("warn", f"Add-on {name} not installed: {e}", "addon_failed", name=name, error=str(e))
+            return
+        try:
+            self._start_addon(name)
+        except OpError:
+            return  # logged
+        self._remember_addon(name, True)
+
+    def _remember_addon(self, name: str, on: bool) -> None:
+        self.cfg.addons_on = [n for n in self.cfg.addons_on if n != name] + ([name] if on else [])
+        self._save()
+
     def _save(self) -> None:
         try:
             save_overrides(self.cfg)
@@ -1577,6 +1631,7 @@ class RaceLabApp:
         "layout.set": _op_layout_set,
         "layout.rule": _op_layout_rule,
         "debug.set": _op_debug_set,
+        "addon.set": _op_addon_set,
         "bots.source": _op_bots_source,
         "ops.list": _op_ops_list,
         "debug.status": lambda self, a, c: self.debug.status(),

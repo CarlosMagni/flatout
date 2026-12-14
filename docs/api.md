@@ -91,6 +91,7 @@ is `hello.client`),
 | `firmware.status` | | `{state: idle\|running\|verifying\|done\|failed, stage, done, total, image, recovery, started, eta_s, error, result, stuck}`; `stuck`: the update failed, or the CU is lost and answers without a version (stuck in its bootloader): only `recovery: true` gets it back |
 | `track.set` / `track.positions` / `track.clear` | see [Track connector](#track-connector-track-shape--positions) | publish the track shape and car positions |
 | `connector.set` / `connector.clear` | see [Connector card](#connector-card) | show or remove this connection's card in the UI |
+| `addon.set` | `addon` (`camera`, `imu`), `on` | start or stop an add-on RaceLab runs itself (`racelab/addons.py`), remembered across restarts; the first time, installs it first (pip, in the background) then starts it. State: `addons: [{name, installed, installing, on, running, error}]` |
 | `tower.reset` | | clear the position tower display |
 | `log` | | the recent log entries (also sent in `hello`): `{t, level, text}`, plus `key` and `params` when the UI has a translation (`srv.<key>` in `web/js/i18n.js`) |
 | `console.send` | `frame` | (advanced mode) send one raw frame, e.g. `"?"`; returns the CU's answer. `G`, `E`, `F`, `C` and `B` are refused |

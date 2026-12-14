@@ -4,7 +4,7 @@
 import { IDLE_STATES, h, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { botsUnavailable, readJson, store, writeJson } from "../store.js";
-import { Segmented, Toggle, fillConnectors, panel, run, setBots, toast } from "../ui/components.js";
+import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, setBots, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -67,25 +67,57 @@ export class SettingsView {
 
   // ------------------------------------------------------------ extensions
 
-  // What goes beyond running a race. Bots: a switch (the server's "advanced" mode). Positions:
-  // connectors are separate programs; they show up here while connected, nothing to switch on.
+  // What goes beyond running a race. Bots: a switch (the server's "advanced" mode). The add-ons
+  // (state.addons, addons.py): one switch each, installed the first time they are switched on.
   buildExtensions() {
     this.botsToggle = Toggle(false, (on) => {
       setBots(on).catch(() => { this.botsToggle.input.checked = !on; });
     }, t("ext.bots.toggle"));
     this.botsWhy = h("span.dim.ext-why.hidden");
+    this.addonRows = h("div.ext-list");
+    this.addonSig = "";
+    // connector cards (status + link to the add-on's own page), add-ons started here or by hand
     this.connectorChips = h("div.connector-chips.left");
-    this.connectorHint = h("p.dim.connector-hint", { text: t("connector.none") });
     return panel(t("ext.panel"), h("div.ext-list", {},
       h("div.switch-row", {}, this.botsToggle.el,
         h("span.switch-text", { onclick: () => this.botsToggle.input.click() },
           h("span", { text: t("ext.bots.title") }),
           h("span.dim", { text: t("ext.bots.text") }), this.botsWhy)),
-      h("div.ext-item", {},
-        h("div.switch-text", {}, h("span", { text: t("ext.positions.title") }),
-          h("span.dim", { text: t("ext.positions.text") })),
-        this.connectorChips, this.connectorHint)),
+      this.addonRows, this.connectorChips),
     h("span.faint", { text: t("ext.sub") }));
+  }
+
+  paintAddons(addons) {
+    const sig = JSON.stringify(addons);
+    if (sig === this.addonSig) return;
+    this.addonSig = sig;
+    this.addonRows.replaceChildren(...addons.map((a) => {
+      const sw = Toggle(a.on || a.installing, (on) => this.setAddon(a, on, sw), t(`ext.${a.name}.title`));
+      sw.input.disabled = a.installing;
+      const status = a.installing ? t("ext.installing")
+        : a.error ? a.error
+        : a.on && a.running ? t("ext.running") : !a.installed ? t("ext.not_installed") : "";
+      return h("div.switch-row", {}, sw.el,
+        h("span.switch-text", { onclick: () => sw.input.click() },
+          h("span", { text: t(`ext.${a.name}.title`) }),
+          h("span.dim", { text: t(`ext.${a.name}.text`) }),
+          status ? h(`span.dim${a.error ? ".ext-why" : ""}`, { text: status }) : null));
+    }));
+  }
+
+  async setAddon(addon, on, sw) {
+    if (on && !addon.installed && !await confirmModal({
+      title: t("ext.install_title", { name: t(`ext.${addon.name}.title`) }),
+      text: t(`ext.${addon.name}.install`), confirmLabel: t("ext.install_go"),
+    })) {
+      sw.input.checked = false;
+      return;
+    }
+    try {
+      await run("addon.set", { addon: addon.name, on });
+    } catch {
+      sw.input.checked = !on;
+    }
   }
 
   // ------------------------------------------------------------ car setup (CU keys)
@@ -378,7 +410,7 @@ export class SettingsView {
     const advanced = state.mode === "advanced";
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
     fillConnectors(this.connectorChips, state.connectors);
-    toggle(this.connectorHint, "hidden", !!state.connectors?.length);
+    this.paintAddons(state.addons || []);
     const padsSig = padList().map((g) => g.id).join("|");
     const sig = `${state.mode}|${connected}|${busy}|${this.liveDirty}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
     if (sig === this.sig) return;

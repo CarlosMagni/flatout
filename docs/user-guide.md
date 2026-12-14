@@ -191,8 +191,9 @@ the car whatever the brain plans, also while it is stopped in the pits.
 - **History**: the recorded sessions, with their results and lap charts.
 - **Settings**: car setup (speed, brake, tank through the CU keys), the
   keyboard/gamepad controllers (with bots on) and **Extensions**: the Bots
-  switch, and the connectors (camera, IMU…) that show up by themselves while
-  they run.
+  switch, and one switch per add-on (Camera, IMU). The first time one is switched
+  on, RaceLab downloads and installs it, then starts it; afterwards it starts with
+  RaceLab until switched off. Its card links to its own page.
 - **System**: CU connection, CU buttons, updates, with bots on the bots source
   and the controller interface, **Advanced options** (folded: CU firmware,
   raw console, full debug log) and Log, plus "Quit RaceLab".
