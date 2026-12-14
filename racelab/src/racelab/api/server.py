@@ -4,6 +4,7 @@
 - `GET  /ws`               WebSocket (see docs/api.md) — `?agent=<name>&state_hz=<n>&token=<t>`
 - `GET  /api/state|meta|laps|sessions|sessions/<id>|log`
 - `POST /api/<op>`         JSON body = arguments (e.g. `POST /api/bot.throttle {"slot":0,"value":6}`)
+- `GET  /plugins/<id>/<path>`  a plugin's web files (only under its `web` module's folder)
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
-from ..app import LONG_OPS, RaceLabApp
+from ..app import RaceLabApp
 from ..errors import OpError
 
 logger = logging.getLogger(__name__)
@@ -147,12 +148,19 @@ def create_web_app(app: RaceLabApp) -> web.Application:
     async def revalidate(request: web.Request, handler):
         # the UI changes with every app update: never serve a stale version
         response = await handler(request)
-        if request.path.startswith("/ui/"):
+        if request.path.startswith(("/ui/", "/plugins/")):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
     async def index(request: web.Request) -> web.StreamResponse:
         return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+    async def plugin_file(request: web.Request) -> web.StreamResponse:
+        m = app.plugins.manifests.get(request.match_info["pid"])
+        path = m.web_file(request.match_info["path"]) if m else None
+        if path is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(path)
 
     async def get_state(request):
         return _json(app.snapshot())
@@ -266,7 +274,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
                         unsubscribe.pop()()
                     client.push({"type": "reply", "id": rid, "ok": True, "result": None})
                     continue
-                if str(op) in LONG_OPS:  # answered in the background: STOP must not wait behind it
+                if str(op) in app.long_ops:  # answered in the background: STOP must not wait behind it
                     task = asyncio.create_task(answer(rid, str(op), req))
                     background.add(task)
                     task.add_done_callback(background.discard)
@@ -298,5 +306,6 @@ def create_web_app(app: RaceLabApp) -> web.Application:
         web.post("/api/firmware/upload", post_firmware),
         web.post("/api/{op}", post_op),
         web.static("/ui", WEB_DIR, append_version=False),
+        web.get("/plugins/{pid}/{path:.+}", plugin_file),
     ])
     return web_app

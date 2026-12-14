@@ -42,15 +42,26 @@ class Manifest:
     process: dict[str, Any] | None = None  # {"module", "args"}
     python: str | None = None  # module imported into RaceLab
     requires: list[str] = dataclasses.field(default_factory=list)
+    web: str | None = None  # its ES module, relative to the folder; served at /plugins/<id>/<web>
 
     @property
     def kind(self) -> str:
         return "process" if self.process else "python"
 
-    def texts(self) -> dict[str, Any]:
-        """What the UI needs to draw the plugin and its confirmation popup."""
+    def texts(self, installed: bool = False) -> dict[str, Any]:
+        """What the UI needs to draw the plugin and its confirmation popup, and its module once installed."""
         return {"id": self.id, "name": self.name, "summary": self.summary, "adds": self.adds,
-                "download_mb": self.download_mb, "kind": self.kind, "requires": self.requires}
+                "download_mb": self.download_mb, "kind": self.kind, "requires": self.requires,
+                "web_url": f"/plugins/{self.id}/{self.web}" if installed and self.web else None}
+
+    def web_file(self, path: str) -> Path | None:
+        """`path` (relative to the folder) if it is a file under the web module's own folder, else None:
+        never the manifest, the python code or anything above (`..`, links)."""
+        if not self.web:
+            return None
+        root = (self.folder / self.web).parent.resolve()
+        target = (self.folder / path).resolve()
+        return target if target.is_relative_to(root) and target.is_file() else None
 
 
 def _manifest(path: Path) -> Manifest:
@@ -75,7 +86,8 @@ def _manifest(path: Path) -> Manifest:
         download_mb=data.get("download_mb"), dist=package.get("dist"),
         path=(path.parent / package["path"]).resolve() if package.get("path") else None,
         extras=list(package.get("extras") or []), process=run.get("process"), python=run.get("python"),
-        requires=list(data.get("requires") or []))
+        requires=list(data.get("requires") or []),
+        web=data["web"] if isinstance(data.get("web"), str) else None)
 
 
 def discover(repo: Path = REPO) -> dict[str, Manifest]:

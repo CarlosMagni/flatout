@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import importlib
 import inspect
 import logging
 import re
@@ -51,6 +52,7 @@ from .race.recorder import SessionRecorder
 from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
 from .debuglog import DebugLog
+from .plugin_api import PluginAPI
 from .plugins import PluginRunner, discover as discover_plugins
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
 from .garage import GarageStore
@@ -211,6 +213,11 @@ class RaceLabApp:
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
         self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "",
                                     data_dir=cfg.data_path)
+        self.ops = dict(self._ops)  # + the ops the python plugins register
+        self.long_ops = set(LONG_OPS)
+        self.plugin_apis: dict[str, PluginAPI] = {}
+        self._plugin_broken: set[tuple[str, str]] = set()  # state / meta keys that raised once (logged once, then skipped)
+        self._register_plugins()
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
@@ -695,6 +702,7 @@ class RaceLabApp:
         # the add-ons' former name and shape (camera / imu), kept for API clients
         snap["addons"] = [{"name": p["id"], **{k: p[k] for k in ("installed", "installing", "on", "running", "error")}}
                           for p in snap["plugins"] if self.plugins.manifests[p["id"]].process]
+        snap.update(self._plugin_parts("state"))
         snap["positions"] = None
         if self.sim is not None:
             self._sync_participants()
@@ -730,13 +738,13 @@ class RaceLabApp:
         return {
             "version": __version__,
             "mode": self.mode,
-            "session_types": SESSION_TYPES,
+            "session_types": {k: v for k, v in SESSION_TYPES.items() if k not in self._off_session_types()},
             "session": self.engine.settings.to_dict(),
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
             "pilots": META["pilots"]() if "pilots" in META else [],  # race brain (bots extension): its driving models
             "extensions": {"bots": "bots" in load_extensions()},
-            "plugins": [m.texts() for m in self.plugins.manifests.values()],  # idempotent; shown read-only in System
+            "plugins": [m.texts(self.plugins.installed[pid]) for pid, m in self.plugins.manifests.items()],  # idempotent; shown read-only in System
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
@@ -750,6 +758,7 @@ class RaceLabApp:
             "hwtest": self.hwtest.limits(),
             "config_file": self.cfg.source,
             "data_dir": str(self.cfg.data_path),
+            **self._plugin_parts("meta"),
         }
 
     def _name(self, slot: int) -> str:
@@ -778,7 +787,7 @@ class RaceLabApp:
         return result
 
     async def _handle(self, op: str, args: dict[str, Any], client: str) -> Any:
-        fn = self._ops.get(op)
+        fn = self.ops.get(op)
         if fn is None:
             raise OpError(f"unknown command: {op}")
         if op.startswith(("bot.", "console.")) and self.mode != "advanced":
@@ -885,6 +894,8 @@ class RaceLabApp:
         settings = SessionSettings.from_dict(args.get("settings", args))
         if SESSION_TYPES[settings.type]["advanced_only"] and self.mode != "advanced":
             raise OpError("this session type requires advanced mode")
+        if owner := self._off_session_types().get(settings.type):
+            raise OpError(f"this session type needs the {owner} plugin, which is off")
         self.engine.configure(settings)
         if settings.type == "rival":
             self._setup_rival(settings)
@@ -1037,7 +1048,7 @@ class RaceLabApp:
     def _op_ops_list(self, args, client):
         """Every command RaceLab takes, with the first paragraph of its description (agents, MCP)."""
         return [{"op": name, "doc": " ".join((inspect.getdoc(fn) or "").split("\n\n")[0].split())}
-                for name, fn in sorted(self._ops.items())]
+                for name, fn in sorted(self.ops.items())]
 
     # full debug log (debuglog.py): every command, event, state and CU frame, to a file
     def _debug_switch(self, on: bool) -> None:
@@ -1591,8 +1602,7 @@ class RaceLabApp:
         out = self.plugins.snapshot(self.cfg.plugins_on)
         for p in out:
             m = self.plugins.manifests[p["id"]]
-            if p["id"] == "bots":  # an old mode_choice cannot show bots on that are not installed
-                p["on"] = self.mode == "advanced" and p["installed"]
+            p["on"] = self.plugin_on(p["id"])
             p["why"] = None
             if "bots_cu" in m.requires:
                 p["why"] = ("busy" if busy else None if reason is None
@@ -1600,6 +1610,54 @@ class RaceLabApp:
                             else "no_iface" if self.cfg.connection.bot_source == "interface" and self.interface is None
                             else "old_cu" if link["bots_supported"] is False else "wait")
         return out
+
+    def plugin_on(self, pid: str) -> bool:
+        if pid == "bots":  # an old mode_choice cannot show bots on that are not installed
+            return self.mode == "advanced" and self.plugins.installed[pid]
+        return pid in self.cfg.plugins_on
+
+    def _register_plugins(self) -> None:
+        """Each installed python plugin's `register(api)`, once, enabled or not. One that fails is logged,
+        its row shows why, and RaceLab runs without it."""
+        for pid, m in self.plugins.manifests.items():
+            if not m.python or not self.plugins.installed[pid]:
+                continue
+            try:
+                register = getattr(importlib.import_module(m.python), "register", None)
+                if register is None:  # nothing to add (e.g. racelab_bots before it moves its ops)
+                    continue
+                api = PluginAPI(self, pid)
+                register(api)
+                if clash := set(api.ops) & set(self.ops):
+                    raise ValueError(f"ops already taken: {', '.join(sorted(clash))}")
+                if unknown := set(api.types) - set(SESSION_TYPES):
+                    raise ValueError(f"unknown session types: {', '.join(sorted(unknown))}")
+            except Exception as e:  # trusted code, but a broken plugin never takes the app down
+                self._log("warn", f"Plugin {pid} not loaded: {e}", "plugin_failed", name=pid, error=str(e))
+                self.plugins.install_errors[pid] = str(e)
+                continue
+            self.ops.update(api.ops)
+            self.long_ops |= api.long_ops
+            self.plugin_apis[pid] = api
+
+    def _plugin_parts(self, kind: str) -> dict[str, Any]:
+        """The state or meta keys of the plugins that are on (a key that raises is skipped, logged once)."""
+        out = {}
+        for api in self.plugin_apis.values():
+            if not api.on:
+                continue
+            for key, fn in (api.states if kind == "state" else api.metas).items():
+                try:
+                    out[key] = fn()
+                except Exception:
+                    if (kind, key) not in self._plugin_broken:
+                        self._plugin_broken.add((kind, key))
+                        logger.exception("plugin %s: %s %s", api.id, kind, key)
+        return out
+
+    def _off_session_types(self) -> dict[str, str]:
+        """Session type -> the plugin that brings it, while that plugin is off."""
+        return {t: api.id for api in self.plugin_apis.values() if not api.on for t in api.types}
 
     def _start_plugin(self, pid: str) -> None:
         try:

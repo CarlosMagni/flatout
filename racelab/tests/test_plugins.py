@@ -1,13 +1,15 @@
 """Plugins (plugins.py): manifests, the runner, and the app's plugin.set (install once, start, stop, remembered)."""
 
 import asyncio
+import importlib
 import json
 import sys
 import time
 
 from aiohttp.test_utils import TestClient, TestServer
+from yarl import URL
 
-from racelab import plugins
+from racelab import app as app_module, plugins
 from racelab.api.server import create_web_app
 from racelab.app import RaceLabApp
 from racelab.config import load_config
@@ -343,6 +345,113 @@ def test_interface_source_without_an_interface_says_so(tmp_path, monkeypatch):
             assert await wait_until(lambda: app.link_info["state"] == "connected")
             assert "controller interface" in app.advanced_unavailable()
             assert entry(app.snapshot()["plugins"], "bots")["why"] == "no_iface"
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+# ------------------------------------------------------------ phase 2: register(api) and the web route
+
+def fake_python_plugin(tmp_path, monkeypatch, module, source, web=None):
+    """A plugin `<module>` (folder <tmp>/repo/<module>, run.python) next to the real ones; its code on sys.path."""
+    folder = tmp_path / "repo" / module
+    (folder / "src").mkdir(parents=True)
+    (folder / "src" / f"{module}.py").write_text(source)
+    manifest = {"id": module, "name": {"en": module}, "summary": {"en": "x"}, "run": {"python": module}}
+    if web:
+        manifest["web"] = web
+    (folder / "plugin.json").write_text(json.dumps(manifest))
+    monkeypatch.syspath_prepend(str(folder / "src"))
+    monkeypatch.delitem(sys.modules, module, raising=False)  # also removed again after the test
+    importlib.invalidate_caches()
+    found = {**plugins.discover(), **plugins.discover(tmp_path / "repo")}
+    monkeypatch.setattr(app_module, "discover_plugins", lambda: found)
+    return folder
+
+
+def test_register_adds_ops_only_while_on(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    fake_python_plugin(tmp_path, monkeypatch, "fake_ops", (
+        "def register(api):\n"
+        "    api.op('fake.hello', lambda args, client: 'hello ' + client)\n"
+        "    api.state('fake', lambda: {'n': 1})\n"
+        "    api.meta('fake_meta', lambda: [1, 2])\n"))
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            r = await op(client, "fake.hello")
+            assert not r["ok"] and "off" in r["error"]
+            assert "fake" not in app.snapshot() and "fake_meta" not in app.meta()
+            assert (await op(client, "plugin.set", plugin="fake_ops", on=True))["ok"]
+            assert (await op(client, "fake.hello")) == {"ok": True, "result": "hello test"}
+            assert app.snapshot()["fake"] == {"n": 1} and app.meta()["fake_meta"] == [1, 2]
+            assert entry(app.snapshot()["plugins"], "bots")["error"] is None  # racelab_bots: nothing to register
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_a_plugin_that_fails_to_register_is_skipped(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    fake_python_plugin(tmp_path, monkeypatch, "fake_broken", "def register(api):\n    raise RuntimeError('boom')\n")
+    fake_python_plugin(tmp_path, monkeypatch, "fake_noimport", "raise ImportError('gone')\n")
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            assert "boom" in entry(app.snapshot()["plugins"], "fake_broken")["error"]
+            assert "gone" in entry(app.snapshot()["plugins"], "fake_noimport")["error"]
+            assert any(e.get("key") == "plugin_failed" for e in app.log)
+            assert (await op(client, "race.setup", type="practice"))["ok"]
+            assert (await op(client, "race.start"))["ok"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_plugin_web_route_serves_only_its_folder(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    folder = fake_python_plugin(tmp_path, monkeypatch, "fake_web", "", web="web/plugin.js")
+    (folder / "web").mkdir()
+    (folder / "web" / "plugin.js").write_text("export default function register(ui) {}")
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            texts = next(p for p in app.meta()["plugins"] if p["id"] == "fake_web")
+            assert texts["web_url"] == "/plugins/fake_web/web/plugin.js"
+            r = await client.get(texts["web_url"])
+            assert r.status == 200 and "register" in await r.text()
+            for path in ("/plugins/fake_web/plugin.json",  # its folder, but not under web/
+                         "/plugins/fake_web/web/%2E%2E/plugin.json",
+                         "/plugins/fake_web/web/..%2Fplugin.json",
+                         "/plugins/fake_web/web/%2E%2E/%2E%2E/%2E%2E/settings.json",
+                         "/plugins/nope/web/plugin.js",
+                         "/plugins/camera/plugin.json"):  # no web module
+                assert (await client.get(URL(path, encoded=True))).status == 404, path
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_session_types_follow_the_plugin(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    fake_python_plugin(tmp_path, monkeypatch, "fake_types", "def register(api):\n    api.session_types(['rival'])\n")
+
+    async def main():
+        app, client = await started(make_config(tmp_path))  # advanced: only the plugin's switch is left
+        try:
+            assert "rival" not in app.meta()["session_types"] and "practice" in app.meta()["session_types"]
+            r = await op(client, "race.setup", type="rival")
+            assert not r["ok"] and "off" in r["error"]
+            assert (await op(client, "plugin.set", plugin="fake_types", on=True))["ok"]
+            assert "rival" in app.meta()["session_types"]
+            assert (await op(client, "race.setup", type="rival"))["ok"]
         finally:
             await stopped(app, client)
 
