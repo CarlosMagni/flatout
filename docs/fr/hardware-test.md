@@ -44,7 +44,7 @@ plan B, dans les lignes *Plan B*. Coche les cases et note les chiffres pour le r
 ## 1. Sécurité sur cales, voiture en l'air
 
 Roues en l'air (une petite boîte sous le châssis), alimentation de la piste branchée. Lance `racelab --ble
---no-browser`, ouvre la page, choisis la CU dans Système → Connexion, passe en **Avec bots**.
+--no-browser`, ouvre la page, choisis la CU dans Système → Connexion, allume **Bots** dans Réglages → Extensions.
 
 - [ ] **Arrêt d'urgence.** Lance la voiture à un gaz bas (une impulsion du Test matériel, ou un bot Manuel à 3). Appuie
   sur **STOP**, puis refais avec `Échap`. RÉUSSI : les roues s'arrêtent net les deux fois, et rien ne repart quand

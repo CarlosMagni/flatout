@@ -35,14 +35,15 @@ It creates a virtual environment in `.venv` and installs `carreralib/` and
 ```bash
 cd carrera-app
 python3 -m venv .venv
-.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]" -e "addons/bots[mpc]"  # Windows: .venv\Scripts\pip
+.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]"  # Windows: .venv\Scripts\pip
 ```
 
 Optional parts, installed by the installer when they can be (RaceLab runs without them, and
-the feature then says it is unavailable): `mpc` (numpy: the race brain's predictive pilot),
-`bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests). The race brain, its pilots and their
-learning are the bots extension in `addons/bots`, installed with RaceLab; without it, the bots keep the
-simple profiles (constant throttle, target pace, rival, throttle map).
+the feature then says it is unavailable): `bt-serial` (Bluetooth serial modules on macOS), `dev` (the tests).
+The plugins (bots, camera, IMU) are not installed with RaceLab: each one is downloaded the first time it is
+switched on in Settings › Extensions (the bots then restart RaceLab once). Without the bots plugin, an API
+agent can still drive in advanced mode with the simple profiles (constant throttle, target pace, rival,
+throttle map).
 
 ## Running
 
@@ -190,10 +191,11 @@ the car whatever the brain plans, also while it is stopped in the pits.
   [architecture.md](architecture.md#session-types-racemodespy).
 - **History**: the recorded sessions, with their results and lap charts.
 - **Settings**: car setup (speed, brake, tank through the CU keys), the
-  keyboard/gamepad controllers (with bots on) and **Extensions**: the Bots
-  switch, and one switch per add-on (Camera, IMU). The first time one is switched
-  on, RaceLab downloads and installs it, then starts it; afterwards it starts with
-  RaceLab until switched off. Its card links to its own page.
+  keyboard/gamepad controllers (with bots on) and **Extensions**: one switch per
+  plugin (Bots, Camera, Tracking without a camera), drawn from each plugin's `plugin.json`. The first
+  time one is switched on, a window says what it adds and what gets downloaded; RaceLab then installs
+  it and switches it on (the bots restart RaceLab once). Afterwards it stays on across restarts until
+  switched off. A plugin with its own page shows a link on its card.
 - **System**: CU connection, CU buttons, updates, with bots on the bots source
   and the controller interface, **Advanced options** (folded: CU firmware,
   raw console, full debug log) and Log, plus "Quit RaceLab".

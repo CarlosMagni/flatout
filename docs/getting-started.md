@@ -40,7 +40,8 @@ STOP (or Esc) cuts every bot.
 
 ## 5. Race against the computer (bots)
 
-Settings → Extensions → switch **Bots** on. Switch on the cars
+Settings → Extensions → switch **Bots** on. The first time, RaceLab downloads
+them (a small download) then restarts by itself. Then switch on the cars
 the computer should drive: in **Auto**, a bot waits for the race to start, then
 drives on its own. The other cars stay on their controllers. **Turn bots off**
 hands every car back.

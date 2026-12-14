@@ -14,8 +14,9 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
 RaceLab's core keeps what a bot needs to be safe and to run: the bot manager (gate, dead man, E-STOP, the link
 to the CU), the profile interface and the simple profiles (constant throttle, target pace, rival, throttle
 map), the learned store and the reference laps. It finds this package through the `racelab.bots` entry point
-(`racelab.bots.profiles.load_extensions`); importing it registers its kinds. The installer installs it with
-RaceLab:
+(`racelab.bots.profiles.load_extensions`); importing it registers its kinds. It is a plugin
+(`plugin.json`): RaceLab downloads it the first time the Bots switch is turned on (Settings › Extensions),
+then restarts. By hand, for development:
 
 ```bash
 .venv/bin/pip install -e "addons/bots[mpc,dev]"

@@ -41,10 +41,11 @@ Séance → choisir le type → « Mettre en grille » → Course → « Départ
 
 ## 5. Jouer contre l'ordinateur (bots)
 
-Écran Course → **Activer les bots** (ou **Avec bots** en haut). Allume les
+Réglages → Extensions → allume **Bots**. La première fois, RaceLab les
+télécharge (un petit téléchargement) puis redémarre tout seul. Allume ensuite les
 voitures que l'ordinateur doit piloter : en **Auto**, un bot attend le départ
-puis roule tout seul. Les autres voitures restent à leurs manettes. **Revenir
-au normal** rend toutes les voitures aux manettes.
+puis roule tout seul. Les autres voitures restent à leurs manettes. **Éteindre
+les bots** rend toutes les voitures aux manettes.
 
 Rien à installer sur la CU : les bots marchent avec la CU telle quelle
 (firmware V339, la version actuelle).

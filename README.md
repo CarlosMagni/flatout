@@ -62,7 +62,7 @@ Guide: [`docs/getting-started.md`](docs/getting-started.md) ([français](docs/fr
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]" -e "addons/bots[mpc]"
+.venv/bin/pip install -e carreralib/ -e "racelab[bt-serial]"   # the plugins (bots, camera…) download from Settings › Extensions
 .venv/bin/racelab --sim        # simulated track, opens http://localhost:8130
 ```
 
