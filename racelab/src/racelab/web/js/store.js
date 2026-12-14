@@ -180,6 +180,7 @@ export function botsUnavailable(state) {
   if (!state?.advanced_unavailable) return null;
   const link = state.link || {};
   if (link.transport === "none") return t("mode.why.no_cu");
+  if (link.bot_source === "interface" && !link.interface_device) return t("mode.why.no_iface");
   if (link.bots_supported === false) return t("mode.why.old_cu", { version: link.version ?? "?" });
   return t("mode.why.wait");
 }

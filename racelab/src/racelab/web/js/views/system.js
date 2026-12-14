@@ -263,7 +263,10 @@ export class SystemView {
     const botsCls = bots === true ? "chip go" : bots === false ? "chip caution" : "chip";
     if (this.botsChip.className !== botsCls) this.botsChip.className = botsCls;
     const ready = { C: t("sys.bots_ready_stock"), B: t("sys.bots_ready_module"), I: t("sys.bots_ready_iface") }[link.bot_transport] || t("sys.bots_detected");
-    setText(this.botsChip, bots === true ? ready : bots === false ? t("sys.bots_stock") : t("sys.bots_unknown"));
+    // forced to the controller interface with none set: the interface is missing, not the CU's ability
+    const noIface = link.bot_source === "interface" && !link.interface_device;
+    setText(this.botsChip, bots === true ? ready : noIface ? t("sys.bots_no_iface")
+      : bots === false ? t("sys.bots_stock") : t("sys.bots_unknown"));
 
     const rtt = link.rtt_ms;
     setText(this.c.rtt.value, rtt != null ? `${Math.round(rtt)} ms` : "—");

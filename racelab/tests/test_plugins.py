@@ -327,3 +327,23 @@ def test_a_plugin_gets_the_racelab_data_folder(tmp_path):
     runner.start("camera")
     runner.procs["camera"].wait(5)
     assert (tmp_path / "logs" / "camera.log").read_text().strip() == str(tmp_path / "data")
+
+
+def test_interface_source_without_an_interface_says_so(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        cfg = make_config(tmp_path, mode="classic")
+        cfg.connection.bot_source = "interface"  # forced, but no interface set
+        app = RaceLabApp(cfg)
+        client = TestClient(TestServer(create_web_app(app)))
+        await client.start_server()
+        await app.start()
+        try:
+            assert await wait_until(lambda: app.link_info["state"] == "connected")
+            assert "controller interface" in app.advanced_unavailable()
+            assert entry(app.snapshot()["plugins"], "bots")["why"] == "no_iface"
+        finally:
+            await stopped(app, client)
+
+    run(main())

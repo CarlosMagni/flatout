@@ -1229,6 +1229,8 @@ class RaceLabApp:
         info = self.link_info
         if info["transport"] == "none":
             return "no CU chosen"
+        if self.cfg.connection.bot_source == "interface" and self.interface is None:
+            return "the bots source is the controller interface, but none is set"
         if info["bots_supported"] is True:
             return None
         if info["bots_supported"] is False:
@@ -1247,7 +1249,8 @@ class RaceLabApp:
         self.bots.enabled = mode == "advanced"
         if mode == "advanced":
             self._log("info", "Bots on", "bots_on")
-        elif self.preferred_mode == "advanced" and self.link_info["bots_supported"] is False:
+        elif (self.preferred_mode == "advanced" and self.link_info["bots_supported"] is False
+              and not (self.cfg.connection.bot_source == "interface" and self.interface is None)):
             # bots_supported is False: the reason is always "this CU cannot take software drivers"
             self._log("warn", f"Normal mode: {reason}", "normal_forced", version=self.link_info.get("version") or "?")
         self._event("mode", {"mode": mode, "preferred": self.preferred_mode})
@@ -1584,6 +1587,7 @@ class RaceLabApp:
             if "bots_cu" in m.requires:
                 p["why"] = ("busy" if busy else None if reason is None
                             else "no_cu" if link["transport"] == "none"
+                            else "no_iface" if self.cfg.connection.bot_source == "interface" and self.interface is None
                             else "old_cu" if link["bots_supported"] is False else "wait")
         return out
 
