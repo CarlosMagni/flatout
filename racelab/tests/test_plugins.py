@@ -456,3 +456,22 @@ def test_session_types_follow_the_plugin(tmp_path, monkeypatch):
             await stopped(app, client)
 
     run(main())
+
+
+def test_racelab_bots_failing_at_import_leaves_the_race_working(tmp_path, monkeypatch):
+    from racelab.bots import profiles
+    fake_plugins(monkeypatch)
+    monkeypatch.setitem(sys.modules, "racelab_bots", None)  # any import of it raises ImportError
+    monkeypatch.setattr(profiles, "_loaded", False)  # the entry point is tried again too
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            assert entry(app.snapshot()["plugins"], "bots")["error"]
+            assert "practice" in app.meta()["session_types"]
+            assert (await op(client, "race.setup", type="practice"))["ok"]
+            assert (await op(client, "race.start"))["ok"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
