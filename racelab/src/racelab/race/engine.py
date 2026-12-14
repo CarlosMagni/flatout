@@ -146,6 +146,9 @@ class RaceEngine:
             return
         if self.state == "running":
             self._check_deadline(msg.host_t)  # a pass after the deadline must not depend on the tick
+        if self.state == "idle" and msg.sector == 1:
+            self._free_lap(msg)  # no session: free driving, still timed
+            return
         if self.state not in COUNTING_STATES:
             return
         car = self._cars.get(msg.address)
@@ -279,6 +282,8 @@ class RaceEngine:
                 "display": self._display,
             },
             "cars": [self._car_dict(car, now) for car in cars],
+            # free driving without a session: {slot, laps, last_ms, best_ms} per car seen
+            "free": [{"slot": s, **{k: f[k] for k in ("laps", "last_ms", "best_ms")}} for s, f in sorted(self._free.items())],
         }
 
     def laps(self, slot: int | None = None) -> list[dict[str, Any]]:
@@ -302,6 +307,7 @@ class RaceEngine:
         return {driver.slot: driver for driver in drivers}
 
     def _reset_session(self) -> None:
+        self._free: dict[int, dict[str, Any]] = {}  # free driving between sessions (_free_lap)
         self._id: str | None = None
         self._cars = {slot: _Car(slot) for slot, d in self._drivers.items() if d.enabled}
         self._laps: list[dict[str, Any]] = []
@@ -512,6 +518,18 @@ class RaceEngine:
         else:
             self._last_cu += _signed_delta(ts, self._last_cu % MOD32)
         return self._last_cu
+
+    def _free_lap(self, msg: TimerMsg) -> None:
+        """Free driving (no session): laps and times per car from its CU timestamps, nothing recorded."""
+        f = self._free.setdefault(msg.address, {"last_ts": None, "laps": 0, "last_ms": None, "best_ms": None})
+        lap_ms = None if f["last_ts"] is None else _signed_delta(msg.timestamp, f["last_ts"])
+        if lap_ms is not None and lap_ms < self._race_cfg.min_lap_ms:
+            return  # bounce, or an event older than the previous one
+        f["last_ts"] = msg.timestamp
+        if lap_ms is not None:
+            f["laps"] += 1
+            f["last_ms"] = lap_ms
+            f["best_ms"] = lap_ms if f["best_ms"] is None else min(f["best_ms"], lap_ms)
 
     def _on_line(self, msg: TimerMsg, car: _Car | None) -> None:
         cfg = self._race_cfg

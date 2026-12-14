@@ -1317,7 +1317,7 @@ def test_snapshot_is_json_serializable_and_has_every_contract_key_in_every_state
     snaps.append(h.snap())  # finished
     for snap in snaps:
         json.dumps(snap)
-        assert set(snap) == {"session", "cu", "cars"}
+        assert set(snap) == {"session", "cu", "cars", "free"}
         assert EXAMPLE_SESSION_KEYS <= set(snap["session"])
         assert EXAMPLE_CU_KEYS <= set(snap["cu"])
         for car in snap["cars"]:
@@ -1649,3 +1649,21 @@ def test_too_fast_lap_counts_without_its_time_or_is_ignored():
     h.cross(0, B + 13500)
     assert h.named("lap")[-1]["ms"] == 5500 and h.car(0)["laps"] == 3
     assert h.named("too_fast")[-1] == {"slot": 0, "ms": 2000, "counted": False}
+
+
+def test_free_driving_laps_are_timed_without_a_session():
+    """No session at all: the CU's passes still give laps and times (shown on the Race page), apart
+    from any session, and a new session starts from nothing."""
+    h = Harness(2)
+    h.cross(0, B)          # first pass: the reference, no lap yet
+    h.cross(0, B + 5200)
+    h.cross(0, B + 5300)   # bounce: ignored
+    h.cross(0, B + 9900)
+    h.cross(1, B + 1000)
+    assert h.snap()["free"] == [
+        {"slot": 0, "laps": 2, "last_ms": 4700, "best_ms": 4700},
+        {"slot": 1, "laps": 0, "last_ms": None, "best_ms": None},
+    ]
+    assert all(c["laps"] == 0 for c in h.snap()["cars"])  # nothing counted for a session
+    h.configure(type="practice")
+    assert h.snap()["free"] == []

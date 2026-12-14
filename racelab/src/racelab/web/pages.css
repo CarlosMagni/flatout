@@ -757,3 +757,8 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .live-go { flex: none; }
 .cx-how { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .cx-how-label { font-weight: 600; font-size: 13px; color: var(--text-2); }
+.free-laps { margin-top: 18px; text-align: left; max-width: 520px; margin-inline: auto; }
+.free-laps h4 { margin: 0 0 8px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.free-row { display: grid; grid-template-columns: 1fr 60px 90px 90px; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); align-items: center; }
+.free-head { color: var(--text-3); font-size: 12px; border-top: 0; }
+.free-name { display: flex; align-items: center; gap: 8px; }

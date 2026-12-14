@@ -218,6 +218,7 @@ export class RaceView {
     }
     if (idle) {
       this.renderEmpty();
+      this.updateFree(state.free || []);
       return;
     }
     const fuelShown = state.cu.pit_lane || state.cu.fuel_mode;
@@ -240,8 +241,28 @@ export class RaceView {
     this.reorder(order);
   }
 
+  // free driving without a session: what the CU timed, per car (state.free), shown under the quick starts
+  updateFree(free) {
+    const sig = JSON.stringify(free);
+    if (sig === this.freeSig) return;
+    this.freeSig = sig;
+    toggle(this.freeBox, "hidden", !free.length);
+    const driver = (slot) => store.meta?.drivers?.find((d) => d.slot === slot);
+    this.freeBox.replaceChildren(
+      h("h4", { text: t("race.free.title") }),
+      h("div.free-row.free-head", {}, h("span", { text: "" }), h("span", { text: t("race.free.laps") }),
+        h("span", { text: t("race.free.last") }), h("span", { text: t("race.free.best") })),
+      ...free.map((f) => h("div.free-row", {},
+        h("span.free-name", {}, h("span.swatch", { style: { background: driver(f.slot)?.color || "#888" } }),
+          driver(f.slot)?.name || t("driver.n", { n: f.slot + 1 })),
+        h("span.mono", { text: String(f.laps) }),
+        h("span.mono", { text: lapTime(f.last_ms) }),
+        h("span.mono", { text: lapTime(f.best_ms) }))));
+  }
+
   renderEmpty() {
     if (this.emptyBox.childElementCount) return;
+    this.freeBox = h("div.free-laps.hidden");
     const quick = (label, settings, startNow) => h("button.btn", {
       onclick: async () => {
         try {
@@ -258,7 +279,8 @@ export class RaceView {
         quick(sessionLabel("practice"), { type: "practice" }, true),
         quick(t("race.quick.race", { laps: QUICK_RACE_LAPS }), { type: "race", laps: QUICK_RACE_LAPS }),
         quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 }),
-        h("a.btn.primary", { href: "#/setup" }, t("race.quick.setup"))));
+        h("a.btn.primary", { href: "#/setup" }, t("race.quick.setup"))),
+      this.freeBox);
   }
 
   makeRow(car) {
