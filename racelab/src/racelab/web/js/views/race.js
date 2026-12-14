@@ -514,8 +514,6 @@ class BotCard {
     const isBot = state.driven_by?.[this.slot] === "bot";
     const locked = !IDLE_STATES.has(state.session?.state); // the setting is locked while a session runs
     this.seg.set(driver || "profile");
-    // "external program": only shown while one drives this car (an agent takes the slot itself)
-    toggle(this.seg.buttons.find((b) => b.dataset.value === "api"), "hidden", driver !== "api");
     // left manual (another mode, car off, bots off): stop the slider's resend at once, nothing more goes out
     if (driver !== "manual") { this.stopKeepalive(); this.held = 0; this.queued = null; }
     toggle(this.seg.el, "dim-off", !driver);
