@@ -5,7 +5,7 @@
 import { h, s, setText, toggle } from "../dom.js";
 import { lang, locale, t } from "../i18n.js";
 import { onEvent, refreshMeta, request, store } from "../store.js";
-import { Segmented, confirmModal, run, toast } from "../ui/components.js";
+import { Choice, Segmented, confirmModal, run, toast } from "../ui/components.js";
 import { drawTrack } from "./track-draw.js";
 import { NUDGE_MM as MOVE_MM, ROT_STEP, draggable, grid, relative, snap, zoomAt, zoomable } from "./track-edit.js";
 
@@ -146,8 +146,7 @@ export class TrackView {
   // ------------------------------------------------------------ page
 
   layout() {
-    this.picker = h("select.input.tp-picker", { "aria-label": t("track.saved_layouts") });
-    this.picker.addEventListener("change", () => this.pick(this.picker.value));
+    this.picker = Choice([], { label: t("track.saved_layouts"), onChange: (x) => this.pick(x) });
     this.nameInput = h("input.input.tp-name", {
       type: "text", maxlength: 40, autocomplete: "off", spellcheck: "false",
       placeholder: t("track.name_placeholder"), "aria-label": t("track.name"),
@@ -163,7 +162,7 @@ export class TrackView {
     this.deleteBtn = h("button.btn.ghost.danger", { type: "button", text: t("track.delete"), onclick: () => this.drop(this.savedName()) });
 
     const bar = h("div.tp-bar", {},
-      h("div.tp-bar-left", {}, this.picker, this.nameInput, this.savedNote, this.deleteBtn),
+      h("div.tp-bar-left", {}, this.picker.el, this.nameInput, this.savedNote, this.deleteBtn),
       h("div.tp-bar-right", {}, this.undoBtn, this.redoBtn,
         h("button.btn.ghost", { type: "button", text: t("track.export"), onclick: () => this.exportFile() }),
         h("button.btn.ghost", { type: "button", text: t("track.import"), onclick: () => this.importInput.click() }),
@@ -695,11 +694,10 @@ export class TrackView {
 
   fillPicker() {
     const name = this.name.trim().toLowerCase();
-    const opts = [h("option", { value: "", text: t("track.new_layout") }),
-      ...this.layouts.map((l) => h("option", {
-        value: l.name, text: l.broken ? `${l.name} ${t("track.broken_tag")}` : l.closed ? l.name : `${l.name} ${t("track.open_tag")}`,
-      }))];
-    this.picker.replaceChildren(...opts);
+    this.picker.setOptions([{ value: "", label: t("track.new_layout") },
+      ...this.layouts.map((l) => ({
+        value: l.name, label: l.broken ? `${l.name} ${t("track.broken_tag")}` : l.closed ? l.name : `${l.name} ${t("track.open_tag")}`,
+      }))]);
     const match = this.layouts.find((l) => l.name.toLowerCase() === name && this.savedAs);
     this.picker.value = match ? match.name : "";
   }

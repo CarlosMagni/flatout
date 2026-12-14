@@ -5,7 +5,7 @@
 import { dateTime, h, lapTime, setText, toggle } from "../dom.js";
 import { t, tOr } from "../i18n.js";
 import { onEvent, onState, store } from "../store.js";
-import { Toggle, confirmModal, fillConnectors, panel, run } from "../ui/components.js";
+import { Choice, Toggle, confirmModal, fillConnectors, panel, run } from "../ui/components.js";
 
 const LANE_POLICIES = ["keep", "fastest", "overtake", "alternate"];
 const PIT_POLICIES = ["off", "auto", "now"];
@@ -66,12 +66,13 @@ export function aiPanel(v, slot, current) {
   const pilots = store.meta?.pilots || [];
   let refs = [];
   let record = true;
-  const field = (label, control) => h("label.field", {}, h("span", { text: label }), control);
+  // a <label> around buttons would click the first one when its text is clicked: a div for the choices
+  const field = (label, control) => h(control.classList.contains("choice") ? "div.field" : "label.field", {},
+    h("span", { text: label }), control);
   const select = (options, value, onChange) => {
-    const sel = h("select.input", {}, options.map((o) => h("option", { value: o.value, text: o.label, disabled: !!o.disabled, title: o.title || "" })));
-    sel.value = value;
-    sel.addEventListener("change", () => onChange(sel.value));
-    return sel;
+    const choice = Choice(options, { onChange });
+    choice.value = value;
+    return choice.el;
   };
   // a number of obj[key], shown × scale (ms shown in s), clamped to [min, max]
   const number = (obj, spec, label) => {

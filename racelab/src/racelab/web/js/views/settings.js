@@ -4,7 +4,7 @@
 import { IDLE_STATES, h, setText, toggle } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { botsUnavailable, readJson, store, writeJson } from "../store.js";
-import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
+import { Choice, Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -266,9 +266,9 @@ export class SettingsView {
     const p = this.list[i];
 
     const enable = Toggle(!!p.enabled, (on) => { p.enabled = on; save(); this.refreshPlayer(i); }, t("ctl.player", { n: i + 1 }));
-    const slotSel = h("select.ctl-sel", {}, ...Array.from({ length: 6 }, (_, n) => h("option", { value: String(n) }, String(n + 1))));
-    slotSel.value = String(p.slot);
-    slotSel.addEventListener("change", () => { p.slot = Number(slotSel.value); save(); });
+    const slotSel = Choice(Array.from({ length: 6 }, (_, n) => ({ value: n, label: String(n + 1) })),
+      { label: t("garage.car"), onChange: (x) => { p.slot = Number(x); save(); } });
+    slotSel.value = p.slot;
     const typeSeg = Segmented([
       { value: "keyboard", label: t("ctl.keyboard") },
       { value: "gamepad", label: t("ctl.gamepad") },
@@ -297,8 +297,7 @@ export class SettingsView {
       h("p.note", { text: t("ctl.km_note") }));
 
     // gamepad: device, throttle axis (auto-detect captures the rest value), buttons
-    const padSel = h("select.ctl-sel");
-    padSel.addEventListener("change", () => { p.pad = padSel.value; save(); });
+    const padSel = Choice([], { label: t("ctl.pad"), onChange: (x) => { p.pad = x; save(); } });
     const axisOut = h("span.ctl-val");
     const detectBtn = h("button.ctl-capture", {}, t("ctl.detect"));
     detectBtn.addEventListener("click", () => {
@@ -313,7 +312,7 @@ export class SettingsView {
       return h("div.ctl-row", {}, h("span.ctl-label", { text: t(labelKey) }), btn);
     };
     const pad = h("div.ctl-block", {},
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("ctl.pad") }), padSel),
+      h("div.ctl-row", {}, h("span.ctl-label", { text: t("ctl.pad") }), padSel.el),
       h("div.ctl-row", {}, h("span.ctl-label", { text: t("ctl.detect") }), detectBtn, axisOut),
       h("div.ctl-row", {}, h("span.ctl-label", { text: t("ctl.invert") }), invert.el),
       btnRow("ctl.lane", "laneButton"),
@@ -341,7 +340,7 @@ export class SettingsView {
 
     const body = h("div.ctl-body", {}, kb, pad, dzRow, curveRow, rampRow, meter, h("p.note", { text: t("ctl.test_hint") }));
     const el = h("section.ctl-player", {},
-      h("div.ctl-head", {}, enable.el, h("span.ctl-name", { text: t("ctl.player", { n: i + 1 }) }), h("span.ctl-label", { text: t("garage.car") }), slotSel, typeSeg.el),
+      h("div.ctl-head", {}, enable.el, h("span.ctl-name", { text: t("ctl.player", { n: i + 1 }) }), h("span.ctl-label", { text: t("garage.car") }), slotSel.el, typeSeg.el),
       body);
     return { el, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, detectBtn, axisOut, padSel, typeSeg, kmSeg, downRow };
   }
@@ -368,9 +367,8 @@ export class SettingsView {
     if (!ui) return;
     const current = this.list[i].pad;
     const pads = padList();
-    ui.padSel.replaceChildren(
-      h("option", { value: "" }, t("ctl.any_pad")),
-      ...pads.map((g) => h("option", { value: g.id }, g.id.slice(0, 28))));
+    ui.padSel.setOptions([{ value: "", label: t("ctl.any_pad") },
+      ...pads.map((g) => ({ value: g.id, label: g.id.slice(0, 28), title: g.id }))]);
     ui.padSel.value = current && pads.some((g) => g.id === current) ? current : "";
   }
 

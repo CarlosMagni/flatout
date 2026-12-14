@@ -3,7 +3,7 @@
 import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
-import { Segmented, Stepper, Toggle, run, toast } from "../ui/components.js";
+import { Choice, run, Segmented, Stepper, toast, Toggle } from "../ui/components.js";
 import { GaragePanel, carThumb } from "./garage.js";
 import { openProfileDrawer, profileText } from "./race.js";
 
@@ -189,16 +189,15 @@ export class SetupView {
     this.layoutInput.value = store.meta.layout || "";
     this.layoutInput.addEventListener("change", () => this.saveLayout());
     // the track's too-fast lap rule: a lap under the threshold is a wrong one (car put back past the line)
-    this.fastMode = h("select.input.fast-mode", { "aria-label": t("setup.too_fast_mode") },
-      ...["off", "time", "lap"].map((v) => h("option", { value: v, text: t(`setup.too_fast.${v}`) })));
+    this.fastMode = Choice(["off", "time", "lap"].map((v) => ({ value: v, label: t(`setup.too_fast.${v}`) })),
+      { label: t("setup.too_fast_mode"), onChange: () => this.saveRule() });
     this.fastSecs = h("input.input.num.fast-secs", { type: "number", min: 0.5, max: 600, step: 0.1, "aria-label": t("setup.too_fast_secs") });
-    this.fastMode.addEventListener("change", () => this.saveRule());
     this.fastSecs.addEventListener("change", () => this.saveRule());
     this.layoutPanel = h("section.panel.layout-bar", {},
       h("label.layout-field", {}, h("span.layout-label", { text: t("setup.layout") }), this.layoutInput),
       h("p.dim.small", { id: "layout-hint", text: t("setup.layout_hint") }),
       h("div.fast-rule", {}, h("span.layout-label", { text: t("setup.too_fast_label") }), this.fastSecs,
-        h("span.dim", { text: "s" }), this.fastMode),
+        h("span.dim", { text: "s" }), this.fastMode.el),
       this.layoutNames);
     this.paintRule();
   }
@@ -320,10 +319,11 @@ export class SetupView {
     f.episode = group(t("setup.episode"), h("div.control", {}, this.epiStepper.el, h("span.dim", { text: t("setup.unit_laps") })));
 
     // against the bot
-    this.rivalSelect = h("select.input", {
-      onchange: () => { this.v.rival_slot = parseInt(this.rivalSelect.value, 10); this.applyParams(); },
+    this.rivalSelect = Choice([], {
+      label: t("setup.rival_pace"),
+      onChange: (x) => { this.v.rival_slot = parseInt(x, 10); this.applyParams(); },
     });
-    f.rival = h("label.field", {}, h("span", { text: t("setup.rival_pace") }), this.rivalSelect);
+    f.rival = h("div.field", {}, h("span", { text: t("setup.rival_pace") }), this.rivalSelect.el);
     this.marginStepper = Stepper({ label: t("setup.margin"), value: this.v.rival_margin_pct, min: -20, max: 30, onChange: (x) => this.setValue("rival_margin_pct", x) });
     f.margin = group(t("setup.margin"), h("div.control", {}, this.marginStepper.el, h("span.dim", { text: t("setup.unit_margin") })));
 
@@ -630,8 +630,7 @@ export class SetupView {
   refreshRival() {
     if (!this.rivalSelect) return;
     const slots = this.enabledSlots();
-    this.rivalSelect.replaceChildren(...slots.map((s) =>
-      h("option", { value: s, text: `${s + 1} · ${this.rows[s].model.name}` })));
+    this.rivalSelect.setOptions(slots.map((s) => ({ value: s, label: `${s + 1} · ${this.rows[s].model.name}` })));
     if (!slots.includes(this.v.rival_slot)) this.v.rival_slot = slots[0] ?? null;
     if (this.v.rival_slot != null) this.rivalSelect.value = String(this.v.rival_slot);
     this.rivalSelect.disabled = slots.length === 0;

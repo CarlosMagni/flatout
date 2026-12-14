@@ -336,6 +336,45 @@ export function Segmented(options, value, onChange, label) {
   return { el, set, buttons };
 }
 
+// Every choice visible at once (buttons side by side, wrapping), in place of a <select> drop-down list.
+// Used like one: `.value` (string), `.disabled`, `.title`, `.setOptions([{value, label, title?, disabled?}])`;
+// onChange(value) only on a click, never when `.value` is set by code.
+export function Choice(options, { label, onChange } = {}) {
+  const el = h("div.seg.choice", { role: "group", "aria-label": label || null });
+  let value = "";
+  let disabled = false;
+  let buttons = [];
+  const paint = () => buttons.forEach((b) => {
+    const on = b.dataset.value === value;
+    toggle(b, "on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.disabled = disabled || b.dataset.off === "1";
+  });
+  const api = {
+    el,
+    get value() { return value; },
+    set value(v) { value = v == null ? "" : String(v); paint(); },
+    get disabled() { return disabled; },
+    set disabled(d) { disabled = !!d; paint(); },
+    set title(text) { el.title = text || ""; },
+    setOptions(list) {
+      buttons = list.map((o) => h("button", { type: "button", text: o.label, title: o.title || "",
+        dataset: { value: String(o.value), off: o.disabled ? "1" : "" } }));
+      buttons.forEach((b) => b.addEventListener("click", () => {
+        if (b.dataset.value === value) return;
+        value = b.dataset.value;
+        paint();
+        onChange?.(value);
+      }));
+      el.replaceChildren(...buttons);
+      if (!list.some((o) => String(o.value) === value)) value = list.length ? String(list[0].value) : "";
+      paint();
+    },
+  };
+  api.setOptions(options);
+  return api;
+}
+
 // ------------------------------------------------------------ connector cards
 
 // One chip per connector: name, status and an "Open" link to the connector's own page

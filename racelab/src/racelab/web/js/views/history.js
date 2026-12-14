@@ -3,7 +3,7 @@
 import { clock, dateTime, gap, h, inkOn, lapTime, s, setText } from "../dom.js";
 import { driverName, t } from "../i18n.js";
 import { authHeaders, rankedByBestLap, request, sessionLabel, store } from "../store.js";
-import { Segmented, confirmModal, run, toast } from "../ui/components.js";
+import { Choice, Segmented, confirmModal, run, toast } from "../ui/components.js";
 import { carThumb } from "./garage.js";
 
 const FALLBACK_COLORS = ["#e5383b", "#2f80ed", "#f2c94c", "#27ae60", "#f2994a", "#e0e0e0", "#9b51e0", "#828282"];
@@ -173,10 +173,10 @@ export class HistoryView {
       ? data.layout : layouts.find((l) => data.records[l]));
     let picker = h("span.dim", { text: label(shown) });
     if (layouts.length > 1) {
-      picker = h("select.input.records-layout", { "aria-label": t("records.layout") },
-        ...layouts.map((l) => h("option", { value: l, text: label(l) })));
-      picker.value = shown;
-      picker.addEventListener("change", () => this.renderRecords(panel, data, picker.value));
+      const choice = Choice(layouts.map((l) => ({ value: l, label: label(l) })),
+        { label: t("records.layout"), onChange: (x) => this.renderRecords(panel, data, x) });
+      choice.value = shown;
+      picker = choice.el;
     }
     const seg = Segmented([{ value: "driver", label: t("records.by_driver") }, { value: "car", label: t("records.by_car") }],
       by, (v) => { this.recBy = v; this.renderRecords(panel, data, shown); }, t("records.by"));

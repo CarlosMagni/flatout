@@ -3,7 +3,7 @@
 import { IDLE_STATES, h, inkOn, setText, toggle, wallTime } from "../dom.js";
 import { LANGUAGES, lang, locale, logText, setLang, t } from "../i18n.js";
 import { onEvent, readJson, request, store, writeJson } from "../store.js";
-import { Segmented, Stepper, Toggle, confirmModal, copyText, panel, run, toast } from "../ui/components.js";
+import { Choice, Segmented, Stepper, Toggle, confirmModal, copyText, panel, run, toast } from "../ui/components.js";
 import { FirmwarePanel } from "./firmware.js";
 import { ConnectChooser } from "./connect.js";
 
@@ -128,8 +128,8 @@ export class SystemView {
     this.simBox = h("div.sim-box.hidden", {}, this.drop,
       h("p.note", { text: t("sys.drop_note") }));
     this.chooser = new ConnectChooser({ compact: true });
-    this.sourceSel = h("select.input", { "aria-label": t("sys.source.title"), onchange: () => this.setSource() },
-      ["auto", "interface", "cu"].map((v) => h("option", { value: v, text: t(`sys.source.${v}`) })));
+    this.sourceSel = Choice(["auto", "interface", "cu"].map((v) => ({ value: v, label: t(`sys.source.${v}`) })),
+      { label: t("sys.source.title"), onChange: () => this.setSource() });
     this.sourceNow = h("span");
     this.buildInterface();
     // three blocks, each with its own title: CU link, bots source, controller interface
@@ -145,7 +145,7 @@ export class SystemView {
       h("p.note.sys-lead", { text: t("sys.source.note") }),
       h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row),
       h("div.ext-sub", {}, h("h3", { text: t("sys.iface.eyebrow") }), this.ifaceBox)]);
-    this.botsPanel.querySelector("dd").append(this.sourceSel);
+    this.botsPanel.querySelector("dd").append(this.sourceSel.el);
   }
 
   // the controller interface (racelab/drive/, docs/controller-interface.md): hardware on a controller
@@ -283,7 +283,7 @@ export class SystemView {
     const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device;
     toggle(this.botsPanel, "hidden", !ifaceUseful);
     if (state) this.chooser.update(state);
-    if (link.bot_source && document.activeElement !== this.sourceSel) this.sourceSel.value = link.bot_source;
+    if (link.bot_source) this.sourceSel.value = link.bot_source;
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
     this.updateInterface(link);
     this.drop.disabled = !online || link.state !== "connected";

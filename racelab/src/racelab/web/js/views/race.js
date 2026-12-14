@@ -4,7 +4,7 @@ import {
 } from "../dom.js";
 import { logText, t, tOr } from "../i18n.js";
 import { botsUnavailable, onEvent, profileLabel as profileKindLabel, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
-import { FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, Toggle, confirmModal, openDrawer, run, setBots, toast } from "../ui/components.js";
+import { Choice, FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, Toggle, confirmModal, openDrawer, run, setBots, toast } from "../ui/components.js";
 import { hub } from "../input.js";
 import { aiPanel } from "./ai-panel.js";
 import { ConnectChooser } from "./connect.js";
@@ -707,10 +707,10 @@ export function openProfileDrawer(slot, current) {
     }
     if (kind === "rival") {
       const drivers = (store.meta?.drivers || []).filter((d) => d.slot < 6 && d.slot !== slot);
-      const sel = h("select.input", {}, drivers.map((d) => h("option", { value: d.slot, text: `#${d.slot + 1} ${d.name}` })));
+      const sel = Choice(drivers.map((d) => ({ value: d.slot, label: `#${d.slot + 1} ${d.name}` })),
+        { label: t("profile.rival_follow"), onChange: (x) => (v.rival_slot = parseInt(x, 10)) });
       sel.value = v.rival_slot;
-      sel.addEventListener("change", () => (v.rival_slot = parseInt(sel.value, 10)));
-      fields.push(h("label.field", {}, h("span", { text: t("profile.rival_follow") }), sel));
+      fields.push(h("div.field", {}, h("span", { text: t("profile.rival_follow") }), sel.el));
       fields.push(num(t("profile.margin"), "margin_pct", { min: -20, max: 30 }));
     }
     if (kind === "target" || kind === "rival") {
