@@ -686,8 +686,8 @@ class RaceLabApp:
         snap["connectors"] = self.connectors()
         snap["plugins"] = self.plugins_state()
         # the add-ons' former name and shape (camera / imu), kept for API clients
-        snap["addons"] = [{"name": p.pop("id"), **{k: p[k] for k in ("installed", "installing", "on", "running", "error")}}
-                          for p in self.plugins_state() if self.plugins.manifests[p["id"]].process]
+        snap["addons"] = [{"name": p["id"], **{k: p[k] for k in ("installed", "installing", "on", "running", "error")}}
+                          for p in snap["plugins"] if self.plugins.manifests[p["id"]].process]
         snap["positions"] = None
         if self.sim is not None:
             self._sync_participants()
@@ -1577,8 +1577,8 @@ class RaceLabApp:
         out = self.plugins.snapshot(self.cfg.plugins_on)
         for p in out:
             m = self.plugins.manifests[p["id"]]
-            if p["id"] == "bots":
-                p["on"] = self.mode == "advanced"
+            if p["id"] == "bots":  # an old mode_choice cannot show bots on that are not installed
+                p["on"] = self.mode == "advanced" and p["installed"]
             p["why"] = None
             if "bots_cu" in m.requires:
                 p["why"] = ("busy" if busy else None if reason is None

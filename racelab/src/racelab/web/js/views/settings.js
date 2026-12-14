@@ -105,8 +105,8 @@ export class SettingsView {
       sw.input.disabled = p.installing || blocked;
       // plain words on screen; the technical reason (pip, exit code) only in the tooltip
       const status = p.installing ? t("ext.installing")
-        : blocked ? whyText(p.why, state)
         : p.error ? t(p.installed ? "ext.crashed" : "ext.install_failed")
+        : blocked ? whyText(p.why, state)
         : p.on && (p.running || m.kind === "python") ? t("ext.running")
         : !p.installed ? t("ext.not_installed") : "";
       return h("div.ext-row", {},
@@ -134,7 +134,10 @@ export class SettingsView {
       }
     }
     try {
-      await run("plugin.set", { plugin: p.id, on });
+      // the bots' own words (their switch is the mode), else "Extension on: <name>"
+      const done = p.id === "bots" ? t(on ? "mode.set_advanced" : "mode.set_classic")
+        : t(on ? "srv.addon_on" : "srv.addon_off", { name: words(m.name) });
+      await run("plugin.set", { plugin: p.id, on }, p.installed || !on ? done : null);
     } catch {
       sw.input.checked = !on;
     }

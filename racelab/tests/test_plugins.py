@@ -5,7 +5,11 @@ import json
 import sys
 import time
 
+from aiohttp.test_utils import TestClient, TestServer
+
 from racelab import plugins
+from racelab.api.server import create_web_app
+from racelab.app import RaceLabApp
 from racelab.config import load_config
 
 from .test_api import make_config, op, run, started, stopped, wait_until
@@ -243,6 +247,72 @@ def test_bots_restart_waits_for_the_end_of_the_session(tmp_path, monkeypatch):
             assert not quits  # not in the middle of a race
             assert (await op(client, "race.stop"))["ok"]
             assert await wait_until(lambda: quits, timeout=5)
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_bots_not_installed_are_never_shown_on(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch, installed=False)  # e.g. an old settings.json still says advanced
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="advanced"))
+        try:
+            assert not entry(app.snapshot()["plugins"], "bots")["on"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_no_cu_gives_the_reason_and_refuses_bots(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        cfg = make_config(tmp_path, mode="classic")
+        cfg.connection.transport = "none"
+        app = RaceLabApp(cfg)  # not test_api.started: it waits for a connected CU
+        client = TestClient(TestServer(create_web_app(app)))
+        await client.start_server()
+        await app.start()
+        try:
+            assert entry(app.snapshot()["plugins"], "bots")["why"] == "no_cu"
+            assert not (await op(client, "plugin.set", plugin="bots", on=True))["ok"]
+            assert app.snapshot()["mode"] == "classic"
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_camera_comes_back_from_an_old_addons_on(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    (tmp_path / "settings.json").write_text(json.dumps({"addons_on": ["camera"]}))
+
+    async def main():
+        cfg = load_config(None, data_dir=str(tmp_path))
+        cfg.connection.transport = "sim"
+        app, client = await started(cfg)
+        try:
+            assert app.plugins.running("camera")
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_the_plugins_are_worked_out_once_per_state(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            calls = []
+            real = app.plugins_state
+            monkeypatch.setattr(app, "plugins_state", lambda: calls.append(1) or real())
+            app.snapshot()
+            assert len(calls) == 1
         finally:
             await stopped(app, client)
 
