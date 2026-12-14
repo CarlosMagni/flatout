@@ -39,11 +39,13 @@ jobs:
           python-version: "3.x"
       - name: install.py, as the double-click installers run it
         run: python install.py --no-launcher
-      - name: The app imports in the environment it made
+      # the plugins (bots, camera, IMU) are not installed here: the app downloads each one when it is
+      # switched on (racelab/plugins.py); the app must import without them and list them
+      - name: The app imports in the environment it made, and lists its plugins
         shell: bash
         run: |
           py=.venv/bin/python; [ -f .venv/Scripts/python.exe ] && py=.venv/Scripts/python.exe
-          "$py" -c "import sys, racelab.app, racelab_bots.mpc; print('RaceLab imports on Python', sys.version.split()[0])"
+          "$py" -c "import sys, racelab.app; from racelab.plugins import discover; ids = sorted(discover()); assert {'bots', 'camera', 'imu'} <= set(ids), ids; print('RaceLab imports on Python', sys.version.split()[0], '- plugins:', ids)"
 
   front:
     name: Front — syntax + serve smoke test
