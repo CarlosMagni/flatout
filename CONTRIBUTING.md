@@ -37,8 +37,7 @@ set `[sim] firmware = "337"` to see an older CU that cannot take bots).
   path (link loss, agent disconnect, emergency stop) with every change there.
 - The UI is English with a French option: user-visible strings need both
   languages.
-- Documentation is in English (`docs/`); the French getting-started guide in
-  `docs/fr/` should be kept in sync with the English one.
+- Documentation is in English (`docs/`).
 
 ## Hardware reports
 

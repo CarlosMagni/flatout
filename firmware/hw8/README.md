@@ -5,11 +5,10 @@ the behaviour of the stock hardware 5 firmware **V339**, ported from its byte-ex
 (`firmware/reconstruction/`, personal use), on a protected bootloader so later versions go in over the
 serial port or the AppConnect Bluetooth dongle, exactly like the official updates.
 
-> **Status: builds and passes its tests on a PC; never run on a board.** The pins of the hw8 board are
-> partly mapped (continuity, 2026-12-12: `include/board.h`, `docs/hw8-pins.md`); the track power
-> gate, its polarity and most panel/socket pins are still `BOARD_TODO`, so `make BOARD_MAPPED=1` and
-> `make combined` refuse to build. **Never flash it on a CU whose stock firmware has not been dumped and
-> checked** (`~/Desktop/cu-hw8/read_cu.sh` reads it without writing anything).
+> **Status: runs on a real hardware 8 CU** (since 2026-12-13): rails, WIRELESS+ receivers, CU keys,
+> lamps, sound, fuel switch, lap counting, the arch and position tower, over-the-air updates. Still to
+> measure: wired controllers (lane buttons, throttle law), current-sense calibration, lap counter and
+> start pulse pins (see "Not done yet"). Flashing it erases the stock 8339 for good.
 
 ## What it does
 
