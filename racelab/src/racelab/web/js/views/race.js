@@ -9,6 +9,7 @@ import { hub } from "../input.js";
 import { aiPanel } from "./ai-panel.js";
 import { ConnectChooser } from "./connect.js";
 import { along, drawTrack } from "./track-draw.js";
+import { mountSlot } from "../plugins.js";
 
 const QUICK_RACE_LAPS = 10;
 const QUICK_QUALIFYING_MIN = 5;
@@ -33,6 +34,7 @@ export class RaceView {
   destroy() {
     this.off.forEach((f) => f());
     this.botCards.forEach((c) => c.stop());
+    this.slot.destroy();
   }
 
   build() {
@@ -92,8 +94,10 @@ export class RaceView {
     this.bots = h("section.bots.hidden", {}, this.botsHead, this.botsGrid);
 
     this.shortBanner = h("div.short-banner", { hidden: true }, t("race.short_banner"));
+    const pluginPanels = h("div.plugin-panels");
+    this.slot = mountSlot("race.panels", pluginPanels);
     this.root.append(
-      h("div.race", {}, this.shortBanner, this.bar, h("div.race-grid", {}, this.timing, this.bots, this.side)));
+      h("div.race", {}, this.shortBanner, this.bar, h("div.race-grid", {}, this.timing, this.bots, this.side), pluginPanels));
 
     this.fillFeed();
   }
@@ -122,6 +126,7 @@ export class RaceView {
     this.updateBest(state, sess);
     this.updateMap(state);
     this.updateBots(state);
+    this.slot.update(state);
   }
 
   updateBar(state, sess) {

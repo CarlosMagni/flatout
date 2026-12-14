@@ -8,6 +8,7 @@ import { SetupView } from "./views/setup.js";
 import { HistoryView } from "./views/history.js";
 import { SystemView } from "./views/system.js";
 import { SettingsView } from "./views/settings.js";
+import { loadPlugins } from "./plugins.js";
 import { hub } from "./input.js";
 import { ScreenView } from "./views/screen.js";
 import { TrackView } from "./views/track.js";
@@ -159,7 +160,13 @@ onState((state) => {
   if (state) hub.setPaused(!!state.estop);
   if (state) current?.update?.(state);
 });
-onEvent("hello", () => current?.hello?.());
+// first hello: load the plugins (their slots must exist before a view is built), then route
+let routed = false;
+onEvent("hello", async () => {
+  await loadPlugins(store.meta, store.state);
+  if (routed) current?.hello?.();
+  else { routed = true; route(); }
+});
 onEvent("connection", async () => {
   try { await refreshMeta(); } catch { /* reconnection in progress */ }
   current?.hello?.();
@@ -177,5 +184,4 @@ export function showQuitScreen() {
 }
 window.racelabQuit = showQuitScreen;
 
-route();
 connect();

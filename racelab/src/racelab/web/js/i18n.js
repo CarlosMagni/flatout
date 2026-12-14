@@ -2355,6 +2355,15 @@ const fr = {
 
 export const DICTIONARIES = { en, fr };
 
+// A plugin's own words: addTexts("bots", { en: { "x": ".." }, fr: { ... } }) adds the keys "bots.x".
+export function addTexts(id, texts) {
+  for (const [code, dictionary] of Object.entries(texts || {})) {
+    for (const [key, value] of Object.entries(dictionary || {})) {
+      if (DICTIONARIES[code]) DICTIONARIES[code][`${id}.${key}`] = value;
+    }
+  }
+}
+
 // ============================================================ lookup
 
 const dict = DICTIONARIES[lang];

@@ -6,6 +6,7 @@ import { lang, t } from "../i18n.js";
 import { botsUnavailable, readJson, store, writeJson } from "../store.js";
 import { Choice, Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
+import { mountSlot } from "../plugins.js";
 
 const LIVE_KEY = "racelab.liveprogram";
 const LIVE_FIELDS = [
@@ -59,9 +60,10 @@ export class SettingsView {
     this._laneSeen = [0, 0];
     this._estopSeen = [0, 0];
     const carPanel = this.buildCarSetup();
-    // what a plugin lets you set, shown under its switch while it is on
-    // ponytail: core-coded for the bots until phase 2's slots let each plugin bring its own block
-    this.pluginSettings = { bots: this.buildControllers() };
+    // what a plugin lets you set: slot settings.under.<id>, shown under its switch while it is on
+    // ponytail: the bots controllers are still core-coded, put in the bots slot host until they move into the plugin
+    this.slotHosts = {};
+    this.coreSettings = { bots: this.buildControllers() };
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.settings") }),
       h("div.sys-cols", {},
@@ -71,7 +73,18 @@ export class SettingsView {
     this._meter = setInterval(() => this.paintMeters(), 80);
   }
 
+  // the host of a plugin's settings slot, built on first use and kept (the rows are redrawn)
+  slotHost(id) {
+    if (!this.slotHosts[id]) {
+      const el = h("div.plugin-settings");
+      if (this.coreSettings[id]) el.append(this.coreSettings[id]);
+      this.slotHosts[id] = { el, slot: mountSlot(`settings.under.${id}`, el) };
+    }
+    return this.slotHosts[id].el;
+  }
+
   destroy() {
+    Object.values(this.slotHosts).forEach((x) => x.slot.destroy());
     clearInterval(this._meter);
     this._capture?.();
   }
@@ -114,7 +127,7 @@ export class SettingsView {
             h("span", { text: name }),
             h("span.dim", { text: words(m.summary) }),
             status ? h(`span.dim${p.error || blocked ? ".ext-why" : ""}`, { text: status, title: p.error || "" }) : null)),
-        p.on ? this.pluginSettings[p.id] || null : null);
+        p.on ? this.slotHost(p.id) : null);
     }));
   }
 
@@ -418,6 +431,7 @@ export class SettingsView {
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
     fillConnectors(this.connectorChips, state.connectors);
     this.paintPlugins(state);
+    Object.values(this.slotHosts).forEach((x) => x.slot.update(state));
     const padsSig = padList().map((g) => g.id).join("|");
     const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
     if (sig === this.sig) return;
