@@ -203,7 +203,7 @@ class Config:
     connection_choice: dict[str, Any] | None = None
     mode_choice: str | None = None  # last mode chosen in the UI (same: never the command line)
     interface_choice: str | None = None  # interface port chosen in the UI ("" = removed), apart from the CU
-    addons_on: list[str] = field(default_factory=list)  # add-ons switched on in Settings > Extensions (addons.py)
+    plugins_on: list[str] = field(default_factory=list)  # process plugins switched on in Settings > Extensions (plugins.py)
 
     @property
     def data_path(self) -> Path:
@@ -293,10 +293,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if value not in BOT_SOURCES:
                 raise ConfigError(f"invalid bot_source: {value!r}")
             cfg.connection.bot_source = value
-        elif key == "addons_on":
+        elif key in ("plugins_on", "addons_on"):  # addons_on: its name before the plugins
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                raise ConfigError(f"invalid addons_on: {value!r}")
-            cfg.addons_on = list(value)
+                raise ConfigError(f"invalid {key}: {value!r}")
+            cfg.plugins_on = list(value)
         elif key == "record_references":
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid record_references: {value!r}")
@@ -413,7 +413,7 @@ def save_overrides(cfg: Config) -> Path:
         "bot_source": cfg.connection.bot_source,
         "record_references": cfg.record_references,
         "layout_rules": cfg.layout_rules,
-        "addons_on": cfg.addons_on,
+        "plugins_on": cfg.plugins_on,
     }
     sim_default = SimConfig()
     sim = {k: getattr(cfg.sim, k) for k in SIM_KNOBS if getattr(cfg.sim, k) != getattr(sim_default, k)}

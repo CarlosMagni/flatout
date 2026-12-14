@@ -1,0 +1,214 @@
+"""Plugins (plugins.py): manifests, the runner, and the app's plugin.set (install once, start, stop, remembered)."""
+
+import json
+import sys
+
+from racelab import plugins
+from racelab.config import load_config
+
+from .test_api import make_config, op, run, started, stopped, wait_until
+
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+
+# ------------------------------------------------------------ manifests and runner
+
+def test_discover_reads_the_three_manifests():
+    found = plugins.discover()
+    assert {"camera", "imu", "bots"} <= set(found)
+    assert found["camera"].process["module"] == "trackloc"
+    assert found["bots"].python == "racelab_bots" and found["bots"].requires == ["bots_cu"]
+    assert found["camera"].name["fr"] == "Caméra" and found["camera"].adds["en"]
+
+
+def test_a_bad_manifest_is_skipped(tmp_path):
+    for name, text in {"good": json.dumps({"id": "good", "name": {"en": "Good"}, "summary": {"en": "x"}}),
+                       "broken": "{not json", "noid": json.dumps({"name": {"en": "No id"}})}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "plugin.json").write_text(text)
+    assert list(plugins.discover(tmp_path)) == ["good"]
+
+
+def test_runner_start_stop_and_exit(tmp_path, monkeypatch):
+    found = plugins.discover()
+    runner = plugins.PluginRunner(found, tmp_path, 8130)
+    runner.installed["camera"] = True
+    monkeypatch.setattr(plugins.PluginRunner, "command", lambda self, pid: SLEEPER)
+    runner.start("camera")
+    assert runner.running("camera")
+    runner.stop("camera")
+    assert not runner.running("camera")
+    monkeypatch.setattr(plugins.PluginRunner, "command", lambda self, pid: [sys.executable, "-c", "raise SystemExit(3)"])
+    runner.start("camera")
+    runner.procs["camera"].wait(5)
+    assert runner.error("camera").startswith("stopped (code 3)")
+    runner.start("bots")  # a python plugin: nothing to run
+    assert "bots" not in runner.procs
+
+
+# ------------------------------------------------------------ the app
+
+def fake_plugins(monkeypatch, installed=True):
+    monkeypatch.setattr(plugins, "is_installed", lambda dist: installed)
+    monkeypatch.setattr(plugins.PluginRunner, "command", lambda self, pid: SLEEPER)
+
+
+def entry(state_list, pid):
+    return next(p for p in state_list if p["id"] == pid)
+
+
+def test_switch_on_starts_it_off_stops_it_and_it_is_remembered(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            r = await op(client, "plugin.set", id="camera", on=True)
+            assert r["ok"]
+            cam = entry(r["result"], "camera")
+            assert cam["on"] and cam["running"] and cam["error"] is None
+            assert load_config(None, data_dir=str(tmp_path)).plugins_on == ["camera"]
+            proc = app.plugins.procs["camera"]
+            assert not (await op(client, "plugin.set", id="nope", on=True))["ok"]
+            await op(client, "plugin.set", id="camera", on=False)
+            assert proc.poll() is not None and not app.plugins.running("camera")
+            assert load_config(None, data_dir=str(tmp_path)).plugins_on == []
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_addon_set_alias_still_works(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            r = await op(client, "addon.set", addon="imu", on=True)
+            assert r["ok"] and app.plugins.running("imu")
+            addons = {a["name"]: a for a in app.snapshot()["addons"]}
+            assert set(addons) == {"camera", "imu"}
+            assert set(addons["imu"]) == {"name", "installed", "installing", "on", "running", "error"} and addons["imu"]["on"]
+            assert not (await op(client, "addon.set", addon="bots", on=True))["ok"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_old_addons_on_is_read(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"addons_on": ["camera"]}))
+    assert load_config(None, data_dir=str(tmp_path)).plugins_on == ["camera"]
+
+
+def test_started_again_with_racelab_and_stopped_with_it(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        cfg = make_config(tmp_path)
+        cfg.plugins_on = ["imu"]  # as read back from settings.json
+        app, client = await started(cfg)
+        proc = app.plugins.procs["imu"]
+        imu = entry(app.snapshot()["plugins"], "imu")
+        assert imu["on"] and imu["running"] and imu["installed"] and imu["error"] is None
+        await stopped(app, client)
+        assert proc.poll() is not None
+
+    run(main())
+
+
+def test_first_switch_on_installs_then_starts(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch, installed=False)
+
+    def install(self, pid):  # pip, without the network
+        self.installed[pid] = True
+
+    monkeypatch.setattr(plugins.PluginRunner, "install", install)
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            r = await op(client, "plugin.set", id="camera", on=True)
+            assert r["ok"] and not entry(r["result"], "camera")["running"]
+            assert await wait_until(lambda: app.plugins.running("camera"))
+            assert app.cfg.plugins_on == ["camera"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_a_failed_install_says_why_and_leaves_it_off(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch, installed=False)
+
+    def install(self, pid):
+        self.install_errors[pid] = "installation failed (code 1): no network"
+        raise RuntimeError(self.install_errors[pid])
+
+    monkeypatch.setattr(plugins.PluginRunner, "install", install)
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            await op(client, "plugin.set", id="camera", on=True)
+            assert await wait_until(lambda: entry(app.snapshot()["plugins"], "camera")["error"])
+            cam = entry(app.snapshot()["plugins"], "camera")
+            assert "no network" in cam["error"] and not cam["on"] and not cam["running"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+# ------------------------------------------------------------ bots: the switch is the mode
+
+def test_bots_switch_is_the_mode(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            r = await op(client, "plugin.set", id="bots", on=True)
+            assert r["ok"] and app.snapshot()["mode"] == "advanced" and entry(r["result"], "bots")["on"]
+            await op(client, "mode.set", mode="classic")
+            assert not entry(app.snapshot()["plugins"], "bots")["on"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_bots_refused_during_a_session(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            assert (await op(client, "race.setup", type="practice"))["ok"]
+            assert (await op(client, "race.start"))["ok"]
+            assert entry(app.snapshot()["plugins"], "bots")["why"] == "busy"
+            assert not (await op(client, "plugin.set", id="bots", on=True))["ok"]
+            assert app.snapshot()["mode"] == "classic"
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_bots_install_restarts(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch, installed=False)
+    monkeypatch.setattr(plugins.PluginRunner, "install", lambda self, pid: self.installed.__setitem__(pid, True))
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        quits = []
+        app.request_quit = lambda: quits.append(1)
+        try:
+            assert (await op(client, "plugin.set", id="bots", on=True))["ok"]
+            assert await wait_until(lambda: quits)
+            assert app.restart and app.cfg.mode_choice == "advanced"
+        finally:
+            await stopped(app, client)
+
+    run(main())

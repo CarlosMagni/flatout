@@ -1,0 +1,15 @@
+{
+  "id": "camera",
+  "name": {"en": "Camera", "fr": "Caméra"},
+  "summary": {
+    "en": "Follows the cars with a camera above the track (an iPhone or a webcam) and shows them on the Race page map.",
+    "fr": "Suit les voitures avec une caméra posée au-dessus de la piste (un iPhone ou une webcam) et les montre sur la carte de la page Course."
+  },
+  "adds": {
+    "en": ["The cars on the Race page map", "Its own page to aim and fit the camera"],
+    "fr": ["Les voitures sur la carte de la page Course", "Sa propre page pour viser et caler la caméra"]
+  },
+  "download_mb": 150,
+  "package": {"dist": "trackloc", "path": "."},
+  "run": {"process": {"module": "trackloc", "args": ["serve", "--racelab-url", "{ws}", "--port", "8140"]}}
+}

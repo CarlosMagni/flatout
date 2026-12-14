@@ -1,0 +1,22 @@
+{
+  "id": "bots",
+  "name": {"en": "Bots", "fr": "Bots"},
+  "summary": {
+    "en": "The computer drives one or more cars while you keep your controllers: race against it, or practise.",
+    "fr": "L'ordinateur pilote une ou plusieurs voitures pendant que vous gardez vos manettes : pour jouer contre lui, ou s'entraîner."
+  },
+  "adds": {
+    "en": ["A Bots panel on the Race page: the computer drives the cars you choose",
+           "The Beat the bot and AI training sessions",
+           "Driving a car from a keyboard or gamepad",
+           "A STOP button at the top of every screen (Escape key)"],
+    "fr": ["Un panneau Bots sur la page Course : l'ordinateur pilote les voitures que tu choisis",
+           "Les séances Contre la machine et Entraînement IA",
+           "Conduire une voiture au clavier ou à la manette de jeu",
+           "Un bouton STOP en haut de chaque écran (touche Échap)"]
+  },
+  "download_mb": 1,
+  "package": {"dist": "racelab-bots", "path": ".", "extras": ["mpc"]},
+  "run": {"python": "racelab_bots"},
+  "requires": ["bots_cu"]
+}

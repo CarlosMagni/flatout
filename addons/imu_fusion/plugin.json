@@ -1,0 +1,15 @@
+{
+  "id": "imu",
+  "name": {"en": "Tracking without a camera", "fr": "Suivi sans caméra"},
+  "summary": {
+    "en": "Works out where each car is from its passes over the line and its throttle, and gets more precise with IMU sensors in the cars.",
+    "fr": "Devine où est chaque voiture à partir de ses passages sur la ligne et de ses gaz, et devient plus précis avec des capteurs IMU dans les voitures."
+  },
+  "adds": {
+    "en": ["The cars on the Race page map, without a camera", "More precise with IMU sensors in the cars"],
+    "fr": ["Les voitures sur la carte de la page Course, sans caméra", "Plus précis avec des capteurs IMU dans les voitures"]
+  },
+  "download_mb": 5,
+  "package": {"dist": "imu-fusion", "path": "."},
+  "run": {"process": {"module": "imu_fusion", "args": ["--racelab", "{http}", "--port", "8141"]}}
+}

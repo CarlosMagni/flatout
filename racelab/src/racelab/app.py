@@ -51,7 +51,7 @@ from .race.recorder import SessionRecorder
 from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
 from .debuglog import DebugLog
-from .addons import ADDONS, AddonRunner
+from .plugins import PluginRunner, discover as discover_plugins
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
 from .garage import GarageStore
 from .track import TrackError, TrackFeed, normalize_geometry
@@ -209,7 +209,7 @@ class RaceLabApp:
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
-        self.addons = AddonRunner(cfg.data_path / "addons", cfg.app.port, cfg.api.token or "")
+        self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "")
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
@@ -394,11 +394,12 @@ class RaceLabApp:
         self._ticker = asyncio.create_task(self._tick_loop(), name="racelab-tick")
         self._log("info", f"RaceLab {__version__} — {self._mode_label()} mode",
                   f"started.{self._mode_label()}", version=__version__)
-        for name in [n for n in self.cfg.addons_on if n in ADDONS]:  # switched on last time
-            try:
-                self._start_addon(name)
-            except OpError:
-                pass  # logged; the switch stays on, its card says why
+        for pid in self.cfg.plugins_on:  # switched on last time
+            if pid in self.plugins.manifests:
+                try:
+                    self._start_plugin(pid)
+                except OpError:
+                    pass  # logged; the switch stays on, its row says why
 
     async def stop(self) -> None:
         if self._ticker:
@@ -412,7 +413,7 @@ class RaceLabApp:
             logger.error("WARNING: link lost, the CU may still hold a throttle on slots %s", unsafe)
         if self.sim is not None:
             self.sim.close()
-        await asyncio.get_running_loop().run_in_executor(None, self.addons.stop_all)
+        await asyncio.get_running_loop().run_in_executor(None, self.plugins.stop_all)
         self._debug_switch(False)
 
     # ------------------------------------------------------------ subscriptions
@@ -683,7 +684,10 @@ class RaceLabApp:
             saved = self.cfg.car_settings.get(str(car["slot"]), {})
             car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
         snap["connectors"] = self.connectors()
-        snap["addons"] = self.addons.snapshot(self.cfg.addons_on)
+        snap["plugins"] = self.plugins_state()
+        # the add-ons' former name and shape (camera / imu), kept for API clients
+        snap["addons"] = [{"name": p.pop("id"), **{k: p[k] for k in ("installed", "installing", "on", "running", "error")}}
+                          for p in self.plugins_state() if self.plugins.manifests[p["id"]].process]
         snap["positions"] = None
         if self.sim is not None:
             self._sync_participants()
@@ -724,7 +728,8 @@ class RaceLabApp:
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
             "pilots": META["pilots"]() if "pilots" in META else [],  # race brain (bots extension): its driving models
-            "extensions": {"bots": "bots" in load_extensions()},  # idempotent; shown read-only in System
+            "extensions": {"bots": "bots" in load_extensions()},
+            "plugins": [m.texts() for m in self.plugins.manifests.values()],  # idempotent; shown read-only in System
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
@@ -1562,49 +1567,94 @@ class RaceLabApp:
         self._log("info", "Quit requested from the interface", "quit")
         self.loop.call_later(0.3, self.request_quit)  # time for the reply to go out
 
-    # add-ons (addons.py): separate programs RaceLab starts and stops, one switch each
-    def _start_addon(self, name: str) -> None:
+    # plugins (plugins.py): installed the first time they are switched on. Process plugins: programs
+    # RaceLab starts and stops. Python plugins: imported at startup, so installing one restarts RaceLab.
+    # ponytail: the bots plugin's switch is the mode, special-cased by id until phase 2's register(api)
+    def plugins_state(self) -> list[dict[str, Any]]:
+        busy = self.engine.state not in IDLE_STATES
+        reason = self.advanced_unavailable()
+        link = self.link_info
+        out = self.plugins.snapshot(self.cfg.plugins_on)
+        for p in out:
+            m = self.plugins.manifests[p["id"]]
+            if p["id"] == "bots":
+                p["on"] = self.mode == "advanced"
+            p["why"] = None
+            if "bots_cu" in m.requires:
+                p["why"] = ("busy" if busy else None if reason is None
+                            else "no_cu" if link["transport"] == "none"
+                            else "old_cu" if link["bots_supported"] is False else "wait")
+        return out
+
+    def _start_plugin(self, pid: str) -> None:
         try:
-            self.addons.start(name)
-            self._log("info", f"Add-on {name} started", "addon_on", name=name)
+            self.plugins.start(pid)
+            self._log("info", f"Plugin {pid} started", "addon_on", name=pid)
         except (OSError, RuntimeError) as e:
-            self._log("warn", f"Add-on {name} not started: {e}", "addon_failed", name=name, error=str(e))
-            raise OpError(f"{name}: {e}") from e
+            self._log("warn", f"Plugin {pid} not started: {e}", "addon_failed", name=pid, error=str(e))
+            raise OpError(f"{pid}: {e}") from e
+
+    def _op_plugin_set(self, args, client):
+        pid = args.get("id")
+        if pid not in self.plugins.manifests:
+            raise OpError(f"plugin: one of {', '.join(self.plugins.manifests)}")
+        on = bool(args.get("on"))
+        python = self.plugins.manifests[pid].kind == "python"
+        if on and not self.plugins.installed[pid]:
+            if python:
+                if self.request_quit is None:
+                    raise OpError("installing this plugin needs a restart, unavailable here")
+                if pid == "bots" and (self.engine.state not in IDLE_STATES or self.advanced_unavailable()):
+                    raise OpError(f"bots unavailable: {self.advanced_unavailable() or 'end the session first'}")
+            # first time: install it in the background (a minute or more), then switch it on
+            if pid not in self.plugins.installing:
+                self.loop.create_task(self._install_plugin(pid))
+            return self.plugins_state()
+        if pid == "bots":
+            self._op_mode({"mode": "advanced" if on else "classic"}, client)
+        elif on:
+            self._start_plugin(pid)
+            self._remember_plugin(pid, True)
+        else:
+            self.plugins.stop(pid)
+            self.plugins.install_errors.pop(pid, None)
+            self._log("info", f"Plugin {pid} stopped", "addon_off", name=pid)
+            self._remember_plugin(pid, False)
+        return self.plugins_state()
 
     def _op_addon_set(self, args, client):
-        name = args.get("addon")
-        if name not in ADDONS:
-            raise OpError(f"addon: one of {', '.join(ADDONS)}")
-        on = bool(args.get("on"))
-        if on and not self.addons.installed[name]:
-            # first time: install it in the background (a minute or more), then start it
-            if name not in self.addons.installing:
-                self.loop.create_task(self._install_addon(name))
-            return self.addons.snapshot(self.cfg.addons_on)
-        if on:
-            self._start_addon(name)
-        else:
-            self.addons.stop(name)
-            self.addons.install_errors.pop(name, None)
-            self._log("info", f"Add-on {name} stopped", "addon_off", name=name)
-        self._remember_addon(name, on)
-        return self.addons.snapshot(self.cfg.addons_on)
+        """`addon.set {addon, on}`: the former name of plugin.set, for the process plugins."""
+        pid = args.get("addon")
+        if pid not in self.plugins.manifests or not self.plugins.manifests[pid].process:
+            raise OpError("addon: camera or imu")
+        self._op_plugin_set({"id": pid, "on": args.get("on")}, client)
+        return self.snapshot()["addons"]
 
-    async def _install_addon(self, name: str) -> None:
-        self._log("info", f"Installing add-on {name}", "addon_installing", name=name)
+    async def _install_plugin(self, pid: str) -> None:
+        self._log("info", f"Installing plugin {pid}", "addon_installing", name=pid)
         try:
-            await self.loop.run_in_executor(None, self.addons.install, name)
+            await self.loop.run_in_executor(None, self.plugins.install, pid)
         except RuntimeError as e:
-            self._log("warn", f"Add-on {name} not installed: {e}", "addon_failed", name=name, error=str(e))
+            self._log("warn", f"Plugin {pid} not installed: {e}", "addon_failed", name=pid, error=str(e))
+            return
+        if self.plugins.manifests[pid].kind == "python":
+            if pid == "bots":
+                self.preferred_mode = self.cfg.mode_choice = "advanced"
+            else:
+                self.cfg.plugins_on = [n for n in self.cfg.plugins_on if n != pid] + [pid]
+            self._save()
+            self._log("info", f"Plugin {pid} installed: restarting", "plugin_restart", name=pid)
+            self.restart = True
+            self.loop.call_later(0.5, self.request_quit)  # the page reconnects to the new process
             return
         try:
-            self._start_addon(name)
+            self._start_plugin(pid)
         except OpError:
             return  # logged
-        self._remember_addon(name, True)
+        self._remember_plugin(pid, True)
 
-    def _remember_addon(self, name: str, on: bool) -> None:
-        self.cfg.addons_on = [n for n in self.cfg.addons_on if n != name] + ([name] if on else [])
+    def _remember_plugin(self, pid: str, on: bool) -> None:
+        self.cfg.plugins_on = [n for n in self.cfg.plugins_on if n != pid] + ([pid] if on else [])
         self._save()
 
     def _save(self) -> None:
@@ -1632,6 +1682,7 @@ class RaceLabApp:
         "layout.rule": _op_layout_rule,
         "debug.set": _op_debug_set,
         "addon.set": _op_addon_set,
+        "plugin.set": _op_plugin_set,
         "bots.source": _op_bots_source,
         "ops.list": _op_ops_list,
         "debug.status": lambda self, a, c: self.debug.status(),
