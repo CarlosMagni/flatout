@@ -70,7 +70,7 @@ CAR_WORDS = {"speed": 0, "brake": 1, "fuel": 2}
 # The manual: one press opens the display (shows the level), each further press steps it
 # (levels 1..10, upward, 10 wraps to 1), START validates and writes the car.
 LIVE_LEVELS = 10
-LIVE_PRESS_GAP_S = 0.25
+LIVE_PRESS_GAP_S = 0.5  # between two simulated CU key presses (car setup): 0.25 s risked a missed press; tune here
 LIVE_FIELDS = ("speed", "brake", "fuel")
 
 
