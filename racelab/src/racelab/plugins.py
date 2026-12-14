@@ -54,6 +54,8 @@ class Manifest:
 
 def _manifest(path: Path) -> Manifest:
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("a JSON object expected")
     pid = data.get("id")
     if not isinstance(pid, str) or not ID.match(pid):
         raise ValueError("id: lower-case letters, digits and _")
@@ -61,6 +63,12 @@ def _manifest(path: Path) -> Manifest:
         raise ValueError("name and summary: {\"en\": ..., \"fr\": ...}")
     package = data.get("package") or {}
     run = data.get("run") or {}
+    if not isinstance(package, dict) or not isinstance(run, dict):
+        raise ValueError("package and run: JSON objects")
+    process = run.get("process")
+    if process is not None and not (isinstance(process, dict) and isinstance(process.get("module"), str)
+                                    and isinstance(process.get("args", []), list)):
+        raise ValueError("run.process: {\"module\": \"…\", \"args\": [...]}")
     return Manifest(
         id=pid, folder=path.parent, name=data["name"], summary=data["summary"], adds=data.get("adds") or {},
         download_mb=data.get("download_mb"), dist=package.get("dist"),
@@ -75,7 +83,7 @@ def discover(repo: Path = REPO) -> dict[str, Manifest]:
     for path in sorted([*repo.glob("*/plugin.json"), *repo.glob("addons/*/plugin.json")]):
         try:
             m = _manifest(path)
-        except (OSError, ValueError, KeyError, TypeError) as e:  # json.JSONDecodeError is a ValueError
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:  # JSONDecodeError: a ValueError
             logger.warning("plugin %s ignored: %s", path, e)
             continue
         if m.id in found:

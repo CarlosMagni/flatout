@@ -1,7 +1,9 @@
 """Plugins (plugins.py): manifests, the runner, and the app's plugin.set (install once, start, stop, remembered)."""
 
+import asyncio
 import json
 import sys
+import time
 
 from racelab import plugins
 from racelab.config import load_config
@@ -23,7 +25,11 @@ def test_discover_reads_the_three_manifests():
 
 def test_a_bad_manifest_is_skipped(tmp_path):
     for name, text in {"good": json.dumps({"id": "good", "name": {"en": "Good"}, "summary": {"en": "x"}}),
-                       "broken": "{not json", "noid": json.dumps({"name": {"en": "No id"}})}.items():
+                       "broken": "{not json", "noid": json.dumps({"name": {"en": "No id"}}),
+                       "list": "[]",
+                       "badpackage": json.dumps({"id": "bp", "name": {"en": "x"}, "summary": {"en": "x"}, "package": "x"}),
+                       "badprocess": json.dumps({"id": "bq", "name": {"en": "x"}, "summary": {"en": "x"},
+                                                 "run": {"process": "x"}})}.items():
         (tmp_path / name).mkdir()
         (tmp_path / name / "plugin.json").write_text(text)
     assert list(plugins.discover(tmp_path)) == ["good"]
@@ -209,6 +215,34 @@ def test_bots_install_restarts(tmp_path, monkeypatch):
             assert (await op(client, "plugin.set", plugin="bots", on=True))["ok"]
             assert await wait_until(lambda: quits)
             assert app.restart and app.cfg.mode_choice == "advanced"
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_bots_restart_waits_for_the_end_of_the_session(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch, installed=False)
+
+    def install(self, pid):  # slow enough for a race to start meanwhile
+        time.sleep(0.3)
+        self.installed[pid] = True
+
+    monkeypatch.setattr(plugins.PluginRunner, "install", install)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        quits = []
+        app.request_quit = lambda: quits.append(1)
+        try:
+            assert (await op(client, "plugin.set", plugin="bots", on=True))["ok"]
+            assert (await op(client, "race.setup", type="practice"))["ok"]
+            assert (await op(client, "race.start"))["ok"]
+            assert await wait_until(lambda: app.plugins.installed["bots"])
+            await asyncio.sleep(1.5)
+            assert not quits  # not in the middle of a race
+            assert (await op(client, "race.stop"))["ok"]
+            assert await wait_until(lambda: quits, timeout=5)
         finally:
             await stopped(app, client)
 

@@ -1644,6 +1644,9 @@ class RaceLabApp:
             else:
                 self.cfg.plugins_on = [n for n in self.cfg.plugins_on if n != pid] + [pid]
             self._save()
+            # never in the middle of a race or a CU firmware flash: wait until both are over
+            while self.engine.state not in IDLE_STATES or self.fw.busy:
+                await asyncio.sleep(1)
             self._log("info", f"Plugin {pid} installed: restarting", "plugin_restart", name=pid)
             self.restart = True
             self.loop.call_later(0.5, self.request_quit)  # the page reconnects to the new process
