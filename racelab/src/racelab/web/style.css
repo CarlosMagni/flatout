@@ -194,14 +194,17 @@ a { color: inherit; }
 body:has(.drawer, .modal) .topbar { pointer-events: none; }
 body:has(.drawer, .modal) .estop { pointer-events: auto; }
 .bots-badge {
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 6px 9px;
+  border-radius: 6px;
   background: rgba(255, 179, 64, .16);
   color: var(--caution);
   font-size: 10.5px;
   font-weight: 750;
   letter-spacing: .07em;
+  text-decoration: none;
+  align-self: center;
 }
+.bots-badge:hover { background: rgba(255, 179, 64, .26); }
 .estop:hover { background: rgba(255, 69, 58, .26); }
 .estop.live { background: var(--stop-solid); border-color: var(--stop); color: #fff; }
 .estop.engaged { background: var(--stop-solid); border-color: #fff; color: #fff; animation: pulse 1.2s infinite; }
@@ -987,7 +990,6 @@ body.bigscreen { background: #000; overflow: hidden; }
   .tabs { order: 3; flex: 1 0 100%; justify-content: space-between; }
   .tabs a { padding: 6px 8px; font-size: 13px; }
   .estop { padding: 0 8px; min-width: 52px; font-size: 13px; letter-spacing: .04em; }
-  .mode-switch button { padding: 0 7px; font-size: 11.5px; white-space: nowrap; }
   .link-pill { gap: 5px; padding: 0 8px; }
 }
 @media (max-width: 430px) {

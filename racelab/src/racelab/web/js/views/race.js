@@ -4,7 +4,7 @@ import {
 } from "../dom.js";
 import { logText, t, tOr } from "../i18n.js";
 import { botsUnavailable, onEvent, profileLabel as profileKindLabel, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
-import { FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, Toggle, confirmModal, openDrawer, run, toast } from "../ui/components.js";
+import { FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, Toggle, confirmModal, openDrawer, run, setBots, toast } from "../ui/components.js";
 import { hub } from "../input.js";
 import { aiPanel } from "./ai-panel.js";
 import { ConnectChooser } from "./connect.js";
@@ -81,20 +81,15 @@ export class RaceView {
     this.feedBox = h("section.panel", {}, h("div.panel-head", {}, h("h2", { text: t("race.feed") })), this.feed);
     this.side = h("aside.side", {}, this.best, this.mapBox, this.feedBox);
 
-    // software drivers ("bots"); in normal mode, an invitation to turn them on
+    // software drivers ("bots"): only while the Bots extension is on (Settings > Extensions)
     this.botCards = [];
     this.botsGrid = h("div.bots-grid");
     this.botsNote = h("span.dim", { title: t("bots.note_title") });
     this.botsOff = h("button.btn.sm", {
-      title: t("bots.off_title"), onclick: () => setMode("classic"),
+      title: t("bots.off_title"), onclick: () => setBots(false).catch(() => {}),
     }, t("bots.off"));
     this.botsHead = h("div.bots-head", {}, h("h2", { text: t("race.bots") }), this.botsNote, h("span.spacer"), this.botsOff);
-    this.inviteText = h("p");
-    this.inviteBtn = h("button.btn.primary", { onclick: () => setMode("advanced") }, t("bots.invite.go"));
-    this.invite = h("div.panel.bots-invite", {},
-      h("div.bots-invite-text", {}, h("h3", { text: t("bots.invite.title") }), this.inviteText),
-      this.inviteBtn);
-    this.bots = h("section.bots.hidden", {}, this.invite, this.botsHead, this.botsGrid);
+    this.bots = h("section.bots.hidden", {}, this.botsHead, this.botsGrid);
 
     this.shortBanner = h("div.short-banner", { hidden: true }, t("race.short_banner"));
     this.root.append(
@@ -425,16 +420,8 @@ export class RaceView {
     const link = state.link;
     const advanced = state.mode === "advanced" && link.transport !== "none";
     const idle = IDLE_STATES.has(state.session?.state);
-    // invitation: a CU is connected, bots are off, and no session is running
-    const invite = !advanced && idle && link.state === "connected" && link.bots_supported != null;
-    toggle(this.bots, "hidden", !advanced && !invite);
-    toggle(this.invite, "hidden", advanced);
-    toggle(this.botsHead, "hidden", !advanced);
-    toggle(this.botsGrid, "hidden", !advanced);
-    if (!advanced) {
-      if (invite) this.updateInvite(state);
-      return;
-    }
+    toggle(this.bots, "hidden", !advanced);
+    if (!advanced) return;
     this.botsOff.disabled = !idle;
     this.botsOff.title = idle ? t("bots.off_title") : t("mode.busy");
     if (!this.botCards.length) {
@@ -457,17 +444,6 @@ export class RaceView {
       card.update(bot, car, state, usable);
     }
   }
-
-  updateInvite(state) {
-    const old = state.link.bots_supported === false;
-    setText(this.inviteText, old ? t("bots.invite.old", { version: state.link.version ?? "?" }) : t("bots.invite.text"));
-    toggle(this.invite, "muted", old);
-    toggle(this.inviteBtn, "hidden", old);
-  }
-}
-
-function setMode(mode) {
-  run("mode.set", { mode }, mode === "advanced" ? t("mode.set_advanced") : t("mode.set_classic")).catch(() => {});
 }
 
 // ------------------------------------------------------------ bot card

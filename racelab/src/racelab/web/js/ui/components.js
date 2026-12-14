@@ -27,6 +27,10 @@ export async function run(op, args = {}, okText) {
   }
 }
 
+// the Bots extension (Settings > Extensions): the server's "advanced" mode
+export const setBots = (on) => run("mode.set", { mode: on ? "advanced" : "classic" },
+  on ? t("mode.set_advanced") : t("mode.set_classic"));
+
 // copies to the clipboard (with a fallback for plain http) and flashes "Copied" on the button
 export async function copyText(text, button) {
   try {

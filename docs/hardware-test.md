@@ -42,7 +42,7 @@ shown in *Fallback* lines. Tick the boxes and write the numbers down for the rep
 ## 1. Bench safety, car on blocks
 
 Wheels in the air (a small box under the chassis), track power on. Start `racelab --ble --no-browser`, open the
-page, choose the CU in System → Connection, switch to **With bots**.
+page, choose the CU in System → Connection, switch **Bots** on in Settings → Extensions.
 
 - [ ] **E-STOP.** Start the car at a low throttle (a Hardware test pulse, or a Manual bot at 3). Press **STOP**, then
   repeat with `Esc`. PASS: the wheels stop at once both times, and nothing restarts when you clear STOP.

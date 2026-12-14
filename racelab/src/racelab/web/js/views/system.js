@@ -3,7 +3,7 @@
 import { IDLE_STATES, h, inkOn, setText, toggle, wallTime } from "../dom.js";
 import { LANGUAGES, lang, locale, logText, setLang, t } from "../i18n.js";
 import { onEvent, readJson, request, store, writeJson } from "../store.js";
-import { Segmented, Stepper, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
+import { Segmented, Stepper, Toggle, confirmModal, copyText, panel, run, toast } from "../ui/components.js";
 import { FirmwarePanel } from "./firmware.js";
 import { ConnectChooser } from "./connect.js";
 
@@ -42,6 +42,9 @@ const GARAGE_KEY = "racelab.garage";
 
 // ------------------------------------------------------------ small helpers
 
+// a titled block inside the folded Advanced options panel
+const advBlock = (title, body) => h("div.adv-block", {}, h("div.panel-head", {}, h("h2", { text: title })), body);
+
 function kv(label) {
   const value = h("dd");
   return { row: h("div.kv", {}, h("dt", { text: label }), value), value };
@@ -70,16 +73,17 @@ export class SystemView {
     this.buildGarage();
     this.buildConsole();
     this.buildUpdate();
-    this.buildConnectors();
     this.buildLog();
     this.fwPanel = new FirmwarePanel();
+    // Advanced options (folded): the firmware panel, then the raw console and the full debug log
+    this.fwPanel.el.querySelector(".panel-body").append(this.consolePanel, this.buildDebug());
     this.buildFoot();
 
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.updatePanel),
-        h("div.sys-col", {}, this.botsPanel, this.ifacePanel, this.connectorsPanel, this.fwPanel.el, this.consolePanel)),
+        h("div.sys-col", {}, this.botsPanel, this.ifacePanel, this.fwPanel.el)),
       this.logPanel,
       this.foot));
 
@@ -271,7 +275,13 @@ export class SystemView {
     toggle(this.c.error.value, "bad-text", !!link.error);
 
     const sim = link.transport === "sim";
-    toggle(this.simBox, "hidden", !sim);
+    const advanced = state?.mode === "advanced";
+    toggle(this.simBox, "hidden", !sim || !advanced); // watchdog test of the bots
+    // bots source, controller interface: with the Bots extension on, and also whenever the CU cannot
+    // take bots itself (hardware 8): the interface is then the way to get them
+    const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device;
+    toggle(this.botsPanel, "hidden", !ifaceUseful);
+    toggle(this.ifacePanel, "hidden", !ifaceUseful);
     if (state) this.chooser.update(state);
     if (link.bot_source && document.activeElement !== this.sourceSel) this.sourceSel.value = link.bot_source;
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
@@ -356,7 +366,7 @@ export class SystemView {
         h("span", { text: t("console.trace") }),
         h("span.dim", { text: t("console.trace_desc") })));
     const clear = h("button.btn.ghost.sm", { type: "button", onclick: () => this.log.replaceChildren() }, t("console.clear"));
-    this.consolePanel = panel(t("sys.console"), [
+    this.consolePanel = advBlock(t("sys.console"), [
       form,
       h("div.console-tools", {}, trace, clear),
       this.log,
@@ -461,12 +471,34 @@ export class SystemView {
     }, 1000);
   }
 
-  // ------------------------------------------------------------ connectors
+  // ------------------------------------------------------------ full debug log (debuglog.py)
 
-  buildConnectors() {
-    this.connectorChips = h("div.connector-chips.left");
-    this.connectorHint = h("p.dim.connector-hint", { text: t("connector.none") });
-    this.connectorsPanel = panel(t("sys.connectors"), [this.connectorChips, this.connectorHint]);
+  buildDebug() {
+    this.debugInfo = h("p.dim.small.mono", { role: "status" });
+    this.debugCopy = h("button.btn.sm", { type: "button", text: t("debug.copy_path"), hidden: true,
+      onclick: () => copyText(this.debugPath || "", this.debugCopy) });
+    this.debugToggle = Toggle(false, async (on) => {
+      try {
+        this.paintDebug(await run("debug.set", { on }, on ? t("debug.on_toast") : t("debug.off_toast")));
+      } catch {
+        this.debugToggle.input.checked = !on;
+      }
+    }, t("debug.toggle"));
+    const load = () => request("debug.status").then((st) => this.paintDebug(st)).catch(() => {});
+    if (store.online) load();
+    else { const off = onEvent("hello", () => { off(); load(); }); this.off.push(off); }
+    return advBlock(t("debug.panel"), h("div.debug-log", {},
+      h("label.debug-row", {}, this.debugToggle.el, h("span", { text: t("debug.toggle") })),
+      h("p.note", { text: t("debug.note") }),
+      this.debugInfo, this.debugCopy));
+  }
+
+  paintDebug(st) {
+    this.debugToggle.input.checked = !!st.on;
+    this.debugPath = st.path || st.folder;
+    const size = st.bytes ? ` · ${(st.bytes / 1048576).toFixed(1)} MB` : "";
+    setText(this.debugInfo, st.on ? t("debug.writing", { path: st.path, size }) : t("debug.folder", { path: st.folder }));
+    this.debugCopy.hidden = !this.debugPath;
   }
 
   // ------------------------------------------------------------ log
@@ -557,14 +589,11 @@ export class SystemView {
     this.updateLink(state);
     this.fwPanel.update(state);
     this.updateUpdate(state.update);
-    fillConnectors(this.connectorChips, state.connectors);
-    toggle(this.connectorHint, "hidden", !!state.connectors?.length);
 
     const sess = state.session || {};
     const busy = !IDLE_STATES.has(sess.state);
     const connected = store.online && state.link?.state === "connected";
-    const advanced = state.mode === "advanced";
-    const sig = `${state.mode}|${busy}|${connected}`;
+    const sig = `${busy}|${connected}`;
     if (sig === this.sig) return;
     this.sig = sig;
 
@@ -572,13 +601,7 @@ export class SystemView {
     this.garageRows.forEach((row) => row.setEnabled(connected && !busy));
     this.garagePanel.classList.toggle("locked", busy);
 
-    toggle(this.consolePanel, "hidden", !advanced);
     this.sendBtn.disabled = !connected;
-    if (!advanced && this.tracing) {
-      this.tracing = false;
-      this.traceToggle.input.checked = false;
-      request("subscribe", { raw: false }).catch(() => {});
-    }
   }
 }
 

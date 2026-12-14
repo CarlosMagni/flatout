@@ -40,9 +40,9 @@ STOP (or Esc) cuts every bot.
 
 ## 5. Race against the computer (bots)
 
-Race screen → **Turn on bots** (or **With bots** at the top). Switch on the cars
+Settings → Extensions → switch **Bots** on. Switch on the cars
 the computer should drive: in **Auto**, a bot waits for the race to start, then
-drives on its own. The other cars stay on their controllers. **Back to normal**
+drives on its own. The other cars stay on their controllers. **Turn bots off**
 hands every car back.
 
 Nothing to install on the CU: bots work with the CU as it is (firmware V339, the

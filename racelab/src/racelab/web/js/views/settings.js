@@ -1,10 +1,10 @@
 // Settings screen: the car setup through the CU keys (moved from System) and
 // the external controllers (keyboard / gamepad) that drive a car on the
 // manual path, exactly like the fader.
-import { IDLE_STATES, h, setText } from "../dom.js";
+import { IDLE_STATES, h, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { botsUnavailable, onEvent, readJson, request, store, writeJson } from "../store.js";
-import { Segmented, Toggle, copyText, panel, run, toast } from "../ui/components.js";
+import { botsUnavailable, readJson, store, writeJson } from "../store.js";
+import { Segmented, Toggle, fillConnectors, panel, run, setBots, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -55,7 +55,7 @@ export class SettingsView {
       h("h1.page", { text: t("nav.settings") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, carPanel),
-        h("div.sys-col", {}, ctlPanel, this.buildDebug()))));
+        h("div.sys-col", {}, ctlPanel, this.buildExtensions()))));
     this.ctlPlayers.forEach((_, i) => this.refreshPlayer(i));
     this._meter = setInterval(() => this.paintMeters(), 80);
   }
@@ -65,34 +65,27 @@ export class SettingsView {
     this._capture?.();
   }
 
-  // ------------------------------------------------------------ full debug log (debuglog.py)
+  // ------------------------------------------------------------ extensions
 
-  buildDebug() {
-    this.debugInfo = h("p.dim.small.mono", { role: "status" });
-    this.debugCopy = h("button.btn.sm", { type: "button", text: t("debug.copy_path"), hidden: true,
-      onclick: () => copyText(this.debugPath || "", this.debugCopy) });
-    this.debugToggle = Toggle(false, async (on) => {
-      try {
-        this.paintDebug(await run("debug.set", { on }, on ? t("debug.on_toast") : t("debug.off_toast")));
-      } catch {
-        this.debugToggle.input.checked = !on;
-      }
-    }, t("debug.toggle"));
-    const load = () => request("debug.status").then((st) => this.paintDebug(st)).catch(() => {});
-    if (store.online) load();
-    else { const off = onEvent("hello", () => { off(); load(); }); }
-    return panel(t("debug.panel"), h("div.debug-log", {},
-      h("label.debug-row", {}, this.debugToggle.el, h("span", { text: t("debug.toggle") })),
-      h("p.note", { text: t("debug.note") }),
-      this.debugInfo, this.debugCopy));
-  }
-
-  paintDebug(st) {
-    this.debugToggle.input.checked = !!st.on;
-    this.debugPath = st.path || st.folder;
-    const size = st.bytes ? ` · ${(st.bytes / 1048576).toFixed(1)} MB` : "";
-    setText(this.debugInfo, st.on ? t("debug.writing", { path: st.path, size }) : t("debug.folder", { path: st.folder }));
-    this.debugCopy.hidden = !this.debugPath;
+  // What goes beyond running a race. Bots: a switch (the server's "advanced" mode). Positions:
+  // connectors are separate programs; they show up here while connected, nothing to switch on.
+  buildExtensions() {
+    this.botsToggle = Toggle(false, (on) => {
+      setBots(on).catch(() => { this.botsToggle.input.checked = !on; });
+    }, t("ext.bots.toggle"));
+    this.botsWhy = h("span.dim.ext-why.hidden");
+    this.connectorChips = h("div.connector-chips.left");
+    this.connectorHint = h("p.dim.connector-hint", { text: t("connector.none") });
+    return panel(t("ext.panel"), h("div.ext-list", {},
+      h("div.switch-row", {}, this.botsToggle.el,
+        h("span.switch-text", { onclick: () => this.botsToggle.input.click() },
+          h("span", { text: t("ext.bots.title") }),
+          h("span.dim", { text: t("ext.bots.text") }), this.botsWhy)),
+      h("div.ext-item", {},
+        h("div.switch-text", {}, h("span", { text: t("ext.positions.title") }),
+          h("span.dim", { text: t("ext.positions.text") })),
+        this.connectorChips, this.connectorHint)),
+    h("span.faint", { text: t("ext.sub") }));
   }
 
   // ------------------------------------------------------------ car setup (CU keys)
@@ -384,21 +377,29 @@ export class SettingsView {
     const busy = !IDLE_STATES.has(state.session.state);
     const advanced = state.mode === "advanced";
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
+    fillConnectors(this.connectorChips, state.connectors);
+    toggle(this.connectorHint, "hidden", !!state.connectors?.length);
     const padsSig = padList().map((g) => g.id).join("|");
     const sig = `${state.mode}|${connected}|${busy}|${this.liveDirty}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
     if (sig === this.sig) return;
     this.sig = sig;
+
+    // Bots switch: off while a session runs; on only if the CU can take software drivers
+    this.botsToggle.input.checked = advanced;
+    this.botsToggle.input.disabled = busy || (!advanced && !!why);
+    const whyText = busy ? t("mode.busy") : (!advanced && why ? t("mode.advanced_unavailable", { why }) : "");
+    toggle(this.botsWhy, "hidden", !whyText);
+    setText(this.botsWhy, whyText);
 
     this.liveGo.disabled = !connected || busy || !this.liveDirty;
     this.livePanel.classList.toggle("locked", busy);
 
     // the controllers drive through the software drivers: usable only with a
     // bot-capable CU, connected, in advanced mode
+    toggle(this.ctlPanel, "hidden", !advanced);
     const drivable = advanced && connected && !why;
     this.ctlNote.hidden = drivable;
-    if (!drivable) {
-      setText(this.ctlNote, why ? t("mode.advanced_unavailable", { why }) : (advanced ? t("ctl.offline") : t("ctl.why_hint")));
-    }
+    if (!drivable) setText(this.ctlNote, why ? t("mode.advanced_unavailable", { why }) : t("ctl.offline"));
     this.ctlPlayers.forEach((ui, i) => {
       ui.el.classList.toggle("locked", !drivable);
       if (padsSig !== this._padsSig) this.paintPads(i);

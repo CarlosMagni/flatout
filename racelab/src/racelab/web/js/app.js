@@ -1,7 +1,7 @@
 // Shell: router, top bar, keyboard shortcuts.
-import { IDLE_STATES, h, setText, toggle } from "./dom.js";
+import { h, setText, toggle } from "./dom.js";
 import { t, translateStatic } from "./i18n.js";
-import { botsUnavailable, connect, onEvent, onState, refreshMeta, request, store } from "./store.js";
+import { connect, onEvent, onState, refreshMeta, request, store } from "./store.js";
 import { estopButton, noteEstop, run, toast } from "./ui/components.js";
 import { RaceView } from "./views/race.js";
 import { SetupView } from "./views/setup.js";
@@ -47,8 +47,7 @@ function route() {
 const pill = document.getElementById("link-pill");
 const pillDot = pill.querySelector(".dot");
 const pillLabel = pill.querySelector(".label");
-const botsBadge = pill.querySelector(".bots-badge");
-const modeSwitch = document.getElementById("mode-switch");
+const botsBadge = document.getElementById("bots-badge");
 const estopBtn = document.getElementById("estop");
 let offlineBanner = null;
 const fwBanner = h("a.fw-banner.hidden", { href: "#/system" });
@@ -77,8 +76,7 @@ function updateTopbar(state) {
     setText(pillLabel, t("topbar.no_cu"));
   } else if (link.state === "connected") {
     pillDot.className = `dot ${link.bots_supported === false && state.mode === "advanced" ? "warn" : "ok"}`;
-    const suffix = link.bots_supported ? t("topbar.suffix_bots") : link.bots_supported === false ? t("topbar.suffix_stock") : "";
-    setText(pillLabel, t("topbar.cu", { transport, version: link.version ?? "?", suffix }));
+    setText(pillLabel, t("topbar.cu", { transport, version: link.version ?? "?" }));
   } else {
     pillDot.className = `dot ${link.state === "lost" ? "bad" : "warn"}`; // updating / connecting: orange
     setText(pillLabel, { lost: t("topbar.lost"), updating: t("topbar.updating") }[link.state] || t("topbar.searching"));
@@ -86,20 +84,6 @@ function updateTopbar(state) {
   pill.setAttribute("aria-label", pillLabel.textContent); // the label is hidden on narrow screens
   pill.title = link.error ? t("topbar.last_error", { error: link.error }) : t("topbar.link_title");
   pill.href = link.transport === "none" ? "#/race" : "#/system";
-
-  // single mode selector: "with bots" only if the CU can take software drivers
-  const busy = !IDLE_STATES.has(state.session?.state);
-  const why = botsUnavailable(state);
-  modeSwitch.querySelectorAll("button").forEach((b) => {
-    toggle(b, "on", b.dataset.mode === state.mode);
-    b.setAttribute("aria-pressed", b.dataset.mode === state.mode ? "true" : "false");
-    const advanced = b.dataset.mode === "advanced";
-    b.disabled = busy || (advanced && !!why && state.mode !== "advanced");
-    b.title = busy ? t("mode.busy")
-      : advanced
-        ? (why ? t("mode.advanced_unavailable", { why }) : t("mode.advanced_hint"))
-        : t("mode.classic_hint");
-  });
 
   // firmware update, then a new RaceLab version: banner on every screen (System has both)
   const fw = state.firmware || {};
@@ -126,13 +110,6 @@ function updateTopbar(state) {
   setText(estopBtn, state.estop ? t("estop.engaged") : t("estop.stop"));
   estopBtn.title = state.estop ? t("estop.title_engaged") : t("estop.title");
 }
-
-modeSwitch.addEventListener("click", (ev) => {
-  const mode = ev.target.closest("button")?.dataset.mode;
-  if (mode && mode !== store.state?.mode) {
-    run("mode.set", { mode }, mode === "advanced" ? t("mode.set_advanced") : t("mode.set_classic")).catch(() => {});
-  }
-});
 
 estopBtn.addEventListener("click", () => estopButton()); // engage at once; release asks first (components.js)
 

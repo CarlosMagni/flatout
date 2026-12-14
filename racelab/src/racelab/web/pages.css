@@ -443,6 +443,11 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .adv-text .faint { font-size: 12.5px; }
 .adv .adv-note { margin: 0 0 6px; }
 .adv .fw-head { padding: 12px 0 10px; }
+.adv-block { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
+.adv-block > .panel-head { padding: 12px 0 10px; }
+.ext-list { display: grid; gap: 18px; }
+.ext-item { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ext-why { color: var(--caution); }
 .fw-current { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 550; }
 .fw-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .fw-item {

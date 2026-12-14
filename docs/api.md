@@ -4,7 +4,7 @@ One API for both the web UI and agents (RL, scripts): JSON over WebSocket,
 with a REST mirror for simple scripts. By default the server listens on
 `127.0.0.1:8130` only; set `[api] token` in the TOML file to require a token.
 
-- Driving (`bot.*`) only exists in **advanced mode** (shown as "With bots" in the UI),
+- Driving (`bot.*`) only exists in **advanced mode** (the **Bots** switch in Settings → Extensions),
   on a CU that takes software drivers: a stock V338/V339 (`C` command) or one with the bot
   firmware module (`B`), see [bot-protocol.md](bot-protocol.md).
 - An agent can only drive the slots it has claimed (`bot.claim`).
@@ -111,7 +111,7 @@ is `hello.client`),
 | `test.report` | `report: {…}` (object, 200 kB max) | saves the report as `<data dir>/hardware-tests/hwtest-<date>.json` (name chosen by the server) after adding a `server` section (version, link, safety settings). Returns `{name, path, report}` |
 
 The `test.*` ops are refused (error reply) during a running session, under E-STOP,
-outside With bots mode, on a CU without bot support, on a slot already used as a bot
+with the bots off, on a CU without bot support, on a slot already used as a bot
 or owned by an API agent, on a disabled driver, and while another `test.*` op or
 `link.bench` runs. `link.bench`, `test.pulse`, `test.lane` and `test.handback` wait for
 their end: over the WebSocket they are answered in the background, so `estop` sent

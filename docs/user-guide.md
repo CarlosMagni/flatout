@@ -6,11 +6,10 @@ update (the stock firmware's `C` command, see [bot-protocol.md](bot-protocol.md)
 A WebSocket/REST API lets an agent (RL) drive one or several of the 6 cars,
 without a controller.
 
-Two modes, same interface, switched at the top of the screen:
+The app runs a race as the official app does, everyone with a controller.
+Extras appear only once switched on, in Settings → **Extensions**:
 
-- **Normal**: the race is run as with the official app, everyone with a
-  controller.
-- **With bots**: the computer can drive any of the 6 cars (autopilot, manual
+- **Bots**: the computer can drive any of the 6 cars (autopilot, manual
   fader, or an agent through the API), next to the hand controllers; also "Beat
   the bot" and "AI training" sessions and a diagnostic console. Available on a
   CU with firmware V339 (the current one) or V338, or one flashed with the bot
@@ -94,15 +93,15 @@ All the configuration is documented in
 - Live ranking: laps, last lap (green = personal best, purple = best lap of
   the session), best lap, gap, interval, fuel (15 steps, like the Driver
   Display), pit stops.
-- **Bots**: in Normal mode, the card "Race against the computer" → **Turn on
-  bots** (or **With bots** at the top). Then one switch per car: on, the
+- **Bots**: switch them on in Settings → Extensions; a **BOTS** chip and a
+  **STOP** button then sit at the top of every screen. Then one switch per car: on, the
   computer drives it; off, its controller does. A car you switch on starts
   in **Manual** (throttle 0: it takes the car, nothing moves until you push the
   fader). How it drives: **Auto** (autopilot: constant throttle, target lap time,
   throttle map, rival or corner speed — **Settings**, see
   [Auto driver profiles](#auto-driver-profiles); it waits for the race to start),
   **Manual** (0–15 fader with a safety detent above 12) or **API** (an external agent). The Lane button
-  = lane change at the next switch. **Back to normal** hands every car back.
+  = lane change at the next switch. **Turn bots off** hands every car back.
 - Pit stops: only the **Race brain** profile goes to refuel by itself (see
   [Race brain](#race-brain)). With the other profiles, in the CU's fuel mode a bot
   runs dry (flagged as out of fuel; bring it in with Lane at the pit entrance,
@@ -190,11 +189,13 @@ the car whatever the brain plans, also while it is stopped in the pits.
   "Put on grid". The rules of each type are in
   [architecture.md](architecture.md#session-types-racemodespy).
 - **History**: the recorded sessions, with their results and lap charts.
-- **System**: the panels Connection (with the bots' status: "Ready · CU as it
-  is" on a stock V338/V339), CU buttons (the CU's physical buttons), Console (raw
-  frames, with bots), Garage (programs a car's speed, brake and tank, outside a
-  session), API, **Advanced options** (CU firmware update, folded: not needed
-  for bots) and Log, plus "Quit RaceLab".
+- **Settings**: car setup (speed, brake, tank through the CU keys), the
+  keyboard/gamepad controllers (with bots on) and **Extensions**: the Bots
+  switch, and the connectors (camera, IMU…) that show up by themselves while
+  they run.
+- **System**: CU connection, CU buttons, updates, with bots on the bots source
+  and the controller interface, **Advanced options** (folded: CU firmware,
+  raw console, full debug log) and Log, plus "Quit RaceLab".
 
 ## Bot safety — what the app guarantees
 
@@ -243,7 +244,7 @@ please open an issue with the CU version shown in System → Connection.
 ## Hardware test (System tab)
 
 System → **Hardware test** validates the stock CU's `C` command on the real track,
-step by step. It needs a CU on V338/V339 and **With bots** on; put the car on a
+step by step. It needs a CU on V338/V339 and **Bots** on; put the car on a
 **straight**, clear the track, and keep a hand on **STOP** (the panel has its own
 STOP button that stays on screen). Each step gets a chip (To do, Running, PASS,
 FAIL, Interrupted, Not run).

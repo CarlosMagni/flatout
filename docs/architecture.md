@@ -36,9 +36,10 @@ interface described here is made here first.
 
 ## App modes
 
-The UI calls them **Normal** and **With bots**.
+The UI shows advanced mode as the **Bots** extension, a switch in Settings → Extensions;
+classic is that switch off.
 
-| | Classic ("Normal") | Advanced ("With bots") |
+| | Classic (Bots off) | Advanced (Bots on) |
 |---|---|---|
 | CU | any | one that takes software drivers: stock V338/V339 (`C`) or the bot firmware module (`B`, probed at startup) |
 | Sessions | practice, qualifying, race, endurance, elimination | + rival, training |
