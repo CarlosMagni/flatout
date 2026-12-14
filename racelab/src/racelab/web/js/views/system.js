@@ -85,8 +85,8 @@ export class SystemView {
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
-        h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.updatePanel),
-        h("div.sys-col", {}, this.ifacePanel, this.fwPanel.el)),
+        h("div.sys-col", {}, this.connPanel, this.ifacePanel, this.buttonsPanel, this.updatePanel),
+        h("div.sys-col", {}, this.botsPanel, this.fwPanel.el)),
       this.logPanel,
       this.foot));
 
@@ -143,11 +143,10 @@ export class SystemView {
       h("div.eyebrow.sys-sub", { text: t("sys.change_cu") }), this.chooser.el]);
     const sourceRow = kv(t("sys.source.used"));
     sourceRow.value.append(this.sourceNow);
-    // the bots box, and below it the choice it is about: what the bots' throttle goes through
+    // left, with the CU: the bots box, something one plugs in. Right: the choice of what the bots' throttle goes through
     const sourceList = h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row);
-    this.ifacePanel = panel(t("sys.iface.panel"), [this.ifaceBox,
-      h("div.ext-sub", {}, h("h3", { text: t("sys.bots_panel") }), h("p.note", { text: t("sys.source.note") }), sourceList)]);
-    this.botsPanel = this.ifacePanel;  // the source row lives in it
+    this.ifacePanel = panel(t("sys.iface.panel"), [this.ifaceBox]);
+    this.botsPanel = panel(t("sys.bots_panel"), [h("p.note.sys-lead", { text: t("sys.source.note") }), sourceList]);
     sourceList.querySelector("dd").append(this.sourceSel.el);
   }
 
@@ -293,11 +292,11 @@ export class SystemView {
     toggle(this.simBox, "hidden", !sim || !advanced); // watchdog test of the bots
     // bots source, controller interface: with the Bots extension on, and also whenever the CU cannot
     // take bots itself (hardware 8): the interface is then the way to get them
-    // shown with bots on, on a CU that cannot take bots alone, with a box set, or a source not on Automatic
-    // (so a forced choice can always be undone)
-    const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device
-      || (link.bot_source && link.bot_source !== "auto");
-    toggle(this.ifacePanel, "hidden", !ifaceUseful);
+    // the box: with bots on, on a CU that cannot take bots alone, or once one is set. The source: with bots
+    // on, with a box set, or while it is not on Automatic (so a forced choice can always be undone)
+    const forced = !!link.bot_source && link.bot_source !== "auto";
+    toggle(this.ifacePanel, "hidden", !(advanced || link.bots_supported === false || !!link.interface_device || forced));
+    toggle(this.botsPanel, "hidden", !(advanced || !!link.interface_device || forced));
     if (state) this.chooser.update(state);
     if (link.bot_source) this.sourceSel.value = link.bot_source;
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
