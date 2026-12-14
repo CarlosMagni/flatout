@@ -813,3 +813,15 @@ def test_realtime_thread_advances_clock_and_stops_on_close():
     finally:
         sim.close()
     assert not thread.is_alive()
+
+
+def test_esc_on_the_start_grid_puts_the_lights_out():
+    """Like the V339 (state 24): Start arms the grid, ESC puts the lights out and the cars go, no
+    countdown; ESC while running is the pace car."""
+    sim = make_sim()
+    sim._press(2)  # Start: the grid, lights on
+    assert sim.phase == 1
+    sim._press(1)  # ESC
+    assert sim.phase == 0 and not sim.pace
+    sim._press(1)
+    assert sim.pace

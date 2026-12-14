@@ -157,7 +157,7 @@ export class RaceView {
     // lights are only useful for a lights-start session, or if the CU lights them itself
     const lightsUseful = type?.uses_lights || state.cu.phase !== 0 || sess.state === "idle";
     this.lights.el.style.visibility = lightsUseful ? "" : "hidden";
-    this.renderActions(sess.state);
+    this.renderActions(sess.state, state.cu?.phase === 1);
   }
 
   // a real button (not a ghost link): the big screen is THE view for people standing by the track
@@ -168,9 +168,11 @@ export class RaceView {
     return h("a.btn", { href: "#/screen", title: t("race.big_screen_title") }, tv, t("race.big_screen"));
   }
 
-  renderActions(st) {
-    if (this.actionsFor === st) return;
-    this.actionsFor = st;
+  renderActions(st, armed = false) {
+    // armed: the CU waits with its lights on (after a session, or Start pressed on it) and no session runs
+    const free = armed && (st === "idle" || st === "finished");
+    if (this.actionsFor === `${st}|${free}`) return;
+    this.actionsFor = `${st}|${free}`;
     const b = (label, cls, fn, key) => {
       const el = h(`button.btn${cls ? "." + cls : ""}`, { onclick: fn }, label, key ? h("kbd", { text: key }) : null);
       return el;
@@ -193,6 +195,9 @@ export class RaceView {
       finishing: [b(t("race.act.close_now"), "", () => run("race.stop").catch(() => {}))],
       finished: [b(t("race.act.results"), "ghost", () => (location.hash = "#/history")), b(t("race.act.new"), "primary", () => this.again())],
     }[st] || [];
+    // free the track: ESC on an armed CU puts its lights out and lets the cars go, no countdown
+    // (V339: start-grid state + ESC -> lights word 0, back to running; firmware/reconstruction/src/state_machine.c)
+    if (free) list.unshift(b(t("race.act.free"), "", () => run("cu.press", { button: "pace" }, t("race.free_toast")).catch(() => {})));
     this.actions.replaceChildren(this.bigScreenButton(), ...list);
   }
 

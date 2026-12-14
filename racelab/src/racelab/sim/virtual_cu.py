@@ -388,7 +388,12 @@ class Simulator:
             elif self.phase == 1:
                 self._set_phase(2)
         elif button == BUTTON_PACE:
-            self.pace = not self.pace
+            if self.phase == 1:
+                # V339: ESC on the start grid puts the lights out and goes back to running, no countdown
+                # (firmware/reconstruction/src/state_machine.c, state 24)
+                self._set_phase(0)
+            else:
+                self.pace = not self.pace
 
     # --- protocol -----------------------------------------------------------
 
