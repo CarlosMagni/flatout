@@ -2,10 +2,10 @@
 // manage the drivers (name, color, car).
 import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
+import { isAdvanced, profileLabel, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Choice, run, Segmented, Stepper, toast, Toggle } from "../ui/components.js";
 import { GaragePanel, carThumb } from "./garage.js";
-import { openProfileDrawer, profileText } from "./race.js";
+import { provider } from "../plugins.js";
 
 const DEFAULT_MINUTES = { practice: 10, qualifying: 5, endurance: 30 };
 const SAVE_DELAY_MS = 400;
@@ -797,7 +797,7 @@ class DriverRow {
         (who) => run("drivers.update", { drivers: [{ slot: this.slot, driven_by: who }] }).catch(() => {}),
         t("drive.aria", { label }));
       this.botSummary = h("span.faint");
-      this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => openProfileDrawer(this.slot, this.profile) }, t("bot.settings"));
+      this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => provider("bots.profile")?.open(this.slot, this.profile) }, t("bot.settings"));
       this.botInfo = h("div.drv-bot.hidden", {}, this.botSummary, this.botBtn);
       this.drive.append(this.seg.el, this.botInfo);
     }
@@ -830,8 +830,11 @@ class DriverRow {
     this.profile = profile;
     this.seg?.set(bot ? "bot" : "human");
     if (this.botInfo) {
+      // the summary and its drawer come from the bots plugin; without it, the profile's name only
+      const bots = provider("bots.profile");
       toggle(this.botInfo, "hidden", !bot);
-      setText(this.botSummary, profileText(profile));
+      toggle(this.botBtn, "hidden", !bots);
+      setText(this.botSummary, bots ? bots.text(profile) : profile ? profileLabel(profile.kind) : "");
     }
     this.paintNameText();
   }

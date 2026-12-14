@@ -1,5 +1,6 @@
 // Plugin front: loads each plugin's web module and lets it fill the slots the core views offer.
 // A plugin module is `export default (ui) => { ui.texts({en, fr}); ui.slot("race.panels", (ctx) => ({ el, update, destroy })); }`.
+// `ui.provide(name, value)` hands a core screen something it calls in place (Setup: the bots' profile drawer).
 // Every call into a plugin is wrapped: a broken plugin is logged and skipped, the page keeps working.
 import { h } from "./dom.js";
 import { addTexts, t } from "./i18n.js";
@@ -8,6 +9,7 @@ import * as components from "./ui/components.js";
 
 const slots = new Map();   // slot name -> [{ id, factory }]
 const loaded = new Set();  // plugin ids already imported
+const provided = new Map(); // name -> { id, value }
 
 const logged = new Set(); // update runs at 10 Hz: say each failure once
 const safe = (what, fn) => {
@@ -25,6 +27,7 @@ export async function loadPlugins(meta, state) {
       id: p.id,
       slot: (name, factory) => { slots.set(name, [...(slots.get(name) || []), { id: p.id, factory }]); },
       texts: (dict) => addTexts(p.id, dict),
+      provide: (name, value) => { provided.set(name, { id: p.id, value }); },
     };
     try {
       const mod = await import(p.web_url);
@@ -33,6 +36,12 @@ export async function loadPlugins(meta, state) {
       console.error(`[plugin] ${p.id} failed to load`, err);
     }
   }
+}
+
+// What a plugin provides under `name`, while it is on (null otherwise)
+export function provider(name) {
+  const x = provided.get(name);
+  return x && isOn(x.id) ? x.value : null;
 }
 
 // Builds every factory registered for `name` into `host`; each one is shown only while its plugin is on.

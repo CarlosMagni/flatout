@@ -18,5 +18,6 @@
   "download_mb": 1,
   "package": {"dist": "racelab-bots", "path": ".", "extras": ["mpc"]},
   "run": {"python": "racelab_bots"},
+  "web": "web/plugin.js",
   "requires": ["bots_cu"]
 }

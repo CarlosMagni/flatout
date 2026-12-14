@@ -483,7 +483,7 @@ h1.page {
 
 /* ------------------------------------------------------------ bots */
 
-.bots { grid-area: bots; }
+.plugin-panels { grid-area: bots; display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .bots-head { display: flex; align-items: baseline; gap: 12px; margin: 0 2px 10px; }
 .bots-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .bots-head .spacer { flex: 1; }

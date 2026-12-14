@@ -1,11 +1,122 @@
-// The AI panel of a bot's drawer (race brain profile), in four blocks: Localisation (where the
-// positions come from), Pilot (corners / target / mpc / copy), Race intelligence (lane and pit
-// planners) and Learning (reference laps, recording, what the corners pilot learnt). Every block
-// says what it can do right now and, greyed, why not. Not a page: race.js puts it in the drawer.
-import { dateTime, h, lapTime, setText, toggle } from "../dom.js";
-import { t, tOr } from "../i18n.js";
-import { onEvent, onState, store } from "../store.js";
-import { Choice, Toggle, confirmModal, fillConnectors, panel, run } from "../ui/components.js";
+// Bots plugin: a bot's profile drawer (Race page card, Setup driver row), saved with bot.profile.
+// The race brain profile gets the AI panel, in four blocks: Localisation (where the positions come
+// from), Pilot (corners / target / mpc / copy), Race intelligence (lane and pit planners) and Learning
+// (reference laps, recording, what the corners pilot learnt). Every block says what it can do right
+// now and, greyed, why not.
+import { dateTime, h, lapTime, setText, toggle } from "/ui/js/dom.js";
+import { t, tOr } from "/ui/js/i18n.js";
+import { onEvent, onState, profileLabel as profileKindLabel, store } from "/ui/js/store.js";
+import { Choice, Segmented, Stepper, Toggle, confirmModal, fillConnectors, openDrawer, panel, run } from "/ui/js/ui/components.js";
+
+export function openProfileDrawer(slot, current) {
+  const profiles = store.meta?.profiles || {};
+  let kind = current?.kind || "constant";
+  const values = {};
+  // deep copies: the editors change nested values (map points, brain sections), never meta's defaults
+  for (const [k, p] of Object.entries(profiles)) values[k] = structuredClone({ ...p.defaults, ...(current?.kind === k ? current : {}) });
+  const form = h("div", { style: { display: "flex", flexDirection: "column", gap: "16px" } });
+  const seg = Segmented(Object.entries(profiles).map(([k, p]) => ({ value: k, label: profileKindLabel(k) })), kind, (k) => {
+    kind = k;
+    seg.set(k);
+    renderForm();
+  });
+  seg.el.classList.add("full", "wrap");
+  seg.el.setAttribute("aria-label", t("profile.drawer", { n: slot + 1 }));
+
+  const num = (label, key, opts) => {
+    const v = values[kind];
+    const st = Stepper({ value: v[key], ...opts, label, onChange: (x) => (v[key] = x) });
+    return h("label.field", {}, h("span", { text: label }), st.el);
+  };
+  const seconds = (label, key) => {
+    const v = values[kind];
+    const input = h("input.input.num", { value: (v[key] / 1000).toFixed(3), inputmode: "decimal" });
+    input.addEventListener("change", () => {
+      const x = parseFloat(input.value.replace(",", "."));
+      if (x > 0) v[key] = Math.round(x * 1000);
+      input.value = (v[key] / 1000).toFixed(3);
+    });
+    return h("label.field", {}, h("span", { text: label }), input);
+  };
+
+  // decimal value (m/s²...), between min and max
+  const decimal = (label, key, min, max) => {
+    const v = values[kind];
+    const input = h("input.input.num", { value: v[key], inputmode: "decimal" });
+    input.addEventListener("change", () => {
+      const x = parseFloat(input.value.replace(",", "."));
+      if (Number.isFinite(x)) v[key] = Math.max(min, Math.min(max, x));
+      input.value = v[key];
+    });
+    return h("label.field", {}, h("span", { text: label }), input);
+  };
+
+  function renderForm() {
+    const v = values[kind];
+    const fields = [];
+    if (kind === "constant") fields.push(num(t("profile.throttle"), "value", { min: 0, max: 15 }));
+    if (kind === "target") fields.push(seconds(t("profile.target_time"), "target_ms"));
+    if (kind === "corners") {
+      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" } },
+        decimal(t("profile.a_lat"), "a_lat", 1, 40),
+        num(t("profile.corner_margin"), "margin_pct", { min: 0, max: 50 }),
+        num(t("profile.cap"), "cap", { min: 0, max: 15 })));
+      fields.push(seconds(t("profile.fallback_time"), "target_ms"));
+    }
+    if (kind === "rival") {
+      const drivers = (store.meta?.drivers || []).filter((d) => d.slot < 6 && d.slot !== slot);
+      const sel = Choice(drivers.map((d) => ({ value: d.slot, label: `#${d.slot + 1} ${d.name}` })),
+        { label: t("profile.rival_follow"), onChange: (x) => (v.rival_slot = parseInt(x, 10)) });
+      sel.value = v.rival_slot;
+      fields.push(h("div.field", {}, h("span", { text: t("profile.rival_follow") }), sel.el));
+      fields.push(num(t("profile.margin"), "margin_pct", { min: -20, max: 30 }));
+    }
+    if (kind === "target" || kind === "rival") {
+      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" } },
+        num(t("profile.start"), "start", { min: 0, max: 15 }), num(t("profile.min"), "min_value", { min: 0, max: 15 }), num(t("profile.max"), "max_value", { min: 0, max: 15 })));
+    }
+    if (kind === "map") fields.push(mapEditor(v));
+    if (kind === "brain") fields.push(brainPanel(v, slot, current));
+    else {
+      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
+        num(t("profile.lane_every"), "lane_every", { min: 0, max: 50 }),
+        num(t("profile.ramp"), "ramp_s", { min: 0, max: 5 })));
+    }
+    const desc = {
+      constant: t("profile.desc.constant"),
+      target: t("profile.desc.target"),
+      map: t("profile.desc.map"),
+      rival: t("profile.desc.rival"),
+      corners: t("profile.desc.corners"),
+      brain: t("profile.desc.brain"),
+    }[kind];
+    form.replaceChildren(seg.el, h("p.dim", { text: desc, style: { margin: 0 } }), ...fields);
+  }
+  renderForm();
+
+  openDrawer(t("profile.drawer", { n: slot + 1 }), form, [
+    { label: t("common.cancel") },
+    { label: t("common.save"), primary: true, run: () => run("bot.profile", { slot, profile: { ...values[kind], kind } }, t("profile.saved")) },
+  ]);
+}
+
+function mapEditor(v) {
+  const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
+  const render = () => {
+    list.replaceChildren(...v.points.map((p, i) => {
+      const at = h("input.input.num", { value: Math.round(p[0] * 100), style: { width: "70px" } });
+      at.addEventListener("change", () => { p[0] = Math.max(0, Math.min(99, parseInt(at.value, 10) || 0)) / 100; });
+      const gas = h("input.input.num", { value: p[1], style: { width: "70px" } });
+      gas.addEventListener("change", () => { p[1] = Math.max(0, Math.min(15, parseInt(gas.value, 10) || 0)); });
+      return h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } },
+        h("span.faint", { text: t("profile.map.at"), style: { width: "14px" } }), at, h("span.dim", { text: t("profile.map.unit") }), gas,
+        h("button.btn.ghost.sm", { onclick: () => { v.points.splice(i, 1); render(); } }, t("common.remove")));
+    }));
+  };
+  render();
+  return h("div.field", {}, h("span", { text: t("profile.map.title") }), list,
+    h("button.btn.sm", { style: { alignSelf: "flex-start" }, onclick: () => { v.points.push([0.5, 8]); render(); } }, t("profile.map.add")));
+}
 
 const LANE_POLICIES = ["keep", "fastest", "overtake", "alternate"];
 const PIT_POLICIES = ["off", "auto", "now"];
@@ -62,7 +173,7 @@ function pitPlannerWhy(inp, zoneSet) {
 
 const whyText = (keys) => keys.map((k) => t(k)).join("; ");
 
-export function aiPanel(v, slot, current) {
+function brainPanel(v, slot, current) {
   const pilots = store.meta?.pilots || [];
   let refs = [];
   let record = true;
@@ -124,24 +235,24 @@ export function aiPanel(v, slot, current) {
   // ------------------------------------------------------------ Learning
   const recordToggle = Toggle(record, async (on) => {
     try {
-      apply(await run("ai.record", { on }, t(on ? "ai.learn.record_on" : "ai.learn.record_off")));
+      apply(await run("ai.record", { on }, t(on ? "bots.ai.learn.record_on" : "bots.ai.learn.record_off")));
     } catch {
       recordToggle.input.checked = !on;
     }
-  }, t("ai.learn.record"));
+  }, t("bots.ai.learn.record"));
   const refList = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
   const learned = h("p.dim.small", { style: { margin: 0 } });
   const learnBody = h("div", { style: STACK },
-    h("label.debug-row", {}, recordToggle.el, h("span", { text: t("ai.learn.record") })),
-    h("p.note", { text: t("ai.learn.record_hint"), style: { margin: 0 } }),
-    h("div", {}, h("div.faint", { text: t("ai.learn.refs"), style: { marginBottom: "6px" } }), refList),
-    h("div", {}, h("div.faint", { text: t("ai.learn.pilot"), style: { marginBottom: "6px" } }), learned));
+    h("label.debug-row", {}, recordToggle.el, h("span", { text: t("bots.ai.learn.record") })),
+    h("p.note", { text: t("bots.ai.learn.record_hint"), style: { margin: 0 } }),
+    h("div", {}, h("div.faint", { text: t("bots.ai.learn.refs"), style: { marginBottom: "6px" } }), refList),
+    h("div", {}, h("div.faint", { text: t("bots.ai.learn.pilot"), style: { marginBottom: "6px" } }), learned));
 
   const root = h("div.ai-panel", { style: STACK },
-    panel(t("ai.loc.title"), locBody),
-    panel(t("ai.pilot.title"), pilotBox),
-    panel(t("ai.race.title"), raceBox),
-    panel(t("ai.learn.title"), learnBody));
+    panel(t("bots.ai.loc.title"), locBody),
+    panel(t("bots.ai.pilot.title"), pilotBox),
+    panel(t("bots.ai.race.title"), raceBox),
+    panel(t("bots.ai.learn.title"), learnBody));
 
   // ------------------------------------------------------------ the references (server)
   const apply = (data) => {
@@ -152,14 +263,14 @@ export function aiPanel(v, slot, current) {
       h("span", { text: r.driver, style: { flex: "1", fontWeight: "560" } }),
       h("span.mono", { text: lapTime(r.ms) }),
       r.date ? h("span.faint.small", { text: dateTime(Date.parse(r.date) / 1000) }) : null,
-      h("button.btn.sm.danger", { type: "button", text: t("ai.learn.delete"), "aria-label": t("ai.learn.delete_aria", { name: r.driver }), onclick: () => forget(r) })))
-      : [h("p.note.faint", { text: t("ai.learn.refs_none"), style: { margin: 0 } })]));
+      h("button.btn.sm.danger", { type: "button", text: t("bots.ai.learn.delete"), "aria-label": t("bots.ai.learn.delete_aria", { name: r.driver }), onclick: () => forget(r) })))
+      : [h("p.note.faint", { text: t("bots.ai.learn.refs_none"), style: { margin: 0 } })]));
     renderPilot();
   };
   const load = () => run("ai.references").then(apply).catch(() => {});
   const forget = async (r) => {
-    if (await confirmModal({ title: t("ai.learn.delete_title"), text: t("ai.learn.delete_text", { name: r.driver, time: lapTime(r.ms) }), confirmLabel: t("ai.learn.delete"), danger: true })) {
-      run("ai.reference.delete", { driver: r.key }, t("ai.learn.deleted")).then(apply).catch(() => {});
+    if (await confirmModal({ title: t("bots.ai.learn.delete_title"), text: t("bots.ai.learn.delete_text", { name: r.driver, time: lapTime(r.ms) }), confirmLabel: t("bots.ai.learn.delete"), danger: true })) {
+      run("ai.reference.delete", { driver: r.key }, t("bots.ai.learn.deleted")).then(apply).catch(() => {});
     }
   };
 
@@ -177,33 +288,33 @@ export function aiPanel(v, slot, current) {
     });
     const referencePick = (spec) => {
       const known = new Set(refs.map((r) => r.key));
-      const options = [{ value: "best", label: t("ai.ref.best") },
+      const options = [{ value: "best", label: t("bots.ai.ref.best") },
         ...refs.map((r) => ({ value: r.key, label: `${r.driver} · ${lapTime(r.ms)}` }))];
       if (v.pilot_params[spec.key] !== "best" && !known.has(v.pilot_params[spec.key])) {
-        options.push({ value: v.pilot_params[spec.key], label: t("ai.ref.missing", { key: v.pilot_params[spec.key] }), disabled: true });
+        options.push({ value: v.pilot_params[spec.key], label: t("bots.ai.ref.missing", { key: v.pilot_params[spec.key] }), disabled: true });
       }
       return field(tOr(spec.label_key, spec.key), select(options, v.pilot_params[spec.key], (x) => { v.pilot_params[spec.key] = x; }));
     };
     // Niveau (simple panel): scales every target speed of the bot, 0.5..1
     const levelText = h("span");
-    const level = h("input", { type: "range", min: "0.5", max: "1", step: "0.05", "aria-label": t("ai.level", { pct: "" }) });
+    const level = h("input", { type: "range", min: "0.5", max: "1", step: "0.05", "aria-label": t("bots.ai.level", { pct: "" }) });
     level.value = String(v.pilot_params.level ?? 1);
-    const showLevel = () => setText(levelText, t("ai.level", { pct: Math.round(parseFloat(level.value) * 100) }));
+    const showLevel = () => setText(levelText, t("bots.ai.level", { pct: Math.round(parseFloat(level.value) * 100) }));
     level.addEventListener("input", () => { v.pilot_params.level = parseFloat(level.value); showLevel(); });
     showLevel();
     // Boldness (advanced only, MPC): automatic by default, a number to override it
     const manual = typeof v.pilot_params.risk === "number";
-    const riskSel = select([{ value: "auto", label: t("ai.risk.auto") }, { value: "manual", label: t("ai.risk.manual") }], manual ? "manual" : "auto", (x) => {
+    const riskSel = select([{ value: "auto", label: t("bots.ai.risk.auto") }, { value: "manual", label: t("bots.ai.risk.manual") }], manual ? "manual" : "auto", (x) => {
       v.pilot_params.risk = x === "auto" ? "auto" : 0.5;
       renderPilot();
     });
-    const riskBox = v.pilot === "mpc" ? h("details", {}, h("summary", { text: t("ai.risk.title") }),
-      h("div", { style: STACK }, field(t("ai.risk.mode"), riskSel),
+    const riskBox = v.pilot === "mpc" ? h("details", {}, h("summary", { text: t("bots.ai.risk.title") }),
+      h("div", { style: STACK }, field(t("bots.ai.risk.mode"), riskSel),
         manual ? number(v.pilot_params, { key: "risk", min: 0, max: 100, scale: 100 }, tOr("pilot.mpc.risk", "risk")) : null)) : null;
     if (riskBox && manual) riskBox.open = true;
     pilotBox.replaceChildren(
       field(t("brain.pilot"), pilotSel),
-      h("label.field", {}, levelText, level, h("span.faint", { text: t("ai.level_hint") })),
+      h("label.field", {}, levelText, level, h("span.faint", { text: t("bots.ai.level_hint") })),
       h("div", { style: GRID }, ...(pilot?.params || []).map((spec) => (spec.type === "reference"
         ? referencePick(spec) : number(v.pilot_params, spec, tOr(spec.label_key, spec.key))))),
       ...(riskBox ? [riskBox] : []),
@@ -240,13 +351,13 @@ export function aiPanel(v, slot, current) {
   // ------------------------------------------------------------ the live parts (text only: no rebuild at 20 Hz)
   function paint(state = store.state) {
     const inp = inputs(state, slot);
-    const yes = (ok, no) => (ok ? t("ai.yes") : t("ai.no_why", { why: t(no) }));
+    const yes = (ok, no) => (ok ? t("bots.ai.yes") : t("bots.ai.no_why", { why: t(no) }));
     const rows = [
-      [t("ai.loc.source"), inp.source ? (inp.source === "sim" ? t("ai.loc.sim") : inp.source) : t("ai.loc.none")],
-      [t("ai.loc.age"), !inp.source ? "–" : inp.stale_s ? t("ai.loc.stale", { s: inp.stale_s }) : t("ai.loc.live")],
-      [t("ai.loc.lanes"), !inp.source ? "–" : inp.lanes ? t("ai.yes") : t("ai.loc.lanes_no")],
-      [t("ai.loc.speed"), yes(inp.speed, "brain.why.speed")],
-      [t("ai.loc.map"), yes(inp.map && inp.length, inp.map ? "brain.why.length" : "brain.why.map")],
+      [t("bots.ai.loc.source"), inp.source ? (inp.source === "sim" ? t("bots.ai.loc.sim") : inp.source) : t("bots.ai.loc.none")],
+      [t("bots.ai.loc.age"), !inp.source ? "–" : inp.stale_s ? t("bots.ai.loc.stale", { s: inp.stale_s }) : t("bots.ai.loc.live")],
+      [t("bots.ai.loc.lanes"), !inp.source ? "–" : inp.lanes ? t("bots.ai.yes") : t("bots.ai.loc.lanes_no")],
+      [t("bots.ai.loc.speed"), yes(inp.speed, "brain.why.speed")],
+      [t("bots.ai.loc.map"), yes(inp.map && inp.length, inp.map ? "brain.why.length" : "brain.why.map")],
     ];
     const sig = JSON.stringify(rows);
     if (locRows.dataset.sig !== sig) {
@@ -260,19 +371,19 @@ export function aiPanel(v, slot, current) {
 
     const pilot = pilots.find((p) => p.name === v.pilot);
     const missing = pilotMissing(pilot, inp, refs);
-    setText(pilotWhy, missing.length ? t("ai.pilot.fallback", { why: whyText(missing) }) : "");
+    setText(pilotWhy, missing.length ? t("bots.ai.pilot.fallback", { why: whyText(missing) }) : "");
     toggle(pilotWhy, "hidden", !missing.length);
     const lw = lanePlannerWhy(inp), pw = pitPlannerWhy(inp, !!v.pit.zone);
-    setText(laneWhy, lw && v.lane.policy !== "keep" ? t("ai.race.stopped", { why: t(lw) }) : "");
+    setText(laneWhy, lw && v.lane.policy !== "keep" ? t("bots.ai.race.stopped", { why: t(lw) }) : "");
     toggle(laneWhy, "hidden", !(lw && v.lane.policy !== "keep"));
-    setText(pitWhy, pw && v.pit.policy !== "off" ? t("ai.race.stopped", { why: t(pw) }) : "");
+    setText(pitWhy, pw && v.pit.policy !== "off" ? t("bots.ai.race.stopped", { why: t(pw) }) : "");
     toggle(pitWhy, "hidden", !(pw && v.pit.policy !== "off"));
 
     const brain = state?.bots?.find((b) => b.slot === slot)?.brain;
     const mine = brain && current?.kind === "brain" && brain.pilot === v.pilot ? brain.learned : null;
     setText(learned, mine
-      ? t("ai.learn.corners", { n: mine.corners ?? "–", faster: mine.faster, slower: mine.slower, unsure: mine.unsure })
-      : t(["corners", "mpc"].includes(v.pilot) ? "ai.learn.idle" : "ai.learn.none"));
+      ? t("bots.ai.learn.corners", { n: mine.corners ?? "–", faster: mine.faster, slower: mine.slower, unsure: mine.unsure })
+      : t(["corners", "mpc"].includes(v.pilot) ? "bots.ai.learn.idle" : "bots.ai.learn.none"));
     toggle(learned, "faint", !mine);
   }
 

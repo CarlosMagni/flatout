@@ -1,12 +1,8 @@
-// Race screen: session, live timing, track map (simulator), software drivers.
-import {
-  GATE_LABEL, IDLE_STATES, STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime,
-} from "../dom.js";
-import { logText, t, tOr } from "../i18n.js";
-import { botsUnavailable, onEvent, profileLabel as profileKindLabel, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
-import { Choice, FuelGauge, Fader, fillConnectors, Lights, Segmented, Spark, Stepper, Toggle, confirmModal, openDrawer, run, setBots, toast } from "../ui/components.js";
-import { hub } from "../input.js";
-import { aiPanel } from "./ai-panel.js";
+// Race screen: session, live timing, track map (simulator); the plugins' panels (bots...) below the timing.
+import { STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime } from "../dom.js";
+import { logText, t } from "../i18n.js";
+import { onEvent, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
+import { FuelGauge, fillConnectors, Lights, confirmModal, run } from "../ui/components.js";
 import { ConnectChooser } from "./connect.js";
 import { along, drawTrack } from "./track-draw.js";
 import { mountSlot } from "../plugins.js";
@@ -33,7 +29,6 @@ export class RaceView {
 
   destroy() {
     this.off.forEach((f) => f());
-    this.botCards.forEach((c) => c.stop());
     this.slot.destroy();
   }
 
@@ -83,21 +78,12 @@ export class RaceView {
     this.feedBox = h("section.panel", {}, h("div.panel-head", {}, h("h2", { text: t("race.feed") })), this.feed);
     this.side = h("aside.side", {}, this.best, this.mapBox, this.feedBox);
 
-    // software drivers ("bots"): only while the Bots extension is on (Settings > Extensions)
-    this.botCards = [];
-    this.botsGrid = h("div.bots-grid");
-    this.botsNote = h("span.dim", { title: t("bots.note_title") });
-    this.botsOff = h("button.btn.sm", {
-      title: t("bots.off_title"), onclick: () => setBots(false).catch(() => {}),
-    }, t("bots.off"));
-    this.botsHead = h("div.bots-head", {}, h("h2", { text: t("race.bots") }), this.botsNote, h("span.spacer"), this.botsOff);
-    this.bots = h("section.bots.hidden", {}, this.botsHead, this.botsGrid);
-
     this.shortBanner = h("div.short-banner", { hidden: true }, t("race.short_banner"));
+    // what the plugins add (the bots panel...): below the timing, in the grid's "bots" area
     const pluginPanels = h("div.plugin-panels");
     this.slot = mountSlot("race.panels", pluginPanels);
     this.root.append(
-      h("div.race", {}, this.shortBanner, this.bar, h("div.race-grid", {}, this.timing, this.bots, this.side), pluginPanels));
+      h("div.race", {}, this.shortBanner, this.bar, h("div.race-grid", {}, this.timing, pluginPanels, this.side)));
 
     this.fillFeed();
   }
@@ -125,7 +111,6 @@ export class RaceView {
     this.updateTiming(state, sess);
     this.updateBest(state, sess);
     this.updateMap(state);
-    this.updateBots(state);
     this.slot.update(state);
   }
 
@@ -445,363 +430,6 @@ export class RaceView {
     this.feed.prepend(li);
     while (this.feed.childElementCount > 40) this.feed.lastChild.remove();
   }
-
-  // ------------------------------------------------------------ bots
-
-  updateBots(state) {
-    const link = state.link;
-    const advanced = state.mode === "advanced" && link.transport !== "none";
-    const idle = IDLE_STATES.has(state.session?.state);
-    toggle(this.bots, "hidden", !advanced);
-    if (!advanced) return;
-    this.botsOff.disabled = !idle;
-    this.botsOff.title = idle ? t("bots.off_title") : t("mode.busy");
-    if (!this.botCards.length) {
-      for (const bot of state.bots) {
-        const card = new BotCard(bot.slot);
-        this.botCards.push(card);
-        this.botsGrid.append(card.el);
-      }
-    }
-    let note = "";
-    const usable = link.bots_supported !== false;
-    if (!usable) note = t("bots.unavailable", { why: botsUnavailable(state) || "" });
-    else if (link.state !== "connected") note = t("bots.waiting_cu");
-    else if (state.estop) note = t("bots.estop_note");
-    else note = t("bots.note");
-    setText(this.botsNote, note);
-    for (const card of this.botCards) {
-      const bot = state.bots[card.slot];
-      const car = state.cars.find((c) => c.slot === card.slot) || store.meta?.drivers?.[card.slot];
-      card.update(bot, car, state, usable);
-    }
-  }
-}
-
-// ------------------------------------------------------------ bot card
-
-// A car is the computer's when its slot is set to Bot (`driven_by`, the same setting as Session → Drivers):
-// the toggle is that setting. A bot slot starts on Auto (its saved profile); the three choices below
-// are how it is driven.
-const DRIVER_OPTS = [
-  { value: "profile", label: t("bot.driver.profile"), title: t("bot.driver.profile_title") },
-  { value: "manual", label: t("bot.driver.manual"), title: t("bot.driver.manual_title") },
-  { value: "api", label: t("bot.driver.api"), title: t("bot.driver.api_title") },
-];
-
-const HOVER = matchMedia("(hover: hover)"); // no keyboard hint on a touch screen
-
-class BotCard {
-  constructor(slot) {
-    this.slot = slot;
-    this.inflight = false;
-    this.queued = null;
-    this.held = 0;       // last manual value sent; re-sent every KEEPALIVE_MS (the server drops a stale manual value to 0)
-    this.keepalive = null;
-    this._hide = () => { if (document.hidden) this.stopKeepalive(); };
-    document.addEventListener("visibilitychange", this._hide);
-    this.carno = h("span.carno");
-    this.name = h("span.name");
-    this.toggle = Toggle(false, (on) => {
-      if (!on) { this.stopKeepalive(); this.held = 0; this.queued = null; }  // no resend racing the hand-back
-      run("drivers.update", { drivers: [{ slot, driven_by: on ? "bot" : "human" }] }).catch(() => {});
-    });
-    this.seg = Segmented(DRIVER_OPTS, "profile", (v) => this.setDriver(v));
-    this.fader = Fader({ onChange: (v) => this.sendThrottle(v), limit: store.meta?.safety?.confirm_throttle_above ?? 12 });
-    this.gasValue = document.createTextNode("–");
-    this.gasLabel = h("small");
-    this.gas = h("div.gas", {}, this.gasValue, this.gasLabel);
-    this.note = h("div.bot-note");
-    this.padChip = h("span.pad-chip", { hidden: true });
-    this.lane = h("button.btn.sm", { title: t("bot.lane_title"), onclick: () => run("bot.lane", { slot }).catch(() => {}) }, t("bot.lane"));
-    this.unlock = h("button.btn.sm.unlock", { title: t("bot.unlock_title"), onclick: () => this.toggleUnlock() }, t("bot.unlock_off"));
-    this.gear = h("button.btn.sm", { title: t("bot.settings_title"), onclick: () => this.openProfile() }, t("bot.settings"));
-    this.spark = Spark();
-    this.el = h("div.bot", { role: "group" },
-      h("div.bot-head", {}, this.carno, this.name, this.padChip, this.toggle.el),
-      this.seg.el,
-      h("div.bot-body", {}, h("div.fader-col", {}, this.fader.el, this.fader.zero), h("div.bot-readout", {}, this.gas, this.note)),
-      h("div.bot-actions", {}, this.lane, this.unlock, this.gear),
-      this.spark.el);
-  }
-
-  update(bot, car, state, usable) {
-    this.bot = bot;
-    const color = car?.color || "#888";
-    this.el.style.setProperty("--car", color);
-    this.carno.style.color = inkOn(color);
-    setText(this.carno, this.slot + 1);
-    setText(this.name, car?.name || t("bot.slot", { n: this.slot + 1 }));
-    const mapped = hub.playerFor(this.slot);
-    this.padChip.hidden = !mapped;
-    if (mapped) setText(this.padChip, mapped.type === "gamepad" ? "\ud83c\udfae" : "\u2328\ufe0f");
-    const who = this.name.textContent;
-    this.el.setAttribute("aria-label", who);
-    this.fader.el.setAttribute("aria-label", t("bot.fader_aria", { name: who }));
-    this.fader.zero.setAttribute("aria-label", t("bot.zero_aria", { name: who }));
-    this.toggle.input.setAttribute("aria-label", t("bot.toggle_aria", { name: who }));
-    this.seg.el.setAttribute("aria-label", t("bot.driver_aria", { name: who }));
-    const connected = state.link.state === "connected";
-    const driver = bot.driver;
-    const isBot = state.driven_by?.[this.slot] === "bot";
-    const locked = !IDLE_STATES.has(state.session?.state); // the setting is locked while a session runs
-    this.seg.set(driver || "profile");
-    // left manual (another mode, car off, bots off): stop the slider's resend at once, nothing more goes out
-    if (driver !== "manual") { this.stopKeepalive(); this.held = 0; this.queued = null; }
-    toggle(this.seg.el, "dim-off", !driver);
-    this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || !isBot));
-    const enabled = car?.enabled !== false;
-    this.toggle.input.checked = isBot;
-    this.toggle.input.disabled = !usable || locked || (!isBot && (!connected || !enabled));
-    this.toggle.el.title = locked ? t("bot.toggle_locked") : t("bot.toggle_title");
-    toggle(this.el, "idle", !driver);
-
-    const shown = driver ? bot.throttle ?? 0 : 0;
-    this.gasValue.nodeValue = driver ? String(shown) : "–";
-    setText(this.gasLabel, driver ? t("bot.gas") : "");
-    if (driver === "manual") {
-      this.fader.setMode(state.estop ? "disabled" : "edit");
-      this.fader.set(bot.manual);
-    } else {
-      this.fader.setMode(driver ? "readonly" : "disabled");
-      this.fader.set(shown);
-    }
-    if (driver !== "manual" && this.fader.unlocked) this.fader.setUnlocked(false);
-    toggle(this.unlock, "hidden", driver !== "manual");
-    toggle(this.unlock, "on", this.fader.unlocked);
-    this.unlock.setAttribute("aria-pressed", this.fader.unlocked ? "true" : "false");
-    setText(this.unlock, this.fader.unlocked ? t("bot.unlock_on") : t("bot.unlock_off"));
-    toggle(this.gear, "hidden", driver !== "profile");
-    this.lane.disabled = !driver || !connected;
-    // the accessible name keeps the visible text and adds the car
-    for (const b of [this.lane, this.unlock, this.gear]) b.setAttribute("aria-label", `${b.textContent}, ${who}`);
-
-    let note;
-    if (!driver && !enabled) note = [h("span.faint", { text: t("bot.disabled") })];
-    else if (!driver) note = [h("span.faint", { text: t("bot.controller_in_charge") })];
-    else if (bot.gate) note = [h("span.chip.caution", { text: GATE_LABEL[bot.gate] || bot.gate })];
-    else if (bot.fuel_empty) note = [h("span.chip.stop", { text: t("bot.tank_empty") }), h("div.faint", { text: t("bot.tank_hint"), style: { marginTop: "4px" } })];
-    else if (driver === "profile") {
-      note = [h("span", { text: profileText(bot.profile) })];
-      // corners profile: is it driving from the map, or holding the lap pace because positions are missing?
-      if (bot.profile?.kind === "corners" && bot.drive) {
-        note.push(h(`div.chip.${bot.drive === "map" ? "info" : "caution"}`, { text: t(`bot.drive.${bot.drive === "map" ? "map" : "pace"}`), style: { marginTop: "4px" } }));
-      }
-      // race brain: what it is doing, and why it cannot do more (i18n key + args from the server)
-      if (bot.profile?.kind === "brain" && bot.brain) {
-        note.push(h(`div.chip.${bot.brain.intent_args?.why ? "caution" : "info"}`, { text: brainIntent(bot.brain, state), style: { marginTop: "4px" } }));
-      }
-    }
-    else if (driver === "api") note = [h("span", { text: bot.agent ? t("bot.agent", { name: bot.agent }) : t("bot.agent_waiting") })];
-    else note = [h("span.faint", { text: bot.requested !== bot.throttle ? t("bot.requested", { n: bot.requested }) : t(HOVER.matches ? "bot.keyboard_hint" : "bot.slide_hint") })];
-    if (bot.lane_pending) note.push(h("div.chip.info", { text: t("bot.lane_requested"), style: { marginTop: "4px" } }));
-    const sig = note.map((n) => n.outerHTML).join("");
-    if (sig !== this.noteSig) { this.noteSig = sig; this.note.replaceChildren(...note); }
-    this.spark.push(driver ? bot.throttle : 0);
-  }
-
-  async setDriver(value) {
-    try {
-      await run("bot.take", { slot: this.slot, driver: value });
-      if (value !== "manual") this.fader.setUnlocked(false);
-    } catch { /* toast already shown */ }
-  }
-
-  stopKeepalive() {
-    clearInterval(this.keepalive);
-    this.keepalive = null;
-  }
-
-  stop() {
-    this.stopKeepalive();
-    document.removeEventListener("visibilitychange", this._hide);
-  }
-
-  sendThrottle(v) {
-    if (this.bot?.driver !== "manual") return;  // the slot was handed back: the server would refuse it
-    this.held = v;
-    if (v > 0) {
-      this.keepalive ||= setInterval(() => {
-        if (document.hidden || !this.held) this.stopKeepalive();
-        else this.sendThrottle(this.held);
-      }, 400);
-    } else {
-      this.stopKeepalive();
-      this.queued = null;
-      // a 0 never waits behind a stalled request
-      request("bot.throttle", { slot: this.slot, value: 0 }).catch((e) => this.throttleError(e));
-      return;
-    }
-    if (this.inflight) { this.queued = v; return; }
-    this.inflight = true;
-    request("bot.throttle", { slot: this.slot, value: v })
-      .catch((e) => this.throttleError(e))
-      .finally(() => {
-        this.inflight = false;
-        if (this.queued != null) { const q = this.queued; this.queued = null; this.sendThrottle(q); }
-      });
-  }
-
-  // a refusal that only says the car was handed back meanwhile is not an error for the user
-  throttleError(e) {
-    if (!this.held || this.bot?.driver !== "manual") return;
-    toast(e.message, "error");
-  }
-
-  async toggleUnlock() {
-    const on = !this.fader.unlocked;
-    if (on && !(await confirmModal({
-      title: t("bot.unlock_confirm.title"),
-      text: t("bot.unlock_confirm.text"),
-      confirmLabel: t("bot.unlock_confirm.ok"), danger: true,
-    }))) return;
-    this.fader.setUnlocked(on);
-    if (!on && this.fader.value > (store.meta?.safety?.confirm_throttle_above ?? 12)) {
-      this.sendThrottle(store.meta?.safety?.confirm_throttle_above ?? 12);
-    }
-    toggle(this.unlock, "on", on);
-    setText(this.unlock, on ? t("bot.unlock_on") : t("bot.unlock_off"));
-  }
-
-  openProfile() {
-    openProfileDrawer(this.slot, this.bot?.profile);
-  }
-}
-
-export function profileText(p) {
-  if (!p) return "";
-  const label = profileKindLabel(p.kind);
-  if (p.kind === "constant") return `${label} · ${p.value}`;
-  if (p.kind === "target") return `${label} · ${lapTime(p.target_ms)}`;
-  if (p.kind === "rival") return `${label} · #${(p.rival_slot ?? 0) + 1} ${p.margin_pct >= 0 ? "+" : ""}${t("fmt.pct", { v: p.margin_pct })}`;
-  if (p.kind === "corners") return `${label} · ${p.a_lat} m/s² · ${t("bot.cap", { n: p.cap })}`;
-  if (p.kind === "brain") return [label, pilotLabel(p.pilot), t(`brain.lane.${p.lane?.policy}`), t(`brain.pit.${p.pit?.policy}`)].join(" · ");
-  return label;
-}
-
-// the brain's pilots come from meta.pilots (a registry on the server): never a hard-coded list here
-function pilotLabel(name) {
-  const p = (store.meta?.pilots || []).find((x) => x.name === name);
-  return p ? tOr(p.label_key, p.label) : name;
-}
-
-function brainIntent(b, state) {
-  const args = { ...(b.intent_args || {}) };
-  if (args.slot != null) args.name = state.cars.find((c) => c.slot === args.slot)?.name || t("bot.slot", { n: args.slot + 1 });
-  const text = t(b.intent_key, args);
-  return args.why ? `${text} · ${t(args.why)}` : text;
-}
-
-// ------------------------------------------------------------ profile settings
-
-export function openProfileDrawer(slot, current) {
-  const profiles = store.meta?.profiles || {};
-  let kind = current?.kind || "constant";
-  const values = {};
-  // deep copies: the editors change nested values (map points, brain sections), never meta's defaults
-  for (const [k, p] of Object.entries(profiles)) values[k] = structuredClone({ ...p.defaults, ...(current?.kind === k ? current : {}) });
-  const form = h("div", { style: { display: "flex", flexDirection: "column", gap: "16px" } });
-  const seg = Segmented(Object.entries(profiles).map(([k, p]) => ({ value: k, label: profileKindLabel(k) })), kind, (k) => {
-    kind = k;
-    seg.set(k);
-    renderForm();
-  });
-  seg.el.classList.add("full", "wrap");
-  seg.el.setAttribute("aria-label", t("profile.drawer", { n: slot + 1 }));
-
-  const num = (label, key, opts) => {
-    const v = values[kind];
-    const st = Stepper({ value: v[key], ...opts, label, onChange: (x) => (v[key] = x) });
-    return h("label.field", {}, h("span", { text: label }), st.el);
-  };
-  const seconds = (label, key) => {
-    const v = values[kind];
-    const input = h("input.input.num", { value: (v[key] / 1000).toFixed(3), inputmode: "decimal" });
-    input.addEventListener("change", () => {
-      const x = parseFloat(input.value.replace(",", "."));
-      if (x > 0) v[key] = Math.round(x * 1000);
-      input.value = (v[key] / 1000).toFixed(3);
-    });
-    return h("label.field", {}, h("span", { text: label }), input);
-  };
-
-  // decimal value (m/s²...), between min and max
-  const decimal = (label, key, min, max) => {
-    const v = values[kind];
-    const input = h("input.input.num", { value: v[key], inputmode: "decimal" });
-    input.addEventListener("change", () => {
-      const x = parseFloat(input.value.replace(",", "."));
-      if (Number.isFinite(x)) v[key] = Math.max(min, Math.min(max, x));
-      input.value = v[key];
-    });
-    return h("label.field", {}, h("span", { text: label }), input);
-  };
-
-  function renderForm() {
-    const v = values[kind];
-    const fields = [];
-    if (kind === "constant") fields.push(num(t("profile.throttle"), "value", { min: 0, max: 15 }));
-    if (kind === "target") fields.push(seconds(t("profile.target_time"), "target_ms"));
-    if (kind === "corners") {
-      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" } },
-        decimal(t("profile.a_lat"), "a_lat", 1, 40),
-        num(t("profile.corner_margin"), "margin_pct", { min: 0, max: 50 }),
-        num(t("profile.cap"), "cap", { min: 0, max: 15 })));
-      fields.push(seconds(t("profile.fallback_time"), "target_ms"));
-    }
-    if (kind === "rival") {
-      const drivers = (store.meta?.drivers || []).filter((d) => d.slot < 6 && d.slot !== slot);
-      const sel = Choice(drivers.map((d) => ({ value: d.slot, label: `#${d.slot + 1} ${d.name}` })),
-        { label: t("profile.rival_follow"), onChange: (x) => (v.rival_slot = parseInt(x, 10)) });
-      sel.value = v.rival_slot;
-      fields.push(h("div.field", {}, h("span", { text: t("profile.rival_follow") }), sel.el));
-      fields.push(num(t("profile.margin"), "margin_pct", { min: -20, max: 30 }));
-    }
-    if (kind === "target" || kind === "rival") {
-      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" } },
-        num(t("profile.start"), "start", { min: 0, max: 15 }), num(t("profile.min"), "min_value", { min: 0, max: 15 }), num(t("profile.max"), "max_value", { min: 0, max: 15 })));
-    }
-    if (kind === "map") fields.push(mapEditor(v));
-    if (kind === "brain") fields.push(aiPanel(v, slot, current));
-    else {
-      fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
-        num(t("profile.lane_every"), "lane_every", { min: 0, max: 50 }),
-        num(t("profile.ramp"), "ramp_s", { min: 0, max: 5 })));
-    }
-    const desc = {
-      constant: t("profile.desc.constant"),
-      target: t("profile.desc.target"),
-      map: t("profile.desc.map"),
-      rival: t("profile.desc.rival"),
-      corners: t("profile.desc.corners"),
-      brain: t("profile.desc.brain"),
-    }[kind];
-    form.replaceChildren(seg.el, h("p.dim", { text: desc, style: { margin: 0 } }), ...fields);
-  }
-  renderForm();
-
-  openDrawer(t("profile.drawer", { n: slot + 1 }), form, [
-    { label: t("common.cancel") },
-    { label: t("common.save"), primary: true, run: () => run("bot.profile", { slot, profile: { ...values[kind], kind } }, t("profile.saved")) },
-  ]);
-}
-
-function mapEditor(v) {
-  const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
-  const render = () => {
-    list.replaceChildren(...v.points.map((p, i) => {
-      const at = h("input.input.num", { value: Math.round(p[0] * 100), style: { width: "70px" } });
-      at.addEventListener("change", () => { p[0] = Math.max(0, Math.min(99, parseInt(at.value, 10) || 0)) / 100; });
-      const gas = h("input.input.num", { value: p[1], style: { width: "70px" } });
-      gas.addEventListener("change", () => { p[1] = Math.max(0, Math.min(15, parseInt(gas.value, 10) || 0)); });
-      return h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } },
-        h("span.faint", { text: t("profile.map.at"), style: { width: "14px" } }), at, h("span.dim", { text: t("profile.map.unit") }), gas,
-        h("button.btn.ghost.sm", { onclick: () => { v.points.splice(i, 1); render(); } }, t("common.remove")));
-    }));
-  };
-  render();
-  return h("div.field", {}, h("span", { text: t("profile.map.title") }), list,
-    h("button.btn.sm", { style: { alignSelf: "flex-start" }, onclick: () => { v.points.push([0.5, 8]); render(); } }, t("profile.map.add")));
 }
 
 // ------------------------------------------------------------ drawn track
