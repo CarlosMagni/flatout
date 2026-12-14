@@ -482,8 +482,11 @@ def default_camera_factory(args: argparse.Namespace) -> Callable[[str], Any]:
         if args.ffmpeg:
             return FfmpegSource(cam, size=size or (1280, 720), fps=args.fps or 30.0, mirror=args.mirror,
                                 rotate=args.rotate, exposure_offset_s=args.exposure_offset)
-        return CameraSource(cam, size=size, fps=args.fps, mirror=args.mirror, rotate=args.rotate,
-                            exposure_offset_s=args.exposure_offset).open()
+        live = not isinstance(cam, str)  # a local camera; a stream URL keeps what it sends
+        # 720p at 30 fps unless told otherwise: the analysis works at 1280 px anyway, and a webcam left at its native
+        # 1080p often drops to 15 fps (bench 2026-12-15: 67 ms between frames, against 17 ms for our whole pipeline)
+        return CameraSource(cam, size=size or ((1280, 720) if live else None), fps=args.fps or (30.0 if live else None),
+                            mirror=args.mirror, rotate=args.rotate, exposure_offset_s=args.exposure_offset).open()
 
     return factory
 
