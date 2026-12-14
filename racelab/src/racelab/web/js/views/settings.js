@@ -60,12 +60,14 @@ export class SettingsView {
     this._laneSeen = [0, 0];
     this._estopSeen = [0, 0];
     const carPanel = this.buildCarSetup();
-    const ctlPanel = this.buildControllers();
+    // what a plugin lets you set, shown under its switch while it is on
+    // ponytail: core-coded for the bots until phase 2's slots let each plugin bring its own block
+    this.pluginSettings = { bots: this.buildControllers() };
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.settings") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, carPanel),
-        h("div.sys-col", {}, ctlPanel, this.buildExtensions()))));
+        h("div.sys-col", {}, this.buildExtensions()))));
     this.ctlPlayers.forEach((_, i) => this.refreshPlayer(i));
     this._meter = setInterval(() => this.paintMeters(), 80);
   }
@@ -107,11 +109,13 @@ export class SettingsView {
         : p.error ? t(p.installed ? "ext.crashed" : "ext.install_failed")
         : p.on && (p.running || m.kind === "python") ? t("ext.running")
         : !p.installed ? t("ext.not_installed") : "";
-      return h("div.switch-row", {}, sw.el,
-        h("span.switch-text", { onclick: () => sw.input.click() },
-          h("span", { text: name }),
-          h("span.dim", { text: words(m.summary) }),
-          status ? h(`span.dim${p.error || blocked ? ".ext-why" : ""}`, { text: status, title: p.error || "" }) : null));
+      return h("div.ext-row", {},
+        h("div.switch-row", {}, sw.el,
+          h("span.switch-text", { onclick: () => sw.input.click() },
+            h("span", { text: name }),
+            h("span.dim", { text: words(m.summary) }),
+            status ? h(`span.dim${p.error || blocked ? ".ext-why" : ""}`, { text: status, title: p.error || "" }) : null)),
+        p.on ? this.pluginSettings[p.id] || null : null);
     }));
   }
 
@@ -248,10 +252,9 @@ export class SettingsView {
   buildControllers() {
     this.ctlNote = h("p.warn-line", { hidden: true });
     this.ctlPlayers = [0, 1].map((i) => this.buildPlayer(i));
-    this.ctlPanel = panel(t("ctl.panel"), h("div.controllers", {},
-      this.ctlNote,
-      ...this.ctlPlayers.map((p) => p.el),
-      h("p.note", { text: t("ctl.note") })));
+    this.ctlPanel = h("div.ext-sub", {},
+      h("h3", { text: t("ctl.panel") }),
+      h("div.controllers", {}, this.ctlNote, ...this.ctlPlayers.map((p) => p.el), h("p.note", { text: t("ctl.note") })));
     return this.ctlPanel;
   }
 
@@ -437,7 +440,6 @@ export class SettingsView {
 
     // the controllers drive through the software drivers: usable only with a
     // bot-capable CU, connected, in advanced mode
-    toggle(this.ctlPanel, "hidden", !advanced);
     const drivable = advanced && connected && !why;
     this.ctlNote.hidden = drivable;
     if (!drivable) setText(this.ctlNote, why ? t("mode.advanced_unavailable", { why }) : t("ctl.offline"));

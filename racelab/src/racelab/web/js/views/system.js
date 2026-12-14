@@ -83,7 +83,7 @@ export class SystemView {
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.updatePanel),
-        h("div.sys-col", {}, this.botsPanel, this.ifacePanel, this.fwPanel.el)),
+        h("div.sys-col", {}, this.botsPanel, this.fwPanel.el)),
       this.logPanel,
       this.foot));
 
@@ -140,11 +140,12 @@ export class SystemView {
       h("div.eyebrow.sys-sub", { text: t("sys.change_cu") }), this.chooser.el]);
     const sourceRow = kv(t("sys.source.used"));
     sourceRow.value.append(this.sourceNow);
-    this.botsPanel = panel(t("sys.source.title"), [
+    // one block for the bots' hardware: where their throttle goes out, and the controller interface
+    this.botsPanel = panel(t("sys.bots_panel"), [
       h("p.note.sys-lead", { text: t("sys.source.note") }),
-      h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row)]);
+      h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row),
+      h("div.ext-sub", {}, h("h3", { text: t("sys.iface.eyebrow") }), this.ifaceBox)]);
     this.botsPanel.querySelector("dd").append(this.sourceSel);
-    this.ifacePanel = panel(t("sys.iface.eyebrow"), [this.ifaceBox]);
   }
 
   // the controller interface (racelab/drive/, docs/controller-interface.md): hardware on a controller
@@ -281,7 +282,6 @@ export class SystemView {
     // take bots itself (hardware 8): the interface is then the way to get them
     const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device;
     toggle(this.botsPanel, "hidden", !ifaceUseful);
-    toggle(this.ifacePanel, "hidden", !ifaceUseful);
     if (state) this.chooser.update(state);
     if (link.bot_source && document.activeElement !== this.sourceSel) this.sourceSel.value = link.bot_source;
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
