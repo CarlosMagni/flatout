@@ -63,7 +63,7 @@
 **Interfaces:**
 - Consumes: Task 1 `discover`, `PluginRunner`.
 - Produces:
-  - op `plugin.set {id: str, on: bool}` → `state.plugins`; op `addon.set {addon, on}` = `plugin.set` for camera / imu only.
+  - op `plugin.set {plugin: str, on: bool}` (not `id`: the WebSocket request id) → `state.plugins`; op `addon.set {addon, on}` = `plugin.set` for camera / imu only.
   - `state.plugins`: runner snapshot + `why: "busy"|"no_cu"|"old_cu"|"wait"|None` (bots: from `advanced_unavailable()` + session state); bots `on` = `self.mode == "advanced"`, `installed` = runner's.
   - `state.addons`: `[{name, installed, installing, on, running, error}]` for camera / imu (alias).
   - `meta.plugins`: `[manifest.texts()]`.

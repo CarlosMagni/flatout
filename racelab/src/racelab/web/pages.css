@@ -746,3 +746,7 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .sys-log > summary::before { content: "▸"; color: var(--text-3); }
 .sys-log[open] > summary::before { content: "▾"; }
 .sys-log > summary:focus-visible, .sys-more summary:focus-visible { outline: 2px solid var(--text-2); outline-offset: 2px; }
+.ext-popup p { margin: 6px 0; }
+.ext-popup ul { margin: 4px 0 10px; padding-left: 20px; }
+.ext-popup li { margin: 3px 0; }
+.ext-adds { font-weight: 600; }

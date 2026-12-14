@@ -1,6 +1,6 @@
 // WebSocket connection to the RaceLab server + shared state.
 // Same protocol as the RL agents (see docs/api.md).
-import { driverName, t, tOr } from "./i18n.js";
+import { driverName, lang, setPluginNames, t, tOr } from "./i18n.js";
 
 const listeners = new Set();
 const eventListeners = new Map(); // name -> Set(fn)
@@ -192,6 +192,7 @@ function localizeState(state) {
 
 function localizeMeta(meta) {
   for (const d of meta?.drivers || []) d.name = driverName(d.name, d.slot);
+  setPluginNames(Object.fromEntries((meta?.plugins || []).map((p) => [p.id, p.name?.[lang] || p.name?.en || p.id])));
   return meta;
 }
 

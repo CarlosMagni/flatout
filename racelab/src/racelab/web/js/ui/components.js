@@ -222,7 +222,7 @@ export function Spark(points = 90) {
 
 // Replaces confirm(): returns a promise (true = confirmed). Escape cancels,
 // Enter confirms; for a risky action the focus starts on "Cancel".
-export function confirmModal({ title, text, confirmLabel = t("common.confirm"), cancelLabel = t("common.cancel"), danger = false }) {
+export function confirmModal({ title, text, body, confirmLabel = t("common.confirm"), cancelLabel = t("common.cancel"), danger = false }) {
   return new Promise((resolve) => {
     const previous = document.activeElement;
     const close = (value) => {
@@ -248,6 +248,7 @@ export function confirmModal({ title, text, confirmLabel = t("common.confirm"), 
     const box = h("div.modal", { role: "alertdialog", "aria-modal": "true", "aria-labelledby": "modal-title" },
       h("h3", { id: "modal-title", text: title }),
       text ? h("p", { text }) : null,
+      body || null,
       h("div.modal-actions", {}, cancel, ok));
     const backdrop = h("div.modal-backdrop", { onclick: (ev) => { if (ev.target === backdrop) close(false); } }, box);
     document.addEventListener("keydown", onKey, true);

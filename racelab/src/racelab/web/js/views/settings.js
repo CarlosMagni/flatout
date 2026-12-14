@@ -2,9 +2,9 @@
 // the external controllers (keyboard / gamepad) that drive a car on the
 // manual path, exactly like the fader.
 import { IDLE_STATES, h, setText, toggle } from "../dom.js";
-import { t } from "../i18n.js";
+import { lang, t } from "../i18n.js";
 import { botsUnavailable, readJson, store, writeJson } from "../store.js";
-import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, setBots, toast } from "../ui/components.js";
+import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "../input.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -38,6 +38,16 @@ function LevelLights() {
   };
 }
 
+// a manifest's words ({"en": …, "fr": …}) in the UI language
+const words = (byLang) => byLang?.[lang] || byLang?.en || "";
+
+// why a plugin cannot be switched on now (state.plugins[].why), in the UI language
+function whyText(why, state) {
+  if (why === "busy") return t("mode.busy");
+  const reason = t(`mode.why.${why}`, { version: state.link?.version ?? "?" });
+  return t("mode.advanced_unavailable", { why: reason });
+}
+
 export class SettingsView {
   constructor(root) {
     this.root = root;
@@ -67,55 +77,60 @@ export class SettingsView {
 
   // ------------------------------------------------------------ extensions
 
-  // What goes beyond running a race. Bots: a switch (the server's "advanced" mode). The add-ons
-  // (state.addons, addons.py): one switch each, installed the first time they are switched on.
+  // What goes beyond running a race: the plugins (plugins.py). Drawn from their manifests only
+  // (meta.plugins: name, summary, what it adds) and their state (state.plugins); nothing here knows one.
   buildExtensions() {
-    this.botsToggle = Toggle(false, (on) => {
-      setBots(on).catch(() => { this.botsToggle.input.checked = !on; });
-    }, t("ext.bots.toggle"));
-    this.botsWhy = h("span.dim.ext-why.hidden");
-    this.addonRows = h("div.ext-list");
-    this.addonSig = "";
-    // connector cards (status + link to the add-on's own page), add-ons started here or by hand
+    this.pluginRows = h("div.ext-list");
+    this.pluginSig = "";
+    // connector cards (status + link to a plugin's own page), started here or by hand
     this.connectorChips = h("div.connector-chips.left");
-    return panel(t("ext.panel"), h("div.ext-list", {},
-      h("div.switch-row", {}, this.botsToggle.el,
-        h("span.switch-text", { onclick: () => this.botsToggle.input.click() },
-          h("span", { text: t("ext.bots.title") }),
-          h("span.dim", { text: t("ext.bots.text") }), this.botsWhy)),
-      this.addonRows, this.connectorChips),
-    h("span.faint", { text: t("ext.sub") }));
+    return panel(t("ext.panel"), h("div.ext-list", {}, this.pluginRows, this.connectorChips),
+      h("span.faint", { text: t("ext.sub") }));
   }
 
-  paintAddons(addons) {
-    const sig = JSON.stringify(addons);
-    if (sig === this.addonSig) return;
-    this.addonSig = sig;
-    this.addonRows.replaceChildren(...addons.map((a) => {
-      const sw = Toggle(a.on || a.installing, (on) => this.setAddon(a, on, sw), t(`ext.${a.name}.title`));
-      sw.input.disabled = a.installing;
+  paintPlugins(state) {
+    const texts = Object.fromEntries((store.meta?.plugins || []).map((m) => [m.id, m]));
+    const list = (state.plugins || []).filter((p) => texts[p.id]);
+    const sig = JSON.stringify([list, state.link?.version]);
+    if (sig === this.pluginSig) return;
+    this.pluginSig = sig;
+    this.pluginRows.replaceChildren(...list.map((p) => {
+      const m = texts[p.id];
+      const name = words(m.name);
+      const sw = Toggle(p.on || p.installing, (on) => this.setPlugin(p, m, on, sw), name);
+      // a reason only blocks switching on, except a running session (bots: the mode is locked)
+      const blocked = p.why === "busy" || (!p.on && !!p.why);
+      sw.input.disabled = p.installing || blocked;
       // plain words on screen; the technical reason (pip, exit code) only in the tooltip
-      const status = a.installing ? t("ext.installing")
-        : a.error ? t(a.installed ? "ext.crashed" : "ext.install_failed")
-        : a.on && a.running ? t("ext.running") : !a.installed ? t("ext.not_installed") : "";
+      const status = p.installing ? t("ext.installing")
+        : blocked ? whyText(p.why, state)
+        : p.error ? t(p.installed ? "ext.crashed" : "ext.install_failed")
+        : p.on && (p.running || m.kind === "python") ? t("ext.running")
+        : !p.installed ? t("ext.not_installed") : "";
       return h("div.switch-row", {}, sw.el,
         h("span.switch-text", { onclick: () => sw.input.click() },
-          h("span", { text: t(`ext.${a.name}.title`) }),
-          h("span.dim", { text: t(`ext.${a.name}.text`) }),
-          status ? h(`span.dim${a.error ? ".ext-why" : ""}`, { text: status, title: a.error || "" }) : null));
+          h("span", { text: name }),
+          h("span.dim", { text: words(m.summary) }),
+          status ? h(`span.dim${p.error || blocked ? ".ext-why" : ""}`, { text: status, title: p.error || "" }) : null));
     }));
   }
 
-  async setAddon(addon, on, sw) {
-    if (on && !addon.installed && !await confirmModal({
-      title: t(`ext.${addon.name}.install_title`),
-      text: t(`ext.${addon.name}.install`), confirmLabel: t("ext.install_go"),
-    })) {
-      sw.input.checked = false;
-      return;
+  async setPlugin(p, m, on, sw) {
+    if (on && !p.installed) {
+      const adds = (m.adds?.[lang] || m.adds?.en || []);
+      const body = h("div.ext-popup", {},
+        h("p", { text: words(m.summary) }),
+        adds.length ? h("p.ext-adds", { text: t("ext.adds") }) : null,
+        adds.length ? h("ul", {}, adds.map((line) => h("li", { text: line }))) : null,
+        h("p.dim", { text: [m.download_mb ? t("ext.download_size", { mb: m.download_mb }) : "",
+          t(m.kind === "python" ? "ext.install_restart" : "ext.install_no_restart")].filter(Boolean).join(" ") }));
+      if (!await confirmModal({ title: t("ext.install_title", { name: words(m.name) }), body, confirmLabel: t("ext.install_go") })) {
+        sw.input.checked = false;
+        return;
+      }
     }
     try {
-      await run("addon.set", { addon: addon.name, on });
+      await run("plugin.set", { plugin: p.id, on });
     } catch {
       sw.input.checked = !on;
     }
@@ -411,18 +426,11 @@ export class SettingsView {
     const advanced = state.mode === "advanced";
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
     fillConnectors(this.connectorChips, state.connectors);
-    this.paintAddons(state.addons || []);
+    this.paintPlugins(state);
     const padsSig = padList().map((g) => g.id).join("|");
     const sig = `${state.mode}|${connected}|${busy}|${this.liveDirty}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
     if (sig === this.sig) return;
     this.sig = sig;
-
-    // Bots switch: off while a session runs; on only if the CU can take software drivers
-    this.botsToggle.input.checked = advanced;
-    this.botsToggle.input.disabled = busy || (!advanced && !!why);
-    const whyText = busy ? t("mode.busy") : (!advanced && why ? t("mode.advanced_unavailable", { why }) : "");
-    toggle(this.botsWhy, "hidden", !whyText);
-    setText(this.botsWhy, whyText);
 
     this.liveGo.disabled = !connected || busy || !this.liveDirty;
     this.livePanel.classList.toggle("locked", busy);

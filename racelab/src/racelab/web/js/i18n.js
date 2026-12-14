@@ -63,17 +63,11 @@ const en = {
   "topbar.bots_badge_title": "Bots are on: switch them off in Settings › Extensions",
   "ext.panel": "Extensions",
   "ext.sub": "to go further: not needed for a race",
-  "ext.bots.title": "Bots",
-  "ext.bots.text": "The computer drives one or more cars while you keep your controllers: race against it, or practise. Your CU does it as it is, nothing to download.",
-  "ext.bots.toggle": "Bots",
-  "ext.camera.title": "Camera",
-  "ext.camera.text": "Follows the cars with a camera above the track (an iPhone or a webcam) and shows them on the Race page map.",
-  "ext.camera.install_title": "Add the camera?",
-  "ext.camera.install": "To follow the cars with a camera, RaceLab first downloads an image-recognition program (about 150 MB). It takes a few minutes and you can keep using the app meanwhile. Nothing to restart.",
-  "ext.imu.title": "Tracking without a camera",
-  "ext.imu.text": "Works out where each car is from its passes over the line and its throttle, and gets more precise with IMU sensors in the cars. The cars show on the Race page map.",
-  "ext.imu.install_title": "Add tracking without a camera?",
-  "ext.imu.install": "RaceLab first downloads a small module (a few MB). It takes a moment and you can keep using the app meanwhile. Nothing to restart.",
+  "ext.install_title": "Add “{name}”?",
+  "ext.adds": "It adds:",
+  "ext.download_size": "Download: about {mb} MB.",
+  "ext.install_restart": "RaceLab restarts by itself at the end, then it is on.",
+  "ext.install_no_restart": "You can keep using the app meanwhile; nothing to restart.",
   "ext.install_go": "Download and switch on",
   "ext.installing": "Downloading… (a few minutes, you can keep using the app)",
   "ext.install_failed": "The download failed. Check the internet connection and try again.",
@@ -1208,17 +1202,11 @@ const fr = {
   "topbar.bots_badge_title": "Les bots sont allumés : éteins-les dans Réglages › Extensions",
   "ext.panel": "Extensions",
   "ext.sub": "pour aller plus loin : inutiles pour une course",
-  "ext.bots.title": "Bots",
-  "ext.bots.text": "L'ordinateur pilote une ou plusieurs voitures pendant que vous gardez vos manettes : pour jouer contre lui, ou s'entraîner. Ta CU le fait telle quelle, rien à télécharger.",
-  "ext.bots.toggle": "Bots",
-  "ext.camera.title": "Caméra",
-  "ext.camera.text": "Suit les voitures avec une caméra posée au-dessus de la piste (un iPhone ou une webcam) et les montre sur la carte de la page Course.",
-  "ext.camera.install_title": "Ajouter la caméra ?",
-  "ext.camera.install": "Pour suivre les voitures avec une caméra, RaceLab télécharge d'abord un logiciel de reconnaissance d'image (environ 150 Mo). Ça prend quelques minutes et tu peux continuer à utiliser l'app pendant ce temps. Rien à redémarrer.",
-  "ext.imu.title": "Suivi sans caméra",
-  "ext.imu.text": "Devine où est chaque voiture à partir de ses passages sur la ligne et de ses gaz, et devient plus précis avec des capteurs IMU dans les voitures. Les voitures apparaissent sur la carte de la page Course.",
-  "ext.imu.install_title": "Ajouter le suivi sans caméra ?",
-  "ext.imu.install": "RaceLab télécharge d'abord un petit module (quelques Mo). Ça prend un instant et tu peux continuer à utiliser l'app pendant ce temps. Rien à redémarrer.",
+  "ext.install_title": "Ajouter « {name} » ?",
+  "ext.adds": "Ça ajoute :",
+  "ext.download_size": "Téléchargement : environ {mb} Mo.",
+  "ext.install_restart": "RaceLab redémarre tout seul à la fin, puis c'est allumé.",
+  "ext.install_no_restart": "Tu peux continuer à utiliser l'app pendant ce temps, rien à redémarrer.",
   "ext.install_go": "Télécharger et allumer",
   "ext.installing": "Téléchargement… (quelques minutes, tu peux continuer à utiliser l'app)",
   "ext.install_failed": "Le téléchargement a échoué. Vérifie la connexion internet et réessaie.",
@@ -2368,12 +2356,16 @@ export function driverName(name, slot) {
 
 // A server log entry in the UI language: "srv.<key>" with its params; the server's English
 // text when the entry has no key (older server) or the dictionary does not know it.
+// plugin id -> its name in the UI language (from meta.plugins, set by store.js)
+let pluginNames = {};
+export function setPluginNames(names) { pluginNames = names; }
+
 export function logText(entry) {
   if (!entry.key || lookup(`srv.${entry.key}`) === undefined) return entry.text;
   const vars = { ...entry.params };
   if (vars.name != null && vars.slot != null) vars.name = driverName(vars.name, vars.slot);
   if (vars.transport) vars.transport = tOr(`srv.transport.${vars.transport}`, vars.transport);
-  if (entry.key.startsWith("addon_") && vars.name) vars.name = tOr(`ext.${vars.name}.title`, vars.name); // "camera" -> "Caméra"
+  if (/^(addon_|plugin_)/.test(entry.key) && vars.name) vars.name = pluginNames[vars.name] || vars.name; // "camera" -> "Caméra"
   return t(`srv.${entry.key}`, vars);
 }
 

@@ -63,14 +63,14 @@ def test_switch_on_starts_it_off_stops_it_and_it_is_remembered(tmp_path, monkeyp
     async def main():
         app, client = await started(make_config(tmp_path))
         try:
-            r = await op(client, "plugin.set", id="camera", on=True)
+            r = await op(client, "plugin.set", plugin="camera", on=True)
             assert r["ok"]
             cam = entry(r["result"], "camera")
             assert cam["on"] and cam["running"] and cam["error"] is None
             assert load_config(None, data_dir=str(tmp_path)).plugins_on == ["camera"]
             proc = app.plugins.procs["camera"]
-            assert not (await op(client, "plugin.set", id="nope", on=True))["ok"]
-            await op(client, "plugin.set", id="camera", on=False)
+            assert not (await op(client, "plugin.set", plugin="nope", on=True))["ok"]
+            await op(client, "plugin.set", plugin="camera", on=False)
             assert proc.poll() is not None and not app.plugins.running("camera")
             assert load_config(None, data_dir=str(tmp_path)).plugins_on == []
         finally:
@@ -129,8 +129,9 @@ def test_first_switch_on_installs_then_starts(tmp_path, monkeypatch):
     async def main():
         app, client = await started(make_config(tmp_path))
         try:
-            r = await op(client, "plugin.set", id="camera", on=True)
+            r = await op(client, "plugin.set", plugin="camera", on=True)
             assert r["ok"] and not entry(r["result"], "camera")["running"]
+            assert entry(r["result"], "camera")["installing"]  # the reply already says so
             assert await wait_until(lambda: app.plugins.running("camera"))
             assert app.cfg.plugins_on == ["camera"]
         finally:
@@ -151,7 +152,7 @@ def test_a_failed_install_says_why_and_leaves_it_off(tmp_path, monkeypatch):
     async def main():
         app, client = await started(make_config(tmp_path))
         try:
-            await op(client, "plugin.set", id="camera", on=True)
+            await op(client, "plugin.set", plugin="camera", on=True)
             assert await wait_until(lambda: entry(app.snapshot()["plugins"], "camera")["error"])
             cam = entry(app.snapshot()["plugins"], "camera")
             assert "no network" in cam["error"] and not cam["on"] and not cam["running"]
@@ -169,7 +170,7 @@ def test_bots_switch_is_the_mode(tmp_path, monkeypatch):
     async def main():
         app, client = await started(make_config(tmp_path, mode="classic"))
         try:
-            r = await op(client, "plugin.set", id="bots", on=True)
+            r = await op(client, "plugin.set", plugin="bots", on=True)
             assert r["ok"] and app.snapshot()["mode"] == "advanced" and entry(r["result"], "bots")["on"]
             await op(client, "mode.set", mode="classic")
             assert not entry(app.snapshot()["plugins"], "bots")["on"]
@@ -188,7 +189,7 @@ def test_bots_refused_during_a_session(tmp_path, monkeypatch):
             assert (await op(client, "race.setup", type="practice"))["ok"]
             assert (await op(client, "race.start"))["ok"]
             assert entry(app.snapshot()["plugins"], "bots")["why"] == "busy"
-            assert not (await op(client, "plugin.set", id="bots", on=True))["ok"]
+            assert not (await op(client, "plugin.set", plugin="bots", on=True))["ok"]
             assert app.snapshot()["mode"] == "classic"
         finally:
             await stopped(app, client)
@@ -205,7 +206,7 @@ def test_bots_install_restarts(tmp_path, monkeypatch):
         quits = []
         app.request_quit = lambda: quits.append(1)
         try:
-            assert (await op(client, "plugin.set", id="bots", on=True))["ok"]
+            assert (await op(client, "plugin.set", plugin="bots", on=True))["ok"]
             assert await wait_until(lambda: quits)
             assert app.restart and app.cfg.mode_choice == "advanced"
         finally:

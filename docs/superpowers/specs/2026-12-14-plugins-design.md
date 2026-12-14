@@ -114,7 +114,7 @@ Discovery (builder's call made here): RaceLab reads `REPO/*/plugin.json` and
 - `racelab/plugins.py`: loads the manifests, keeps `enabled` (persisted, replaces `addons_on`;
   read the old key once), installs (today's pip code), starts / stops process plugins (today's
   `AddonRunner`), imports python plugins.
-- Ops: `plugin.set {id, on}` (replaces `addon.set`, which stays as an alias), `plugins.list`.
+- Ops: `plugin.set {plugin, on}` (replaces `addon.set`, which stays as an alias), `plugins.list`.
 - State: `plugins: [{id, installed, installing, on, running, error, why}]` (+ `addons` kept as an
   alias until the MCP server and docs move). Meta: `plugins: [manifest texts + web url]`, so the
   front has everything to draw the list.

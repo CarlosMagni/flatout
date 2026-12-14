@@ -1595,7 +1595,7 @@ class RaceLabApp:
             raise OpError(f"{pid}: {e}") from e
 
     def _op_plugin_set(self, args, client):
-        pid = args.get("id")
+        pid = args.get("plugin")  # not "id": the request's own id on the WebSocket
         if pid not in self.plugins.manifests:
             raise OpError(f"plugin: one of {', '.join(self.plugins.manifests)}")
         on = bool(args.get("on"))
@@ -1608,6 +1608,7 @@ class RaceLabApp:
                     raise OpError(f"bots unavailable: {self.advanced_unavailable() or 'end the session first'}")
             # first time: install it in the background (a minute or more), then switch it on
             if pid not in self.plugins.installing:
+                self.plugins.installing.add(pid)  # at once, so the reply already says "downloading"
                 self.loop.create_task(self._install_plugin(pid))
             return self.plugins_state()
         if pid == "bots":
@@ -1627,7 +1628,7 @@ class RaceLabApp:
         pid = args.get("addon")
         if pid not in self.plugins.manifests or not self.plugins.manifests[pid].process:
             raise OpError("addon: camera or imu")
-        self._op_plugin_set({"id": pid, "on": args.get("on")}, client)
+        self._op_plugin_set({"plugin": pid, "on": args.get("on")}, client)
         return self.snapshot()["addons"]
 
     async def _install_plugin(self, pid: str) -> None:
