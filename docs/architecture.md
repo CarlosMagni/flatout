@@ -34,6 +34,22 @@ interface described here is made here first.
   `--sim`, the whole path (carreralib → link → engine → API → UI) is exercised
   exactly as with a real CU.
 
+## Core and plugins
+
+The core is what a family needs to run a race and what a car needs to stay safe: the engine, the link, the
+bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `throttle` / `lane` / `claim` /
+`act` / `unclaim`), the simple profiles, the learned store, the reference laps, the STOP button. A plugin
+(`plugin.json`, see [api.md](api.md#writing-a-plugin)) adds the rest and only shows while it is on:
+
+- python side: `register(api)` ([`plugin_api.py`](../racelab/src/racelab/plugin_api.py)) adds ops, state and meta
+  keys and session types, registered once by `RaceLabApp._register_plugins()` for installed plugins; a plugin
+  that fails to register is skipped and its row shows the error;
+- front side: an ES module served at `/plugins/<id>/<path>` fills slots of the core screens
+  (`race.panels`, `settings.under.<id>`, `system.panels`);
+- the bots plugin (`addons/bots`) is the example: the race brain and its pilots, ops `bot.profile`, `bot.brain`,
+  `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`, meta `pilots`, the rival and training
+  sessions, and the Bots panel, profile drawer and controllers screens.
+
 ## App modes
 
 The UI shows advanced mode as the **Bots** extension, a switch in Settings → Extensions;

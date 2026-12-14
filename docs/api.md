@@ -65,9 +65,9 @@ is `hello.client`),
 | `bot.release` | `slot` | give the slot back to the physical controller |
 | `bot.throttle` | `slot`, `value` | (UI) throttle of the manual driver |
 | `bot.lane` | `slot` | one-shot lane change |
-| `bot.profile` | `slot`, `profile: {kind, …}` | autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
-| `bot.brain` | `slot`, `request: pit\|lane` | race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
-| `bot.params` | `slot`, `params: {risk?, level?}` | race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed) and the MPC's `risk` (`"auto"`, the default, or 0..1); everything learned is kept, unknown keys are refused |
+| `bot.profile` | `slot`, `profile: {kind, …}` | *(bots plugin)* autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
+| `bot.brain` | `slot`, `request: pit\|lane` | *(bots plugin)* race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
+| `bot.params` | `slot`, `params: {risk?, level?}` | *(bots plugin)* race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed) and the MPC's `risk` (`"auto"`, the default, or 0..1); everything learned is kept, unknown keys are refused |
 | `bot.learned` | `slot` | what is stored for the slot's layout and car (`stored`, the file's content, or null) and what the profile holds now (`live`); needs the manager's `store`, `layout` and `car_of` wired (see [learning](#what-a-bot-learns)) |
 | `bot.forget` | `slot` | wipes the stored learning of the slot's layout and car, and what the profile learned: `{removed}` |
 | `estop` / `estop.clear` | | emergency stop: throttle 0 on every bot |
@@ -79,9 +79,9 @@ is `hello.client`),
 | `sessions.list` / `sessions.get` | `session_id` | recorded sessions (also `GET /api/sessions/<id>`) |
 | `qualifying.last` | | the latest recorded qualifying: `{session, started, title, order: [{name, car, color, best_ms}]}`, best lap first (`null` if none): the Session page offers it as a race's grid |
 | `records.get` | | `{layout, layouts, records: {layout: [{name, ms, color, car, session, started}]}}`: each driver's best lap per layout, fastest first. Laps people drove only (no bot slot, no neutralized lap, no AI training, no default name); the virtual CU's sessions only while it is the CU in use |
-| `ai.references` | | `{layout, record, references: [{driver, key, ms, lane, date}]}`: the [reference laps](#reference-laps-and-the-copy-pilot) of the layout in use, fastest first (the speed profiles are not listed), and whether laps are being recorded |
-| `ai.reference.delete` | `driver` (the `key`) | delete that driver's reference on the layout in use (refused if there is none); returns the same as `ai.references` |
-| `ai.record` | `on` | record the people's best laps as references or not (default on; saved with the other settings); returns the same as `ai.references` |
+| `ai.references` | *(bots plugin)* | `{layout, record, references: [{driver, key, ms, lane, date}]}`: the [reference laps](#reference-laps-and-the-copy-pilot) of the layout in use, fastest first (the speed profiles are not listed), and whether laps are being recorded |
+| `ai.reference.delete` | `driver` (the `key`) | *(bots plugin)* delete that driver's reference on the layout in use (refused if there is none); returns the same as `ai.references` |
+| `ai.record` | `on` | *(bots plugin)* record the people's best laps as references or not (default on; saved with the other settings); returns the same as `ai.references` |
 | `sim.drop_link` | `seconds` | simulator: cut the link (watchdog test) |
 | `firmware.images` | | available `.HMF` images (the ones you imported): `{id, name, label, tag, lines, size, sha256, source, status, issue, warning}` — `tag` and `status` (`recommended`, `stock`, `superseded`, `defective`, `unknown`) come from `firmware/manifest.json`, decided by the file's SHA-256 only (never its name) |
 | `firmware.build_status` | | `{state, log, available, missing}`: `state` is `idle`, `building`, `done` or `failed`; `missing` lists the manifest tags not built yet |
@@ -111,6 +111,14 @@ is `hello.client`),
 | `test.lane` | `slot`, `throttle?` (1..6, default 3), `ms?` (200..2000, default 2000) | like `test.pulse`, plus one lane request through the usual lane path once the throttle is applied; adds `lane_sent` |
 | `test.handback` | `slot`, `throttle?` (1..6, default 3), `pause_ms?` (1000..2500, default 1500) | C transport only. Holds a throttle, then pauses the `C` heartbeat for `pause_ms` so that the CU's ~750 ms expiry hands the slot back (the app cannot observe it: the tester confirms). Then 0, heartbeat back, hand-back. The pause is a deadline in the link (3 s ceiling): it ends by itself, on E-STOP, on link loss and on any error, and when it ends by itself the bots are zeroed, never resumed. Refused unless every slot is free of bots. Returns `{slot, throttle, pause_ms, paused_ms, acked, aborted, zeroed, released}` |
 | `test.report` | `report: {…}` (object, 200 kB max) | saves the report as `<data dir>/hardware-tests/hwtest-<date>.json` (name chosen by the server) after adding a `server` section (version, link, safety settings). Returns `{name, path, report}` |
+
+**Bots plugin ops.** The ops marked *(bots plugin)* (`bot.profile`, `bot.brain`, `bot.params`,
+`ai.references`, `ai.reference.delete`, `ai.record`), the `meta.pilots` key and the `rival` and `training`
+session types come from the [bots plugin](../addons/bots/README.md) (`racelab_bots.register(api)`). They exist
+only while it is on: while it is off the ops answer `bots is off`, `meta.pilots` is absent and `race.setup`
+refuses the two types; with the plugin not installed the ops are unknown. The driving ops (`bot.take`,
+`bot.release`, `bot.throttle`, `bot.lane`, `bot.claim`, `bot.act`, `bot.unclaim`), `estop` and `mode.set`
+stay in the core.
 
 The `test.*` ops are refused (error reply) during a running session, under E-STOP,
 with the bots off, on a CU without bot support, on a slot already used as a bot
@@ -420,6 +428,44 @@ refusals: `link`, `bots`, `session`, `mode`, `estop`, `transport`, `bots_active`
 code in its own language, an agent can branch on it.
 With REST the agent's identity is the `X-Agent` header; the dead-man switch
 applies in the same way (send `bot.act` again at least every 600 ms).
+
+## Plugin files
+
+`GET /plugins/<id>/<path>` serves a plugin's web files (what `meta.plugins[].web_url` points to, set only
+once the plugin is installed). Only files under the folder of the manifest's `web` module are served: never
+`plugin.json`, the python code or anything above (`..`, links); anything else is `404`. Like `/ui/`, never cached.
+
+## Writing a plugin
+
+A plugin is a folder with a `plugin.json` at the repository root or under `addons/`
+([`racelab/plugins.py`](../racelab/src/racelab/plugins.py) finds it; a bad manifest is skipped with a warning),
+for example [`addons/bots/plugin.json`](../addons/bots/plugin.json). Fields:
+
+| field | meaning |
+|---|---|
+| `id` | `[a-z0-9_]+`, unique |
+| `name`, `summary` | `{"en": …, "fr": …}`, shown in Settings › Extensions |
+| `adds` | `{"en": [...], "fr": [...]}`: what it adds, listed in the confirmation popup |
+| `download_mb` | size shown before the first install |
+| `package` | `{dist, path, extras}`: pip distribution, its folder, optional extras (`pip install -e`) |
+| `run` | `{"process": {"module", "args"}}` (a separate process) or `{"python": "<module>"}` (imported into RaceLab) |
+| `web` | its front ES module, relative to the folder |
+| `requires` | what it needs (e.g. `bots_cu`: a CU that takes software drivers) |
+
+**Python** (`run.python`): the module's `register(api)` is called once at start for an installed plugin, on or
+off. `api` is a `PluginAPI` ([`plugin_api.py`](../racelab/src/racelab/plugin_api.py)): `api.op(name, fn(args, client))`
+(may be async), `api.state(key, fn)`, `api.meta(key, fn)`, `api.session_types([...])`, `api.on`, and `api.app`
+(trusted code). Ops, state, meta and types exist only while the plugin is on (ops answer `<id> is off`). A
+plugin that raises in `register`, takes an op name already used or names an unknown session type is skipped:
+the app runs without it and its row shows the error.
+
+**Front** (`web`): `export default function register(ui)`, run when the plugin is installed
+([`web/js/plugins.js`](../racelab/src/racelab/web/js/plugins.js)). `ui.texts({en, fr})` adds words (keys read as
+`<id>.<key>`); `ui.slot(name, factory)` fills a slot with `factory(ctx)` returning `{el, update(state), destroy()}`,
+shown only while the plugin is on; `ui.provide(name, value)` hands a core screen something it calls in place
+(Setup opens the bots' profile drawer through `bots.profile`). Slots: `race.panels`, `system.panels` and
+`settings.under.<id>` (under that plugin's own switch). `ctx` has `store`, `request`, `run`, `t`, `h`,
+`components` and `on()`. A module that throws is logged and skipped; the page keeps working.
 
 ## Security
 
