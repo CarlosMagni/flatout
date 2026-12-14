@@ -94,20 +94,21 @@ export class SettingsView {
     this.addonRows.replaceChildren(...addons.map((a) => {
       const sw = Toggle(a.on || a.installing, (on) => this.setAddon(a, on, sw), t(`ext.${a.name}.title`));
       sw.input.disabled = a.installing;
+      // plain words on screen; the technical reason (pip, exit code) only in the tooltip
       const status = a.installing ? t("ext.installing")
-        : a.error ? a.error
+        : a.error ? t(a.installed ? "ext.crashed" : "ext.install_failed")
         : a.on && a.running ? t("ext.running") : !a.installed ? t("ext.not_installed") : "";
       return h("div.switch-row", {}, sw.el,
         h("span.switch-text", { onclick: () => sw.input.click() },
           h("span", { text: t(`ext.${a.name}.title`) }),
           h("span.dim", { text: t(`ext.${a.name}.text`) }),
-          status ? h(`span.dim${a.error ? ".ext-why" : ""}`, { text: status }) : null));
+          status ? h(`span.dim${a.error ? ".ext-why" : ""}`, { text: status, title: a.error || "" }) : null));
     }));
   }
 
   async setAddon(addon, on, sw) {
     if (on && !addon.installed && !await confirmModal({
-      title: t("ext.install_title", { name: t(`ext.${addon.name}.title`) }),
+      title: t(`ext.${addon.name}.install_title`),
       text: t(`ext.${addon.name}.install`), confirmLabel: t("ext.install_go"),
     })) {
       sw.input.checked = false;
