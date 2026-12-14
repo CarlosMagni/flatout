@@ -18,7 +18,7 @@ says how it was obtained:
 | **guess** | plausible, nothing more |
 
 Pin data (alternate functions, ADC channels, 5 V tolerance) is copied from DS12992 Rev 4:
-`ds12992-g031-lqfp48.md`. Annotated crops: `pins2/`. Machine-readable nets: `hw8-netlist.json`.
+`ds12992-g031-lqfp48.md`.
 
 ## 0. Measured 2026-12-12 (continuity / ohms, CU unpowered)
 

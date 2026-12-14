@@ -55,7 +55,7 @@ Deliberate differences from V339:
 | `startup/`, `link/` | vector table; bootloader 0x08000000 (8 KB), application 0x08002000 (22 KB), settings in the last flash page |
 | `tools/make_image.py` | application binary → `.HMF` for RaceLab's *Firmware* panel |
 | `tests/` | the logic on a PC (`test_app.c`, RaceLab parser check), drivers with mocked registers, the V339 emulator recordings |
-| `docs/` | the V339 specifications, the measured hw8 pin map and netlist, reference-manual reviews |
+| `docs/` | the V339 specifications, the measured hw8 pin map, reference-manual reviews |
 | `third_party/` | ST and Arm CMSIS headers (Apache-2.0) |
 
 No RTOS: 8 KB of RAM, and the hard real-time parts (rail edges, reply sampling, receiver decoding,
