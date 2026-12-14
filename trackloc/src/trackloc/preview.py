@@ -552,9 +552,10 @@ def check_request(request: web.Request) -> web.Response | None:
     if request.headers.get("Host", "").lower() not in allowed:  # DNS rebinding: a page on evil.example resolving to 127.0.0.1
         return web.Response(status=421, text="unexpected Host")
     site = request.headers.get("Sec-Fetch-Site", "same-origin")
-    # opening the page itself from a link (RaceLab's "Open" button, another port = another site for the browser) is
-    # fine: the page alone does nothing, every action carries the per-start key and stays same-origin only
-    page_open = (request.method == "GET" and request.path == "/" and site == "same-site"
+    # opening the page itself from a link is fine (RaceLab's "Open" button: another port, and localhost vs 127.0.0.1
+    # are even different sites for the browser): the page alone does nothing, it cannot be framed
+    # (frame-ancestors 'none'), and every action carries the per-start key and stays same-origin only
+    page_open = (request.method == "GET" and request.path == "/"
                  and request.headers.get("Sec-Fetch-Mode") == "navigate")
     if site not in ("same-origin", "none") and not page_open:
         return web.Response(status=403, text="cross-site request refused")
