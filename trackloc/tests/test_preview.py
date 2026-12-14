@@ -247,6 +247,11 @@ def test_get_only_and_no_cross_site_use(server):
     assert server.get("/status", headers={"Host": f"localhost:{server.port}"})[0].status == 200
     # a page of another site: the browser says so
     assert server.get("/status", headers={"Sec-Fetch-Site": "cross-site"})[0].status == 403
+    # RaceLab's "Open" link (another port = same-site navigation) opens the page, nothing else
+    nav = {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate"}
+    assert server.get("/", headers=nav)[0].status == 200
+    assert server.get("/status", headers=nav)[0].status == 403
+    assert server.get("/", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})[0].status == 403
     assert server.get("/stream", headers={"Sec-Fetch-Site": "same-site"})[0].status == 403
     assert server.get("/status", headers={"Origin": "http://evil.example"})[0].status == 403
     assert server.get("/status", headers={"Sec-Fetch-Site": "same-origin", "Origin": f"http://127.0.0.1:{server.port}"})[0].status == 200
