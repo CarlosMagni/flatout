@@ -10,6 +10,7 @@ import pytest
 
 from racelab.config import DriverConfig, RaceConfig, default_drivers
 from racelab.events import (
+    BUTTON_PACE,
     BUTTON_START,
     FUEL_MODE,
     LAP_COUNTER_MODE,
@@ -431,18 +432,17 @@ def test_false_start_returns_to_grid_and_can_restart():
 
 
 def test_start_without_lights_releases_an_armed_cu_without_pausing():
+    """No-lights session (practice) on an armed CU (lights on, after a session or a pause): ESC puts
+    the lights out and the cars go at once, never a countdown (V339: ESC on the start grid)."""
     h = Harness(2)
     h.status(1, at=-1.0)  # CU armed
     h.configure(type="practice")
     h.plain_start(at=0.0)
     assert h.engine.state == "running"
-    assert h.actions.of("press") == [(BUTTON_START,)]
-    for i, phase in enumerate(range(2, 7)):  # the CU countdown is not a pause
-        h.status(phase, at=1.0 + i)
-        assert h.engine.state == "running"
-    h.status(7, at=6.0)
-    h.status(0, at=6.5)
-    h.status(1, at=20.0)  # ... but a later Start press is
+    assert h.actions.of("press") == [(BUTTON_PACE,)]
+    h.status(0, at=0.3)  # lights out
+    assert h.engine.state == "running"
+    h.status(1, at=20.0)  # ... but a later Start press is a pause
     assert h.engine.state == "paused"
 
 
@@ -1667,3 +1667,17 @@ def test_free_driving_laps_are_timed_without_a_session():
     assert all(c["laps"] == 0 for c in h.snap()["cars"])  # nothing counted for a session
     h.configure(type="practice")
     assert h.snap()["free"] == []
+
+
+def test_practice_neutralized_then_resumed_with_esc_never_counts_down():
+    """Practice: neutralize = Start (lights on, cars stop); resume = ESC (lights out, cars go at once)."""
+    h = Harness(2)
+    h.configure(type="practice")
+    h.plain_start(at=0.0)
+    h.engine.pause()
+    assert h.actions.of("press") == [(BUTTON_START,)]
+    h.status(1, at=1.0)  # lights on
+    h.now = 5.0
+    h.engine.resume()
+    assert h.actions.of("press") == [(BUTTON_START,), (BUTTON_PACE,)]
+    assert h.engine.state == "running"

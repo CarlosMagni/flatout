@@ -22,6 +22,7 @@ from typing import Any
 
 from ..config import DEFAULT_COLORS, DEFAULT_NAMES, DriverConfig, RaceConfig
 from ..events import (
+    BUTTON_PACE,
     BUTTON_START,
     FUEL_MODE,
     LAP_COUNTER_MODE,
@@ -428,11 +429,14 @@ class RaceEngine:
         return any(p0 < end and (p1 is None or p1 > start) for p0, p1 in self._pauses)
 
     def _release_cars(self, now: float) -> None:
-        """Session without lights: if the CU is armed, Start releases the cars."""
+        """Session without lights (practice, qualifying, training): if the CU is armed (lights on), ESC
+        puts them out and the cars go at once, never a countdown (V339: ESC on the start grid; Start
+        there would count down)."""
         if self._phase == 1:
-            self._press_start(now)
+            self._actions.press(BUTTON_PACE)
+            self._last_press = now
         if 1 <= self._phase <= 6:
-            self._releasing = True  # the CU countdown is not a pause
+            self._releasing = True  # the CU leaving its lights (or a countdown already running) is not a pause
 
     def _go(self, t: float) -> None:
         self._t_go = t
