@@ -105,7 +105,7 @@ the reverse.
 `BotSent` (the session recording's `bot_tx`): on the C frames, one event per slot per change of
 value or lane button, heartbeats not recorded; on `B`, one per command, heartbeats included.
 
-Hardware test bench (System tab, ops `link.bench` and `test.*`, see [api.md](api.md)): `cu/bench.py`
+Hardware test bench (ops `link.bench` and `test.*`, see [api.md](api.md); no page in the app any more): `cu/bench.py`
 holds the latency statistics; `CULink.bench()` samples the poll round trips the link makes anyway
 (plus the `C` acknowledgement), and `CULink.pause_heartbeat()` / `resume_heartbeat()` hold the idle
 `C` heartbeat for the hand-back test (a deadline in the bot model, 3 s ceiling, cleared by E-STOP,

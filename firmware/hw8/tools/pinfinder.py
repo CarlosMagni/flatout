@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""pinfinder.py - affiche en direct ce que voit le firmware pin finder (pinfinder/README.md).
+"""pinfinder.py - live display of what the pin finder firmware sees (pinfinder/README.md).
 
-Lance OpenOCD (ST-Link ou Pico), lit par SWD la structure en RAM à 0x20000000 pendant que la CU
-tourne, et imprime chaque changement de broche ("PB4 -> 0 (12.345 s)") et chaque valeur ADC qui
-bouge ("ADC PA4 = 1234"). Lecture seule : les seules commandes envoyées sont read_memory, et
-"reset run" avec --reset. Le gestionnaire examine-end de target/stm32g0x.cfg (deux écritures dans
-les registres de debug DBGMCU) est remplacé par un no-op. Refuse de continuer si le magic du pin
-finder n'est pas là.
+Starts OpenOCD (ST-Link or Pico) and reads the structure in RAM at 0x20000000 over SWD while the
+CU runs. Prints every pin change ("PB4 -> 0 (12.345 s)") and every ADC value that moves
+("ADC PA4 = 1234"). Read only: the only commands sent are read_memory, and "reset run" with
+--reset. The examine-end handler of target/stm32g0x.cfg (two writes to the DBGMCU debug
+registers) is replaced by a no-op. Refuses to continue if the pin finder magic is not there.
 
     python3 tools/pinfinder.py                 ST-Link
     python3 tools/pinfinder.py --probe pico    Pico debugprobe (CMSIS-DAP)
-    python3 tools/pinfinder.py --selftest      sans carte
+    python3 tools/pinfinder.py --selftest      no board needed
 """
 import argparse
 import socket
@@ -50,41 +49,41 @@ class Watcher:
     def start(self):
         w = self.read(BASE, RING_W)
         if w[MAGIC_W] != MAGIC or w[VERSION_W] != VERSION:
-            raise SystemExit(f"La carte ne fait pas tourner le pin finder v{VERSION} (magic {w[MAGIC_W]:#010x}, "
-                             f"version {w[VERSION_W]}). Arrêt, rien n'a été écrit.")
+            raise SystemExit(f"The board is not running pin finder v{VERSION} (magic {w[MAGIC_W]:#010x}, "
+                             f"version {w[VERSION_W]}). Stopping, nothing was written.")
         self.ring_len = w[RING_LEN_W]
         self.words = RING_W + 2 * self.ring_len
         if not 0 < self.ring_len <= 1024 or w[SIZE_W] != 4 * self.words:
-            raise SystemExit(f"Structure de taille inattendue ({w[SIZE_W]} octets) : firmware et script pas "
-                             "de la même version. Arrêt.")
+            raise SystemExit(f"Unexpected structure size ({w[SIZE_W]} bytes): firmware and script are not "
+                             "the same version. Stopping.")
         self.next = w[WRITE_W]
         mon, idr = w[MON_W:MON_W + 5], w[IDR_W:IDR_W + 5]
         adc = [pin_name(v >> 16 & 0xFF, v >> 24) for v in w[ADC_W:ADC_W + min(w[ADC_COUNT_W], ADC_MAX)]]
         high = [mon[p] & idr[p] for p in range(5)]
         low = [mon[p] & ~idr[p] for p in range(5)]
         o = self.out
-        o(f"Pin finder v{VERSION} en marche depuis {w[MS_W] / 1000:.1f} s (battement {w[HEARTBEAT_W]}).")
-        o(f"Entrées numériques : {len(mask_names(mon))} ; tirages internes : "
-          f"{' '.join(mask_names(w[PULLUP_W:PULLUP_W + 5])) or 'aucun'}")
-        o(f"ADC ({len(adc)}) : {' '.join(adc) or 'aucun'}   UART PA2 : {'oui' if w[FLAGS_W] & 1 else 'non'}")
-        o(f"Au repos à 1 : {' '.join(mask_names(high)) or '-'}")
-        o(f"Au repos à 0 : {' '.join(mask_names(low)) or '-'}")
-        o("Appuie, bouge, branche : chaque changement s'affiche. Ctrl-C pour arrêter.")
+        o(f"Pin finder v{VERSION} running for {w[MS_W] / 1000:.1f} s (heartbeat {w[HEARTBEAT_W]}).")
+        o(f"Digital inputs: {len(mask_names(mon))}; internal pull-ups: "
+          f"{' '.join(mask_names(w[PULLUP_W:PULLUP_W + 5])) or 'none'}")
+        o(f"ADC ({len(adc)}): {' '.join(adc) or 'none'}   UART PA2: {'yes' if w[FLAGS_W] & 1 else 'no'}")
+        o(f"Idle at 1: {' '.join(mask_names(high)) or '-'}")
+        o(f"Idle at 0: {' '.join(mask_names(low)) or '-'}")
+        o("Press, move, plug in: every change is printed. Ctrl-C to stop.")
 
     def poll(self, now):
         w = self.read(BASE, self.words)
         if w[MAGIC_W] != MAGIC:
             if not self.gone:
-                self.out("!! structure absente : la carte redémarre, est coupée, ou un autre firmware tourne")
+                self.out("!! structure missing: the board is restarting, is off, or runs another firmware")
             self.gone = True
             return
         L, wi = self.ring_len, w[WRITE_W]
         if self.gone:                        # only main() clears the magic: a restart, ring from 0
             self.gone = False
             self.next = 0
-            self.out("-- la carte a redémarré --")
+            self.out("-- board restarted --")
         if wi < self.next:
-            self.out("-- la carte a redémarré --")
+            self.out("-- board restarted --")
             self.next = 0
         lost = max(0, wi - self.next - L)
         first = self.next + lost
@@ -95,7 +94,7 @@ class Watcher:
             lost += len(entries) - len(kept)
             entries = kept
         if lost:
-            self.out(f"!! {lost} changements perdus (trop nombreux entre deux lectures)")
+            self.out(f"!! {lost} changes lost (too many between two reads)")
         for _, ms, what in entries:
             self._event(ms, what)
         self.next = wi
@@ -110,11 +109,11 @@ class Watcher:
         self._window(w[MS_W])
         if w[HEARTBEAT_W] != self.hb:
             if self.stalled:
-                self.out("-- battement reparti --")
+                self.out("-- heartbeat is back --")
             self.hb, self.hb_time, self.stalled = w[HEARTBEAT_W], now, False
         elif now - self.hb_time > 1 and not self.stalled:
             self.stalled = True
-            self.out("!! battement figé depuis 1 s : le firmware ne tourne plus ?")
+            self.out("!! heartbeat frozen for 1 s: is the firmware still running?")
 
     def _event(self, ms, what):
         name, level = pin_name(what & 0xFF, what >> 8 & 0xFF), what >> 16 & 1
@@ -130,8 +129,8 @@ class Watcher:
             return
         for name, n in sorted(self.counts.items()):
             if n > self.burst:
-                self.out(f"{name} : encore {n - self.burst} changements dans la même seconde "
-                         "(signal rapide ou broche en l'air)")
+                self.out(f"{name}: {n - self.burst} more changes in the same second "
+                         "(fast signal or floating pin)")
         self.counts, self.sec = {}, ms // 1000
 
 
@@ -143,7 +142,7 @@ def check_command(line):
     if len(words) == 4 and words[0] == "read_memory" and words[2] == "32":
         int(words[1], 0), int(words[3], 0)   # numbers only: nothing for Tcl to substitute
         return line
-    raise ValueError(f"commande refusée (lecture seule) : {line}")
+    raise ValueError(f"command refused (read only): {line}")
 
 
 class Ocd:
@@ -153,7 +152,7 @@ class Ocd:
         iface = "interface/cmsis-dap.cfg" if probe == "pico" else "interface/stlink.cfg"
         try:                                 # a server already there would answer in our place
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
-            raise SystemExit(f"Le port {port} est déjà pris (un autre OpenOCD ?). Ferme-le ou utilise --port.")
+            raise SystemExit(f"Port {port} is already in use (another OpenOCD?). Close it or use --port.")
         except OSError:
             pass
         self.log = tempfile.NamedTemporaryFile(prefix="pinfinder-openocd-", suffix=".log", delete=False)
@@ -166,25 +165,25 @@ class Ocd:
         deadline = time.monotonic() + 15
         while self.sock is None:
             if self.proc.poll() is not None:
-                self.fail("OpenOCD s'est arrêté.")
+                self.fail("OpenOCD exited.")
             try:
                 self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
             except OSError:
                 if time.monotonic() > deadline:
-                    self.fail("OpenOCD ne répond pas.")
+                    self.fail("OpenOCD does not answer.")
                 time.sleep(0.2)
 
     def fail(self, msg):
         self.close()
         text = open(self.log.name, errors="replace").read()
-        print(msg, "Fin du journal OpenOCD :", *text.splitlines()[-12:], sep="\n", file=sys.stderr)
+        print(msg, "End of the OpenOCD log:", *text.splitlines()[-12:], sep="\n", file=sys.stderr)
         if "open failed" in text:
-            hint = "sonde introuvable : câble USB, ou --probe pico."
+            hint = "probe not found: USB cable, or --probe pico."
         elif "Target voltage: 0." in text or "target voltage may be too low" in text:
-            hint = "tension cible basse : VTref du ST-Link sur le 3,3 V de la carte, ou --probe pico."
+            hint = "target voltage low: connect the ST-Link VTref to the board 3.3 V, or use --probe pico."
         else:
-            hint = "câblage JP1 (haut SWDIO, milieu GND, bas SWCLK) et alimentation de la CU."
-        raise SystemExit(f"Piste : {hint} Journal complet : {self.log.name}")
+            hint = "JP1 wiring (top SWDIO, middle GND, bottom SWCLK) and CU power."
+        raise SystemExit(f"Hint: {hint} Full log: {self.log.name}")
 
     def cmd(self, line):
         self.sock.sendall(check_command(line).encode() + b"\x1a")
@@ -192,7 +191,7 @@ class Ocd:
         while not data.endswith(b"\x1a"):
             chunk = self.sock.recv(65536)
             if not chunk:
-                raise OSError("OpenOCD a fermé la connexion")
+                raise OSError("OpenOCD closed the connection")
             data += chunk
         return data[:-1].decode(errors="replace")
 
@@ -203,7 +202,7 @@ class Ocd:
         except ValueError:
             words = []
         if len(words) != n:
-            raise OSError(f"lecture refusée : {text.strip()[:200]}")
+            raise OSError(f"read refused: {text.strip()[:200]}")
         return words
 
     def close(self):
@@ -254,8 +253,8 @@ def selftest():
         put(word, value)
     adc(ADC_NONE)
     w.start()
-    assert "Au repos à 1 : PB4" in lines and "Au repos à 0 : PB5" in lines, lines
-    assert any("tirages internes : PD0 PD1" in s for s in lines) and any("ADC (1) : PA4" in s for s in lines), lines
+    assert "Idle at 1: PB4" in lines and "Idle at 0: PB5" in lines, lines
+    assert any("internal pull-ups: PD0 PD1" in s for s in lines) and any("ADC (1): PA4" in s for s in lines), lines
 
     lines.clear()
     event(12345, "B", 4, 0)
@@ -272,14 +271,14 @@ def selftest():
         event(13000 + i, "B", 4 + (i & 1), i >> 1 & 1)
     lines.clear()
     w.poll(0.2)
-    assert lines[0].startswith(f"!! {2 * L} changements perdus") and len(lines) == 1 + L, lines
+    assert lines[0].startswith(f"!! {2 * L} changes lost") and len(lines) == 1 + L, lines
 
     for i in range(L):                       # 4 more written while the poll reads: 4 dropped
         event(14100 + i, "B", 5, i & 1)
     pending.append(lambda: [event(15200 + i, "B", 5, 0) for i in range(4)])
     lines.clear()
     w.poll(0.3)
-    assert lines[0].startswith("!! 4 changements perdus") and lines[1:] == [
+    assert lines[0].startswith("!! 4 changes lost") and lines[1:] == [
         f"PB5 -> {i & 1} (14.{100 + i} s)" for i in range(4, L)], lines
     lines.clear()
     w.poll(0.4)
@@ -293,14 +292,14 @@ def selftest():
     put(MS_W, 21000)
     lines.clear()
     w.poll(0.6)
-    assert lines == ["PB4 : encore 2 changements dans la même seconde (signal rapide ou broche en l'air)"], lines
+    assert lines == ["PB4: 2 more changes in the same second (fast signal or floating pin)"], lines
 
     lines.clear()
     w.poll(5.0)                              # heartbeat 5 since 0.0 s
     w.poll(6.0)
     put(HEARTBEAT_W, 6)
     w.poll(6.1)
-    assert lines == ["!! battement figé depuis 1 s : le firmware ne tourne plus ?", "-- battement reparti --"], lines
+    assert lines == ["!! heartbeat frozen for 1 s: is the firmware still running?", "-- heartbeat is back --"], lines
 
     lines.clear()                            # reset: magic cleared, then a fresh structure
     put(MAGIC_W, 0)
@@ -311,8 +310,8 @@ def selftest():
     put(WRITE_W, 0)
     event(5, "D", 0, 1)
     w.poll(7.2)
-    assert lines[:3] == ["!! structure absente : la carte redémarre, est coupée, ou un autre firmware tourne",
-                         "-- la carte a redémarré --", "PD0 -> 1 (0.005 s)"], lines
+    assert lines[:3] == ["!! structure missing: the board is restarting, is off, or runs another firmware",
+                         "-- board restarted --", "PD0 -> 1 (0.005 s)"], lines
 
     for bad in ("mww 0x20000000 0", "read_memory 0x20000000 32 [mww 0 0]", "flash erase_sector 0 0 0", "reset init"):
         try:
@@ -326,15 +325,15 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description="Pin finder CU hw8 : lecture seule par SWD (pinfinder/README.md).")
-    ap.add_argument("--probe", choices=("stlink", "pico"), default="stlink", help="sonde (défaut stlink)")
-    ap.add_argument("--speed", type=int, default=1000, help="vitesse SWD en kHz (défaut 1000)")
-    ap.add_argument("--port", type=int, default=6666, help="port Tcl d'OpenOCD (défaut 6666)")
-    ap.add_argument("--period", type=float, default=0.05, help="secondes entre deux lectures (défaut 0.05)")
-    ap.add_argument("--adc-step", type=int, default=50, help="écart ADC à partir duquel on affiche (défaut 50)")
-    ap.add_argument("--burst", type=int, default=20, help="lignes max par broche et par seconde (défaut 20)")
-    ap.add_argument("--ignore", default="", help="broches à taire, ex. PB15,PA11")
-    ap.add_argument("--reset", action="store_true", help="redémarre la carte une fois au début (reset run)")
-    ap.add_argument("--selftest", action="store_true", help="teste le script sans carte")
+    ap.add_argument("--probe", choices=("stlink", "pico"), default="stlink", help="probe (default stlink)")
+    ap.add_argument("--speed", type=int, default=1000, help="SWD speed in kHz (default 1000)")
+    ap.add_argument("--port", type=int, default=6666, help="OpenOCD Tcl port (default 6666)")
+    ap.add_argument("--period", type=float, default=0.05, help="seconds between two reads (default 0.05)")
+    ap.add_argument("--adc-step", type=int, default=50, help="ADC difference above which a new value is printed (default 50)")
+    ap.add_argument("--burst", type=int, default=20, help="max lines per pin and per second (default 20)")
+    ap.add_argument("--ignore", default="", help="pins to silence, e.g. PB15,PA11")
+    ap.add_argument("--reset", action="store_true", help="restart the board once at the start (reset run)")
+    ap.add_argument("--selftest", action="store_true", help="test the script without a board")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
@@ -350,9 +349,9 @@ def main():
             time.sleep(a.period)
             w.poll(time.monotonic())
     except KeyboardInterrupt:
-        print("\nArrêt. Rien n'a été écrit dans la carte.")
+        print("\nStopped. Nothing was written to the board.")
     except OSError as e:
-        print(f"Erreur : {e}. Journal OpenOCD : {ocd.log.name}", file=sys.stderr)
+        print(f"Error: {e}. OpenOCD log: {ocd.log.name}", file=sys.stderr)
         sys.exit(1)
     finally:
         ocd.close()

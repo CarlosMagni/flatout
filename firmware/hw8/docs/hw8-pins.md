@@ -310,45 +310,45 @@ beside IC2 and T18 with R38 (3.3 k) / R47 (4.7 k) beside D4 were not traced: one
 V339's "PC1 high at boot" (power hold). R1, the power resistor on the top face, has one lead on
 the octagonal pad next to J1.
 
-## 5. Feuille de bips (FR) : seulement ce qui reste flou, environ 27 min
+## 5. Beep sheet: only what is still unclear, about 27 min
 
-Faite le 2026-12-12 : résultats en section 0 (et `~/Desktop/cu-hw8/bipbip/RESULTATS.md`).
+Done on 2026-12-12: results in section 0 (and `~/Desktop/cu-hw8/bipbip/RESULTATS.md`).
 
-**Préparation.** CU débranchée (alimentation, piste, manettes). Multimètre en continuité, pointe
-fine. Numéros de broches d'IC1 : photo `pins2/03` (point en bas à gauche ; rangée du bas 1→12 de
-gauche à droite, colonne droite 13→24 de bas en haut, rangée du haut 25→36 de droite à gauche,
-colonne gauche 37→48 de haut en bas). « Balayer » = glisser la pointe le long des pattes, puis
-revenir sur celle qui bipe. Le bip ne traverse pas une résistance : pour une prise ou une
-résistance, passer en ohmmètre.
+**Preparation.** CU unplugged (power, track, controllers). Multimeter in continuity mode, fine
+probe. IC1 pin numbers: photo `pins2/03` (dot at the bottom left; bottom row 1→12 from
+left to right, right column 13→24 from bottom to top, top row 25→36 from right to left,
+left column 37→48 from top to bottom). "Sweep" = slide the probe along the pins, then
+go back to the one that beeps. The beep does not go through a resistor: for a socket or a
+resistor, switch to ohmmeter mode.
 
-| # | Min | Point sur la carte | Côté IC1 | Attendu → à noter |
+| # | Min | Point on the board | IC1 side | Expected → to note |
 |---|---|---|---|---|
-| 1 | 2 | Quartz X1 : sa pastille côté C6, puis sa pastille côté C5 | 1, 2, 3, puis 8, 9 | Bip sur **2 et 3** (la 1 part vers R32), rien sur 8 et 9 → pas de HSE, firmware sur HSI16. Si 8/9 bipent, tout le § 4.7 tombe |
-| 2 | 3 | IC3 patte 1 puis patte 2 (les deux pattes du coin marqué par le point, `pins2/09`) | balayer 38, 39, puis 9, 11, 14 | Capteurs A et B : **38 et 39** attendus. Noter quelle patte va où. Puis ohmmètre : IC3 patte 1 ↔ IC2 patte 2 (3,3 V) et ↔ IC4 patte 2 (5 V) : une valeur de 1 à 10 kΩ = tirage externe, rien = tirage interne d'IC1. IC3 patte 3 ↔ IC4 patte 2 : bip = LM339 alimenté en 5 V |
-| 3 | 2 | Zone PC UNIT : pastilles de R56, R17, R12, pattes de T19, T20, T4 (`pins2/01`) | 13, puis 14, puis 11 | UART : 13 = TX et 14 = RX attendus (l'un arrive sur une base, l'autre sur un collecteur). Noter aussi où va 11 |
-| 4 | 4 | Pilote des rails (`pins2/08`) : R41, pastille côté R35 ; D6, pastille du bas ; R40, ses deux pastilles ; nœud R28/C37 côté R34 ; R30 (100 Ω près de TRACK-) | 28 ; 20 ; balayer 20-32 ; 22 puis 21 ; 21 puis 22 | **28** sur R41 et **20** sur D6 attendus (cela contourne les cavaliers J1). Noter la broche de R40, celle du diviseur (mesure rail) et celle de R30 (shunt) |
-| 5 | 3 | Feux : R25, pastille opposée à T8 ; la 3,3 kΩ près de C25 (base de T6) ; R32 et R37, pastille du bas ↔ base de T9 et base de T10 ; R32 pastille du haut | 26 puis 32 ; 32, 26, puis 29-31 ; — ; 1 puis 2 | Feu 4 et feu 5 ; laquelle de R32/R37 commande le feu du bas (T9) et laquelle la salve (T10) ; **1** attendu sur R32 |
-| 6 | 4 | Prises du haut T-A puis T-B, repérées avec le câble Pico (blanc 1, noir 2, rouge 3, vert 4, jaune 5, bleu 6), câble retiré, ohmmètre | contact 5 : 24, 23 ; contacts 4 et 1 : 29, 30, 31 | Manette, bouton, data de chaque prise (noter la valeur lue en série) |
-| 7 | 4 | Prises du bas B-A puis B-B, même méthode | contact 5 : 15, 16, 18, puis 11, 12 ; contacts 4 et 1 : 46 (à travers R26, 1 kΩ), 47 (R31), 17, et le reste | Idem |
-| 8 | 3 | Touches SW1, SW2, SW5, SW6, SW7, SW8 : une pastille de chaque (l'autre doit biper avec la masse = trou du milieu de JP1) ; puis les contacts de l'inverseur essence | balayer 34, 37, 40-45 | Une broche par touche ; les deux broches restantes = inverseur |
-| 9 | 2 | Prise PC UNIT : les pastilles non prises par l'UART ; T4 | 17, 46, 47 | Détection compte-tours, impulsion de départ |
+| 1 | 2 | Crystal X1: its pad on the C6 side, then its pad on the C5 side | 1, 2, 3, then 8, 9 | Beep on **2 and 3** (1 goes to R32), nothing on 8 and 9 → no HSE, firmware on HSI16. If 8/9 beep, all of § 4.7 falls |
+| 2 | 3 | IC3 pin 1 then pin 2 (the two pins of the corner marked by the dot, `pins2/09`) | sweep 38, 39, then 9, 11, 14 | Sensors A and B: **38 and 39** expected. Note which pin goes where. Then ohmmeter: IC3 pin 1 ↔ IC2 pin 2 (3.3 V) and ↔ IC4 pin 2 (5 V): a value of 1 to 10 kΩ = external pull-up, nothing = IC1 internal pull-up. IC3 pin 3 ↔ IC4 pin 2: beep = LM339 powered from 5 V |
+| 3 | 2 | PC UNIT area: pads of R56, R17, R12, pins of T19, T20, T4 (`pins2/01`) | 13, then 14, then 11 | UART: 13 = TX and 14 = RX expected (one arrives on a base, the other on a collector). Also note where 11 goes |
+| 4 | 4 | Rail driver (`pins2/08`): R41, pad on the R35 side; D6, bottom pad; R40, both pads; node R28/C37 on the R34 side; R30 (100 Ω near TRACK-) | 28; 20; sweep 20-32; 22 then 21; 21 then 22 | **28** on R41 and **20** on D6 expected (this bypasses the J1 jumpers). Note the pin of R40, that of the divider (rail measurement) and that of R30 (shunt) |
+| 5 | 3 | Lamps: R25, pad opposite T8; the 3.3 kΩ near C25 (base of T6); R32 and R37, bottom pad ↔ base of T9 and base of T10; R32 top pad | 26 then 32; 32, 26, then 29-31; —; 1 then 2 | Lamp 4 and lamp 5; which of R32/R37 drives the bottom lamp (T9) and which the burst (T10); **1** expected on R32 |
+| 6 | 4 | Top sockets T-A then T-B, identified with the Pico cable (white 1, black 2, red 3, green 4, yellow 5, blue 6), cable removed, ohmmeter | contact 5: 24, 23; contacts 4 and 1: 29, 30, 31 | Controller, button, data of each socket (note the value read in series) |
+| 7 | 4 | Bottom sockets B-A then B-B, same method | contact 5: 15, 16, 18, then 11, 12; contacts 4 and 1: 46 (through R26, 1 kΩ), 47 (R31), 17, and the rest | Same |
+| 8 | 3 | Keys SW1, SW2, SW5, SW6, SW7, SW8: one pad of each (the other must beep with ground = middle hole of JP1); then the contacts of the fuel switch | sweep 34, 37, 40-45 | One pin per key; the two remaining pins = switch |
+| 9 | 2 | PC UNIT socket: the pads not used by the UART; T4 | 17, 46, 47 | Rev counter detection, start pulse |
 
-**Ensuite, à l'analyseur logique ou à l'oscilloscope, firmware Carrera en marche** (le bip ne
-donne pas les polarités) : niveau des rails quand la broche 28 est haute, rôle de la broche 20 ;
-niveau de repos des sorties d'IC3 ; niveau de repos de la salve sur PF0 ; un feu allumé = niveau
-haut (attendu) et ordre des feux.
+**Then, with a logic analyzer or an oscilloscope, Carrera firmware running** (the beep does not
+give polarities): rail level when pin 28 is high, role of pin 20;
+idle level of the IC3 outputs; idle level of the burst on PF0; a lit lamp = high level
+(expected) and order of the lamps.
 
-**À remplir**
+**To fill in**
 
-| Signal | Broche | Signal | Broche |
+| Signal | Pin | Signal | Pin |
 |---|---|---|---|
-| X1 (2/3 ou 8/9) | | Capteur A / B | / |
-| UART TX / RX | / | Tirage sorties IC3 (3,3 V / 5 V / interne) | |
-| R41 / D6 / R40 | / / | Diviseur rail / R30 shunt | / |
-| Feux 1 … 5 | | Salve (R32 ou R37) | |
-| Manettes T-A, T-B, B-A, B-B | | Boutons T-A, T-B, B-A, B-B | |
-| Data (contact 1) | | Touches 1, 2, 5, 6, 7, 8 | |
-| Inverseur essence (2 contacts) | / | Compte-tours / départ | / |
+| X1 (2/3 or 8/9) | | Sensor A / B | / |
+| UART TX / RX | / | IC3 output pull-up (3.3 V / 5 V / internal) | |
+| R41 / D6 / R40 | / / | Rail divider / R30 shunt | / |
+| Lamps 1 … 5 | | Burst (R32 or R37) | |
+| Controllers T-A, T-B, B-A, B-B | | Buttons T-A, T-B, B-A, B-B | |
+| Data (contact 1) | | Keys 1, 2, 5, 6, 7, 8 | |
+| Fuel switch (2 contacts) | / | Rev counter / start | / |
 
 ## 6. Proposed board.h block (text only, nothing edited)
 

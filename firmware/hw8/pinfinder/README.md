@@ -1,87 +1,87 @@
-# Pin finder : quelle broche fait quoi, sans multimètre
+# Pin finder: which pin does what, without a multimeter
 
-Un petit firmware de diagnostic pour la Control Unit hardware 8 (STM32G031C6T7, LQFP48), fait pour
-être **le tout premier programme flashé** sur la carte. Il ne pilote rien : il écoute toutes les
-broches et note ce qui change. Un script sur le Mac lit ces notes par le câble SWD pendant que la
-carte tourne. Tu appuies sur une touche, tu bouges une manette : la broche qui réagit s'affiche.
+A small diagnostic firmware for the hardware 8 Control Unit (STM32G031C6T7, LQFP48). It is meant to
+be **the very first program flashed** on the board. It drives nothing: it listens to all the
+pins and records what changes. A script on the Mac reads these records over the SWD cable while the
+board runs. You press a key, you move a controller: the pin that reacts is printed.
 
-> **Jamais essayé sur une carte.** Compilé et testé sur le PC seulement (`make pinfinder-test`).
+> **Never tried on a board.** Built and tested on the PC only (`make pinfinder-test`).
 
-## Ce qu'il fait
+## What it does
 
-- Toutes les 2 ms, il lit le niveau de toutes les broches des ports A, B, C, D, F et mesure à l'ADC
-  les broches de la liste analogique. Chaque changement (temps, broche, nouveau niveau) va dans un
-  anneau de 128 entrées en RAM ; les dernières valeurs ADC et un compteur de battement aussi.
-- Tout est rangé dans une structure à une adresse fixe, **0x20000000** (début de la RAM).
-  `tools/pinfinder.py` la lit par SWD pendant que le processeur tourne et affiche par exemple :
+- Every 2 ms, it reads the level of all pins of ports A, B, C, D, F and measures the pins of the
+  analog list with the ADC. Each change (time, pin, new level) goes into a ring of 128 entries in
+  RAM. The latest ADC values and a heartbeat counter are kept there too.
+- Everything is stored in one structure at a fixed address, **0x20000000** (start of RAM).
+  `tools/pinfinder.py` reads it over SWD while the processor runs and prints, for example:
   ```
   PB4 -> 0 (12.345 s)
   PB4 -> 1 (12.890 s)
   ADC PB12 = 2210 (~1.78 V)
   ```
-- Au démarrage : la lampe de **PB13** s'allume 300 ms, puis celle de **PB9** (et d'abord un bip de 300 ms avec
-  `-DPF_BEEP`, coupé par défaut pour ne pas biper à chaque flash).
-  Ça prouve qu'il tourne, et ça dit quelle LED est sur quelle broche.
+- At startup: the **PB13** lamp lights for 300 ms, then the **PB9** one (and first a 300 ms beep with
+  `-DPF_BEEP`, off by default so it does not beep at every flash).
+  This proves it runs, and tells which LED is on which pin.
 
-## Ce qu'il ne fait jamais
+## What it never does
 
-- **Sorties : PB0, PB9, PB13, plus PB14 tenue à l'état haut** (alimentation du panneau avant via T2, comme le
-  8339 : sans elle, ni feux ni haut-parleur, testé le 13 décembre)., les trois broches suivies sur le cuivre jusqu'à la
-  résistance de base d'un transistor (R16 3,3 kΩ haut-parleur, R5 et R4 3,3 kΩ lampes). Elles
-  restent au niveau bas (transistor bloqué) en dehors du bip et du clignotement de départ.
-- **Toutes les autres broches restent des entrées**, sans tirage : c'est l'état électrique de la
-  carte pendant un reset. Pas de rail (PA8, PB1), pas de salve sur PF0, pas de TX série (sauf
-  l'option `PF_UART`). PA13/PA14 (SWD) et PF2 (NRST) ne sont pas touchées.
-- Horloge interne HSI16. Le quartz n'est jamais allumé (il est sur PC14/PC15, et PF0 est un signal).
-- Aucune écriture en flash ni dans les option bytes. Pas de watchdog, pas de mise en veille.
-- `make pinfinder-test` vérifie sur des registres simulés que la configuration des broches est
-  exactement celle-là (sorties, SWD, NRST, broches analogiques, tirages).
+- **Outputs: PB0, PB9, PB13, plus PB14 held high** (front panel supply through T2, like the
+  8339: without it, no lamps and no speaker, tested on 13 December). The three other pins were traced on the copper to the
+  base resistor of a transistor (R16 3.3 kΩ speaker, R5 and R4 3.3 kΩ lamps). They
+  stay low (transistor off) outside the beep and the startup blink.
+- **All other pins stay inputs**, with no pull: this is the electrical state of the
+  board during a reset. No rail (PA8, PB1), no burst on PF0, no serial TX (except the
+  `PF_UART` option). PA13/PA14 (SWD) and PF2 (NRST) are not touched.
+- Internal HSI16 clock. The crystal is never turned on (it is on PC14/PC15, and PF0 is a signal).
+- No write to flash or to the option bytes. No watchdog, no sleep mode.
+- `make pinfinder-test` checks on simulated registers that the pin configuration is
+  exactly this (outputs, SWD, NRST, analog pins, pulls).
 
-## Avant de flasher : la protection RDP 1 (à lire)
+## Before flashing: RDP 1 protection (read this)
 
-- La puce est aujourd'hui en **RDP niveau 1** (`FLASH_OPTR = 0xFFFFFFBB`, lu par
-  `~/Desktop/cu-hw8/read_cu.sh` le 5 décembre). Le firmware Carrera **8339** n'a pas pu être lu :
-  **il n'en existe aucune copie.**
-- Flasher quoi que ce soit oblige à repasser la puce en niveau 0, et ce passage **efface toute la
-  flash : le 8339 de cette carte disparaît pour toujours**, sans retour possible.
-- **Cette décision t'appartient.** Rien ici ne la prend pour toi, et ce dossier ne donne pas de
-  commande pour enlever la protection. L'autre voie (`firmware_maison.md`) : une deuxième CU
-  hardware 8 d'occasion pour les essais, et garder celle-ci intacte.
-- Si tu lances la commande de flash ci-dessous sur la puce encore protégée, elle **échoue** :
-  c'est la protection qui fait son travail. Arrête-toi là, n'essaie pas de « réparer ».
+- The chip is currently in **RDP level 1** (`FLASH_OPTR = 0xFFFFFFBB`, read by
+  `~/Desktop/cu-hw8/read_cu.sh` on 5 December). The Carrera **8339** firmware could not be read:
+  **no copy of it exists.**
+- Flashing anything forces the chip back to level 0, and this step **erases the whole
+  flash: the 8339 of this board is gone for good**, with no way back.
+- **This decision is yours.** Nothing here makes it for you, and this folder gives no
+  command to remove the protection. The other way (`firmware_maison.md`): a second used
+  hardware 8 CU for the tests, keeping this one intact.
+- If you run the flash command below on the chip while it is still protected, it **fails**:
+  this is the protection doing its job. Stop there, do not try to "fix" it.
 
-## Compiler
+## Build
 
 ```bash
 cd ~/Desktop/flatout/firmware/hw8
-make pinfinder          # build/pinfinder.elf, .bin (~1,5 Ko, pour 0x08000000), .map
-make pinfinder-test     # configuration des broches + anneau sur le PC, et auto-test du script
+make pinfinder          # build/pinfinder.elf, .bin (~1.5 KB, for 0x08000000), .map
+make pinfinder-test     # pin configuration + ring on the PC, and script self-test
 ```
 
-Options, toujours avec `make pinfinder PINFINDER_FLAGS='...'` (puis reflasher) :
+Options, always with `make pinfinder PINFINDER_FLAGS='...'` (then flash again):
 
-| Option | Effet | Quand |
+| Option | Effect | When |
 |---|---|---|
-| `-DPF_PANEL_PULLUPS` | tirage interne (~40 kΩ vers 3,3 V) sur PA12 PA15 PD2 PD3 PB3 PB4 PB5 PB6, les 8 lignes vers les touches | si une touche ne réagit pas (étape 2) |
-| `-DPF_SENSOR_PULLUPS` | tirage interne sur PD0 PD1 (sorties du LM339 supposées) | **seulement** si l'étape 2 de la feuille de bips (`docs/hw8-pins.md` §5) montre qu'il n'y a pas de tirage externe vers 5 V : un tirage interne est interdit sur une broche qui voit plus de 4 V |
-| `-DPF_UART` | PA2 devient la TX de l'USART2, 19200 bauds 8N1 : une ligne par changement, `PB4 0 12345` (broche, niveau, ms) | seulement si tu veux un second canal sans SWD. PA2 devient alors une sortie, sur la foi d'un tracé « contrainte seulement » |
-| `-DPF_ANALOG_A=0x0010` | broches du port A lues à l'ADC (masque, bit n = PAn : PA0 0x0001, PA1 0x0002, PA4 0x0010, PA5 0x0020, PA7 0x0080) | défaut 0 : aucune. Une fois la gâchette d'une prise du bas trouvée (étape 4), mets sa broche ici pour voir ses valeurs |
-| `-DPF_ANALOG_B=0x1C04` | broches du port B lues à l'ADC (PB1 0x0002, PB2 0x0004, PB10 0x0400, PB11 0x0800, PB12 0x1000) | défaut : PB2 PB10 PB11 PB12, les déductions les plus fermes de `docs/hw8-pins.md` (gâchettes des prises du haut, mesures du pilote des rails). `0x0000` pour tout passer en numérique |
+| `-DPF_PANEL_PULLUPS` | internal pull-up (~40 kΩ to 3.3 V) on PA12 PA15 PD2 PD3 PB3 PB4 PB5 PB6, the 8 key lines | if a key does not react (step 2) |
+| `-DPF_SENSOR_PULLUPS` | internal pull-up on PD0 PD1 (presumed LM339 outputs) | **only** if step 2 of the beep sheet (`docs/hw8-pins.md` §5) shows there is no external pull-up to 5 V: an internal pull-up is forbidden on a pin that sees more than 4 V |
+| `-DPF_UART` | PA2 becomes the TX of USART2, 19200 baud 8N1: one line per change, `PB4 0 12345` (pin, level, ms) | only if you want a second channel without SWD. PA2 then becomes an output, on the strength of a "constraint only" trace |
+| `-DPF_ANALOG_A=0x0010` | port A pins read by the ADC (mask, bit n = PAn: PA0 0x0001, PA1 0x0002, PA4 0x0010, PA5 0x0020, PA7 0x0080) | default 0: none. Once the trigger of a bottom socket is found (step 4), put its pin here to see its values |
+| `-DPF_ANALOG_B=0x1C04` | port B pins read by the ADC (PB1 0x0002, PB2 0x0004, PB10 0x0400, PB11 0x0800, PB12 0x1000) | default: PB2 PB10 PB11 PB12, the firmest deductions of `docs/hw8-pins.md` (triggers of the top sockets, rail driver measurements). `0x0000` to make everything digital |
 
-Pourquoi une liste fixe : le manuel du G0 demande le mode analogique pour mesurer à l'ADC, et une
-broche analogique se lit toujours 0 en numérique. PA0, PA1, PA4, PA5 et PA7 restent numériques par
-défaut : chacun de ces groupes ne porte qu'une gâchette, les autres lignes peuvent monter vers
-l'alimentation des manettes (~4,4 V), et une broche `FT_a` ne supporte que 4 V pendant que l'ADC la
-mesure (DS12992, tableau 18, note 3), alors qu'en entrée numérique elle tient le 5 V. Une gâchette
-se voit aussi en numérique : la broche bascule vers le milieu de la course.
+Why a fixed list: the G0 manual requires analog mode to measure with the ADC, and an
+analog pin always reads 0 as a digital input. PA0, PA1, PA4, PA5 and PA7 stay digital by
+default: each of these groups carries only one trigger, the other lines may rise toward the
+controller supply (~4.4 V), and an `FT_a` pin only tolerates 4 V while the ADC measures it
+(DS12992, table 18, note 3), whereas as a digital input it tolerates 5 V. A trigger
+also shows up digitally: the pin flips around the middle of the travel.
 
-## Flasher (puce vierge, RDP 0 seulement)
+## Flash (blank chip, RDP 0 only)
 
-Câblage : celui de `~/Desktop/cu-hw8/README.md` (JP1 : haut SWDIO, milieu GND, bas SWCLK). Les
-journaux du 5 décembre lisent une tension cible de 0,66 V puis 0,002 V (VTref pas branché) et la
-lecture des registres a quand même marché : garde le même câblage. Si OpenOCD se plaint de la
-tension, branche VTref sur le 3,3 V de la carte (même README). CU sur son alimentation, rien sur
-les rails.
+Wiring: the one in `~/Desktop/cu-hw8/README.md` (JP1: top SWDIO, middle GND, bottom SWCLK). The
+5 December logs read a target voltage of 0.66 V then 0.002 V (VTref not connected) and reading
+the registers worked anyway: keep the same wiring. If OpenOCD complains about the
+voltage, connect VTref to the board 3.3 V (same README). CU on its power supply, nothing on
+the rails.
 
 ```bash
 cd ~/Desktop/flatout/firmware/hw8
@@ -89,13 +89,13 @@ openocd -f interface/stlink.cfg -f target/stm32g0x.cfg -c "adapter speed 1000" \
     -c "program build/pinfinder.bin verify reset exit 0x08000000"
 ```
 
-Avec le Pico debugprobe : remplacer `interface/stlink.cfg` par `interface/cmsis-dap.cfg`.
-Attendu : `** Verified OK **`, puis le bip et les deux lampes. **Pas de bip ?** Coupe l'alimentation
-de la CU quelques secondes puis remets-la : sur un G0 qui vient d'être effacé, un simple reset peut
-encore démarrer le chargeur de démarrage d'ST ; seule une vraie remise sous tension relit l'état
-« flash pleine » (non vérifié sur cette carte).
+With the Pico debugprobe: replace `interface/stlink.cfg` with `interface/cmsis-dap.cfg`.
+Expected: `** Verified OK **`, then the beep and the two lamps. **No beep?** Cut the CU power
+for a few seconds, then restore it: on a G0 that was just erased, a simple reset can
+still start ST's bootloader. Only a real power cycle re-reads the "flash full" state
+(not verified on this board).
 
-## Lancer le script
+## Run the script
 
 ```bash
 cd ~/Desktop/flatout/firmware/hw8
@@ -103,77 +103,77 @@ python3 tools/pinfinder.py | tee pinfinder-$(date +%H%M).log     # ST-Link
 python3 tools/pinfinder.py --probe pico                          # Pico debugprobe
 ```
 
-Il démarre OpenOCD, vérifie que la carte fait bien tourner le pin finder (sinon il s'arrête sans
-rien faire), puis affiche un résumé : broches surveillées, broches ADC, **broches à 1 et à 0 au
-repos**, valeurs ADC de départ. Ensuite une ligne par changement. Ctrl-C pour arrêter.
+It starts OpenOCD, checks that the board really runs the pin finder (otherwise it stops without
+doing anything), then prints a summary: monitored pins, ADC pins, **pins at 1 and at 0 when
+idle**, starting ADC values. Then one line per change. Ctrl-C to stop.
 
-**À lancer seulement une fois le pin finder flashé.** Sur la CU d'origine (8339, RDP 1), brancher
-la sonde peut figer la carte jusqu'à une coupure d'alimentation (voir `~/Desktop/cu-hw8/README.md`) ;
-le script refuse de continuer, mais seulement après s'être connecté. Si ça arrive : débranche la
-sonde, coupe l'alimentation quelques secondes.
+**Run it only once the pin finder is flashed.** On the original CU (8339, RDP 1), connecting
+the probe can freeze the board until a power cut (see `~/Desktop/cu-hw8/README.md`).
+The script refuses to continue, but only after connecting. If this happens: unplug the
+probe, cut the power for a few seconds.
 
-Il ne fait que **lire** : aucune écriture en mémoire ni dans un périphérique, aucun reset, aucune
-commande de flash. La connexion de la sonde active seulement le mode debug du cœur (comme
-`read_cu.sh`), et les deux écritures que le script de cible d'OpenOCD fait d'habitude à la connexion
-(registres DBGMCU) sont désactivées. Options utiles :
+It only **reads**: no write to memory or to a peripheral, no reset, no flash
+command. Connecting the probe only enables the core debug mode (like
+`read_cu.sh`), and the two writes that the OpenOCD target script usually does on connect
+(DBGMCU registers) are disabled. Useful options:
 
-- `--ignore PB15,PA11` : taire des broches qui bougent toutes seules ;
-- `--adc-step 50` : écart ADC à partir duquel une nouvelle valeur s'affiche (sur 4095) ;
-- `--burst 20` : au-delà de 20 changements par seconde sur une broche, une ligne de résumé
-  (« signal rapide ou broche en l'air ») au lieu de chaque changement ;
-- `--reset` : redémarre la carte une fois au début (seul cas où le script agit sur la cible).
+- `--ignore PB15,PA11`: silence pins that move by themselves;
+- `--adc-step 50`: ADC difference above which a new value is printed (out of 4095);
+- `--burst 20`: above 20 changes per second on a pin, one summary line
+  ("fast signal or floating pin") instead of every change;
+- `--reset`: restarts the board once at the start (the only case where the script acts on the target).
 
-Messages : `!! N changements perdus` (plus de 128 changements entre deux lectures, sans gravité),
-`!! battement figé` (le firmware ne tourne plus), `-- la carte a redémarré --`.
+Messages: `!! N changes lost` (more than 128 changes between two reads, harmless),
+`!! heartbeat frozen` (the firmware no longer runs), `-- board restarted --`.
 
-## Pas à pas (environ 30 min)
+## Step by step (about 30 min)
 
-**Préparation.** CU sur son bloc d'alimentation, **aucune voiture, aucune autre section de piste,
-rien sur les rails** : le pin finder ne commande pas les rails (leur état est celui d'une puce en
-reset, inconnu) et rien ne couperait un court-circuit. Manettes débranchées. Lance le script avec
-`| tee` pour garder une trace. Entre deux gestes, attends 3 s : les lignes se séparent mieux.
+**Preparation.** CU on its power supply, **no car, no other track section,
+nothing on the rails**: the pin finder does not drive the rails (their state is that of a chip in
+reset, unknown) and nothing would cut a short circuit. Controllers unplugged. Run the script
+with `| tee` to keep a trace. Between two actions, wait 3 s: the lines separate better.
 
-| # | Geste | À noter |
+| # | Action | To note |
 |---|---|---|
-| 0 | Mise sous tension | Bip entendu ? Quelle LED s'allume en premier (PB13, LED3 attendue, près du grand trou) puis en second (PB9, LED2 attendue) ? |
-| 1 | Rien, 30 s | Les listes « au repos à 1 / à 0 » et les ADC de départ. Les broches qui bougent toutes seules : en l'air ou signal ; relance avec `--ignore` |
-| 2 | Touches une par une, appui 2 s puis relâche : SW1, SW2, SW5, SW6, SW7, SW8 (numéros de la sérigraphie) | Pour chaque touche : la broche, le niveau appuyé, le niveau relâché. Une touche muette, ou qui change une fois puis plus rien : normal sans tirage → `PF_PANEL_PULLUPS` |
-| 3 | Inverseur essence, chaque position, puis l'autre inverseur | Les broches qui changent à chaque position (deux contacts attendus) |
-| 4 | Manettes, une prise à la fois (T-A, T-B, B-A, B-B) : brancher, gâchette lentement à fond puis relâcher, bouton de voie, débrancher | Broches qui changent au branchement ; la gâchette : valeurs ADC repos / fond (PB11, PB12 attendues en haut) ou la broche numérique qui bascule (en bas : une de PA4 PA5 PA7, une de PA0 PA1) ; broche du bouton et son niveau appuyé |
-| 5 | Capteur de tour : une télécommande TV pointée sur le capteur, touche maintenue ; d'abord une voie, l'autre cachée à la main, puis l'autre | La broche de chaque voie (PD0 / PD1 attendues), sans doute en rafale. Rien ? Sorties du LM339 sans tirage → étape 2 de la feuille de bips, puis `PF_SENSOR_PULLUPS` |
-| 6 | Prise PC UNIT : brancher le câble PC, envoyer des caractères en boucle depuis un terminal série à 19200 bauds | La broche de réception (PA3 attendue) : des changements tant que ça envoie. Un compte-tours ou une tour de position branché, si tu en as un |
-| 7 | Rien | Les ADC PB10 et PB2 au repos : mesure de tension des rails ou du shunt |
+| 0 | Power on | Beep heard? Which LED lights first (PB13, LED3 expected, near the big hole) then second (PB9, LED2 expected)? |
+| 1 | Nothing, 30 s | The "idle at 1 / at 0" lists and the starting ADC values. Pins that move by themselves: floating or a signal; run again with `--ignore` |
+| 2 | Keys one by one, press 2 s then release: SW1, SW2, SW5, SW6, SW7, SW8 (silkscreen numbers) | For each key: the pin, the pressed level, the released level. A silent key, or one that changes once then nothing: normal without a pull-up → `PF_PANEL_PULLUPS` |
+| 3 | Fuel switch, each position, then the other switch | Pins that change at each position (two contacts expected) |
+| 4 | Controllers, one socket at a time (T-A, T-B, B-A, B-B): plug in, trigger slowly to the end then release, lane button, unplug | Pins that change on plug-in; the trigger: ADC values idle / full travel (PB11, PB12 expected on top) or the digital pin that flips (at the bottom: one of PA4 PA5 PA7, one of PA0 PA1); button pin and its pressed level |
+| 5 | Lap sensor: a TV remote pointed at the sensor, key held; first one lane, the other hidden by hand, then the other | The pin of each lane (PD0 / PD1 expected), probably in bursts. Nothing? LM339 outputs without a pull-up → step 2 of the beep sheet, then `PF_SENSOR_PULLUPS` |
+| 6 | PC UNIT socket: plug in the PC cable, send characters in a loop from a serial terminal at 19200 baud | The receive pin (PA3 expected): changes while it sends. A connected rev counter or position tower, if you have one |
+| 7 | Nothing | The idle ADC values of PB10 and PB2: rail voltage or shunt measurement |
 
-**À remplir**
+**To fill in**
 
-| Élément | Broche | Repos | Actif | ADC repos / max |
+| Item | Pin | Idle | Active | ADC idle / max |
 |---|---|---|---|---|
-| Bip / LED en 1er / LED en 2e | PB0 / PB13 / PB9 | | | |
-| Touches SW1, SW2, SW5, SW6, SW7, SW8 | | | | |
-| Inverseur essence (2 contacts), autre inverseur | | | | |
-| Gâchettes T-A, T-B, B-A, B-B | | | | |
-| Boutons de voie T-A, T-B, B-A, B-B | | | | |
-| Lignes qui changent au branchement d'une manette | | | | |
-| Capteur voie A / voie B | | | | |
-| PC UNIT réception, compte-tours | | | | |
-| Broches qui bougent seules | | | | |
+| Beep / LED 1st / LED 2nd | PB0 / PB13 / PB9 | | | |
+| Keys SW1, SW2, SW5, SW6, SW7, SW8 | | | | |
+| Fuel switch (2 contacts), other switch | | | | |
+| Triggers T-A, T-B, B-A, B-B | | | | |
+| Lane buttons T-A, T-B, B-A, B-B | | | | |
+| Lines that change when a controller is plugged in | | | | |
+| Sensor lane A / lane B | | | | |
+| PC UNIT receive, rev counter | | | | |
+| Pins that move by themselves | | | | |
 
-## Ce que cet outil ne trouvera pas
+## What this tool will not find
 
-Les **sorties** de la puce : les lampes LED1, LED4, LED5 (PC13, PB14, PA10 supposées), la commande
-des rails (PA8, PB1), la salve 38 kHz (PF0), l'impulsion de départ, la TX série. Le pin finder ne
-les pilote pas, exprès : elles restent pour la feuille de bips (`docs/hw8-pins.md` §5) ou
-l'analyseur logique.
+The chip **outputs**: the lamps LED1, LED4, LED5 (PC13, PB14, PA10 presumed), the rail
+control (PA8, PB1), the 38 kHz burst (PF0), the start pulse, the serial TX. The pin finder does not
+drive them, on purpose: they are left for the beep sheet (`docs/hw8-pins.md` §5) or the
+logic analyzer.
 
-## Ce qui n'a pas été vérifié
+## What has not been verified
 
-- Le firmware n'a jamais tourné : l'init ADC (reprise de `drivers/track.c`, jamais essayé non plus),
-  le bip à 2 kHz, la lecture des niveaux, les 19200 bauds de l'option UART.
-- La lecture de la RAM par OpenOCD pendant que le processeur tourne (`read_memory` sur ST-Link),
-  le remplacement de `examine-end` et le port Tcl RPC : syntaxe tirée de la doc d'OpenOCD 0.12, pas
-  essayée contre une sonde.
-- Le comportement d'un G0 juste effacé après `program ... reset` (le bip peut demander une remise
-  sous tension), et les option bytes laissés par Carrera (mode de démarrage) après le passage en
-  niveau 0.
-- Les attributions de broches de ce document (lampes, touches, capteur, UART) : ce sont les
-  hypothèses de `docs/hw8-pins.md`, que le pin finder sert justement à confirmer.
+- The firmware has never run: the ADC init (taken from `drivers/track.c`, never tried either),
+  the 2 kHz beep, the level reading, the 19200 baud of the UART option.
+- Reading RAM with OpenOCD while the processor runs (`read_memory` on ST-Link),
+  the replacement of `examine-end` and the Tcl RPC port: syntax taken from the OpenOCD 0.12 doc, not
+  tried against a probe.
+- The behavior of a freshly erased G0 after `program ... reset` (the beep may need a power
+  cycle), and the option bytes left by Carrera (boot mode) after the switch to
+  level 0.
+- The pin assignments in this document (lamps, keys, sensor, UART): they are the
+  hypotheses of `docs/hw8-pins.md`, which the pin finder is there to confirm.

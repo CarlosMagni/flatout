@@ -61,7 +61,7 @@ From the command line (options are never remembered):
 .venv/bin/racelab --sim --stock-firmware   # virtual CU with the stock firmware (bots through C)
 .venv/bin/racelab --ble [ADDRESS]      # AppConnect (without an address: search)
 .venv/bin/racelab --serial /dev/tty.usbserial-XXXX
-.venv/bin/racelab --classic            # Normal mode (no bots)
+.venv/bin/racelab --classic            # bots off at start
 .venv/bin/racelab --scan               # list the AppConnects and serial adapters in range
 ```
 
@@ -213,7 +213,7 @@ follows the rules of [bot-protocol.md](bot-protocol.md):
 | active bot | the 6-slot frame on every change, resent every 300 ms | its throttle, at most 1 change per slot per rail cycle, resent every 500 ms |
 | lights on / false start, session stopped, car finished | throttle 0 | throttle 0 |
 | AI agent silent > 600 ms or disconnected | throttle 0 (the bot keeps the slot) | same |
-| hand-back test (System, Hardware test) | `C` heartbeat paused for up to 3 s on purpose, the CU hands the slot back; the pause ends by itself, on STOP and on link loss, and the bot is zeroed, never resumed | not applicable |
+| hand-back test (ops `test.*`, see api.md) | `C` heartbeat paused for up to 3 s on purpose, the CU hands the slot back; the pause ends by itself, on STOP and on link loss, and the bot is zeroed, never resumed | not applicable |
 | E-STOP | throttle 0 (`P`) on every bot, before any other frame | `B<s>0` on every bot, before any other frame |
 | link lost then recovered | throttle 0 on every bot **before** any other command, faders back to 0 | same |
 | shutdown (Ctrl+C, SIGTERM, Quit) | a frame that hands back every slot | throttle 0 then `B<s>A` on each bot |
@@ -243,44 +243,6 @@ check with the **car lifted**, wheels in the air:
 
 If the real throttle does not follow the setpoint, or the switch is inverted,
 please open an issue with the CU version shown in System → Connection.
-
-## Hardware test (System tab)
-
-System → **Hardware test** validates the stock CU's `C` command on the real track,
-step by step. It needs a CU on V338/V339 and **Bots** on; put the car on a
-**straight**, clear the track, and keep a hand on **STOP** (the panel has its own
-STOP button that stays on screen). Each step gets a chip (To do, Running, PASS,
-FAIL, Interrupted, Not run).
-
-1. **Link check**: transport, CU version, bot transport (`C`, `B` or none),
-   bots supported. PASS only if the CU is connected and bots go through `C`.
-2. **Latency**: times 50, 100 or 300 round trips of the CU poll (nothing that can
-   move a car is sent) and shows min, median, p95, max, jitter, a text
-   histogram and the acknowledgement time of `C` frames. PASS means no lost
-   answer, p95 at most 150 ms and no round trip above 400 ms (an indication:
-   a `C` frame must arrive well under the CU's 750 ms limit).
-3. **Throttle pulse**: pick the car, a throttle (1 to 6, the server refuses more)
-   and a duration (0.2 to 2 s). The server holds the throttle, then forces 0
-   and hands the slot back; the page never times it. Answer "did the car move,
-   then stop?".
-4. **Lane change**: same run, plus one lane request. Put the car just before a lane
-   changer (less than 30 cm), on a straight; the run lasts 1.5 s or more (a shorter
-   chosen duration is raised to 1.5 s). Answer whether the car changed lane at the
-   lane changer.
-5. **Hand-back (CU watchdog)**: RaceLab holds a throttle, then stops refreshing the
-   `C` frame for 1.5 s. About 0.75 s later the CU must give the slot back to its
-   controller, so the car stops (with the controller idle or unplugged). RaceLab
-   cannot see this, so you answer yes or no. It then sends 0 and hands the slot back.
-   Every other slot must be free of bots, because the `C` frame covers all six.
-6. **Report**: **Copy report** collects the steps and your notes into one JSON,
-   saves it in the data folder (`hardware-tests/hwtest-<date>.json`) and copies
-   it, to share with another tester.
-
-The tests are refused during a session, under STOP, on a CU without bots, on a
-slot driven by an API agent or already a bot, and while another test runs. STOP
-interrupts any of them: the slot is zeroed and handed back. The same bench runs
-against the virtual CU (`racelab --sim --stock-firmware`). The ops behind it
-(`link.bench`, `test.*`) are in [api.md](api.md).
 
 ## Updating the CU firmware
 

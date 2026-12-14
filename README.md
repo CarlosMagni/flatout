@@ -58,7 +58,7 @@ on a hardware 8 CU, bots reach the car in ~470 ms through it, against 64 ms with
 | Linux | `python3 install.py`, then **RaceLab** in your applications menu |
 
 Python 3.11+, no admin rights. Pick your CU at first launch, or **Virtual CU** to try without a track.
-Guide: [`docs/getting-started.md`](docs/getting-started.md) ([français](docs/fr/getting-started.md)).
+Guide: [`docs/getting-started.md`](docs/getting-started.md).
 
 ```bash
 python3 -m venv .venv

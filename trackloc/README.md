@@ -31,9 +31,9 @@ python -m trackloc calibrate --camera iphone --racelab-url ws://127.0.0.1:8130/w
 python -m trackloc run --camera iphone --racelab-url ws://127.0.0.1:8130/ws --slots 0,1   # --map defaults to that calibration
 ```
 
-Or from the page (`serve`): **Caler la caméra sur le circuit** (*Fit the camera to the circuit*): it records about 20 s, registers,
+Or from the page (`serve`): **Fit the camera to the circuit** (*Caler la caméra sur le circuit* in French): it records about 20 s, registers,
 draws the circuit on the camera picture (check that it follows the rails), shows the residual and a quality flag, and
-**Recommencer** (*Start again*) redoes it. Nothing else to set. Cars are NOT moved: put a car on each lane and drive them
+**Start again** (*Recommencer*) redoes it. Nothing else to set. Cars are NOT moved: put a car on each lane and drive them
 (a human, or a bot started from RaceLab) during the recording. If you cannot, **Pas de voitures ? Cliquer 4 points**: click 4
 points on the camera picture and the same 4 on the drawn circuit.
 

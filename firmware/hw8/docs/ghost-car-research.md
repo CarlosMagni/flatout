@@ -8,45 +8,45 @@ Tags used below: **[P]** proven by the byte-exact V339 reconstruction (code cite
 **[D]** documented by someone else (source linked, not verified by us), **[E]** only an experiment
 can settle it.
 
-## Résumé (FR)
+## Summary
 
-- **Le CU d'origine ne le fera jamais [P].** V339 n'envoie aucun mot manette pour l'adresse 6 ; le
-  seul mot « adresse 7 » est le mot pace car (PG). La touche Code ne peut viser que les adresses 0-5
-  (`for (i = 0; i < 6; i++)`). Donc avec le CU stock (et très probablement le 8339 de ton hw8), pas
-  de 7e voiture pilotée. Il faut notre propre firmware CU (hw8 porté, ou V339 patché sur un hw5) ou
-  un générateur de rails à part.
-- **Côté voiture, personne ne l'a montré [D].** Ghost et pace car sont des **modes du décodeur** :
-  le CU ne fait qu'envoyer les appuis sur le bouton de voie (2 appuis = voiture normale,
-  4 = ghost, 6 = pace car, après une coupure de courant). Pendant le codage ghost, la voiture **suit
-  la gâchette de la manette qui code**, puis le 2e appui fige la vitesse dans la voiture. Ensuite le
-  ghost roule seul. Il s'arrête quand le bit KFR du mot PG passe à 1 (feux de départ,
-  programmation). Il change de voie au hasard : c'est **l'aiguillage** qui décide, pas la voiture. Et
-  il s'arrête seul après 12,5 à 25 s sans passer d'aiguillage. Aucune source lue ne montre un
-  décodeur Carrera qui obéit à un mot manette d'adresse 6 ou 7, ni quelqu'un qui pilote une 7e
-  voiture en temps réel sur un seul circuit. Plus de 6 voitures n'est documenté qu'avec **un 2e CU
-  sur des voies isolées**.
-- **Seul indice favorable : du code, pas Carrera [D].** Le décodeur open-source azya52 (D143,
-  ATtiny25) traite le ghost comme « ID 6 » et **suivrait** un mot manette d'adresse 6 en temps réel.
-  Il saccaderait quand la gâchette est à 0. Ça prouve que c'est faisable dans un décodeur, pas que
-  ceux de Carrera le font.
-- **Adresse 7 comme 8e voiture : non, par construction [P].** Le mot PG *est* un mot d'adresse 111.
-  Une voiture normale en adresse 7 le lirait comme « bouton de voie appuyé, gâchette 4/12 ». Pour une
-  8e voiture il faut sacrifier le mot PG, donc perdre le contrôle de tous les ghosts et pace cars.
-- **Plan** (§3) : la place de CAR6 est celle du 2e ACT (position 8). La fenêtre de réponse qui suit
-  ce mot est déjà attribuée à l'adresse 6, et le cycle reste à 75,1 ms. Ordre des essais : **E0**
-  captures du hw8 stock, sans risque, faisable du 13 au 19/12 ; **E1** ghost officiel + balayage de
-  gâchette CAR6 (pas de recodage) ; **E2** ghost modulé par KFR (le repli) ; **E3** codage
-  « normal » sur un mot d'adresse 6 ; **E4** aiguillage ; **E5** adresse 7 ; **E6** courant avec
-  7 voitures.
-- **Aujourd'hui, à part E0, aucun essai CAR6 ne tourne sur ton matériel.** Le hw8 custom n'est pas
-  mappé et le flasher efface le 8339 pour de bon. Le module bot vise un hw5 et il reste 4 octets de
-  flash. Le générateur « Carrduino » (Pico + MOSFET P sur un bout de piste isolé) demande 2-3
-  composants.
-- **Verdict.** Gâchette sur l'adresse 6 : **ouvert, ~40-50 %**, à trancher par E1/E3. Changement de
-  voie sur l'adresse 6 : **plutôt non (~20-25 %)** avec les aiguillages Carrera. Adresse 7 en plus du
-  PG : **non (sûr)**. Repli le plus probable pour un 7e « joueur » bot : un ghost modulé en marche/arrêt
-  par KFR (vitesse moyenne réglable par pas de 75 ms, voie au hasard, agit sur tous les ghosts),
-  lui aussi à tester (E2).
+- **The original CU will never do it [P].** V339 sends no controller word for address 6. The
+  only "address 7" word is the pace car word (PG). The Code key can only target addresses 0-5
+  (`for (i = 0; i < 6; i++)`). So with the stock CU (and very probably the 8339 of your hw8), there is
+  no driven 7th car. We need our own CU firmware (ported hw8, or V339 patched on a hw5) or
+  a separate rail generator.
+- **On the car side, nobody has shown it [D].** Ghost and pace car are **decoder modes**:
+  the CU only sends the lane button presses (2 presses = normal car,
+  4 = ghost, 6 = pace car, after a power cut). During ghost coding, the car **follows
+  the trigger of the controller that codes**, then the 2nd press freezes the speed in the car. After that the
+  ghost drives alone. It stops when the KFR bit of the PG word goes to 1 (start lights,
+  programming). It changes lane at random: it is **the switch** that decides, not the car. And
+  it stops by itself after 12.5 to 25 s without passing a switch. No source read shows a
+  Carrera decoder that obeys a controller word of address 6 or 7, nor anyone driving a 7th
+  car in real time on a single circuit. More than 6 cars is only documented with **a 2nd CU
+  on isolated lanes**.
+- **Only favorable hint: code, not Carrera [D].** The open-source azya52 decoder (D143,
+  ATtiny25) treats the ghost as "ID 6" and **would follow** a controller word of address 6 in real time.
+  It would stutter when the trigger is at 0. This proves it is feasible in a decoder, not that
+  Carrera's decoders do it.
+- **Address 7 as an 8th car: no, by construction [P].** The PG word *is* an address 111 word.
+  A normal car at address 7 would read it as "lane button pressed, trigger 4/12". For an
+  8th car the PG word must be sacrificed, which loses control of all ghosts and pace cars.
+- **Plan** (§3): CAR6 takes the place of the 2nd ACT (position 8). The response window that follows
+  that word is already assigned to address 6, and the cycle stays at 75.1 ms. Order of the tests: **E0**
+  captures of the stock hw8, no risk, doable from 13 to 19/12; **E1** official ghost + CAR6
+  trigger sweep (no recoding); **E2** ghost modulated by KFR (the fallback); **E3** "normal"
+  coding on an address 6 word; **E4** switch; **E5** address 7; **E6** current with
+  7 cars.
+- **Today, apart from E0, no CAR6 test runs on your hardware.** The custom hw8 is not
+  mapped and flashing it erases the 8339 for good. The bot module targets a hw5 and 4 bytes of
+  flash remain. The "Carrduino" generator (Pico + P-MOSFET on an isolated piece of track)
+  needs 2-3 components.
+- **Verdict.** Trigger on address 6: **open, ~40-50 %**, to be settled by E1/E3. Lane change
+  on address 6: **rather no (~20-25 %)** with Carrera switches. Address 7 in addition to the
+  PG: **no (certain)**. Most likely fallback for a 7th bot "player": a ghost modulated on/off
+  by KFR (average speed adjustable in 75 ms steps, random lane, acts on all ghosts),
+  also to be tested (E2).
 
 ---
 

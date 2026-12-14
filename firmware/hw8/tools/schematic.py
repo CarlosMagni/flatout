@@ -25,8 +25,8 @@ for n in range(4, 8):
 data = {"pins": pins, "parts": netlist.get("parts", {}), "nets": netlist.get("nets", [])}
 
 PAGE = """<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Routage CU hw8</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hw8 CU routing</title>
 <style>
 :root{--bg:#f6f7f9;--fg:#1b1f24;--muted:#5b6470;--card:#fff;--line:#d5dae1;--chip:#2b3138;
 --c0:#1f9d55;--c1:#1d7fb8;--c2:#d98a00;--c3:#c8372d;--none:#9aa3ad}
@@ -44,11 +44,11 @@ svg{width:100%;height:auto;display:block}.pin{cursor:pointer}.pin:hover rect{str
 .hop b{font-family:ui-monospace,Menlo,monospace}.ev{color:var(--muted);font-size:13px}
 .k{font-family:ui-monospace,Menlo,monospace}
 </style></head><body>
-<h1>Routage de la CU hw8 (STM32G031, LQFP48)</h1>
-<p class="sub">Lu sur photos et vidéos, rien de mesuré. Clique une patte. Vert = suivi de bout en bout, bleu = suivi + contrainte ST, orange = contrainte seule, rouge = supposé, gris = rien de vu.</p>
+<h1>hw8 CU routing (STM32G031, LQFP48)</h1>
+<p class="sub">Read from photos and videos, nothing measured. Click a pin. Green = traced end to end, blue = traced + ST constraint, orange = constraint only, red = guess, grey = nothing seen.</p>
 <main><div class="card"><svg id="ic" viewBox="0 0 560 560" role="img" aria-label="IC1 pins"></svg>
-<div class="legend"><span><i class="sw" style="background:var(--c0)"></i>bout en bout</span><span><i class="sw" style="background:var(--c1)"></i>suivi + contrainte</span><span><i class="sw" style="background:var(--c2)"></i>contrainte seule</span><span><i class="sw" style="background:var(--c3)"></i>supposé</span><span><i class="sw" style="background:var(--none)"></i>rien</span></div></div>
-<div class="card" id="detail"><p>Choisis une patte du MCU à gauche.</p></div></main>
+<div class="legend"><span><i class="sw" style="background:var(--c0)"></i>end to end</span><span><i class="sw" style="background:var(--c1)"></i>traced + constraint</span><span><i class="sw" style="background:var(--c2)"></i>constraint only</span><span><i class="sw" style="background:var(--c3)"></i>guess</span><span><i class="sw" style="background:var(--none)"></i>nothing</span></div></div>
+<div class="card" id="detail"><p>Pick an MCU pin on the left.</p></div></main>
 <script>
 const D = __DATA__;
 const CONF = {"traced end to end":"--c0","traced + pin constraint":"--c1","constraint only":"--c2","guess":"--c3"};
@@ -67,7 +67,7 @@ const svg = document.getElementById("ic"), NS = "http://www.w3.org/2000/svg";
 function el(t, a, txt){ const e = document.createElementNS(NS, t); for(const k in a) e.setAttribute(k, a[k]); if(txt!==undefined) e.textContent = txt; return e; }
 svg.append(el("rect",{x:150,y:150,width:260,height:260,rx:10,fill:"var(--chip)"}));
 svg.append(el("text",{x:280,y:275,"text-anchor":"middle",fill:"#cfd6de","font-size":18},"IC1 STM32G031"));
-svg.append(el("text",{x:280,y:300,"text-anchor":"middle",fill:"#8d97a3","font-size":13},"logo ST à l'endroit"));
+svg.append(el("text",{x:280,y:300,"text-anchor":"middle",fill:"#8d97a3","font-size":13},"ST logo upright"));
 svg.append(el("circle",{cx:168,cy:392,r:5,fill:"#8d97a3"}));
 const STEP = 20, W = 16, L = 34;
 function place(n){ // pins 1-12 bottom L->R, 13-24 right B->T, 25-36 top R->L, 37-48 left T->B
@@ -82,8 +82,8 @@ for(let n=1;n<=48;n++){ const p = place(n), c = best(n), g = el("g",{class:"pin"
   g.append(el("text",{x:t.x,y:t.y,"font-size":11,fill:"var(--fg)","text-anchor":p.side==="l"?"end":"start",transform:`rotate(${t.rot} ${t.x} ${t.y})`},lab));
   g.addEventListener("click",()=>show(n)); g.addEventListener("keydown",e=>{if(e.key==="Enter")show(n);}); svg.append(g); }
 function show(n){ const P = D.pins[n]||{}, ch = chain(n);
-  let h = `<h2 style="margin:0 0 4px">Patte ${n} · <span class="k">${esc(P.name||"")}</span></h2><p><b>Rôle :</b> ${esc(P.role||"?")}</p><p class="ev"><b>Vu :</b> ${esc(P.seen||"")}</p>`;
-  if(!ch.length) h += "<p>Aucune liaison relevée depuis cette patte.</p>";
+  let h = `<h2 style="margin:0 0 4px">Pin ${n} · <span class="k">${esc(P.name||"")}</span></h2><p><b>Role:</b> ${esc(P.role||"?")}</p><p class="ev"><b>Seen:</b> ${esc(P.seen||"")}</p>`;
+  if(!ch.length) h += "<p>No link found from this pin.</p>";
   for(const net of ch){ h += `<div class="hop" style="border-color:var(${CONF[net.confidence]||"--none"})"><b>${esc(net.name)}</b> — ${esc(net.nodes.join(" → "))}<br><span class="ev">${esc(net.confidence)}${net.signal?" · "+esc(net.signal):""}${net.vias?" · vias "+esc(net.vias.join(", ")):""}<br>${esc(net.evidence||"")}</span></div>`; }
   document.getElementById("detail").innerHTML = h; }
 </script></body></html>"""

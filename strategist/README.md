@@ -3,9 +3,8 @@
 The pilot keeps the throttle (Tier 1); the strategist learns to race (Tier 2). A few times
 per lap it picks among the race brain's legal moves — a lane change at the next changer, a
 pit stop at the next entry, the MPC pilot's `risk` — and it learns from race results. It is
-an **add-on**: it imports `racelab`, and RaceLab never imports or names it. The full design
-and the phase table are in [`docs/roadmap.md`](../docs/roadmap.md) ("Strategy v2" section);
-this package implements the headless training environment and the first PPO strategist.
+an **add-on**: it imports `racelab`, and RaceLab never imports or names it. The design is
+below ("Design"); this package implements the headless training environment and the first PPO strategist.
 
 ## Layout
 
@@ -112,3 +111,38 @@ Tests: `cd strategist && ../.venv/bin/python -m pytest -q` (the pyproject sets t
 - Decisions: per lap, or per lap + per changer (`--per-changer`).
 - `live.py` is a skeleton: it assumes the car is already configured as the race brain and
   sends `bot.brain` / `bot.params`; it cannot cancel a lane request already sent (the env does). The operator's manual requests stay above it (the app).
+
+## Design (Strategy v2 spec)
+
+The pilot keeps the throttle. The strategist only picks among the brain's legal moves, a few times
+per lap; the manager's safety gates (STOP, dead-man, link, lights) stay in front of everything it says.
+
+- **Package**: a new add-on next to `trackloc/` (say `strategist/`) that imports `racelab`. RaceLab
+  never imports or names it; when RaceLab lacks a hook, add a generic one to RaceLab.
+- **Decisions**, at the finish line and before each changer / pit entry:
+  - lane: stay, or change at the next changer (`BrainProfile.request("lane")`, op `bot.brain`);
+  - pit: at the next pit entry or not (`request("pit")`, with `pit.policy` `off` so the rules do not
+    pit on their own);
+  - optional, pace: the mpc's `risk` from 3 levels. Gap: `bot.profile` builds a new profile, which
+    drops the learned grip and the estimators; a live change needs a generic RaceLab op that updates
+    parameters in place.
+- **Observation**: laps done and left (or time left), fuel (0-15) and fuel per lap, lane, recent
+  clean lap time per lane, gap and speed to the cars ahead and behind, whether the other lane is free
+  at the next changer, stops made. Compute it from the snapshot only (`cars[]` fuel and laps,
+  positions, `brain.fuel_per_lap`), the same code in the training environment and live: a `/ws`
+  client cannot read the brain's internals.
+- **Environment**: headless and faster than real time on `racelab.sim` (virtual CU and physics: fuel
+  with `EMPTY_SCALE`, pit lane `PIT_SPEED` / `PIT_STOP_S`, lane changers, simulated humans that pit
+  under `PIT_FUEL` and change lane with `LANE_CHANGE_PROB`), driving the real `BrainProfile`. The tick
+  loop of `drive()` in `racelab/tests/test_corners.py` is the starting point. Randomise the track, the
+  opponents' number and pace, the fuel use and the race length.
+- **Reward**: the race result (finishing position, laps), minus running dry and deslots; per-lap
+  shaping is fine.
+- **Algorithm**: PPO with a small MLP (torch or numpy, a dependency of the add-on only); the lab's
+  `rl.py` has a vectorised PPO loop to reuse. About one decision per lap keeps episodes short.
+- **Baseline to beat**: the rule brain (`lane` `fastest` or `overtake`, `pit` `auto`) on the same seeds;
+  report finishing position and race time over N races.
+- **Runtime**: the add-on is a client of RaceLab's WebSocket API (`/ws`, see [api.md](api.md)): it
+  reads the snapshot and sends `bot.brain`.
+- **Tests** (it decides for a moving car): never two pit requests within `pit.min_laps`, nothing sent
+  for a stopped or gated slot, the environment deterministic for a seed.

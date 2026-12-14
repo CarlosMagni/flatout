@@ -1,7 +1,5 @@
 # Getting started with RaceLab
 
-Français : [docs/fr/getting-started.md](fr/getting-started.md)
-
 ## 1. Install (once)
 
 - **macOS**: double-click **`Install RaceLab.command`** (builds `RaceLab.app`).

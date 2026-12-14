@@ -63,18 +63,18 @@ Synthetic data comes from RaceLab's simulator (`sim.physics.Car` on an assembled
 Lane); the IMU is built from the true curvature of the simulated lane plus noise and gyro bias. No hardware.
 
 
-## Utilisation (français)
+## Usage
 
 ```bash
-python -m imu_fusion                                   # sans IMU : passages CU + modèle de vitesse
-python -m imu_fusion --serial /dev/cu.usbmodem1101     # avec le récepteur USB (--record fichier pour enregistrer)
-python -m imu_fusion --replay fichier.txt              # rejouer un enregistrement
+python -m imu_fusion                                   # no IMU: CU crossings + speed model
+python -m imu_fusion --serial /dev/cu.usbmodem1101     # with the USB receiver (--record FILE to record)
+python -m imu_fusion --replay file.txt                 # replay a recording
 ```
 
-Ouvrir la page depuis la carte « IMU » de RaceLab (Système, mode avancé) ou sur `http://127.0.0.1:8140/` :
-elle montre, par voiture, la position, la vitesse, la voie (avec sa confiance), les entrées actives (passage,
-moteur/profil, IMU, caméra) et, par nœud, le débit, les pertes et le gyro. Tous les réglages y sont modifiables
-et enregistrés dans `~/.racelab/addons/imu_fusion.json`.
+Open the page from the "IMU" card in RaceLab (System, advanced mode) or at `http://127.0.0.1:8140/`.
+It shows, per car, the position, the speed, the lane (with its confidence) and the active inputs (crossing,
+motor/profile, IMU, camera). Per node, it shows the rate, the losses and the gyro. All settings can be changed
+there and are saved in `~/.racelab/addons/imu_fusion.json`.
 
 ## Camera (trackloc) as one more input
 

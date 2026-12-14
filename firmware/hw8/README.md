@@ -49,14 +49,14 @@ Deliberate differences from V339:
 | Path | What |
 |---|---|
 | `include/hal.h` | the only interface between the logic and the board |
-| `include/board.h` | every pin and every value to measure (`BOARD_TODO` = not mapped yet) |
+| `include/board.h` | every pin and every board value (`BOARD_TODO` = still to measure) |
 | `app/` | the CU (V339 port): `words.c` scheduler and rail words, `state.c` state machine, `laps.c` lap task and replies, `protocol.c` serial |
 | `drivers/` | STM32G031 drivers: rails + back channel, controllers + receivers, sensors, track, panel, settings log, system |
 | `boot/` | bootloader: update through `GB` / `E` / `F` (`.HMF` format), 1.2 s anti-brick window at every reset |
 | `startup/`, `link/` | vector table; bootloader 0x08000000 (8 KB), application 0x08002000 (22 KB), settings in the last flash page |
 | `tools/make_image.py` | application binary → `.HMF` for RaceLab's *Firmware* panel |
 | `tests/` | the logic on a PC (`test_app.c`, RaceLab parser check), drivers with mocked registers, the V339 emulator recordings |
-| `docs/` | the V339 specifications, the probable hw8 pin map and its continuity sheet |
+| `docs/` | the V339 specifications, the measured hw8 pin map and netlist, reference-manual reviews |
 | `third_party/` | ST and Arm CMSIS headers (Apache-2.0) |
 
 No RTOS: 8 KB of RAM, and the hard real-time parts (rail edges, reply sampling, receiver decoding,
@@ -86,18 +86,19 @@ or through a controller interface (the Pico). It only offers it images built her
 application area. If an application ever hangs, start RaceLab's recovery flash and power-cycle the
 CU: the bootloader listens 1.2 s at every reset.
 
-## Bring-up
+## Putting it on a CU
 
-1. **Dump the stock firmware first** (`~/Desktop/cu-hw8/`). If it is readable, its init code gives
-   every pin for certain.
-2. Otherwise **map the pins** with [`docs/hw8-pins-guess.md`](docs/hw8-pins-guess.md): a probable map
-   from photos and a ~30 min continuity sheet (section 5). Fill `include/board.h`.
-3. **Measure** (list in `board.h`, "TODO measure"): rail pin polarity and the rail level while cut, a
-   rail-sense input for the accessory replies, the shunt calibration, throttle volts, lap sensor
-   polarity, key and lamp wiring.
-4. **Compare** with the stock CU on a logic analyzer, and with the emulator recordings in
-   `tests/v339_diff/`.
-5. First flash on a **second CU**, no car: power, lamps, keys, serial with RaceLab; then one car.
+The stock 8339 is read-protected (RDP level 1): leaving that level mass-erases it, so the stock
+firmware is gone for good. Done once over SWD (an ST-Link on the JP1 header: SWDIO, GND, SWCLK, plus
+3.3 V to the probe's VTref; NRST on its pad):
+
+1. `make combined BOARD_MAPPED=1` builds `build/full.bin` (bootloader + app).
+2. With STM32CubeProgrammer's CLI: set RDP to level 0 (mass erase), then write `full.bin` at
+   0x08000000 and verify. Never use its GUI on the CU: it offers option-byte changes.
+3. From then on, updates go over the air from RaceLab (System > Advanced options), through the
+   Carrera Bluetooth module or a serial link; the bootloader is never rewritten that way.
+
+The pin map is in `include/board.h` and [`docs/hw8-pins.md`](docs/hw8-pins.md).
 
 ## On the real CU (2026-12-13/14)
 
