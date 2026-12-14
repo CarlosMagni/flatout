@@ -25,21 +25,24 @@ log = logging.getLogger("trackloc.live")
 
 
 class Stream:
-    """The ordered stream of a live session. Frames are dropped when the consumer lags (never inputs)."""
+    """The ordered stream of a live session. When the consumer lags, the OLDEST waiting frame is dropped, never an
+    input: what gets processed is as fresh as possible (a backlog of old frames is pure latency)."""
 
-    def __init__(self, max_frames_backlog: int = 6) -> None:
+    def __init__(self, max_frames_backlog: int = 2) -> None:
         self._q: queue.Queue[tuple[int, str, Any]] = queue.Queue()
         self._lock = threading.Lock()
         self._seq = 0
         self.max_backlog = max_frames_backlog
         self._frames_pending = 0
+        self._stale = 0
         self.dropped = 0
 
     def put_frame(self, t: float, t_raw: float, image: np.ndarray) -> bool:
         with self._lock:
             if self._frames_pending >= self.max_backlog:
                 self.dropped += 1
-                return False
+                self._stale += 1        # get() skips that many waiting frames, the oldest first
+                self._frames_pending -= 1
             self._seq += 1
             self._frames_pending += 1
             self._q.put((self._seq, "frame", (t, t_raw, image)))
@@ -51,14 +54,19 @@ class Stream:
             self._q.put((self._seq, "input", {**msg, "recv": time.monotonic()}))
 
     def get(self, timeout: float) -> tuple[int, str, Any] | None:
-        try:
-            item = self._q.get(timeout=timeout)
-        except queue.Empty:
-            return None
-        if item[1] == "frame":
+        while True:
+            try:
+                item = self._q.get(timeout=timeout)
+            except queue.Empty:
+                return None
+            if item[1] != "frame":
+                return item
             with self._lock:
+                if self._stale:         # dropped while waiting (already off the pending count)
+                    self._stale -= 1
+                    continue
                 self._frames_pending -= 1
-        return item
+            return item
 
 
 class MotionMeter:

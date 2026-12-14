@@ -81,9 +81,12 @@ def test_stream_drops_frames_when_the_consumer_lags_but_never_inputs():
     ok = [s.put_frame(float(i), float(i), img) for i in range(10)]
     for i in range(5):
         s.put_input({"type": "crossing", "t": float(i), "slot": 0, "cu_ts": i})
-    assert ok == [True] * 3 + [False] * 7 and s.dropped == 7
-    kinds = [s.get(0.1)[1] for _ in range(8)]
+    assert all(ok) and s.dropped == 7
+    items = [s.get(0.1) for _ in range(8)]
+    kinds = [i[1] for i in items]
     assert kinds.count("input") == 5 and kinds.count("frame") == 3
+    assert [i[2][0] for i in items if i[1] == "frame"] == [7.0, 8.0, 9.0]  # the newest frames kept, not the oldest
+    assert s.get(0.01) is None
 
 
 def test_jsonl_sink(tmp_path):

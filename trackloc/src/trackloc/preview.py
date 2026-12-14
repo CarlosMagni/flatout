@@ -290,7 +290,7 @@ def status_line(st: dict[str, Any], lang: str = "en") -> str:
 class Preview:
     """Capture side: `feed(image)` from the camera thread (fast). Analysis side: `step()` (a thread calls `run`)."""
 
-    def __init__(self, model: MapModel | None = None, lang: str = "en", fps: float = 10.0, jpeg_quality: int = 75) -> None:
+    def __init__(self, model: MapModel | None = None, lang: str = "en", fps: float = 25.0, jpeg_quality: int = 75) -> None:
         if lang not in MESSAGES:
             raise ValueError(f"language must be one of {sorted(MESSAGES)}")
         self.model, self.lang, self.period = model, lang, 1.0 / fps
@@ -601,7 +601,7 @@ def stream_handler(preview: Preview, state: dict[str, Any]) -> Callable[[web.Req
                     last = seq
                     await resp.write(b"--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % (BOUNDARY.encode(), len(jpg))
                                      + jpg + b"\r\n")
-                await asyncio.sleep(0.03)
+                await asyncio.sleep(0.01)  # a new picture leaves within 10 ms of being ready
         except ConnectionError:
             pass  # the viewer closed the tab
         finally:
