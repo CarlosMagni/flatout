@@ -755,3 +755,5 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .ext-sub { margin-left: 46px; padding: 2px 0 2px 16px; border-left: 2px solid var(--line-2); }
 .ext-sub > h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .live-go { flex: none; }
+.cx-how { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.cx-how-label { font-weight: 600; font-size: 13px; color: var(--text-2); }

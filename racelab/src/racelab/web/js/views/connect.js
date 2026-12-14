@@ -1,9 +1,9 @@
-// CU choice: AppConnect Bluetooth, serial cable or virtual CU.
-// Used on the welcome screen (no CU chosen yet) and in System → Connection.
+// CU choice: first "how is it plugged in?" (AppConnect Bluetooth, USB cable, virtual CU), then only
+// that method's explanation and actions. Used on the welcome screen (no CU yet) and in System.
 import { h, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { refreshMeta, request } from "../store.js";
-import { Toggle, run, toast } from "../ui/components.js";
+import { Choice, Toggle, run, toast } from "../ui/components.js";
 
 const OPTIONS = [
   {
@@ -12,14 +12,14 @@ const OPTIONS = [
     text: t("connect.ble.text"),
   },
   {
-    transport: "sim",
-    title: t("connect.sim.title"),
-    text: t("connect.sim.text"),
-  },
-  {
     transport: "serial",
     title: t("connect.serial.title"),
     text: t("connect.serial.text"),
+  },
+  {
+    transport: "sim",
+    title: t("connect.sim.title"),
+    text: t("connect.sim.text"),
   },
 ];
 
@@ -37,8 +37,20 @@ export class ConnectChooser {
       this.rows.set(opt.transport, row);
       list.append(row.el);
     }
+    this.method = Choice(OPTIONS.map((o) => ({ value: o.transport, label: o.title })),
+      { label: t("connect.how"), onChange: (m) => { this.picked = m; this.hideResults(); this.showMethod(); } });
     this.disconnect = h("button.btn.ghost.sm.hidden", { onclick: () => this.connect("none") }, t("connect.disconnect"));
-    this.el = h(`div.cx${compact ? ".compact" : ""}`, {}, list, this.results, this.message, this.disconnect);
+    this.el = h(`div.cx${compact ? ".compact" : ""}`, {},
+      h("div.cx-how", {}, h("span.cx-how-label", { text: t("connect.how") }), this.method.el),
+      list, this.results, this.message, this.disconnect);
+    this.showMethod();
+  }
+
+  // only the picked method's row; picked = the user's last click, else the CU in use, else Bluetooth
+  showMethod(link = {}) {
+    const m = this.picked || (this.rows.has(link.transport) ? link.transport : "ble");
+    this.method.value = m;
+    for (const [transport, row] of this.rows) toggle(row.el, "hidden", transport !== m);
   }
 
   makeRow(opt) {
@@ -66,6 +78,7 @@ export class ConnectChooser {
     const sig = `${link.transport}|${link.state}|${this.busy}`;
     if (sig === this.sig) return;
     this.sig = sig;
+    this.showMethod(link);
     for (const [transport, row] of this.rows) {
       const current = link.transport === transport;
       toggle(row.el, "on", current);

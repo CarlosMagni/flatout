@@ -42,6 +42,9 @@ const GARAGE_KEY = "racelab.garage";
 
 // ------------------------------------------------------------ small helpers
 
+// a Bluetooth serial port (macOS: "bt:<address>", or an RFCOMM /dev entry), else a cable
+const isBluetoothPort = (p) => /^bt:/.test(p.device) || /bluetooth|rfcomm|wireless/i.test(`${p.device} ${p.label}`);
+
 // a titled block inside the folded Advanced options panel
 const advBlock = (title, body) => h("div.adv-block", {}, h("div.panel-head", {}, h("h2", { text: title })), body);
 
@@ -83,7 +86,7 @@ export class SystemView {
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
         h("div.sys-col", {}, this.connPanel, this.buttonsPanel, this.updatePanel),
-        h("div.sys-col", {}, this.botsPanel, this.fwPanel.el)),
+        h("div.sys-col", {}, this.ifacePanel, this.fwPanel.el)),
       this.logPanel,
       this.foot));
 
@@ -140,12 +143,12 @@ export class SystemView {
       h("div.eyebrow.sys-sub", { text: t("sys.change_cu") }), this.chooser.el]);
     const sourceRow = kv(t("sys.source.used"));
     sourceRow.value.append(this.sourceNow);
-    // one block for the bots' hardware: where their throttle goes out, and the controller interface
-    this.botsPanel = panel(t("sys.bots_panel"), [
-      h("p.note.sys-lead", { text: t("sys.source.note") }),
-      h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row),
-      h("div.ext-sub", {}, h("h3", { text: t("sys.iface.eyebrow") }), this.ifaceBox)]);
-    this.botsPanel.querySelector("dd").append(this.sourceSel.el);
+    // the bots box, and below it the choice it is about: what the bots' throttle goes through
+    const sourceList = h("dl.kv-list", {}, kv(t("sys.source.choice")).row, rows.bots.row, sourceRow.row);
+    this.ifacePanel = panel(t("sys.iface.panel"), [this.ifaceBox,
+      h("div.ext-sub", {}, h("h3", { text: t("sys.bots_panel") }), h("p.note", { text: t("sys.source.note") }), sourceList)]);
+    this.botsPanel = this.ifacePanel;  // the source row lives in it
+    sourceList.querySelector("dd").append(this.sourceSel.el);
   }
 
   // the controller interface (racelab/drive/, docs/controller-interface.md): hardware on a controller
@@ -156,11 +159,15 @@ export class SystemView {
     this.ifaceReport = h("div.cx-desc.mono.faint.hidden");
     this.ifaceResults = h("div.cx-results.hidden");
     this.ifaceRemove = h("button.btn.ghost.sm.hidden", { type: "button", onclick: () => this.setInterface("") }, t("sys.iface.remove"));
-    this.ifaceScan = h("button.btn", { type: "button", onclick: () => this.scanInterface() }, t("connect.search_ports"));
+    this.ifaceScan = h("button.btn", { type: "button", onclick: () => this.scanInterface() }, t("connect.search"));
+    // how the box reaches the computer: USB cable or Bluetooth (the search lists only that kind)
+    this.ifaceMethod = Choice([{ value: "usb", label: t("sys.iface.usb") }, { value: "bt", label: t("sys.iface.bt") }],
+      { label: t("connect.how"), onChange: () => toggle(this.ifaceResults, "hidden", true) });
     this.ifaceBox = h("div.cx.compact", {},
+      h("p.note.sys-lead", { text: t("sys.iface.text") }),
+      h("div.cx-how", {}, h("span.cx-how-label", { text: t("sys.iface.how") }), this.ifaceMethod.el),
       h("div.cx-list", {}, h("div.cx-row", {},
-        h("div.cx-text", {}, h("div.cx-title", {}, t("sys.iface.title"), this.ifaceChip),
-          h("div.cx-desc", { text: t("sys.iface.text") }), this.ifaceDevice, this.ifaceReport),
+        h("div.cx-text", {}, h("div.cx-title", {}, t("sys.iface.state"), this.ifaceChip), this.ifaceDevice, this.ifaceReport),
         h("div.cx-actions", {}, this.ifaceScan, this.ifaceRemove))),
       this.ifaceResults);
   }
@@ -174,6 +181,7 @@ export class SystemView {
       if (this.ifaceChip.className !== cls) this.ifaceChip.className = cls;
       setText(this.ifaceChip, t(`sys.iface.state_${state}`));
     }
+    if (device) this.ifaceMethod.value = isBluetoothPort({ device, label: "" }) ? "bt" : "usb";  // the box in use
     setText(this.ifaceDevice, device ? device + (link.interface_error ? ` · ${link.interface_error}` : "") : t("sys.iface.none"));
     toggle(this.ifaceDevice, "mono", !!device);
     toggle(this.ifaceRemove, "hidden", !device);
@@ -191,13 +199,15 @@ export class SystemView {
     try {
       const res = await request("interface.scan", {});
       const bt = h("div.cx-results");
-      this.ifaceResults.replaceChildren(...(res.ports.length
-        ? res.ports.map((p) => h("div.cx-device", {},
+      const wantBt = this.ifaceMethod.value === "bt";
+      const ports = res.ports.filter((p) => isBluetoothPort(p) === wantBt);
+      this.ifaceResults.replaceChildren(...(ports.length
+        ? ports.map((p) => h("div.cx-device", {},
           h("div", {}, h("div", { text: p.label }), h("div.mono.faint", { text: p.device })),
           h("button.btn.primary.sm", { type: "button", onclick: () => this.setInterface(p.device) }, t("sys.iface.use"))))
-        : [h("p.faint", { text: t(res.pairing ? "sys.iface.no_ports_pairing" : "sys.iface.no_ports") })]), bt);
-      // modules in range not paired yet: RaceLab pairs them itself (macOS, blueutil)
-      if (res.pairing) {
+        : [h("p.faint", { text: t(wantBt ? (res.pairing ? "sys.iface.no_ports_pairing" : "sys.iface.no_bt") : "sys.iface.no_ports") })]), bt);
+      // Bluetooth: modules in range not paired yet, RaceLab pairs them itself (macOS, blueutil)
+      if (wantBt && res.pairing) {
         bt.replaceChildren(h("p.faint", { text: t("sys.iface.bt_scanning") }));
         const found = await request("interface.bt_scan", {}, 45000);
         bt.replaceChildren(...(found.devices.length
@@ -283,8 +293,11 @@ export class SystemView {
     toggle(this.simBox, "hidden", !sim || !advanced); // watchdog test of the bots
     // bots source, controller interface: with the Bots extension on, and also whenever the CU cannot
     // take bots itself (hardware 8): the interface is then the way to get them
-    const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device;
-    toggle(this.botsPanel, "hidden", !ifaceUseful);
+    // shown with bots on, on a CU that cannot take bots alone, with a box set, or a source not on Automatic
+    // (so a forced choice can always be undone)
+    const ifaceUseful = advanced || link.bots_supported === false || !!link.interface_device
+      || (link.bot_source && link.bot_source !== "auto");
+    toggle(this.ifacePanel, "hidden", !ifaceUseful);
     if (state) this.chooser.update(state);
     if (link.bot_source) this.sourceSel.value = link.bot_source;
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));

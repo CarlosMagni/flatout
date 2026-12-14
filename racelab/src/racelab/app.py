@@ -513,6 +513,12 @@ class RaceLabApp:
 
     def _link_log(self, msg: LinkState) -> None:
         if msg.state == "connected":
+            if self.cfg.connection.bot_source == "interface" and self.interface is None:
+                # forced to the controller interface, none set: the box is missing, not the CU's ability
+                self._log("info", f"CU connected ({self.link_info['transport']}, v{msg.version}) — bots wait for "
+                          "the controller interface (none set)", "cu_connected.no_iface",
+                          transport=self.link_info["transport"], version=msg.version)
+                return
             how = {"C": "bots ready (the CU as it is, no firmware update needed)",
                    "E": "bots ready (through the Carrera Bluetooth module, ~8 updates/s)",
                    "B": "bots ready (bot firmware module)",
