@@ -177,6 +177,10 @@ export class FirmwarePanel {
     this.state = state;
     const fw = state.firmware || { state: "idle" };
     const link = state.link || {};
+    if ((link.version ?? null) !== (this.listedFor ?? null)) {  // the list holds only the images this CU takes
+      this.listedFor = link.version ?? null;
+      if (this.images) this.load();
+    }
     const sig = JSON.stringify([fw, link.state, link.version, link.bot_module, state.session?.state, this.selected]);
     if (!force && sig === this.sig) return;
     this.sig = sig;

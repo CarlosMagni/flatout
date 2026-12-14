@@ -24,7 +24,7 @@ from .bots.manager import BotManager
 from .bots.reference import ReferenceRecorder, ReferenceStore
 from .bots.profiles import META, PROFILE_LABELS, PROFILES, load_extensions
 from .config import BOT_SOURCES, DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
-from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, missing_images
+from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, image_fits, missing_images
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
 from .events import (
@@ -1380,7 +1380,11 @@ class RaceLabApp:
         self._log("warn", f"Virtual CU: simulated link drop ({seconds:.0f} s)", "sim_drop", seconds=f"{seconds:.0f}")
 
     def _op_fw_images(self, args, client):
-        return [i.info() for i in self.firmware_lib.images()]
+        """The images this CU takes (hardware 5 / 8, see image_fits); all of them when the CU's version is
+        unknown (recovery) or with {"all": true}. Each carries `fits` (None: version unknown)."""
+        version = self.link_info.get("version")
+        infos = [{**i.info(), "fits": image_fits(i.hardware, version)} for i in self.firmware_lib.images()]
+        return infos if args.get("all") is True else [i for i in infos if i["fits"] is not False]
 
     def _op_fw_status(self, args, client):
         return self.fw.status()

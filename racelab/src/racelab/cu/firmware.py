@@ -77,6 +77,15 @@ def custom_hw8(version: str | None) -> bool:
     """A hardware 8 CU running firmware/hw8 (version 8400 and up), not the stock 8339."""
     return (bool(version) and version[:1] == "8" and version[1:4].isdigit()
             and int(version[1:4]) >= CUSTOM_HW8_FROM)
+def image_fits(hardware: str, version: str | None) -> bool | None:
+    """Whether a CU answering `version` takes an image for `hardware` ("5" or "8"); None when the version
+    is unknown (CU not connected, or stuck in its bootloader: the recovery flash needs every image).
+    Hardware 8 images only go to a CU already on firmware/hw8 (8400+): the stock 8339 has no update path."""
+    if not version:
+        return None
+    return custom_hw8(version) if hardware == "8" else version.startswith("5")
+
+
 _HMF_MUL, _HMF_K0 = 0xC5, 0x38
 _HMF_MUL_INV = pow(_HMF_MUL, -1, 0x10000)
 
@@ -168,7 +177,18 @@ class FirmwareImage:
 
     @property
     def label(self) -> str:
-        return self.known.label if self.known else Path(self.name).stem
+        """Readable name: the manifest's for a known image; else the file name without the digest prefix
+        the library adds ("0196cc76-hw8-8400-shortfix.HMF" -> "Hardware 8 firmware 8400 · shortfix")."""
+        if self.known:
+            return self.known.label
+        stem = Path(self.name).stem
+        head, _, rest = stem.partition("-")
+        if len(head) == 8 and all(c in "0123456789abcdef" for c in head) and rest:
+            stem = rest
+        parts = stem.split("-")
+        if parts[0].lower() == "hw8" and len(parts) > 1:
+            return " · ".join(["Hardware 8 firmware " + parts[1]] + (["-".join(parts[2:])] if len(parts) > 2 else []))
+        return stem
 
     def info(self) -> dict:
         known = self.known
@@ -318,8 +338,7 @@ class FirmwareUpdate:
         # "8339" (stock hardware 8) has no known update path: only a CU already running firmware/hw8
         # (8400+) takes its images; a hardware 5 image on it (or the reverse) would land on the wrong
         # memory map
-        fits = custom_hw8(version) if image.hardware == "8" else version.startswith("5")
-        if not recovery and not fits:
+        if not recovery and not image_fits(image.hardware, version):
             target = ("the custom hardware 8 firmware (version 8400 and up)" if image.hardware == "8"
                       else "hardware 5")
             raise OpError(f"this CU is hardware {version[:1] or '?'} (version {version or 'unknown'}): "

@@ -16,7 +16,7 @@ from racelab.app import RaceLabApp
 from racelab.config import Config, SimConfig
 from racelab.cu import link as link_mod
 from racelab.cu import firmware as firmware_mod
-from racelab.cu.firmware import (KNOWN_IMAGES, PROJECT_FIRMWARE_DIR, VERIFY_TIMEOUT_S, FirmwareLibrary,
+from racelab.cu.firmware import (KNOWN_IMAGES, image_fits, PROJECT_FIRMWARE_DIR, VERIFY_TIMEOUT_S, FirmwareLibrary,
                                  FirmwareUpdate, ImageError, KnownImage, parse_hmf)
 from racelab.cu.unit import RaceControlUnit
 from racelab.errors import OpError
@@ -510,3 +510,28 @@ def test_upload_endpoint(tmp_path):
             await client.close()
 
     run(main())
+
+
+def test_image_fits_and_readable_names(update):
+    assert image_fits("5", "5339") and not image_fits("8", "5339")
+    assert image_fits("8", "8400") and not image_fits("5", "8400") and not image_fits("8", "8339")
+    assert image_fits("8", None) is None and image_fits("5", "") is None
+    hw8 = update.library.add(hw8_image(), "hw8-8400-shortfix.HMF")
+    assert hw8.name.endswith("-hw8-8400-shortfix.HMF") and hw8.label == "Hardware 8 firmware 8400 · shortfix"
+    assert update.library.add(hw8_image(), "my-own.HMF").label == "my-own"
+
+
+def test_images_op_lists_only_what_the_cu_takes(tmp_path):
+    from types import SimpleNamespace
+    lib = FirmwareLibrary(tmp_path / "up", project_dir=tmp_path / "none")
+    lib.add(synthetic_hmf(), "v5.HMF")
+    lib.add(hw8_image(), "hw8-8400-x.HMF")
+    fake = SimpleNamespace(firmware_lib=lib, link_info={"version": "5339"})
+    op = RaceLabApp._op_fw_images
+    assert [i["hardware"] for i in op(fake, {}, None)] == ["5"]
+    fake.link_info["version"] = "8400"
+    assert [i["hardware"] for i in op(fake, {}, None)] == ["8"]
+    fake.link_info["version"] = None
+    assert sorted(i["hardware"] for i in op(fake, {}, None)) == ["5", "8"]
+    fake.link_info["version"] = "5339"
+    assert len(op(fake, {"all": True}, None)) == 2
