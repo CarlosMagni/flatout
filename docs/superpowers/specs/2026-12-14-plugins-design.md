@@ -202,8 +202,8 @@ Moves to **`addons/bots`** (plugin `bots`, `run.python`, `web`):
   skipped, the app still routes. STOP and Escape stay in `app.js` / `views/screen.js` (core), never in a slot.
 - **Discovery** reads `REPO/*/plugin.json` and `REPO/addons/*/plugin.json`; only folders holding a
   manifest are plugins. A malformed manifest is skipped and logged, never fatal.
-- **Owner, open:** are the bots installed by default (as today, `install.py`) or downloaded the first
-  time they are switched on (one small download + an automatic restart)?
+- **Owner (2026-12-14): the bots are a plugin like the others**: `install.py` no longer installs
+  `addons/bots`; the first switch-on downloads it, then RaceLab restarts with the bots on.
 
 ## Left to the builder
 
