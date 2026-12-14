@@ -9,6 +9,8 @@ import { request, store } from "../store.js";
 const ALERT_KINDS = new Set(["error", "stop"]);
 export function toast(text, kind = "info", ms = 3200) {
   const box = document.getElementById("toasts");
+  // the same message already on screen: not stacked again (a burst of identical errors reads as one)
+  if ([...box.children].some((c) => c.textContent === text)) return;
   const alert = ALERT_KINDS.has(kind);
   const el = h(`div.toast.${kind}`, { text, role: alert ? "alert" : null });
   box.append(el);

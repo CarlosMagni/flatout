@@ -470,7 +470,10 @@ class BotCard {
     document.addEventListener("visibilitychange", this._hide);
     this.carno = h("span.carno");
     this.name = h("span.name");
-    this.toggle = Toggle(false, (on) => run("drivers.update", { drivers: [{ slot, driven_by: on ? "bot" : "human" }] }).catch(() => {}));
+    this.toggle = Toggle(false, (on) => {
+      if (!on) { this.stopKeepalive(); this.held = 0; this.queued = null; }  // no resend racing the hand-back
+      run("drivers.update", { drivers: [{ slot, driven_by: on ? "bot" : "human" }] }).catch(() => {});
+    });
     this.seg = Segmented(DRIVER_OPTS, "profile", (v) => this.setDriver(v));
     this.fader = Fader({ onChange: (v) => this.sendThrottle(v), limit: store.meta?.safety?.confirm_throttle_above ?? 12 });
     this.gasValue = document.createTextNode("–");
@@ -511,6 +514,10 @@ class BotCard {
     const isBot = state.driven_by?.[this.slot] === "bot";
     const locked = !IDLE_STATES.has(state.session?.state); // the setting is locked while a session runs
     this.seg.set(driver || "profile");
+    // "external program": only shown while one drives this car (an agent takes the slot itself)
+    toggle(this.seg.buttons.find((b) => b.dataset.value === "api"), "hidden", driver !== "api");
+    // left manual (another mode, car off, bots off): stop the slider's resend at once, nothing more goes out
+    if (driver !== "manual") { this.stopKeepalive(); this.held = 0; this.queued = null; }
     toggle(this.seg.el, "dim-off", !driver);
     this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || !isBot));
     const enabled = car?.enabled !== false;
@@ -581,6 +588,7 @@ class BotCard {
   }
 
   sendThrottle(v) {
+    if (this.bot?.driver !== "manual") return;  // the slot was handed back: the server would refuse it
     this.held = v;
     if (v > 0) {
       this.keepalive ||= setInterval(() => {
@@ -591,17 +599,23 @@ class BotCard {
       this.stopKeepalive();
       this.queued = null;
       // a 0 never waits behind a stalled request
-      request("bot.throttle", { slot: this.slot, value: 0 }).catch((e) => toast(e.message, "error"));
+      request("bot.throttle", { slot: this.slot, value: 0 }).catch((e) => this.throttleError(e));
       return;
     }
     if (this.inflight) { this.queued = v; return; }
     this.inflight = true;
     request("bot.throttle", { slot: this.slot, value: v })
-      .catch((e) => toast(e.message, "error"))
+      .catch((e) => this.throttleError(e))
       .finally(() => {
         this.inflight = false;
         if (this.queued != null) { const q = this.queued; this.queued = null; this.sendThrottle(q); }
       });
+  }
+
+  // a refusal that only says the car was handed back meanwhile is not an error for the user
+  throttleError(e) {
+    if (!this.held || this.bot?.driver !== "manual") return;
+    toast(e.message, "error");
   }
 
   async toggleUnlock() {
