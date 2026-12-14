@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
+# "advanced_only": a type the bots plugin brings (its register(api) -> api.session_types): listed in `meta` and
+# accepted by race.setup only while a plugin that brings it is on. The engine logic stays here.
 SESSION_TYPES: dict[str, dict[str, Any]] = {
     "practice": {
         "label": "Practice",

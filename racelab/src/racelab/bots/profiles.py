@@ -421,8 +421,7 @@ PROFILE_LABELS = {
 }
 
 # Extensions (the "racelab.bots" entry point group, e.g. addons/bots: the race brain, its pilots, the learning)
-# add their profile kinds to PROFILES / PROFILE_LABELS when imported, and what the UI should list to META.
-META: dict[str, Callable[[], Any]] = {}
+# add their profile kinds to PROFILES / PROFILE_LABELS when imported (their ops and meta: their register(api)).
 _loaded = False
 
 

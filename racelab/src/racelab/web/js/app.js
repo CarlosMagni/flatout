@@ -129,6 +129,7 @@ const SPACE_OPS = { grid: "race.start", running: "race.pause", paused: "race.res
 const SPACE_QUIET_MS = 2000;
 let sessionState = null;
 let sessionChangedAt = -Infinity;
+let metaPending = false; // a meta refresh in flight (the mode changed)
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== " " || ev.repeat || !(current instanceof RaceView || current instanceof ScreenView)) return;
   if (ev.target.closest("input, textarea, select, button, a, summary, [tabindex], .fader") || document.querySelector(".drawer, .modal")) return;
@@ -157,6 +158,11 @@ onState((state) => {
     sessionState = sess;
   }
   updateTopbar(state);
+  // bots on/off: meta's plugin parts (pilots, rival / training) follow the mode
+  if (state && store.meta && state.mode !== store.meta.mode && !metaPending) {
+    metaPending = true;
+    refreshMeta().catch(() => {}).finally(() => { metaPending = false; });
+  }
   if (state) hub.setPaused(!!state.estop);
   if (state) current?.update?.(state);
 });

@@ -23,7 +23,7 @@ from . import __version__, update
 from .bots.learned import LearnedStore
 from .bots.manager import BotManager
 from .bots.reference import ReferenceRecorder, ReferenceStore
-from .bots.profiles import META, PROFILE_LABELS, PROFILES, load_extensions
+from .bots.profiles import PROFILE_LABELS, PROFILES, load_extensions
 from .config import BOT_SOURCES, DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
 from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_images, can_build, image_fits, missing_images
 from .cu.link import CULink
@@ -648,24 +648,6 @@ class RaceLabApp:
             except OSError as e:
                 logger.warning("reference lap not saved: %s", e)
 
-    def _references(self) -> dict[str, Any]:
-        return {"layout": self.cfg.layout, "record": self.cfg.record_references, "references": self.refs.list()}
-
-    def _op_ai_references(self, args, client):
-        """The reference laps of the layout in use (driver, lap ms, date) and the recording setting."""
-        return self._references()
-
-    def _op_ai_reference_delete(self, args, client):
-        if not self.refs.delete(str(args["driver"])):
-            raise OpError("no reference lap for this driver on this layout")
-        return self._references()
-
-    def _op_ai_record(self, args, client):
-        """Record the people's laps as references, or not (saved like the other settings)."""
-        self.cfg.record_references = bool(args.get("on"))
-        self._save()
-        return self._references()
-
     # ------------------------------------------------------------ state
 
     def snapshot(self) -> dict[str, Any]:
@@ -742,7 +724,6 @@ class RaceLabApp:
             "session": self.engine.settings.to_dict(),
             "profiles": {k: {"label": PROFILE_LABELS[k], "defaults": PROFILES[k]().to_dict()}
                          for k in PROFILES},
-            "pilots": META["pilots"]() if "pilots" in META else [],  # race brain (bots extension): its driving models
             "extensions": {"bots": "bots" in load_extensions()},
             "plugins": [m.texts(self.plugins.installed[pid]) for pid, m in self.plugins.manifests.items()],  # idempotent; shown read-only in System
             "buttons": list(BUTTONS),
@@ -790,7 +771,8 @@ class RaceLabApp:
         fn = self.ops.get(op)
         if fn is None:
             raise OpError(f"unknown command: {op}")
-        if op.startswith(("bot.", "console.")) and self.mode != "advanced":
+        # a plugin's ops (bot.profile...) answer "<id> is off" themselves
+        if op.startswith(("bot.", "console.")) and op in self._ops and self.mode != "advanced":
             raise OpError("available in advanced mode only")
         if self.fw.busy and op not in FIRMWARE_SAFE_OPS:
             raise OpError("firmware update in progress: wait until it finishes")
@@ -892,10 +874,10 @@ class RaceLabApp:
     # race.*
     def _op_setup(self, args, client):
         settings = SessionSettings.from_dict(args.get("settings", args))
-        if SESSION_TYPES[settings.type]["advanced_only"] and self.mode != "advanced":
-            raise OpError("this session type requires advanced mode")
-        if owner := self._off_session_types().get(settings.type):
-            raise OpError(f"this session type needs the {owner} plugin, which is off")
+        off = self._off_session_types()
+        if settings.type in off:
+            raise OpError(f"this session type needs the {off[settings.type]} plugin, which is off" if off[settings.type]
+                          else "this session type needs a plugin that is not installed")
         self.engine.configure(settings)
         if settings.type == "rival":
             self._setup_rival(settings)
@@ -1198,18 +1180,6 @@ class RaceLabApp:
 
     def _op_bot_lane(self, args, client):
         self.bots.lane(int(args["slot"]))
-
-    def _op_bot_brain(self, args, client):
-        self.bots.brain_request(int(args["slot"]), str(args.get("request", "")))
-
-    def _op_bot_params(self, args, client):
-        return self.bots.set_params(int(args["slot"]), args["params"])
-
-    def _op_bot_profile(self, args, client):
-        result = self.bots.set_profile(int(args["slot"]), args["profile"])
-        self.cfg.bots = self.bots.dump_profiles()
-        self._save()
-        return result
 
     def _op_bot_claim(self, args, client):
         self._require_bot(int(args["slot"]))
@@ -1624,7 +1594,7 @@ class RaceLabApp:
                 continue
             try:
                 register = getattr(importlib.import_module(m.python), "register", None)
-                if register is None:  # nothing to add (e.g. racelab_bots before it moves its ops)
+                if register is None:  # nothing to add
                     continue
                 api = PluginAPI(self, pid)
                 register(api)
@@ -1655,9 +1625,12 @@ class RaceLabApp:
                         logger.exception("plugin %s: %s %s", api.id, kind, key)
         return out
 
-    def _off_session_types(self) -> dict[str, str]:
-        """Session type -> the plugin that brings it, while that plugin is off."""
-        return {t: api.id for api in self.plugin_apis.values() if not api.on for t in api.types}
+    def _off_session_types(self) -> dict[str, str | None]:
+        """Session type -> the plugin that brings it, while that plugin is off; None for a plugin's type
+        (`advanced_only`: rival, training) that no loaded plugin brings."""
+        claimed = {t for api in self.plugin_apis.values() for t in api.types}
+        off: dict[str, str | None] = {t: None for t, v in SESSION_TYPES.items() if v["advanced_only"] and t not in claimed}
+        return off | {t: api.id for api in self.plugin_apis.values() if not api.on for t in api.types}
 
     def _start_plugin(self, pid: str) -> None:
         try:
@@ -1769,9 +1742,6 @@ class RaceLabApp:
         "assembler.build": _op_assembler_build,
         "assembler.save": _op_assembler_save,
         "assembler.delete": _op_assembler_delete,
-        "ai.references": _op_ai_references,
-        "ai.reference.delete": _op_ai_reference_delete,
-        "ai.record": _op_ai_record,
         "records.get": _op_records,
         "records.exclude": _op_records_exclude,
         "qualifying.last": _op_last_qualifying,
@@ -1779,11 +1749,8 @@ class RaceLabApp:
         "bot.release": _op_bot_release,
         "bot.throttle": _op_bot_throttle,
         "bot.lane": _op_bot_lane,
-        "bot.profile": _op_bot_profile,
         "bot.learned": lambda self, a, c: self.bots.learned(int(a["slot"])),
         "bot.forget": lambda self, a, c: self.bots.forget(int(a["slot"])),
-        "bot.brain": _op_bot_brain,
-        "bot.params": _op_bot_params,
         "bot.claim": _op_bot_claim,
         "bot.act": _op_bot_act,
         "bot.unclaim": _op_bot_unclaim,

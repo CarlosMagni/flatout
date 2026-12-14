@@ -387,7 +387,7 @@ def test_register_adds_ops_only_while_on(tmp_path, monkeypatch):
             assert (await op(client, "plugin.set", plugin="fake_ops", on=True))["ok"]
             assert (await op(client, "fake.hello")) == {"ok": True, "result": "hello test"}
             assert app.snapshot()["fake"] == {"n": 1} and app.meta()["fake_meta"] == [1, 2]
-            assert entry(app.snapshot()["plugins"], "bots")["error"] is None  # racelab_bots: nothing to register
+            assert entry(app.snapshot()["plugins"], "bots")["error"] is None  # racelab_bots registered too
         finally:
             await stopped(app, client)
 
@@ -442,6 +442,8 @@ def test_plugin_web_route_serves_only_its_folder(tmp_path, monkeypatch):
 def test_session_types_follow_the_plugin(tmp_path, monkeypatch):
     fake_plugins(monkeypatch)
     fake_python_plugin(tmp_path, monkeypatch, "fake_types", "def register(api):\n    api.session_types(['rival'])\n")
+    found = {pid: m for pid, m in app_module.discover_plugins().items() if pid != "bots"}  # the only one bringing rival
+    monkeypatch.setattr(app_module, "discover_plugins", lambda: found)
 
     async def main():
         app, client = await started(make_config(tmp_path))  # advanced: only the plugin's switch is left
@@ -471,6 +473,52 @@ def test_racelab_bots_failing_at_import_leaves_the_race_working(tmp_path, monkey
             assert "practice" in app.meta()["session_types"]
             assert (await op(client, "race.setup", type="practice"))["ok"]
             assert (await op(client, "race.start"))["ok"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_core_runs_without_the_bots_plugin(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+    found = {pid: m for pid, m in plugins.discover().items() if pid != "bots"}
+    monkeypatch.setattr(app_module, "discover_plugins", lambda: found)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            assert (await op(client, "mode.set", mode="advanced"))["result"] == "advanced"
+            assert "rival" not in app.meta()["session_types"] and "training" not in app.meta()["session_types"]
+            assert "pilots" not in app.meta()
+            assert not (await op(client, "race.setup", type="rival"))["ok"]
+            assert (await op(client, "drivers.update", drivers=[{"slot": 1, "driven_by": "bot"}]))["ok"]
+            assert (await op(client, "race.setup", type="practice"))["ok"]
+            assert (await op(client, "race.start"))["ok"]
+            assert (await op(client, "bot.take", slot=1, driver="manual"))["ok"]
+            assert (await op(client, "bot.throttle", slot=1, value=5))["ok"]
+            r = await op(client, "bot.profile", slot=1, profile={"kind": "constant", "value": 10, "ramp_s": 0})
+            assert not r["ok"] and "unknown" in r["error"]
+            assert "bot.profile" not in {o["op"] for o in (await op(client, "ops.list"))["result"]}
+            assert (await op(client, "estop"))["ok"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_the_bots_ops_and_types_follow_the_bots_switch(tmp_path, monkeypatch):
+    fake_plugins(monkeypatch)
+
+    async def main():
+        app, client = await started(make_config(tmp_path, mode="classic"))
+        try:
+            for name in ("bot.profile", "bot.params", "ai.references", "ai.record"):
+                r = await op(client, name, slot=1, profile={"kind": "constant"}, params={})
+                assert r == {"ok": False, "error": "bots is off"}, name
+            assert "rival" not in app.meta()["session_types"] and "pilots" not in app.meta()
+            assert (await op(client, "mode.set", mode="advanced"))["ok"]
+            assert {"rival", "training"} <= set(app.meta()["session_types"]) and "pilots" in app.meta()
+            assert (await op(client, "ai.references"))["ok"]
         finally:
             await stopped(app, client)
 
