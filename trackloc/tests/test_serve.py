@@ -182,7 +182,10 @@ class FakeClient:
 
 def make_serve(tmp_path, *, factory=None, connect=None, card_connect=None, extra=()):
     args = build_parser().parse_args(["serve", "--racelab-url", "ws://127.0.0.1:1/ws", *extra])
-    return Serve(args, "en", tmp_path, camera_factory=factory or (lambda spec: FakeSource()), connect=connect,
+    # a fake RaceLab unless the test gives a real one: the default at :1 is unreachable, and on a slow machine (CI) that error ended the
+    # action before the test looked at it
+    return Serve(args, "en", tmp_path, camera_factory=factory or (lambda spec: FakeSource()),
+                 connect=connect or (None if "--racelab-url" in extra else lambda a: FakeLink()),
                  card_connect=card_connect or (lambda url, token: FakeClient()), card_period=0.05)
 
 
@@ -388,12 +391,12 @@ def test_a_second_action_gets_409_and_stop_works_after_a_reload(tmp_path):
         assert (await post("/api/map", {"confirm": True, "slot": 0}))[0] == 409
         assert (await post("/api/camera", {"camera": None}))[0] == 409  # the camera is in use
         st = await (await client.get("/status")).json()  # "after a reload": all the state is on the server
-        assert st["action"] == "record" and st["status"] == "recording"
+        assert st["action"] == "record" and st["status"] == "recording", (st["error"], st.get("last"))
         code, _ = await post("/api/stop")
         assert code == 200
         await until(lambda: not sv.runner.busy)
         st = await (await client.get("/status")).json()
-        assert st["status"] == "idle" and st["error"] is None and st["last"]["action"] == "record" and st["last"]["stopped"]
+        assert st["status"] == "idle" and st["error"] is None and st["last"]["action"] == "record" and st["last"]["stopped"], (st["error"], st.get("last"))
         assert (tmp_path).exists() and any(p.name.endswith("-record") for p in tmp_path.iterdir())
         assert (await post("/api/record", {}))[0] == 200  # free again
         await post("/api/stop")

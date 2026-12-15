@@ -134,7 +134,7 @@ def test_f_the_live_machinery_logs_what_it_processes_and_replays_identically(sma
                 t, img = payload
                 # a lagging worker or encoder would drop frames (consistently: not logged, not processed);
                 # wait instead, so that the test sees the whole session. FFV1 is slower than real time here.
-                while live.stream._frames_pending >= 3 or rec._q.qsize() > 10:
+                while live.stream._frames_pending >= live.stream.max_backlog or rec._q.qsize() > 10:
                     time.sleep(0.001)
                 live.on_frame(t, t + 0.5 / 30, img)
             else:
