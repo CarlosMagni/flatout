@@ -151,13 +151,18 @@ def update(hub: Hub, node: int, image: bytes, progress=lambda done, total: None)
     _, _, status, _, _ = hub.request(node, _hdr(BEGIN, session) + struct.pack("<I", len(image)) + md5)
     if status:
         raise OtaError(f"begin: {STATUS.get(status, status)}")
-    off = 0
+    off = misses = 0
     while off < len(image):
         chunk = image[off:off + DATA_MAX]
         try:
             _, _, status, nxt, _ = hub.request(node, _hdr(DATA, session) + struct.pack("<I", off) + chunk)
         except OtaError:
-            continue  # the hub already retried 8 times; the node tells where it is on the next answer
+            misses += 1  # each one is ~2 s of hub retries
+            if misses >= 5:
+                raise OtaError(f"node {node} lost at {off}/{len(image)} bytes: it keeps its current firmware, "
+                               "send again") from None
+            continue  # the node tells where it is on the next answer
+        misses = 0
         if status not in (0, 3):
             raise OtaError(f"at {off}: {STATUS.get(status, status)}")
         off = nxt
@@ -233,8 +238,10 @@ def main(argv: list[str] | None = None) -> int:
         if a.list or (a.node is None):
             time.sleep(2.5)  # one hello period
             for nid, (mac, info) in sorted(hub.nodes().items()):
-                print(f"node {nid}  {mac}  built {info.get('built', '?')}  elf {info.get('elf', '?')}  "
-                      f"{info.get('part', '?')} {info.get('state', '?')}  tx {info.get('tx', '?')} dBm")
+                seen = int(info.get("seen", 0)) / 1000
+                print(f"node {nid}  {mac}  {'online' if seen < 5 else f'last seen {seen:.0f} s ago'}  "
+                      f"built {info.get('built', '?')}  elf {info.get('elf', '?')}  {info.get('part', '?')} "
+                      f"{info.get('state', '?')}  tx {info.get('tx', '?')} dBm")
             return 0
         try:
             if a.tx_power is not None:

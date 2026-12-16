@@ -33,10 +33,13 @@ flashed with `pio run -t upload`, like any board.
 
 | What can go wrong | What happens | Checked on two ESP32-C3, 2026-12-16 |
 |---|---|---|
-| Power cut or link lost during the transfer | The image goes to the other flash slot; the running one is not touched. The node keeps running, then boots its old firmware. Send again. | cut at 255 kB of 756: old firmware, retry OK |
+| Power cut or link lost during the transfer | The image goes to the other flash slot; the running one is not touched: the node boots its old firmware. The tool gives up after ~10 s of silence and says so. Send again. | node restarted at 255 kB of 756: old firmware, retry OK; node silent at 126 kB: tool stopped after 10 s, node still on its old firmware |
 | An image that breaks the radio | A new image must be confirmed by the hub (the tool's query) within 30 s of its first boot, else the bootloader goes back to the previous one by itself. | an image that cannot hear the hub (car node built with `-DOTA_TEST_DEAF`): back on the old one after 30 s |
 | An image for another kind of device | Each image carries a marker of its kind (`RLROLE=imu-node;`, `RLROLE=cu-node;`): a node refuses an image without its own. The tool says it before sending. | a CU-marked image refused by a car |
 | A damaged image | MD5 of the whole image, checked before the slot is switched. | wrong MD5 refused |
+
+Two cars with the same id (both USB-flashed with the default `NODE_ID=1`) share one entry in the hub, which
+cannot tell them apart: give each car its own `NODE_ID` at its USB flash.
 
 Not protected: anyone with an ESP32 and this protocol within radio range could send a valid image. The
 network is a private bench network (the design's non-goal: no encryption); revisit if it ever leaves the house.
@@ -67,7 +70,7 @@ runs exactly the image it sent).
 
 Hub serial lines (USB, among the `I,`/`H,` IMU lines): the computer sends `O,<node>,<hex packet>`, the hub
 answers `O,<node>,<hex reply>`, `O,<node>,timeout` or `O,<node>,unknown`; `O,?` lists the nodes heard
-(`O,node,<id>,<mac>,<info>` lines, then `O,end`).
+(`O,node,<id>,<mac>,seen=<ms since its last packet> <info>` lines, then `O,end`).
 
 ## Adding it to a firmware
 

@@ -28,6 +28,7 @@ static volatile uint32_t head = 0, tail = 0;
 // Each node's MAC, learnt from its packets: the update relay talks to it by id (0 = the CU, 1..8 = cars).
 static uint8_t node_mac[9][6];
 static volatile bool node_known[9];
+static volatile uint32_t node_seen[9];  // millis() of its last packet
 static char node_info[9][sizeof(OtaReply::info)];  // its last hello: version, update state
 // The update reply being waited for (one at a time: the host sends the next request after it).
 static uint8_t ota_reply[sizeof(OtaReply)];
@@ -51,6 +52,7 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
       memcpy(node_info[id], r->info, n);
       node_info[id][n] = 0;
       node_known[id] = true;
+      node_seen[id] = millis();
     }
     if (r->h.session == 0) return;  // a hello, not an answer
     if (ota_reply_len == 0) {  // a longer reply (newer node) is cut: status and offset come first
@@ -63,6 +65,7 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   if (len != sizeof(Packet) || data[0] != 0xA5 || data[1] < 1 || data[1] > 8) return;
   memcpy(node_mac[data[1]], mac, 6);
   node_known[data[1]] = true;
+  node_seen[data[1]] = millis();
   if (head - tail >= RING) return;
   memcpy(&ring[head % RING], data, sizeof(Packet));
   head = head + 1;
@@ -71,14 +74,15 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
 
 // Host -> hub: "O,<node>,<hex packet>" sends an update packet to that node and waits for its answer:
-// "O,<node>,<hex reply>" or "O,<node>,timeout". "O,?" lists the nodes heard: "O,node,<id>,<mac>".
+// "O,<node>,<hex reply>" or "O,<node>,timeout". "O,?" lists the nodes heard:
+// "O,node,<id>,<mac>,seen=<ms ago> <its info>", then "O,end".
 static void otaCommand(char *line) {
   if (line[2] == '?') {
     for (int i = 0; i <= 8; i++)
       if (node_known[i]) {
         const uint8_t *m = node_mac[i];
-        Serial.printf("O,node,%d,%02x:%02x:%02x:%02x:%02x:%02x,%s\n", i, m[0], m[1], m[2], m[3], m[4], m[5],
-                      node_info[i]);
+        Serial.printf("O,node,%d,%02x:%02x:%02x:%02x:%02x:%02x,seen=%lu %s\n", i, m[0], m[1], m[2], m[3], m[4],
+                      m[5], (unsigned long)(millis() - node_seen[i]), node_info[i]);
       }
     Serial.println("O,end");
     return;
