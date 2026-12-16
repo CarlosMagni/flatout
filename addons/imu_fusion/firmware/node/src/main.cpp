@@ -3,12 +3,14 @@
 // over ESP-NOW (broadcast, no pairing) and/or a BLE GATT notify characteristic.
 #include <Arduino.h>
 #include <Wire.h>
+#include <Preferences.h>
 #include "config.h"
 
 #if TRANSPORT & TR_ESPNOW
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <espnow_ota.h>
 #endif
 #if TRANSPORT & TR_BLE
 #include <BLEDevice.h>
@@ -27,6 +29,30 @@ struct __attribute__((packed)) Packet {
 static_assert(sizeof(Packet) == 20, "packet must be 20 bytes");  // ESP32-C3 is little-endian
 
 static uint16_t seq = 0;
+static bool mpu_ok;
+
+// What kind of firmware this is: an update image must carry the same marker (espnow_ota), so a CU node image
+// never lands on a car. `used`: kept in the image even though nothing reads it.
+extern "C" __attribute__((used)) const char RL_ROLE[] = "RLROLE=imu-node;";
+
+// The car's id lives in NVS, so one image fits every car: NODE_ID (config.h) is only the first value, stored at
+// the first boot; the hub can change it (espnow_ota SETID).
+static uint8_t node_id = NODE_ID;
+static uint8_t getId() { return node_id; }
+static void setId(uint8_t id) {
+  Preferences p;
+  p.begin("racelab", false);
+  p.putUChar("id", id);
+  p.end();
+  node_id = id;
+}
+static void loadId() {
+  Preferences p;
+  p.begin("racelab", false);
+  if (p.isKey("id")) node_id = p.getUChar("id", NODE_ID);
+  else p.putUChar("id", NODE_ID);
+  p.end();
+}
 
 // ---- MPU-6050, registers directly ----
 static bool mpuWrite(uint8_t reg, uint8_t val) {
@@ -77,6 +103,14 @@ struct ServerCb : BLEServerCallbacks {
 };
 #endif
 
+#if TRANSPORT & TR_ESPNOW
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) { otaOnRecv(info->src_addr, data, len); }
+#else
+static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { otaOnRecv(mac, data, len); }
+#endif
+#endif
+
 static void transportInit() {
 #if TRANSPORT & TR_ESPNOW
   WiFi.mode(WIFI_STA);
@@ -90,6 +124,10 @@ static void transportInit() {
   p.ifidx = WIFI_IF_STA;
   p.encrypt = false;
   esp_now_add_peer(&p);
+#ifndef OTA_TEST_DEAF  // test build: a firmware that cannot hear the hub must roll back by itself (firmware/esp32/README.md)
+  esp_now_register_recv_cb(onRecv);  // updates from the hub (espnow_ota)
+#endif
+  otaInit(RL_ROLE, getId, setId);
 #endif
 #if TRANSPORT & TR_BLE
   char name[24];
@@ -120,15 +158,23 @@ static void transportSend(const Packet &p) {
 void setup() {
   Serial.begin(115200);
   setCpuFrequencyMhz(80);  // enough for 100 Hz, saves battery
-  while (!mpuInit()) {
-    Serial.println("#mpu init failed, retrying");
-    delay(1000);
-  }
-  transportInit();
-  Serial.printf("#racelab-imu node %d ready\n", NODE_ID);
+  loadId();
+  transportInit();  // first: a node whose sensor is dead can still be updated
+  mpu_ok = mpuInit();
+  Serial.printf("#racelab-imu node %d ready%s\n", node_id, mpu_ok ? "" : ", no sensor yet");
 }
 
 void loop() {
+#if TRANSPORT & TR_ESPNOW
+  otaLoop();
+#endif
+  if (!mpu_ok) {  // no sensor answered at boot: try again every second, keep the radio side alive
+    static uint32_t tryAt;
+    if (millis() - tryAt < 1000) { delay(1); return; }
+    tryAt = millis();
+    mpu_ok = mpuInit();
+    return;
+  }
   static uint32_t next = micros() + READ_PERIOD_US;
   static uint16_t fails = 0;
   static int32_t sa[3], sg[3];  // sums of the readings of the current packet
@@ -160,7 +206,7 @@ void loop() {
   if (n == 0) return;
   Packet p;
   p.magic = 0xA5;
-  p.node = NODE_ID;
+  p.node = node_id;
   p.t_us = t0 + (t - t0) / 2;
   for (int i = 0; i < 3; i++) { p.a[i] = (int16_t)(sa[i] / n); p.g[i] = (int16_t)(sg[i] / n); }
   n = 0;

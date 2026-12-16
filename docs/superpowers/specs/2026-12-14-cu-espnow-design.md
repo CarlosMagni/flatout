@@ -133,9 +133,15 @@ duplicate filtering, 32-byte payload); its ideas kept: discovery beacon, heartbe
 - Hub queue sizes and the CU-first scheduling.
 - How RaceLab and the IMU add-on share the hub port.
 - Baud switch handshake between CU firmware and the CU node (keep 19200 as the fallback).
-- Firmware OTA of the CU node and the hub themselves (USB for now is acceptable).
 
 ## Calls made in this design (owner to check)
+
+- **Every ESP32 node updates over the radio** (owner, 2026-12-16: the CU first, the cars too, no screwdriver).
+  One library for all nodes (`firmware/esp32/lib/espnow_ota`, `firmware/esp32/README.md`): image to the other
+  slot through the hub, MD5 and kind-of-device checked by the node, automatic rollback unless the hub confirms
+  the new image within 30 s; ~50 s for a 756 kB image. Settings that differ per node (car id, radio power) live
+  in the node and change over the radio. The hub stays on USB (`pio run -t upload`). Built and bench-tested on
+  two ESP32-C3 (normal update, power cut mid-transfer, an image that cannot hear the hub, a wrong image).
 
 - **Cars listen too.** At boot a car node listens for the hub's beacon (last channel first, then 1/6/11) before
   sending IMU data; ~0.1 s when the channel is known, up to ~2 s otherwise, with no IMU data meanwhile. It also
