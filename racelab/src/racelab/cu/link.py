@@ -137,6 +137,7 @@ class CULink:
 
         self._ever_connected = False
         self._stats = {"rx": 0, "tx": 0, "bot": 0}
+        self._sense_nib: list[int | None] = [None] * 6  # see _raw
         self._rtt: float | None = None
 
     # ------------------------------------------------------------ lifecycle
@@ -320,6 +321,7 @@ class CULink:
                 self._set_state("lost" if self._ever_connected else "connecting", str(e))
                 self._stop.wait(self._cfg.reconnect_delay)
                 continue
+            self._sense_nib = [None] * 6  # a new CU: no stale senses
             cu = RaceControlUnit(conn, on_message=self._dispatch, on_raw=self._raw,
                                  response_timeout=self._cfg.timeout)
             try:
@@ -716,6 +718,8 @@ class CULink:
     def _raw(self, direction: str, data: bytes) -> None:
         if direction == "tx":
             self._stats["tx"] += 1
+        elif data[:2] == b"?:" and len(data) >= 18 and 0x30 <= data[15] <= 0x35:
+            self._sense_nib[data[15] - 0x30] = data[16] & 15   # hw8 firmware: nibble k of the senses
         if not self.trace:
             return
         noise = data == b"?" if direction == "tx" else data[:2] == b"?:"
@@ -725,7 +729,11 @@ class CULink:
 
     def _publish_stats(self, dt: float) -> None:
         s, self._stats = self._stats, {"rx": 0, "tx": 0, "bot": 0}
+        n = self._sense_nib  # [shunt lo, mid, hi, rail lo, mid, hi]; a stock CU sends "00": never complete
+        full = None not in n
         self._emit(LinkStats(
+            rail_v=round((n[3] | n[4] << 4 | n[5] << 8) * 0.00405, 2) if full else None,
+            track_a=round((n[0] | n[1] << 4 | n[2] << 8) * 0.03545, 2) if full else None,
             rtt_ms=None if self._rtt is None else self._rtt * 1000,
             rx_per_s=s["rx"] / dt,
             tx_per_s=s["tx"] / dt,

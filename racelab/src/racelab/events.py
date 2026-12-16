@@ -84,6 +84,10 @@ class LinkStats:
     tx_per_s: float  # frames sent per second
     bot_tx_per_s: float  # of which B commands
     queue: int  # queued commands
+    # our hw8 firmware (8400+) only: the raw track senses it spreads over the status bytes 15-16, one nibble a
+    # reply (firmware/hw8/app/protocol.c). None on any other CU. Both uncalibrated (firmware/hw8/include/board.h)
+    rail_v: float | None = None  # rail voltage, ~4.05 mV per count (bench 2026-12-14, +-3 %)
+    track_a: float | None = None  # track current, 35.45 mA per count computed, not measured
 
 
 @dataclass(frozen=True)

@@ -757,3 +757,20 @@ def test_bot_source_interface_leaves_the_cu_table_off(make_link):
     assert link.state == "connected" and link.bot_transport is None and link.bots_supported is False
     link2, _ = make_link(FakeCU(bots=True, version=b"5338"), bot_transport="auto", bot_source="cu")
     assert link2.bot_transport == "C"
+
+
+def test_hw8_senses_are_read_from_the_status_nibbles():
+    """Our hw8 firmware sends nibble k of [shunt, rail] in status bytes 15-16; a stock CU never completes them."""
+    from racelab.events import LinkStats
+    events = []
+    link = CULink(lambda: None, transport="sim", device=None, conn_cfg=ConnectionConfig(),
+                  safety=SafetyConfig(), emit=events.append)
+    link._publish_stats(1.0)
+    assert events[-1].rail_v is None and events[-1].track_a is None
+    shunt, rail = 0x01C, 0xB56  # 28 counts ~0.99 A, 2902 counts ~11.75 V
+    for k in range(6):
+        nib = ((shunt if k < 3 else rail) >> (4 * (k % 3))) & 15
+        link._raw("rx", b"?:" + b"0" * 13 + bytes([0x30 + k, 0x30 + nib, 0x30]))
+    link._publish_stats(1.0)
+    st = events[-1]
+    assert isinstance(st, LinkStats) and st.rail_v == 11.75 and st.track_a == 0.99
