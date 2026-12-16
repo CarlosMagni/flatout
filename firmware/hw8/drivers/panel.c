@@ -151,6 +151,8 @@ void panel_init(void)
     gpio_setup(BOARD_LAP_COUNTER, GPIO_IN, GPIO_PULLUP, 0);           /* V339 PB1 pull-up */
     hal_start_pulse(false);
     gpio_setup(BOARD_START_PULSE, GPIO_OUT, GPIO_NOPULL, 0);
+    gpio_write(BOARD_PC_UNIT_AUX, false);                             /* as the 8339 */
+    gpio_setup(BOARD_PC_UNIT_AUX, GPIO_OUT, GPIO_NOPULL, 0);
 
     gpio_write(BOARD_SPEAKER, false);
     gpio_setup(BOARD_SPEAKER, GPIO_OUT, GPIO_NOPULL, 0);

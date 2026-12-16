@@ -146,6 +146,8 @@
 #define BOARD_SPEAKER BOARD_PIN(B, 0)    /* output to the speaker transistor T7 (V339 PD7/OC2), pin 19, both readings.
                                           * Stock 8339 (SWD 2026-12-13): LPTIM1_OUT, 1 kHz 50 % beep */
 #define BOARD_LAP_COUNTER BOARD_NONE     /* lap counter / position tower detect (V339 PB1). TODO: not found; BOARD_NONE = never "connected" */
+#define BOARD_PC_UNIT_AUX BOARD_PIN(A, 0) /* pad 11 -> R17 + R12, PC UNIT side, role unknown: the stock 8339 holds it
+                                          * as an output at 0 (SWD 2026-12-13), so does this firmware (never floating) */
 #define BOARD_START_PULSE BOARD_NONE     /* 150 ms pulse at lights out to the lap counter (V339 PD5). TODO: not found; BOARD_NONE = not sent */
 
 /* ---- added by the drivers -------------------------------------------------------------------- */
