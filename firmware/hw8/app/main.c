@@ -19,6 +19,30 @@ static void play_startup_tune(void)
     hal_beep(0, 0);
 }
 
+#ifdef RAIL_PROBE_AB
+/* Test build for the decoders' whine with headlights on: every 10 s the back channel switches, then beeps
+ * 1x = ours (V339 +2369 us), 2x = the stock 8339's +2408 us, 3x = no back channel at all. */
+void rails_probe_ab(uint16_t t0_us, bool off);
+
+static void probe_ab(uint32_t now)
+{
+    static const struct { uint16_t t0; bool off; } mode[3] = { {2369u, false}, {2408u, false}, {2369u, true} };
+    static uint32_t since;
+    static uint8_t m, beeps;
+    if (now - since >= 10000u) {
+        since = now;
+        m = (uint8_t)((m + 1u) % 3u);
+        rails_probe_ab(mode[m].t0, mode[m].off);
+        beeps = 0;
+    }
+    uint32_t t = now - since;                /* beep k at 400 k ms, 150 ms long */
+    if (beeps <= m && t >= 400u * beeps) {
+        hal_beep(1000, 150);
+        beeps++;
+    }
+}
+#endif
+
 int main(void)
 {
     hal_init();
@@ -26,6 +50,9 @@ int main(void)
     cu_init();
     for (;;) {
         cu_poll(hal_millis());
+#ifdef RAIL_PROBE_AB
+        probe_ab(hal_millis());
+#endif
         hal_watchdog_kick();
     }
 }

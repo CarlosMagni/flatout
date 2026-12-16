@@ -29,6 +29,7 @@ CFLAGS := -mcpu=cortex-m0plus -mthumb -Os -ffunction-sections -fdata-sections -f
 ifeq ($(BOARD_MAPPED),1)
 CFLAGS += -DBOARD_MAPPED
 endif
+CFLAGS += $(EXTRA_CFLAGS)
 LDFLAGS := -mcpu=cortex-m0plus -mthumb -nostdlib -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Llink
 
 APP_SRC := $(wildcard app/*.c) $(wildcard drivers/*.c) startup/startup.c

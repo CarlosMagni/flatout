@@ -38,7 +38,16 @@
 #define CHECK_US 100u                /* word loaded? this long before its start edge, then every 100 us */
 #define GAP_MIN 150u
 #define GAP_MAX 30000u               /* keeps every interval below 2^15 us */
+#ifdef RAIL_PROBE_AB                 /* test build (make EXTRA_CFLAGS=-DRAIL_PROBE_AB): app/main.c switches it */
+static volatile uint16_t probe_t0 = 2369u;
+static volatile bool probe_off;
+void rails_probe_ab(uint16_t t0_us, bool off) { probe_t0 = t0_us; probe_off = off; }
+#define PROBE_T0 probe_t0
+#define PROBE_OFF probe_off
+#else
 #define PROBE_T0 2369u
+#define PROBE_OFF false
+#endif
 #define PROBE_STEP 256u
 #define PROBE_US 40u                 /* V339: 9 conversions of ADC7, ~40-55 us */
 #define PROBE_LAST 14u               /* j of bit 13 */
@@ -129,7 +138,7 @@ void TIM1_CC_IRQHandler(void)
         if (cur.id == 3u)
             ctrl_sync_start();
         probe_bits = 0;
-        probe_j = (cur.listen && track_on && SENSE) ? 0u : PROBE_LAST + 1u;
+        probe_j = (cur.listen && track_on && SENSE && !PROBE_OFF) ? 0u : PROBE_LAST + 1u;
         at = gap_next();
         break;
     case EV_PROBE:                                   /* rail just released */
