@@ -789,3 +789,62 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 }
 .garage-link { margin-top: 12px; justify-self: start; }
 .garage-page .garage-list { margin-top: 4px; }
+/* radio devices (views/radio.js): the drawer of the top-bar chip and the System panel */
+.radio-drawer header .btn { min-height: 44px; }
+.radio-drawer .content { padding: 0; gap: 0; }
+.radio { display: flex; flex-direction: column; gap: 10px; }
+.radio-drawer .radio { gap: 0; }
+.radio-hub { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13px; }
+.radio-drawer .radio-hub { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.radio-list { display: flex; flex-direction: column; gap: 8px; }
+.radio-drawer .radio-list { padding: 10px 12px; }
+.radio-empty { margin: 4px 0; }
+.radio-drawer .radio-empty { padding: 0 20px 12px; }
+.radio-dev { border: 1px solid var(--line); background: var(--raised); border-radius: var(--r-lg); }
+.radio-row {
+  width: 100%; min-height: 64px; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  padding: 10px 12px; background: none; border: 0; text-align: left; border-radius: var(--r-lg); cursor: pointer;
+}
+.radio-row:hover { background: var(--hover); }
+.radio-avatar { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.radio-who { display: flex; flex-direction: column; min-width: 0; }
+.radio-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-state { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.radio-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.radio-sig { display: flex; align-items: center; gap: 6px; }
+.radio-bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+.radio-bars i { width: 4px; background: var(--line-2); border-radius: 1px; }
+.radio-bars i:nth-child(1) { height: 5px; } .radio-bars i:nth-child(2) { height: 9px; } .radio-bars i:nth-child(3) { height: 14px; }
+.radio-bars.b3 i, .radio-bars.b2 i:nth-child(-n+2), .radio-bars.b1 i:nth-child(1) { background: var(--text); }
+.radio-upd.go { color: var(--info); }
+.radio-upd.bad { color: var(--stop); }
+.radio-detail { padding: 2px 14px 14px 60px; font-size: 13px; color: var(--text-2); }
+.radio-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0 0 12px; align-items: center; }
+.radio-kv dt { color: var(--text-3); }
+.radio-kv dd { margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.radio-kv .radio-select { width: auto; min-height: 44px; }
+.radio-edit { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.radio-link { position: relative; background: none; border: 0; padding: 0; color: var(--info); font-size: 13px; text-decoration: underline; cursor: pointer; }
+.radio-link::before { content: ""; position: absolute; inset: -14px -8px; } /* 44 px to the touch */
+.radio-btn { min-height: 44px; }
+.radio-ota { margin: 0 0 12px; font-size: 12px; }
+.radio-progress { margin: 0 0 10px; }
+.radio-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; font-size: 12px; }
+.radio-steps span { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text-3); }
+.radio-steps span.now { color: var(--text); border-color: var(--info); }
+.radio-steps span.done { color: var(--go); border-color: rgba(48, 209, 88, .4); }
+.radio-steps span.done::before { content: "✓ "; } /* done in words too, not by colour alone */
+.radio-bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.radio-bar > i { display: block; height: 100%; width: 0; background: var(--info); transition: width .3s linear; }
+.radio-progress.failed .radio-bar > i { background: var(--stop); }
+.radio-say { margin: 8px 0 0; font-size: 13px; color: var(--text); }
+.radio-safe { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.radio-foot { display: flex; align-items: center; gap: 10px; }
+.radio-foot .note { flex: 1; margin: 0; }
+.radio-drawer .radio-foot { padding: 14px 20px; border-top: 1px solid var(--line); }
+.radio-images { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; font-size: 12.5px; }
+.radio-image-btns { display: flex; gap: 4px; flex-wrap: wrap; }
+.radio-drawer .radio-images { padding: 0 20px 14px; }
+.radio-drawer .radio > .note, .radio-drawer .radio-buildlog { margin: 0 20px 14px; }
+.radio-log { max-height: 200px; overflow: auto; font-size: 11px; white-space: pre-wrap; color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) { .radio-bar > i { transition: none; } }

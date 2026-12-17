@@ -6,6 +6,7 @@ import { onEvent, readJson, request, store, writeJson } from "../store.js";
 import { Choice, Segmented, Stepper, Toggle, confirmModal, copyText, panel, run, toast } from "../ui/components.js";
 import { FirmwarePanel } from "./firmware.js";
 import { ConnectChooser } from "./connect.js";
+import { RadioPanel } from "./radio.js";
 import { mountSlot } from "../plugins.js";
 
 const TRANSPORT = {
@@ -77,6 +78,9 @@ export class SystemView {
     this.buildGarage();
     this.buildConsole();
     this.buildUpdate();
+    // the ESP32 radio devices (views/radio.js), under the CU link: shown once a hub or a device is known
+    this.radio = new RadioPanel();
+    this.radioPanel = panel(t("radio.title"), this.radio.el);
     this.buildLog();
     this.fwPanel = new FirmwarePanel();
     // Advanced options (folded): the firmware panel, then the raw console and the full debug log
@@ -88,7 +92,7 @@ export class SystemView {
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
-        h("div.sys-col", {}, this.connPanel, this.ifacePanel, this.buttonsPanel, this.updatePanel),
+        h("div.sys-col", {}, this.connPanel, this.radioPanel, this.ifacePanel, this.buttonsPanel, this.updatePanel),
         h("div.sys-col", {}, this.botsPanel, pluginPanels, this.fwPanel.el)),
       this.logPanel,
       this.foot));
@@ -609,6 +613,8 @@ export class SystemView {
     this.updateLink(state);
     this.fwPanel.update(state);
     this.slot.update(state);
+    toggle(this.radioPanel, "hidden", !state.radio?.hub && !state.radio?.devices?.length);
+    if (!this.radioPanel.classList.contains("hidden")) this.radio.update(state);
     this.updateUpdate(state.update);
 
     const sess = state.session || {};

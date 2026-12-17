@@ -394,7 +394,7 @@ class Radio:
             if node == 0:
                 raise OpError("node 0 is the CU's: it keeps its number")
             if not isinstance(new_id, int) or isinstance(new_id, bool) or not 1 <= new_id <= 8:
-                raise OpError("id: 1 to 8, one per car")
+                raise OpError("number: 1 to 8, one per car")
             with self.lock:
                 other = next((i for i, o in self.nodes.items() if i == new_id and o["mac"] != n["mac"]), None)
             if other is not None:
@@ -404,7 +404,7 @@ class Radio:
             if not isinstance(tx_power, (int, float)) or isinstance(tx_power, bool) or not 2 <= tx_power <= 21:
                 raise OpError("tx_power: 2 to 21 dBm")
         if new_id is None and tx_power is None:
-            raise OpError("give id or tx_power")
+            raise OpError("give number or tx_power")
 
         def run(relay: _Relay) -> int:
             target = node

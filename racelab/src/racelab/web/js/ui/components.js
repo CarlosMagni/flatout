@@ -300,6 +300,9 @@ export function openDrawer(title, content, actions = []) {
   return close;
 }
 
+// the radio devices' drawer (views/radio.js), for the plugins too (ctx.components): the imu add-on links to it
+export { openRadioDrawer } from "../views/radio.js";
+
 // ------------------------------------------------------------ fields
 
 export function Stepper({ value = 0, min = 0, max = 99, step = 1, onChange, label }) {

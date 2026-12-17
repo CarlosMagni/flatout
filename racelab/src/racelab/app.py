@@ -1526,8 +1526,8 @@ class RaceLabApp:
         return self.radio.update(args["node"], image)
 
     async def _op_radio_set(self, args, client):
-        """Renumber a node (`id`) or set its radio power (`tx_power`, dBm): kept in the node."""
-        fut = self.radio.change(args["node"], new_id=args.get("id"), tx_power=args.get("tx_power"))
+        """Renumber a node (`number`) or set its radio power (`tx_power`, dBm): kept in the node."""
+        fut = self.radio.change(args["node"], new_id=args.get("number"), tx_power=args.get("tx_power"))
         try:
             node = await asyncio.wrap_future(fut)
         except OtaError as e:

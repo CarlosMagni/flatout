@@ -26,6 +26,8 @@
     </nav>
     <div class="topbar-right">
       <a class="link-pill" id="link-pill" href="#/system"><span class="dot"></span><span class="label" data-i18n="topbar.connecting">Connecting…</span></a>
+      <!-- the ESP32 radio devices (views/radio.js): shown while a hub is plugged in, opens their drawer -->
+      <button class="radio-chip hidden" id="radio-chip" type="button" aria-haspopup="dialog" aria-expanded="false"><svg class="radio-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01"/></svg><span class="label"><span class="word"></span><span class="count"></span></span></button>
       <!-- shown while the Bots extension is on; leads to its switch (Settings > Extensions) -->
       <a class="bots-badge hidden" id="bots-badge" href="#/settings" data-i18n="topbar.bots_badge" data-i18n-title="topbar.bots_badge_title">BOTS</a>
       <button class="estop hidden" id="estop" type="button" aria-keyshortcuts="Escape" title="Emergency stop for the bots (Esc)" data-i18n="estop.stop" data-i18n-title="estop.title_static">STOP</button>

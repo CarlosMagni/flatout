@@ -14,6 +14,7 @@ import { ScreenView } from "./views/screen.js";
 import { TrackView } from "./views/track.js";
 import { GarageView } from "./views/garage.js";
 import "./voice.js"; // spoken announcements and "stop stop" (Settings > Voice, this device only)
+import { openRadioDrawer, radioSummary } from "./views/radio.js";
 
 // `ecran` is the former (French) name of the big-screen route, kept for old bookmarks
 const ROUTES = { race: RaceView, setup: SetupView, track: TrackView, garage: GarageView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };
@@ -52,6 +53,10 @@ const pillDot = pill.querySelector(".dot");
 const pillLabel = pill.querySelector(".label");
 const botsBadge = document.getElementById("bots-badge");
 const estopBtn = document.getElementById("estop");
+const radioChip = document.getElementById("radio-chip");
+const radioWord = radioChip.querySelector(".word");
+const radioCount = radioChip.querySelector(".count");
+radioChip.addEventListener("click", () => openRadioDrawer());
 let offlineBanner = null;
 const fwBanner = h("a.fw-banner.hidden", { href: "#/system" });
 document.body.append(fwBanner);
@@ -100,6 +105,18 @@ function updateTopbar(state) {
       : t("topbar.fw_progress", { done: fw.done, total: fw.total }));
   } else if (newVersion) {
     setText(fwBanner, t("topbar.update_available"));
+  }
+
+  // the radio devices: only while a hub is plugged in
+  const radio = state.radio;
+  toggle(radioChip, "hidden", !radio?.hub);
+  if (radio?.hub) {
+    const n = radioSummary(radio);
+    setText(radioWord, t("radio.chip_word"));
+    setText(radioCount, `${n.online}/${n.total}` + (n.updates ? t("radio.chip_upd", { n: n.updates }) : ""));
+    radioChip.setAttribute("aria-label", t("radio.chip_label", n) + (n.updates ? t("radio.chip_label_upd", { n: n.updates }) : ""));
+    toggle(radioChip, "new", n.updates > 0);
+    radioChip.setAttribute("aria-expanded", document.querySelector(".radio-drawer") ? "true" : "false");
   }
 
   const advanced = state.mode === "advanced";

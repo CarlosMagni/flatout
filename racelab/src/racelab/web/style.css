@@ -135,6 +135,21 @@ a { color: inherit; }
   text-decoration: none;
 }
 .link-pill:hover { border-color: var(--line-2); }
+/* the radio devices (views/radio.js): a button, so a 44 px target around a pill-sized look */
+.radio-chip {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; position: relative;
+  border: 1px solid var(--line-2); border-radius: 999px; background: var(--raised);
+  color: var(--text); font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.radio-chip::before { content: ""; position: absolute; inset: -6px -2px; } /* 44 px tall to the touch */
+.radio-chip:hover { border-color: var(--text-3); }
+.radio-chip.new { border-color: var(--info); box-shadow: 0 0 0 3px rgba(106, 169, 255, .15); }
+.radio-icon { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+/* narrower: the chip keeps its figures (never the colour alone), the word and the CU pill's label go */
+@media (max-width: 1200px) {
+  .radio-chip .word { display: none; }
+  .topbar-right:has(.radio-chip:not(.hidden)) .link-pill .label { display: none; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .dot.ok { background: var(--go); box-shadow: 0 0 0 3px rgba(48, 209, 88, .15); }
 .dot.warn { background: var(--caution); }

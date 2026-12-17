@@ -336,7 +336,12 @@ def test_racelab_hands_the_imu_lines_to_its_subscriber_and_runs_the_ops(tmp_path
 
             r = await op(client, "radio.set", node=1, tx_power=12)
             assert r["ok"] and r["result"]["tx_power"] == 12.0 and node.tx == 12.0
-            assert not (await op(client, "radio.set", node=1, id=0))["ok"]
+            assert not (await op(client, "radio.set", node=1, number=0))["ok"]
+            # over the WebSocket too (`id` is the request's own there: the argument is `number`)
+            r = await imu.request("radio.set", node=1, number=4)
+            assert r["node"] == 4 and node.id == 4
+            r = await imu.request("radio.set", node=4, number=1)
+            assert r["node"] == 1
             r = await op(client, "radio.update", node=1)
             assert r["ok"] and r["result"]["stage"] == "queued"
             for _ in range(200):
