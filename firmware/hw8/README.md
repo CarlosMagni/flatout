@@ -40,7 +40,7 @@ Deliberate differences from V339:
 | overcurrent detection | shunt R49 current, and a rail voltage collapse (either cuts) | V339 measures a voltage drop; which hw8 ADC line is the current is not settled |
 | no overcurrent protection (shunt unmapped or uncalibrated) | rails never powered, status phase 10 | never power rails nothing watches |
 | serial receive | PA6 edges captured by TIM3, decoded in software (app and bootloader) | the hw8 receive line is no USART RX pin |
-| status bytes 15-16 | the raw shunt and rail sense samples, one nibble per `?` (`app/protocol.c`) | bring-up: tell the current from the voltage |
+| status bytes 15-16 | one nibble per `?` (`app/protocol.c`): k 0-5 the raw shunt and rail sense samples, k 6-7 each car's lane at its last finish-line crossing (sensor A or B) | RaceLab: `state.link.rail_v` / `track_a`, and the `cu_lane` event the position merger uses |
 | rail clock stall | the app steps anyway after 20 ms; `0`, `?`, `GB` always answered | a pacing bug must never block a firmware update |
 
 ## Layout

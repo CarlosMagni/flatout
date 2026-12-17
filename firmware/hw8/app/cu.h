@@ -59,6 +59,7 @@ typedef struct {                     /* lap timing per address 0..7 (§0.3 car[]
     uint16_t min_gap[3];             /* best sector times (V339 u32, only ever below 0xFFFF) */
     uint16_t laps;
     uint8_t pending;                 /* sector 1..3 of the pending crossing, 0 = none */
+    uint8_t input;                   /* which sensor saw it (0 = A, 1 = B: one per lane on the finish-line track) */
     uint8_t last_sector;             /* 0-based sector of the last crossing */
     uint8_t rank, rank_sent, seen;
 } car_t;
@@ -92,7 +93,8 @@ typedef struct {
     uint8_t fault_timer, fault_pattern;
     uint8_t rail_off, standby_blink, restart;
     uint16_t sense[2];               /* hal_track_senses, latched for the `?` status bytes 15-16 */
-    uint8_t sense_k;                 /* next of their 6 nibbles */
+    uint8_t sense_k;                 /* next of their 8 status nibbles (protocol.c) */
+    uint8_t lane_bits;               /* bit i: sensor B saw car i at its last finish-line crossing (else A) */
     uint16_t idle;
 
     /* rails (§5.1) */

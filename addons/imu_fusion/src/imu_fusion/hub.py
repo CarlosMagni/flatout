@@ -22,6 +22,7 @@ class Hub:
         self.p, self.clock = params, clock
         self.tm: TrackMap | None = None
         self.cars: dict[int, Car] = {}
+        self.cu_lane_score = 0  # see cu_lane
         self.throttle: dict[int, int | None] = {}
         self.health: dict[str, int] = {}
         self.advance_hooks: list[Callable[..., None]] = []
@@ -88,6 +89,7 @@ class Hub:
     def set_map(self, geometry: dict[str, Any] | None) -> str | None:
         """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text."""
         self.cars, self.sector_off = {}, {}
+        self.cu_lane_score = 0  # which lane is the CU's sensor A depends on how the track is laid: learnt again
         self.calib.reset()
         try:
             self.tm = TrackMap(geometry) if geometry else None
@@ -123,6 +125,31 @@ class Hub:
     def crossing(self, slot: int, sector: int, t: float, cu_ts: float | None = None) -> None:
         """A CU crossing (CU sector numbering: 1 = finish line) that reached us at `t`, with the CU's `cu_ts` (ms) if known."""
         self.sources["cu"].crossing(slot, sector, t, cu_ts)
+
+    def cu_lane(self, slot: int, sensor: int) -> None:
+        """The CU's finish-line sensor (0 = A, 1 = B: one per lane) that saw `slot` at its last crossing.
+
+        Which map lane is sensor A is set (`cu_sensor_a_lane`) or learnt: each crossing of a car whose lane the IMU or
+        the camera already knows scores A = lane 0 or A = lane 1; 3 crossings ahead decide. Then each crossing sets
+        the car's lane, IMU or not."""
+        c = self.car(slot)
+        if c is None:
+            return
+        a_lane = self.p.cu_sensor_a_lane
+        if a_lane not in (0, 1):
+            if c.lane_known:
+                self.cu_lane_score += 1 if sensor == c.lane else -1
+            if abs(self.cu_lane_score) < 3:
+                return
+            a_lane = 0 if self.cu_lane_score > 0 else 1
+        c._vote(sensor ^ a_lane, self.p.lane_vote_cu)
+
+    @property
+    def cu_sensor_a(self) -> int | None:
+        """The map lane of the CU's sensor A, if set or learnt yet."""
+        if self.p.cu_sensor_a_lane in (0, 1):
+            return self.p.cu_sensor_a_lane
+        return None if abs(self.cu_lane_score) < 3 else (0 if self.cu_lane_score > 0 else 1)
 
     def camera(self, cars: list[dict[str, Any]], t: float, age_s: float = 0.0) -> None:
         self.sources["camera"].fixes(cars, t, age_s)

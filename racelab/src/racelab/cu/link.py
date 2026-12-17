@@ -34,6 +34,7 @@ from ..events import (
     BotSent,
     FirmwareProgress,
     LinkState,
+    CuLane,
     LinkStats,
     RawFrame,
     StatusMsg,
@@ -138,6 +139,7 @@ class CULink:
         self._ever_connected = False
         self._stats = {"rx": 0, "tx": 0, "bot": 0}
         self._sense_nib: list[int | None] = [None] * 6  # see _raw
+        self._lane_wait: set[int] = set()  # cars that crossed the line since their lane nibble last came (_raw)
         self._rtt: float | None = None
 
     # ------------------------------------------------------------ lifecycle
@@ -714,12 +716,21 @@ class CULink:
                                  msg.display, now))
         elif isinstance(msg, ControlUnit.Timer):
             self._emit(TimerMsg(msg.address, msg.timestamp, msg.sector, now))
+            if msg.sector == 1:
+                self._lane_wait.add(msg.address)
 
     def _raw(self, direction: str, data: bytes) -> None:
         if direction == "tx":
             self._stats["tx"] += 1
-        elif data[:2] == b"?:" and len(data) >= 18 and 0x30 <= data[15] <= 0x35:
-            self._sense_nib[data[15] - 0x30] = data[16] & 15   # hw8 firmware: nibble k of the senses
+        elif data[:2] == b"?:" and len(data) >= 18 and 0x30 <= data[15] <= 0x37:  # hw8 firmware: nibble k
+            k, nib = data[15] - 0x30, data[16] & 15
+            if k < 6:
+                self._sense_nib[k] = nib  # the track senses
+            else:  # k 6-7: each car's lane at its last finish-line crossing, sent once per crossing (CuLane)
+                for i in range(4 * (k - 6), min(4 * (k - 6) + 4, 8)):
+                    if i in self._lane_wait:
+                        self._lane_wait.discard(i)
+                        self._emit(CuLane(i, nib >> (i % 4) & 1, time.monotonic()))
         if not self.trace:
             return
         noise = data == b"?" if direction == "tx" else data[:2] == b"?:"

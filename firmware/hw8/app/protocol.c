@@ -93,14 +93,16 @@ static void status(uint8_t *b)       /* `?` without event: 19 bytes on the wire 
     b[12] = nib(pit);
     b[13] = nib(pit >> 4);
     b[14] = (uint8_t)('0' + cu.cfg.car_count);
-    /* V339 RAM 0x0219, never written ('0' '0'): here the raw track senses, for the bring-up (which of
-     * ADC_IN10 / IN11 is the current). One nibble per status: b[15] = k 0..5, b[16] = nibble k % 3 (low
-     * first) of the shunt sample (k < 3) or the rail sense (k >= 3), both latched at k = 0. */
+    /* V339 RAM 0x0219, never written ('0' '0'): here one nibble per status, b[15] = k, b[16] = nibble k:
+     * k 0..5 the raw track senses (nibble k % 3, low first, of the shunt sample for k < 3, the rail sense for
+     * k >= 3, both latched at k = 0); k 6..7 the lane of each car at its last finish-line crossing, bit i of
+     * lane_bits >> 4 (k - 6): 1 = sensor B. Stock apps ignore these two bytes (they were '0' '0'). */
     if (cu.sense_k == 0)
         hal_track_senses(cu.sense);
     b[15] = nib(cu.sense_k);
-    b[16] = nib((uint32_t)cu.sense[cu.sense_k / 3u] >> (4u * (cu.sense_k % 3u)));
-    cu.sense_k = cu.sense_k == 5 ? 0 : (uint8_t)(cu.sense_k + 1u);
+    b[16] = nib(cu.sense_k >= 6 ? (uint32_t)cu.lane_bits >> (4u * (cu.sense_k - 6u))
+                                : (uint32_t)cu.sense[cu.sense_k / 3u] >> (4u * (cu.sense_k % 3u)));
+    cu.sense_k = cu.sense_k == 7 ? 0 : (uint8_t)(cu.sense_k + 1u);
     reply(b, 17);
 }
 

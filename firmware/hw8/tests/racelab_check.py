@@ -36,7 +36,7 @@ class Reply(Connection):
         return self.frame
 
 
-for k in range(6):
+for k in range(8):
     for n in range(16):
         f = status[:15] + bytes([0x30 + k, 0x30 + n])
         f += bytes([0x30 + (sum(f[1:]) & 15)])

@@ -91,3 +91,27 @@ def test_confidence_mapping():
     assert p.conf(0.26) == pytest.approx(0.5)
     p.update({"conf_sigma_lo_m": 1.02})
     assert p.conf(0.52) == pytest.approx(0.5)
+
+
+def test_cu_finish_line_sensor_sets_the_lane_once_its_mapping_is_learnt(world):
+    """Our hw8 firmware tells which finish-line sensor (one per lane) saw the car: `cu_lane`."""
+    h = hub_for(world)
+    known = h.car(0)
+    known._vote(1, 6.0)  # the IMU or the camera says car 0 runs on lane 1
+    for _ in range(2):
+        h.cu_lane(0, 0)  # ...and sensor A saw it: A = lane 1
+    assert h.cu_sensor_a is None  # not sure yet
+    other = h.car(1)
+    h.cu_lane(1, 1)  # no other source for car 1: does not count, no vote either
+    assert not other.lane_known
+    h.cu_lane(0, 0)
+    assert h.cu_sensor_a == 1
+    h.cu_lane(1, 1)  # sensor B = lane 0
+    assert other.lane_known and other.lane == 0
+
+
+def test_cu_sensor_mapping_set_by_hand(world):
+    h = Hub(Params(cu_sensor_a_lane=0))
+    assert h.set_map(world.meta) is None
+    h.cu_lane(2, 1)
+    assert h.cu_sensor_a == 0 and h.car(2).lane == 1

@@ -490,9 +490,11 @@ static void test_laps(void)
     sensor = (sensor_event_t){ 1, 0, t0 + 400 }, sensor_ready = true;
     steps(8);
     CHECK(cu.car[1].laps == 0);
-    sensor = (sensor_event_t){ 1, 0, t0 + 1000 }, sensor_ready = true;
+    CHECK(!(cu.lane_bits & 2));
+    sensor = (sensor_event_t){ 1, 1, t0 + 1000 }, sensor_ready = true;   /* this lap on lane B */
     steps(2);
     CHECK(cu.car[1].laps == 1 && cu.car[1].best == 1000);
+    CHECK(cu.lane_bits == 2);           /* car 1's lane at its last crossing, for the host */
     CHECK(count_pw(mark, 8, 1, 1) == 1 && count_pw(mark, 6, 1, 1) == 1);
 
     char want[20];
@@ -656,6 +658,8 @@ static void test_senses(void)           /* `?` bytes 15-16: raw senses, one nibb
         const char *f = ask("?");
         CHECK(strlen(f) == 19 && f[15] == want[k][0] && f[16] == want[k][1]);
     }
+    cu.lane_bits = 0x25;                /* k 6-7: cars 0, 2 and 5 last crossed on sensor B */
+    CHECK(ask("?")[16] == '5' && ask("?")[16] == '2');
     senses[0] = 0x456;                  /* latched at k = 0 only */
     CHECK(ask("?")[16] == '6');
     senses[0] = senses[1] = 0;

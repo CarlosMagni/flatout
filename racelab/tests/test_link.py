@@ -774,3 +774,21 @@ def test_hw8_senses_are_read_from_the_status_nibbles():
     link._publish_stats(1.0)
     st = events[-1]
     assert isinstance(st, LinkStats) and st.rail_v == 11.75 and st.track_a == 0.99
+
+
+def test_hw8_lane_sent_once_after_each_finish_line_crossing():
+    from carreralib import ControlUnit
+    from racelab.events import CuLane
+    events = []
+    link = CULink(lambda: None, transport="sim", device=None, conn_cfg=ConnectionConfig(),
+                  safety=SafetyConfig(), emit=events.append)
+    status = lambda k, nib: b"?:" + b"0" * 13 + bytes([0x30 + k, 0x30 + nib, 0x30])
+    link._raw("rx", status(6, 0b0010))  # no crossing yet: nothing
+    assert not [e for e in events if isinstance(e, CuLane)]
+    link._dispatch(ControlUnit.Timer(1, 1000, 1))
+    link._dispatch(ControlUnit.Timer(5, 1000, 2))  # a sector crossing: no lane (one sensor there)
+    link._raw("rx", status(6, 0b0010))
+    link._raw("rx", status(7, 0b0010))
+    link._raw("rx", status(6, 0b0000))  # once per crossing
+    lanes = [(e.address, e.sensor) for e in events if isinstance(e, CuLane)]
+    assert lanes == [(1, 1)]

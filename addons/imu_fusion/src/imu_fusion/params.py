@@ -69,6 +69,8 @@ class Params:
     lane_vote_rate: float = 3.0       # IMU radius vote: log-odds per second of curve at full evidence
     lane_vote_changer: float = 4.0    # log-odds set by a bot's lane change at a changer
     lane_vote_camera: float = 6.0     # log-odds set by a camera lane
+    lane_vote_cu: float = 6.0         # log-odds set by the CU's finish-line sensor (our hw8 firmware: `cu_lane`)
+    cu_sensor_a_lane: int = 2         # the map lane of the CU's sensor A (0 or 1); 2 = learn it from the other sources
     lane_llr_max: float = 6.0         # votes saturate here (the last say stays reversible)
     lane_llr_hyst: float = 2.0        # the published lane flips only past this log-odds, else it is "unknown"
     lane_armed_hold_s: float = 2.5    # a bot's lane request counts for the next changer this long

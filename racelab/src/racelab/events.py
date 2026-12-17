@@ -40,6 +40,18 @@ class StatusMsg:
 
 
 @dataclass(frozen=True)
+class CuLane:
+    """Which finish-line sensor saw a car at its last crossing (our hw8 firmware only: status nibbles 6-7).
+
+    The CU track has one sensor per lane; which lane of the map is sensor A depends on how the track is laid, so
+    the consumers map it (the position merger learns it). Sent once after each finish-line crossing."""
+
+    address: int  # 0..7
+    sensor: int  # 0 = A, 1 = B
+    host_t: float
+
+
+@dataclass(frozen=True)
 class TimerMsg:
     """Finish-line crossing (sector 1) or Check Lane crossing (sectors 2-3)."""
 

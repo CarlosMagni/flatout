@@ -311,7 +311,9 @@ passed), `lane` (1 or 2), `fuel` (0..15) and `n` (laps).
 
 ### Events useful to an agent
 
-`crossing` (raw line crossing, `cu_ts` in ms on the CU clock), `lap`,
+`crossing` (raw line crossing, `cu_ts` in ms on the CU clock), `cu_lane` (`{slot, sensor}`: which finish-line
+sensor, 0 = A or 1 = B, one per lane, saw that car at its last crossing; our hardware 8 firmware only, once per
+crossing, up to ~2 s after it), `lap`,
 `session`, `phase`, `episode_end` / `episode_reset` (`training` session),
 `bots_reset` (reconnection: throttle set back to 0), `agent_lost`
 (disconnection, or `reason: "estop"`), `estop`.

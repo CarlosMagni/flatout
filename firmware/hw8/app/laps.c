@@ -59,6 +59,7 @@ void lap_sensor(const sensor_event_t *e)
     } else {
         car_t *c = &cu.car[e->address & 7u];
         c->time = t;
+        c->input = e->input & 1u;
         c->pending = cu.timed_replies && !lap_counter() ? (cu.cfg.sensor_sector & 3u) : 1u;
     }
 }
@@ -193,6 +194,8 @@ static void crossing(uint8_t i)
     }
     c->last_time = a;
     c->last_sector = s;
+    if (s == 0 && !cu.lane_timing)   /* which lane, for the host (status nibbles 6-7) */
+        cu.lane_bits = (uint8_t)((cu.lane_bits & ~(1u << i)) | (c->input << i));
     event_push(i, a, s);             /* every accepted crossing, also inside the 501 ms */
 }
 
