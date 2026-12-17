@@ -46,6 +46,7 @@ from aiohttp import web
 
 from . import preview as pv
 from .actions import RACELAB_DATA, Ctx, TracklocError, connect_link, do_calibrate, do_identify, do_map, do_record, do_run, slots_of
+from .flashlat import FlashLatency
 from .preview import ALLOWED_HOSTS, Preview
 
 log = logging.getLogger("trackloc.serve")
@@ -109,6 +110,11 @@ UI: dict[str, dict[str, str]] = {
         "marker_hint": "Measure the black square of the printed marker with a ruler.",
         "latency_ms": "Camera latency (ms)",
         "latency_hint": "From the estimate after a run; 0 if unknown. Used by Map and Run.",
+        "lat_measure": "Measure on the screen",
+        "lat_how": "Point the camera at this screen first: the page flashes black and white for 10 s.",
+        "lat_result": "Measured: {ms} ms (median of {n} flashes, {min}-{max} ms). Filled in above.",
+        "lat_not_seen": "The camera did not see the flashes: point it at this screen and try again.",
+        "lat_too_short": "Too few frames: is the camera open?",
         "rec_title": "Record",
         "rec_duration": "Duration (s, empty: until Stop)",
         "rec_start": "Start recording",
@@ -212,6 +218,11 @@ UI: dict[str, dict[str, str]] = {
         "marker_hint": "Mesurez à la règle le carré noir du marqueur imprimé.",
         "latency_ms": "Latence de la caméra (ms)",
         "latency_hint": "Issue de l'estimation après un lancement ; 0 si inconnue. Utilisée par Carte et Lancer.",
+        "lat_measure": "Mesurer sur l'écran",
+        "lat_how": "Pointe d'abord la caméra sur cet écran : la page clignote noir et blanc pendant 10 s.",
+        "lat_result": "Mesuré : {ms} ms (médiane de {n} clignotements, {min} à {max} ms). Reporté au-dessus.",
+        "lat_not_seen": "La caméra n'a pas vu les clignotements : pointe-la sur cet écran et recommence.",
+        "lat_too_short": "Trop peu d'images : la caméra est-elle ouverte ?",
         "rec_title": "Enregistrer",
         "rec_duration": "Durée (s, vide : jusqu'à Stop)",
         "rec_start": "Démarrer l'enregistrement",
@@ -373,6 +384,7 @@ class Camera:
 
     def __init__(self, factory: Callable[[str], Any], preview: Preview) -> None:
         self._factory, self.preview = factory, preview
+        self.probe = FlashLatency()
         self._lock = threading.Lock()
         self._src: Any = None
         self._subs: dict[int, Callable[[float, float, Any], None]] = {}
@@ -401,6 +413,7 @@ class Camera:
 
     def _fan(self, t: float, t_raw: float, image: Any) -> None:
         self.preview.feed(image, t_raw)
+        self.probe.frame(time.monotonic(), image)  # the latency measure, when running (flashlat.py)
         for cb in list(self._subs.values()):
             cb(t, t_raw, image)
 
@@ -974,8 +987,11 @@ dialog .row { justify-content:flex-end; }
     <p class="note" id="camstate"></p>
     <div class="row">
       <label class="f"><span data-i="latency_ms"></span><input id="latency" type="number" min="0" max="1000" step="1" value="0"></label>
+      <button type="button" class="btn" id="latmeasure" data-i="lat_measure"></button>
     </div>
     <p class="note" data-i="latency_hint"></p>
+    <p class="note" id="latmsg" data-i="lat_how"></p>
+    <div id="flash" hidden style="position:fixed;inset:0;z-index:99;background:#000"></div>
   </section>
 
   <section class="card" aria-labelledby="h-cal">
@@ -1214,6 +1230,30 @@ $("camopen").addEventListener("click", async () => {
 });
 $("camclose").addEventListener("click", async () => { await post("/api/camera", { camera: null }); poll(true); });
 $("uselat").addEventListener("click", () => { $("latency").value = $("uselat").dataset.ms; });
+// Latency on the screen (flashlat.py): flash black/white, each change painted inside a frame callback and reported
+// at once, so the server's time is the paint's
+$("latmeasure").addEventListener("click", async () => {
+  const fl = $("flash"), msg = $("latmsg"), frame = () => new Promise((r) => requestAnimationFrame(r));
+  $("latmeasure").disabled = true;
+  await post("/api/latency", { do: "start" });
+  fl.hidden = false;
+  for (let i = 0; i < 14; i++) {
+    const white = i % 2 === 0;
+    await new Promise((r) => setTimeout(r, 700));
+    await frame();
+    fl.style.background = white ? "#fff" : "#000";
+    post("/api/latency", { do: "flash", white });
+  }
+  await new Promise((r) => setTimeout(r, 700));
+  fl.hidden = true;
+  const res = await post("/api/latency", { do: "stop" });
+  $("latmeasure").disabled = false;
+  const m = res && res.result;
+  if (m && m.ms != null) {
+    $("latency").value = m.ms;
+    msg.textContent = t("lat_result", { ms: m.ms, n: m.n, min: m.min_ms, max: m.max_ms });
+  } else msg.textContent = t(m && m.error === "too_short" ? "lat_too_short" : "lat_not_seen");
+});
 $("stop").addEventListener("click", async () => { await post("/api/stop", {}); poll(true); });
 const rollN = () => (last && last.defaults ? last.defaults.identify_throttle : "");  // from /status, never hard-coded
 const num = (id) => (document.getElementById(id).value === "" ? null : Number(document.getElementById(id).value));
@@ -1363,6 +1403,23 @@ def make_app(sv: Serve) -> web.Application:
 
         return handler
 
+    async def latency(request: web.Request) -> web.Response:
+        """The latency measure on the screen (flashlat.py): start, one flash, stop -> the result."""
+        try:
+            body = await body_of(request)
+        except BadRequest as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        probe = sv.camera.probe
+        if body.get("do") == "start":
+            probe.start()
+        elif body.get("do") == "flash":
+            probe.flash(time.monotonic(), bool(body.get("white")))
+        elif body.get("do") == "stop":
+            return web.json_response({"ok": True, "result": probe.stop()})
+        else:
+            return web.json_response({"ok": False, "error": "do: start, flash or stop"}, status=400)
+        return web.json_response({"ok": True})
+
     async def camera(request: web.Request) -> web.Response:
         try:
             body = await body_of(request)
@@ -1431,6 +1488,7 @@ def make_app(sv: Serve) -> web.Application:
     for name in STATUS_OF:
         app.router.add_post(f"/api/{name}", action(name))
     app.router.add_post("/api/stop", stop)
+    app.router.add_post("/api/latency", latency)
     return app
 
 
