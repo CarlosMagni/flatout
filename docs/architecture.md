@@ -50,6 +50,10 @@ bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `t
   `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`, meta `pilots`, the rival and training
   sessions, and the Bots panel, profile drawer and controllers screens.
 
+The ESP32 radio network (the hub on USB, the cars' IMU nodes, later the CU's own node) is hardware management
+and belongs to the core, not to a plugin: the CU link will go through it too. The imu plugin ("Tracking without a
+camera") is one user of it: a position source that gets the hub's IMU lines from RaceLab.
+
 ## App modes
 
 The UI shows advanced mode as the **Bots** extension, a switch in Settings → Extensions;
@@ -139,6 +143,21 @@ within 45 s) → done | failed. It does no I/O; the app hands it the link's mess
 `on_link`) and its clock (`tick`), and gives it `flash`, `log` and `event` callbacks. `app.py` keeps only
 what needs the rest of the app: the confirmation word, the session check, letting the bots go before the
 flash, and the op table.
+
+Radio network (`radio.*`, `racelab/radio/`, [api.md](api.md#radio-devices-esp32)): `Radio` owns the hub's
+serial port and runs two threads. The reader finds the hub (an Espressif USB port, `ota.ESPRESSIF_VID`, that
+prints `H,` health lines by itself: a port is only ever read before that, it could be a controller interface;
+the CU's and the interface's ports are skipped, a port found not to be the hub is not probed again until it is
+unplugged) and reads it: `I,` / `H,` lines feed each node's rate and losses (sequence gaps) and, when someone
+subscribed, the app's `radio.lines` events; `O,` lines are the answers of the worker's exchanges. The worker is
+the only one that writes: the update protocol (`radio/ota.py`, the same code as `tools/espnow_ota.py`'s command
+line, through `_Relay`, an `ota.Hub` whose answers come from the reader), `radio.set`, and an `O,?` every 2 s
+while idle, one exchange at a time so that an answer never lands in another one. The ops never wait on the hub
+but `radio.set` (an executor future); `radio.update` queues a job and its progress (`send` / `restart` /
+`verify`, from `ota.update`'s `phase` callback) is in `state.radio.updates`. The threads only `notify` the app,
+which brings their events into the loop with `call_soon_threadsafe`. The node images (`radio/images.py`) are
+kept in `<data dir>/radio/images/` under their SHA-256, checked like the node checks them (ESP32 image,
+`RLROLE` marker); "newest" is by the `built` stamp the library compiles into them, the one the node reports.
 
 **Refusals carry a reason.** `OpError` (`racelab/errors.py`) has an English message and an optional
 `code` + `params`, sent in the error reply (see [api.md](api.md)) the way a log entry carries its `key`:

@@ -46,7 +46,7 @@ is `hello.client`),
 |---|---|---|
 | `state` | | full state (same content as the `state` messages) |
 | `meta` | | session types, bot profiles, race brain pilots (`pilots`), drivers, saved drivers (`roster`), the garage (`garage`: cars without their photos), safety settings, track geometry (simulator) |
-| `subscribe` | `state_hz?`, `raw?` | change the rate / subscribe to raw frames |
+| `subscribe` | `state_hz?`, `raw?`, `radio?` | change the rate / subscribe to raw frames / to the radio hub's IMU lines (`radio.lines` events, see [Radio devices](#radio-devices-esp32)) |
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
@@ -89,6 +89,10 @@ is `hello.client`),
 | `firmware.flash` | `image` (id), `confirm: "FLASH"`, `recovery?` | flash the CU (outside a session; refused for a `defective` image); progress in the `firmware` events and in `state.firmware` |
 | `firmware.abort` | | interrupt the flash (the CU stays in its bootloader: run again with `recovery: true`) |
 | `firmware.status` | | `{state: idle\|running\|verifying\|done\|failed, stage, done, total, image, recovery, started, eta_s, error, result, stuck}`; `stuck`: the update failed, or the CU is lost and answers without a version (stuck in its bootloader): only `recovery: true` gets it back |
+| `radio.devices` | | the [radio devices](#radio-devices-esp32): `state.radio` plus `images` (every node image kept, newest first: `{id, name, role, elf, built, size, source, added}`) |
+| `radio.update` | `node`, `image?` (an image id; default: the newest of the node's kind) | update an ESP32 node over the radio; returns at once with `{node, image, built, stage: "queued", done, total, error, started, finished}`, progress in `state.radio.updates` and `radio.update` events (`stage`: `queued` → `send` → `restart` → `verify` → `done` \| `failed`). Refused (`session`) while a session runs, for an image of another kind, for a node the hub does not list. Several queue one after the other |
+| `radio.set` | `node`, `number?` (1..8), `tx_power?` (dBm, 2..21) | renumber a node or set its radio power, both kept in the node (no reflash); returns the device as in `state.radio.devices`. `number`, not `id` (the request's own field over the WebSocket). Refused while an update runs, for node 0 (the CU's), and for a number another device has (`radio_id_taken`) |
+| `radio.build` | | builds the node firmwares from source with PlatformIO (`radio/images.py` `SOURCES`) in the background and adds the images; progress in `state.radio.build` (`{state: idle\|building\|done\|failed, log}`) and `radio.build` events. Refused when PlatformIO or the sources are missing (`state.radio.can_build`) |
 | `track.set` / `track.positions` / `track.clear` | see [Track connector](#track-connector-track-shape--positions) | publish the track shape and car positions |
 | `connector.set` / `connector.clear` | see [Connector card](#connector-card) | show or remove this connection's card in the UI |
 | `plugin.set` | `plugin` (an id of `meta.plugins`: `bots`, `camera`, `imu`), `on` | switch a plugin ([`racelab/plugins.py`](../racelab/src/racelab/plugins.py), its `plugin.json`) on or off, remembered across restarts. Not installed: installs it in the background (pip), then switches it on; a `python` plugin (bots) restarts RaceLab for that. `bots` is the mode: on = `mode.set advanced`, same refusals. State: `plugins: [{id, installed, installing, on, running, error, why}]`, `why` = `busy` \| `no_cu` \| `old_cu` \| `wait` \| null; meta: `plugins: [{id, name, summary, adds, download_mb, kind, requires}]` (words per language) |
@@ -135,6 +139,9 @@ each kind of test (`link.bench`; `test.pulse` and `test.lane`; `test.handback`) 
 forbids it right now, `null` when nothing does (the codes of the refusals above; a test already running is
 `state.hwtest`).
 
+Importing a radio node image: `POST /api/radio/upload?name=<file>.bin` with the raw file as the body (2 MB
+max): an ESP32 application image carrying its kind's `RLROLE=<kind>;` marker, else refused.
+
 Importing an image: `POST /api/firmware/upload?name=<file>.HMF` with the raw
 file as the body. During a flash, every command other than reads and
 `firmware.*` is refused.
@@ -163,6 +170,7 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
             "brain": null}], // race brain: {intent_key, intent_args, …}, see below; null for the other profiles
   "cars": [{"slot": 0, …, "controller": "api"}],   // human | bot | api
   "connectors": [{"agent": "camera", "name": "Camera", "ui_url": "http://…", "status": "tracking"}],
+  "radio": {"hub": null, "devices": [], …},  // the ESP32 radio network: see "Radio devices" below
   "positions": {"source": "sim", "age_ms": 0, "stale": false, "cars": [{"slot": 0, "s": 0.42, …}]},
   "sim": {"t": 12.3, "phase": 0, "cars": [{"slot": 0, "s": 0.42, "lane": 0, "v": 2.1, "off": false, …}]}
 }
@@ -311,6 +319,39 @@ pace like `corners` and `state.bots[].brain.pilot_why` says which input is missi
 
 `intent_args` may carry `why` (a dictionary key, shown after the intent), `slot` (the car being
 passed), `lane` (1 or 2), `fuel` (0..15) and `n` (laps).
+
+### Radio devices (ESP32)
+
+RaceLab owns the radio network of [firmware/esp32/README.md](../firmware/esp32/README.md) (`racelab/radio/`): it
+finds the hub on USB by itself (an Espressif USB port that prints its `H,` health lines; never written to
+before, and never the CU's or the controller interface's port), reads its lines and is the only one to write
+to it. `state.radio`:
+
+```jsonc
+{
+  "hub": {"port": "/dev/cu.usbmodem1101", "channel": 1, "packets_s": 100, "loss_pct": 0.4},  // null: no hub
+  "devices": [{
+    "node": 1, "mac": "cc:68:c7:f8:64:cc", "role": "imu-node",   // 0 = the CU's node, 1..8 = the cars
+    "online": true, "seen_s": 0.4,                              // a node says hello every 2 s; online = heard < 5 s ago
+    "built": "Dec-16-2026_19:27:28", "elf": "2453b6af2dd9c670", "part": "app0", "state": "valid",
+    "tx_power": 8.5, "slot": 0,                                 // node n = car n (slot n-1), as the imu add-on's default map; null: no car
+    "imu_hz": 100, "loss_pct": 0.5, "signal": "good",          // from its IMU stream (good < 2 %, fair < 10 %, poor); null without one
+    "update": {"image": "36a5b2a6c635", "built": "Dec-17-2026_10:02:00"}  // a newer image of its kind; null: up to date
+  }],
+  "updates": [{"node": 1, "stage": "send", "done": 48000, "total": 757280, "image": "…", "built": "…", "error": null, …}],
+  "latest": {"imu-node": {"id": "…", "built": "…", …}},       // the newest image per kind
+  "build": {"state": "idle", "log": ""}, "can_build": true
+}
+```
+
+"Update available" = the node's `elf` differs from the newest image of its kind and that image is not
+older than what it runs (`built`, the stamp the node reports and the image carries). Events: `radio.hub`
+(`{port}` found, `{port: null, lost}` unplugged), `radio.update` (each stage), `radio.build`.
+
+The hub's IMU lines go only to a client that asked (`subscribe {radio: true}`, `false` to stop): `radio.lines`
+events, `{"lines": [[rx, "I,1,…"], [rx, "H,…"], …]}`, batched every 20 ms, `rx` the server's
+`time.monotonic()` on arrival. The imu add-on ("Tracking without a camera") reads them that way when RaceLab
+starts it.
 
 ### Events useful to an agent
 

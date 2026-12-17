@@ -14,6 +14,14 @@ What a node gets from the library:
 
 ## Using it
 
+**From RaceLab** (the usual way): plug the hub in. RaceLab finds it by itself and a "Devices" chip appears in the
+top bar: every node with its state, signal and version, "Update" (~1 min, three visible steps), its number and
+its radio power. Same panel in System, under the CU link; over the API / MCP: `radio.devices`, `radio.update`,
+`radio.set`, `radio.build` (docs/api.md, "Radio devices"). The images come from an imported `.bin` or, with
+PlatformIO installed, a build from this checkout's sources ("Build from source").
+
+**Without RaceLab**, the command line (same protocol, `racelab/src/racelab/radio/ota.py`):
+
 ```bash
 python tools/espnow_ota.py --list                                    # the nodes the hub hears
 python tools/espnow_ota.py --node 1 path/to/firmware.bin             # update car 1
@@ -21,8 +29,8 @@ python tools/espnow_ota.py --node 1 --set-id 3                       # renumber 
 python tools/espnow_ota.py --node 1 --tx-power 15                    # its radio power, in dBm (2..21)
 ```
 
-The hub's port is found by itself (the one Espressif USB device), else `--port`. If RaceLab's imu plugin is
-reading the hub, the tool switches it off for the update and back on after (one reader per serial port).
+The hub's port is found by itself (the one Espressif USB device), else `--port`. While RaceLab runs it holds the
+hub's port (one reader per serial port): the tool says so and stops; use RaceLab's panel, or quit it first.
 
 The firmware images are PlatformIO's `.pio/build/<env>/firmware.bin`. The hub itself is on USB: it is
 flashed with `pio run -t upload`, like any board.

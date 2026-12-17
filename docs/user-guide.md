@@ -199,6 +199,13 @@ the car whatever the brain plans, also while it is stopped in the pits.
 - **System**: CU connection, CU buttons, updates, with bots on the bots source
   and the controller interface, **Advanced options** (folded: CU firmware,
   raw console, full debug log) and Log, plus "Quit RaceLab".
+- **Devices** (top-bar chip, shown while the radio hub, the ESP32 on USB, is plugged in; also in System under
+  the CU link): every ESP32 the hub hears (the cars' IMU sensors, later the CU's own), online or when last
+  seen, signal, version, "Update" over the radio (~1 min; a car stays on the powered track, and goes back to
+  its previous version by itself if anything goes wrong), its car number and its radio power. Images: import
+  a `.bin`, or "Build from source" when PlatformIO is installed. Details: `firmware/esp32/README.md`.
+  Under "Tracking without a camera" in Settings, its position sources: line passes, IMU per car (and the device
+  it comes through), camera.
 
 ### Voice (Settings › Voice)
 

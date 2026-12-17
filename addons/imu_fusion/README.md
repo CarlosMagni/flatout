@@ -93,7 +93,7 @@ PlatformIO projects (Arduino, ESP32-C3) in `firmware/`: `node/` rides on the car
 
 **Settings**: everything is in `firmware/node/src/config.h` (or `build_flags = -DNODE_ID=3 ...` in `node/platformio.ini`):
 `NODE_ID` (1..8, unique per car, matched to a slot in the add-on page; only the first value: the node keeps its id
-in flash, changed over the radio with `tools/espnow_ota.py --set-id`, so one image fits every car), `PIN_SDA`/`PIN_SCL`, `MPU_ADDR`,
+in flash, changed over the radio from RaceLab's Devices panel or `tools/espnow_ota.py --set-id`, so one image fits every car), `PIN_SDA`/`PIN_SCL`, `MPU_ADDR`,
 `CAR_AXIS`/`CAR_SIGN` (chip axes to car x forward, y left, z up), `TRANSPORT` (`TR_ESPNOW`, `TR_BLE`, `TR_ESPNOW | TR_BLE`),
 `WIFI_CHANNEL` (the receiver's `WIFI_CHANNEL` must be the same).
 
@@ -105,9 +105,12 @@ cd addons/imu_fusion/firmware/receiver && pio run -t upload
 
 **Updates over the radio**: after that one USB flash, a car is updated from the computer through the receiver
 (the hub), its sensor answering or not, in ~50 s, with automatic rollback if the new firmware cannot hear the
-hub: `python tools/espnow_ota.py --node 1 firmware/node/.pio/build/node/firmware.bin`. Its radio power is set the
+hub: RaceLab's Devices panel (top bar), or without RaceLab
+`python tools/espnow_ota.py --node 1 firmware/node/.pio/build/node/firmware.bin`. Its radio power is set the
 same way (`--tx-power 15`). Details and safety: `firmware/esp32/README.md`.
 
-**Run**: plug the receiver in, find its port (`ls /dev/cu.usbmodem*`), then
+**Run**: with RaceLab, switch the extension on (Settings › Extensions): RaceLab owns the receiver's port (its
+radio network) and hands this add-on the lines (`subscribe {radio: true}`, `sources.RaceLabSource`). Without
+RaceLab: plug the receiver in, find its port (`ls /dev/cu.usbmodem*`), then
 `python -m imu_fusion --serial /dev/cu.usbmodem1101`. The receiver prints `#` comments, one `I,...` line per packet
 and an `H,...` line each second. For a node used over BLE alone, set `TRANSPORT TR_BLE` and run `python -m imu_fusion --ble`.
