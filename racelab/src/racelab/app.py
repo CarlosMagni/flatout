@@ -56,6 +56,8 @@ from .race.tower import TowerManager
 from .debuglog import DebugLog
 from .plugin_api import PluginAPI
 from .plugins import PluginRunner, discover as discover_plugins
+from .radio import Radio
+from .radio.ota import OtaError
 from .tts import Tts
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
 from .garage import GarageStore
@@ -89,7 +91,7 @@ FIRMWARE_SAFE_OPS = frozenset({
     "state", "meta", "log", "laps", "results", "sessions.list", "sessions.get", "records.get", "qualifying.last",
     "firmware.images", "firmware.status", "firmware.abort", "firmware.build_status", "cu.scan", "interface.scan", "interface.bt_scan",
     "track.set", "track.positions", "track.clear", "connector.set", "connector.clear",
-    "debug.set", "debug.status",
+    "debug.set", "debug.status", "radio.devices",
 })
 FIRMWARE_CONFIRM = "FLASH"
 UPDATE_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)  # offline, no git, GitHub down...
@@ -227,6 +229,10 @@ class RaceLabApp:
         self.firmware_lib = FirmwareLibrary(cfg.data_path / "firmware")
         self.fw = FirmwareUpdate(self.firmware_lib, self._flash_cu, self._log, self._event)
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
+        # the ESP32 radio network (radio/): the hub on USB, the cars' IMU nodes, later the CU's own
+        self.radio = Radio(cfg.data_path / "radio", exclude=self._ports_in_use, notify=self._from_radio)
+        self.radio_build: dict[str, Any] = {"state": "idle", "log": ""}
+        self._radio_listeners: set[Broadcast] = set()  # the IMU lines' subscribers (subscribe {radio: true})
         if self.sim is not None:
             self.sim.bot_images = self.firmware_lib.bot_line_digests()
         self.track_feed = TrackFeed()
@@ -406,6 +412,8 @@ class RaceLabApp:
         if self.interface is not None:
             self.interface.start()
         self._ticker = asyncio.create_task(self._tick_loop(), name="racelab-tick")
+        self.radio.on_lines = self._radio_lines_ready
+        self.radio.start()
         self._log("info", f"RaceLab {__version__} — {self._mode_label()} mode",
                   f"started.{self._mode_label()}", version=__version__)
         for pid in self.cfg.plugins_on:  # switched on last time
@@ -428,6 +436,7 @@ class RaceLabApp:
         if self.sim is not None:
             self.sim.close()
         await asyncio.get_running_loop().run_in_executor(None, self.plugins.stop_all)
+        await asyncio.get_running_loop().run_in_executor(None, self.radio.stop)
         self._debug_switch(False)
 
     # ------------------------------------------------------------ subscriptions
@@ -672,6 +681,7 @@ class RaceLabApp:
         snap["hwtest"] = self.hwtest.snapshot()
         snap["hwtest_why"] = self.hwtest.why()
         snap["update"] = self.update_info
+        snap["radio"] = self._radio_state()
         if self.mode == "advanced":
             snap["bots"] = self.bots.snapshot(self.drive.bot_applied())
             by_slot = {b["slot"]: b for b in snap["bots"]}
@@ -1441,6 +1451,114 @@ class RaceLabApp:
                   name=image.name, lines=len(image.lines))
         return image.info()
 
+    # ------------------------------------------------------------ radio network (radio/)
+
+    def _ports_in_use(self) -> set[str]:
+        """Serial ports the radio must leave alone (called from its thread): the CU's, the controller interface's."""
+        c = self.cfg.connection
+        return {p for p in (c.device if c.transport == "serial" else "", self.cfg.interface.port) if p}
+
+    def _from_radio(self, name: str, data: dict[str, Any]) -> None:
+        loop = self.loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._radio_note, name, data)
+            except RuntimeError:
+                pass  # loop shutting down
+
+    def _radio_note(self, name: str, data: dict[str, Any]) -> None:
+        self._event(name, data)
+        if name == "radio.hub":
+            if data.get("port"):
+                self._log("info", f"Radio hub found on {data['port']}", "radio_hub", port=data["port"])
+            else:
+                self._log("warn", f"Radio hub unplugged ({data.get('lost')})", "radio_hub_lost", port=data.get("lost"))
+        elif name == "radio.update" and data.get("stage") == "done":
+            self._log("info", f"Radio node {data['node']} updated ({data.get('built')})", "radio_updated",
+                      node=data["node"], built=data.get("built") or "")
+        elif name == "radio.update" and data.get("stage") == "failed":
+            self._log("warn", f"Radio node {data['node']}: update failed: {data.get('error')}", "radio_update_failed",
+                      node=data["node"], error=data.get("error") or "")
+
+    def subscribe_radio(self, fn: Broadcast) -> Callable[[], None]:
+        """The hub's IMU lines (`radio.lines` events, [[rx, line], ...]) for this listener only: the imu add-on."""
+        self._radio_listeners.add(fn)
+        self.radio.forward = True
+
+        def off() -> None:
+            self._radio_listeners.discard(fn)
+            self.radio.forward = bool(self._radio_listeners)
+        return off
+
+    def _radio_lines_ready(self) -> None:
+        """The radio thread has the first line of a batch: send what came in 20 ms later (50 messages/s at most)."""
+        loop = self.loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(loop.call_later, 0.02, self._flush_radio)
+            except RuntimeError:
+                pass
+
+    def _flush_radio(self) -> None:
+        lines = self.radio.take_lines()
+        if lines:
+            msg = {"type": "event", "name": "radio.lines", "data": {"lines": lines}, "t": time.monotonic()}
+            for fn in list(self._radio_listeners):
+                try:
+                    fn(msg)
+                except Exception:
+                    logger.exception("radio lines")
+
+    def _radio_state(self) -> dict[str, Any]:
+        return {**self.radio.state(), "build": self.radio_build}
+
+    def _op_radio_devices(self, args, client):
+        """The radio hub and every node it hears, the updates under way, the images (radio/)."""
+        return {**self._radio_state(), "images": [i.info() for i in self.radio.images.list()]}
+
+    def _op_radio_update(self, args, client):
+        """Update a node over the radio (`node`, `image` id, default: the newest of its kind); returns at once."""
+        if self.engine.state not in IDLE_STATES:
+            raise OpError("end the session before updating a device: it stops sending meanwhile", "session")
+        image = args.get("image")
+        if image is not None and not isinstance(image, str):
+            raise OpError("image: an image id (radio.devices)")
+        return self.radio.update(args["node"], image)
+
+    async def _op_radio_set(self, args, client):
+        """Renumber a node (`id`) or set its radio power (`tx_power`, dBm): kept in the node."""
+        fut = self.radio.change(args["node"], new_id=args.get("id"), tx_power=args.get("tx_power"))
+        try:
+            node = await asyncio.wrap_future(fut)
+        except OtaError as e:
+            raise OpError(str(e)) from None
+        return next((d for d in self.radio.state()["devices"] if d["node"] == node), None)
+
+    def _op_radio_build(self, args, client):
+        """Build the node firmwares from source with PlatformIO, in the background (radio/images.py)."""
+        if self.radio_build["state"] == "building":
+            raise OpError("the node images are already being built")
+        if not self.radio.buildable:
+            raise OpError("PlatformIO or the node sources not found: import a .bin instead")
+        self.radio_build = {"state": "building", "log": ""}
+        self._event("radio.build", self.radio_build)
+        asyncio.get_running_loop().create_task(self._run_radio_build(), name="racelab-radio-build")
+        return self.radio_build
+
+    async def _run_radio_build(self) -> None:
+        ok, out = await asyncio.get_running_loop().run_in_executor(None, self.radio.images.build)
+        self.radio_build = {"state": "done" if ok else "failed", "log": out[-3000:]}
+        self._event("radio.build", self.radio_build)
+
+    def add_radio_image(self, data: bytes, name: str) -> dict[str, Any]:
+        try:
+            image = self.radio.images.add(data, name)
+        except OtaError as e:
+            raise OpError(str(e)) from None
+        self._log("info", f"Radio node image imported: {image.name} ({image.role}, {image.built})", "radio_image",
+                  name=image.name, role=image.role)
+        return image.info()
+
     # ------------------------------------------------------------ hardware test (hwtest.py)
 
     def _hw_preconditions(self, scope: str, slot: int | None) -> None:
@@ -1847,6 +1965,10 @@ class RaceLabApp:
         "firmware.abort": _op_fw_abort,
         "firmware.build": _op_fw_build,
         "firmware.build_status": _op_fw_build_status,
+        "radio.devices": _op_radio_devices,
+        "radio.update": _op_radio_update,
+        "radio.set": _op_radio_set,
+        "radio.build": _op_radio_build,
         "link.bench": _op_link_bench,
         "test.pulse": lambda self, a, c: self.hwtest.pulse(a),
         "test.lane": lambda self, a, c: self.hwtest.lane(a),

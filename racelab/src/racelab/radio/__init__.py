@@ -1,0 +1,466 @@
+"""The ESP32 radio network (firmware/esp32/README.md), owned by RaceLab: the hub on USB and the nodes it hears.
+
+Two threads:
+
+- the reader finds the hub (an Espressif USB port that prints `H,` lines by itself; nothing is ever written to a
+  port before that, it could be a controller interface) and reads it: the IMU lines (`I,` / `H,`) give each
+  node's rate and losses and go to whoever subscribed (the imu add-on, over the WebSocket); the `O,` answers go
+  to the worker;
+- the worker is the only one that writes to the hub: the update protocol (ota.py, through `_Relay`), the
+  settings, and an `O,?` every 2 s while idle. One at a time, so an answer never lands in the wrong exchange.
+
+The app reads `state()` on its loop (the tables are behind `lock`) and gets `notify(name, data)` calls from
+these threads.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import re
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from concurrent.futures import Future
+from pathlib import Path
+from typing import Any
+
+from ..errors import OpError
+from . import ota
+from .images import ImageLibrary, can_build
+
+log = logging.getLogger(__name__)
+
+BAUD = 921600
+ONLINE_S = 5.0  # a node says hello every 2 s
+POLL_S = 2.0  # O,? while idle
+SCAN_S = 3.0  # looking for the hub
+PROBE_S = 2.5  # the hub prints an H line every second, unasked
+WINDOW = 5  # seconds of figures kept for the rate and the losses
+# ponytail: node n is car n (slot n-1), as the imu add-on's default node_slots; read the add-on's map if it changes
+CAR_IDS = range(1, 7)
+ACTIVE = ("queued", "send", "restart", "verify")
+_H = re.compile(r"H,\d+,(\d+),(\d+)$")
+
+
+def espressif_ports() -> list[tuple[str, str]]:
+    """(device, serial number) of the Espressif native-USB ports (a C3's serial number is its MAC)."""
+    from serial.tools import list_ports
+
+    return [(p.device, p.serial_number or "") for p in list_ports.comports() if p.vid == ota.ESPRESSIF_VID]
+
+
+def signal_word(loss_pct: float | None) -> str | None:
+    """The link's quality from the losses of the IMU stream (the hub gives no RSSI): good / fair / poor."""
+    if loss_pct is None:
+        return None
+    return "good" if loss_pct < 2 else "fair" if loss_pct < 10 else "poor"
+
+
+class _Counts:
+    """Packets and losses per second over the last WINDOW seconds, from the sequence numbers."""
+
+    def __init__(self) -> None:
+        self.n = self.lost = 0
+        self.seq: int | None = None
+        self.hist: deque[tuple[int, int]] = deque(maxlen=WINDOW)
+
+    def packet(self, seq: int) -> None:
+        if self.seq is not None:
+            gap = (seq - self.seq - 1) & 0xFFFF
+            if gap < 1000:  # a huge "gap" is a node restart, not losses (the hub's rule)
+                self.lost += gap
+        self.seq = seq
+        self.n += 1
+
+    def roll(self) -> None:
+        self.hist.append((self.n, self.lost))
+        self.n = self.lost = 0
+
+    def rate(self) -> float:
+        return sum(n for n, _ in self.hist) / len(self.hist) if self.hist else 0.0
+
+    def loss_pct(self) -> float | None:
+        total = sum(n + lost for n, lost in self.hist)
+        return round(100 * sum(lost for _, lost in self.hist) / total, 1) if total else None
+
+
+class _Relay(ota.Hub):
+    """ota.Hub on the port the reader already reads: what it sends goes out, the hub's `O,` answers come from the
+    reader's queue. Only the worker thread uses it."""
+
+    def __init__(self, radio: Radio) -> None:  # noqa: no serial port of its own
+        self.radio = radio
+        self.ser = self  # ota.Hub writes to self.ser
+
+    def write(self, data: bytes) -> None:
+        ser = self.radio.ser
+        if ser is None:
+            raise ota.OtaError("no radio hub")
+        try:
+            ser.write(data)
+        except Exception as e:  # unplugged
+            raise ota.OtaError(f"hub: {e}") from None
+
+    def _line(self, deadline: float) -> str | None:
+        try:
+            return self.radio.replies.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            return None
+
+    def _drain(self) -> None:  # a late answer to an exchange that timed out
+        while True:
+            try:
+                self.radio.replies.get_nowait()
+            except queue.Empty:
+                return
+
+    def request(self, node: int, packet: bytes, timeout: float = 5.0) -> tuple[int, int, int, int, str]:
+        self._drain()
+        return super().request(node, packet, timeout)
+
+    def nodes(self) -> dict[int, tuple[str, dict[str, str]]]:
+        self._drain()
+        return super().nodes()
+
+
+class Radio:
+    def __init__(self, folder: Path, exclude: Callable[[], set[str]] = set,
+                 notify: Callable[[str, dict[str, Any]], None] = lambda name, data: None):
+        self.images = ImageLibrary(folder / "images")
+        self.buildable = can_build()  # PlatformIO and the node sources are here
+        self.exclude = exclude  # ports that are someone else's (the CU's, the controller interface's)
+        self.notify = notify  # called from the radio threads
+        self.on_lines: Callable[[], None] = lambda: None  # the first IMU line of a batch: the app schedules a flush
+        self.forward = False  # someone subscribed to the IMU lines
+        self.ser: Any = None
+        self.port: str | None = None
+        self.channel: int | None = None  # from the hub's start banner, if it was read
+        self.not_hub: dict[str, str] = {}  # ports probed once and found not to be the hub -> their serial number
+        self.replies: queue.Queue[str] = queue.Queue()
+        self.jobs: queue.Queue[tuple[Callable[[_Relay], Any], Future]] = queue.Queue()
+        self.relay = _Relay(self)
+        self.lock = threading.Lock()  # what follows, read by the app's loop
+        self.nodes: dict[int, dict[str, Any]] = {}  # id -> {mac, seen (monotonic), info}
+        self.streams: dict[int, _Counts] = {}
+        self.hub_hist: deque[tuple[int, int]] = deque(maxlen=WINDOW)  # the hub's own H lines: (packets, lost)
+        self.updates: dict[int, dict[str, Any]] = {}  # node -> its last update's progress
+        self.lines: list[tuple[float, str]] = []  # IMU lines waiting for the subscribers: (rx, line)
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    # ------------------------------------------------------------ threads
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._threads = [threading.Thread(target=self._read_loop, name="radio-read", daemon=True),
+                         threading.Thread(target=self._work_loop, name="radio-work", daemon=True)]
+        for th in self._threads:
+            th.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.jobs.put((None, None))  # wakes the worker
+        for th in self._threads:
+            th.join(timeout=3)
+        self._close()
+        while not self.jobs.empty():  # never run: whoever waits for them is told
+            _, fut = self.jobs.get_nowait()
+            if fut is not None:
+                fut.cancel()
+
+    def _close(self) -> None:
+        ser, self.ser, self.port = self.ser, None, None
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
+
+    def _read_loop(self) -> None:
+        buf, next_roll = b"", time.monotonic() + 1
+        while not self._stop.is_set():
+            if self.ser is None:
+                buf = b""
+                self._find()
+                continue
+            try:
+                data = self.ser.read(self.ser.in_waiting or 1)  # returns at the first byte, or after 50 ms
+            except Exception as e:  # unplugged
+                port = self.port
+                self._close()
+                log.warning("radio hub %s lost: %s", port, e)
+                self.notify("radio.hub", {"port": None, "lost": port})
+                continue
+            now = time.monotonic()
+            buf += data
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                self._line(raw.decode(errors="replace").strip(), now)
+            if now >= next_roll:
+                next_roll = now + 1
+                with self.lock:
+                    for c in self.streams.values():
+                        c.roll()
+
+    def _line(self, text: str, now: float) -> None:
+        if text.startswith("O,"):
+            self.replies.put(text)
+            return
+        if text.startswith("I,"):
+            f = text.split(",", 3)
+            try:
+                node, seq = int(f[1]), int(f[2])
+            except (IndexError, ValueError):
+                return
+            with self.lock:
+                self.streams.setdefault(node, _Counts()).packet(seq)
+                if node in self.nodes:
+                    self.nodes[node]["seen"] = now
+        elif m := _H.match(text):
+            self.hub_hist.append((int(m.group(1)), int(m.group(2))))
+        else:
+            if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
+                self.channel = int(m.group(1))
+            return
+        if self.forward:
+            with self.lock:
+                first = not self.lines
+                self.lines.append((round(now, 4), text))
+            if first:
+                self.on_lines()
+
+    def take_lines(self) -> list[tuple[float, str]]:
+        with self.lock:
+            lines, self.lines = self.lines, []
+        return lines
+
+    def _find(self) -> None:
+        try:
+            ports = espressif_ports()
+        except Exception as e:  # pyserial missing or system error
+            log.debug("radio: no port list: %s", e)
+            ports = []
+        present = dict(ports)
+        for dev in list(self.not_hub):
+            if self.not_hub[dev] != present.get(dev):  # unplugged or another board: look at it again
+                del self.not_hub[dev]
+        skip = self.exclude()
+        for dev, serial_number in ports:
+            if dev in self.not_hub or dev in skip or self._stop.is_set():
+                continue
+            ser, definite = self._probe(dev)
+            if ser is not None:
+                with self.lock:
+                    self.ser, self.port = ser, dev
+                log.info("radio hub on %s", dev)
+                self.notify("radio.hub", {"port": dev})
+                return
+            if definite:
+                self.not_hub[dev] = serial_number
+        self._stop.wait(SCAN_S)
+
+    def _probe(self, dev: str) -> tuple[Any, bool]:
+        """(the open port, True) if `dev` is the hub; (None, True) if it is not; (None, False) if it is busy."""
+        import serial
+
+        try:
+            ser = serial.Serial(dev, BAUD, timeout=0.05, exclusive=True)
+        except (OSError, ValueError, serial.SerialException):
+            return None, False  # someone else has it (a flash in progress, the imu add-on's --serial)
+        buf, end = b"", time.monotonic() + PROBE_S
+        try:
+            while time.monotonic() < end and not self._stop.is_set():
+                *lines, buf = (buf + ser.read(ser.in_waiting or 1)).split(b"\n")
+                for raw in lines:
+                    text = raw.decode(errors="replace").strip()
+                    if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
+                        self.channel = int(m.group(1))
+                    if _H.match(text):
+                        return ser, True
+                buf = buf[-200:]
+        except Exception:
+            pass
+        ser.close()
+        return None, True
+
+    def _work_loop(self) -> None:
+        while not self._stop.is_set():
+            if self.ser is not None and self.jobs.empty():
+                self._poll()
+            try:
+                fn, fut = self.jobs.get(timeout=POLL_S)
+            except queue.Empty:
+                continue
+            if fut is not None and not self._stop.is_set() and fut.set_running_or_notify_cancel():
+                try:
+                    fut.set_result(fn(self.relay))
+                except Exception as e:
+                    fut.set_exception(e)
+
+    def _poll(self) -> None:
+        try:
+            listing = self.relay.nodes()
+        except ota.OtaError:
+            return
+        now = time.monotonic()
+        with self.lock:
+            for nid, (mac, info) in listing.items():
+                try:
+                    seen = now - int(info.pop("seen", 0)) / 1000
+                except ValueError:
+                    seen = now
+                old = self.nodes.get(nid)
+                if old and old["mac"] == mac:
+                    seen = max(seen, old["seen"])
+                self.nodes[nid] = {"mac": mac, "seen": seen, "info": info or (old or {}).get("info", {})}
+            # a renumbered node stays in the hub's list under its old number too: keep its freshest entry
+            best: dict[str, int] = {}
+            for nid, n in self.nodes.items():
+                if n["mac"] not in best or n["seen"] > self.nodes[best[n["mac"]]]["seen"]:
+                    best[n["mac"]] = nid
+            for nid in [nid for nid, n in self.nodes.items() if best[n["mac"]] != nid]:
+                del self.nodes[nid]
+
+    def submit(self, fn: Callable[[_Relay], Any]) -> Future:
+        fut: Future = Future()
+        self.jobs.put((fn, fut))
+        return fut
+
+    # ------------------------------------------------------------ what the ops ask
+
+    def _node(self, node: Any) -> dict[str, Any]:
+        if self.ser is None:
+            raise OpError("no radio hub: plug the hub (the ESP32 on USB) in")
+        if not isinstance(node, int) or isinstance(node, bool):
+            raise OpError("node: a number, 0 = the CU, 1..8 = the cars")
+        with self.lock:
+            n = self.nodes.get(node)
+        if n is None:
+            raise OpError(f"no node {node} in the hub's list")
+        return n
+
+    def busy(self) -> bool:
+        return any(u["stage"] in ACTIVE for u in list(self.updates.values()))
+
+    def update(self, node: Any, image_id: str | None = None) -> dict[str, Any]:
+        """Queues an update of `node` (to the newest image of its kind by default); progress in `state()`."""
+        n = self._node(node)
+        role = (n["info"].get("RLROLE") or "").rstrip(";") or None
+        image = self.images.get(image_id) if image_id else self.images.latest(role)
+        if image is None:
+            raise OpError(f"no image {image_id}" if image_id else
+                          f"no image for node {node} ({role or 'kind unknown'}): import or build one first")
+        if image.role != role:
+            raise OpError(f"this is a {image.role} image, node {node} is a {role or 'device of unknown kind'}")
+        if (self.updates.get(node) or {}).get("stage") in ACTIVE:
+            raise OpError(f"node {node} is already being updated")
+        status = {"node": node, "image": image.id, "built": image.built, "stage": "queued", "done": 0,
+                  "total": image.size, "error": None, "started": time.time(), "finished": None}
+        self.updates[node] = status
+        self.submit(lambda relay: self._run_update(relay, status, image.path))
+        self.notify("radio.update", dict(status))
+        return dict(status)
+
+    def _run_update(self, relay: _Relay, st: dict[str, Any], path: Path) -> None:
+        node = st["node"]
+
+        def progress(done: int, total: int) -> None:
+            st["done"] = done
+
+        def phase(name: str) -> None:
+            st["stage"] = name
+            self.notify("radio.update", dict(st))
+
+        try:
+            info = ota.update(relay, node, path.read_bytes(), progress, phase)
+        except (OSError, ota.OtaError) as e:
+            st.update(stage="failed", error=str(e))
+        else:
+            st.update(stage="done", done=st["total"])
+            with self.lock:
+                if node in self.nodes:
+                    self.nodes[node].update(info=info, seen=time.monotonic())
+        st["finished"] = time.time()
+        self.notify("radio.update", dict(st))
+
+    def change(self, node: Any, *, new_id: Any = None, tx_power: Any = None) -> Future:
+        """Renumbers `node` or sets its radio power, both kept in the node. A future of its new number."""
+        n = self._node(node)
+        if self.busy():
+            raise OpError("an update is under way: wait until it ends")
+        if new_id is not None:
+            if node == 0:
+                raise OpError("node 0 is the CU's: it keeps its number")
+            if not isinstance(new_id, int) or isinstance(new_id, bool) or not 1 <= new_id <= 8:
+                raise OpError("id: 1 to 8, one per car")
+            with self.lock:
+                other = next((i for i, o in self.nodes.items() if i == new_id and o["mac"] != n["mac"]), None)
+            if other is not None:
+                raise OpError(f"number {new_id} is another device's: renumber that one first", "radio_id_taken",
+                              id=new_id)
+        if tx_power is not None:
+            if not isinstance(tx_power, (int, float)) or isinstance(tx_power, bool) or not 2 <= tx_power <= 21:
+                raise OpError("tx_power: 2 to 21 dBm")
+        if new_id is None and tx_power is None:
+            raise OpError("give id or tx_power")
+
+        def run(relay: _Relay) -> int:
+            target = node
+            if tx_power is not None:
+                ota.set_tx(relay, node, float(tx_power))
+                with self.lock:
+                    if node in self.nodes:
+                        self.nodes[node]["info"]["tx"] = f"{float(tx_power):.1f}"
+            if new_id is not None and new_id != node:
+                ota.set_id(relay, node, new_id)
+                with self.lock:
+                    entry = self.nodes.pop(node, None)
+                    if entry:
+                        entry["info"]["id"] = str(new_id)
+                        self.nodes[new_id] = entry
+                    if node in self.updates:
+                        self.updates[new_id] = self.updates.pop(node)
+                target = new_id
+            return target
+
+        return self.submit(run)
+
+    def state(self) -> dict[str, Any]:
+        now = time.monotonic()
+        with self.lock:
+            nodes = sorted((nid, dict(n), dict(n["info"])) for nid, n in self.nodes.items())
+            streams = {nid: (c.rate(), c.loss_pct()) for nid, c in self.streams.items()}
+            hub_hist = list(self.hub_hist)
+        devices = []
+        for nid, n, info in nodes:
+            role = (info.get("RLROLE") or "").rstrip(";") or None
+            rate, loss = streams.get(nid, (0.0, None))
+            online = now - n["seen"] < ONLINE_S
+            latest = self.images.latest(role)
+            elf, built = info.get("elf"), info.get("built")
+            newer = latest is not None and elf is not None and latest.elf != elf and (
+                ota.parse_built(built) is None or ota.parse_built(latest.built) is None
+                or ota.parse_built(latest.built) >= ota.parse_built(built))
+            try:
+                tx = float(info["tx"])
+            except (KeyError, ValueError):
+                tx = None
+            devices.append({
+                "node": nid, "mac": n["mac"], "role": role, "online": online, "seen_s": round(now - n["seen"], 1),
+                "built": built, "elf": elf, "part": info.get("part"), "state": info.get("state"), "tx_power": tx,
+                "slot": nid - 1 if role == "imu-node" and nid in CAR_IDS else None,
+                "imu_hz": round(rate) if online else 0,
+                "loss_pct": loss if online and rate else None, "signal": signal_word(loss) if online and rate else None,
+                "update": {"image": latest.id, "built": latest.built} if newer else None,
+            })
+        hub = None
+        if self.ser is not None:
+            packets, lost = sum(p for p, _ in hub_hist), sum(lost for _, lost in hub_hist)
+            hub = {"port": self.port, "channel": self.channel, "packets_s": round(packets / len(hub_hist)) if hub_hist else 0,
+                   "loss_pct": round(100 * lost / (packets + lost), 1) if packets + lost else None}
+        return {"hub": hub, "devices": devices, "updates": [dict(u) for u in list(self.updates.values())],
+                "latest": {role: i.info() for role in {i.role for i in self.images.list()}
+                           if (i := self.images.latest(role))},
+                "can_build": self.buildable}

@@ -1,4 +1,7 @@
-"""python -m imu_fusion [--serial PORT | --ble | --replay FILE] [--racelab URL]   (see README.md)"""
+"""python -m imu_fusion [--serial PORT | --ble | --replay FILE] [--racelab URL]   (see README.md)
+
+With RaceLab and none of --serial / --ble / --replay, the IMU lines come from RaceLab, which owns the receiver's
+port (its radio network: the Devices panel)."""
 
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ from . import params as params_mod
 from .hub import Hub
 from .link import Connector
 from .inputs import ImuSource
-from .sources import BleSource, ReplaySource, SerialSource
+from .sources import BleSource, RaceLabSource, ReplaySource, SerialSource
 from .web import make_app
 
 log = logging.getLogger("imu_fusion")
@@ -23,12 +26,16 @@ async def main(args: argparse.Namespace) -> None:
     hub = Hub(params_mod.load())
     source = (SerialSource(args.serial, record=args.record) if args.serial else BleSource() if args.ble
               else ReplaySource(args.replay, args.speed) if args.replay else None)
+    lines = None
+    if source is None and args.racelab:
+        source = lines = RaceLabSource()
     ui_url = f"http://127.0.0.1:{args.port}/"
-    conn = Connector(hub, args.racelab, ui_url, args.token) if args.racelab else None
+    conn = Connector(hub, args.racelab, ui_url, args.token, lines=lines) if args.racelab else None
     runner = web.AppRunner(make_app(hub, conn, source))
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", args.port).start()
-    log.info("page: %s  (%s)", ui_url, "IMU source" if source else "no IMU: crossings + speed model")
+    log.info("page: %s  (%s)", ui_url, "IMU through RaceLab" if lines else "IMU source" if source
+             else "no IMU: crossings + speed model")
     if source:
         hub.add(ImuSource(hub, source))  # starts pumping the receiver's samples into the hub
     tasks = [asyncio.create_task(conn.run())] if conn else []

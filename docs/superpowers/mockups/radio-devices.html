@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquette : appareils radio dans RaceLab</title>
+<style>
+  :root {
+    --bg: #0b0c0e; --panel: #131418; --raised: #1a1c21; --hover: #22252b; --line: #23252b; --line-2: #30333a;
+    --text: #ecebe6; --text-2: #a3a5ab; --text-3: #8a8d95;
+    --go: #30d158; --caution: #ffb340; --stop: #ff453a; --stop-solid: #d70015; --focus: #6aa9ff; --info: #6aa9ff;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace; --r: 7px; --r-lg: 12px; --gap: 16px; --topbar: 56px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* top bar, as RaceLab */
+  .topbar { height: var(--topbar); display: flex; align-items: center; gap: 18px; padding: 0 18px;
+    border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  .brand { font-weight: 700; }
+  .nav { display: flex; gap: 4px; }
+  .nav a { color: var(--text-2); text-decoration: none; padding: 6px 10px; border-radius: var(--r); font-size: 14px; }
+  .nav a.on { background: var(--raised); color: var(--text); }
+  .spacer { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid var(--line-2); background: var(--raised); font-size: 13px; color: var(--text); white-space: nowrap; }
+  .chip.new { border-color: var(--info); box-shadow: 0 0 0 3px rgba(106,169,255,.15); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.go { background: var(--go); } .dot.caution { background: var(--caution); } .dot.stop { background: var(--stop); }
+  .dot.off { background: var(--text-3); }
+  .stopbtn { min-height: 36px; padding: 0 14px; border-radius: var(--r); border: 0; background: var(--stop-solid);
+    color: #fff; font-weight: 700; letter-spacing: .04em; }
+
+  .page { padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); max-width: 1200px; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); margin: 0 0 8px; }
+  .note { color: var(--text-2); font-size: 13px; margin: 6px 0 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px; }
+  .panel h2 { margin: 0 0 4px; font-size: 16px; }
+
+  /* extension row: Tracking without a camera, and its sources (settings.under.imu) */
+  .ext-head { display: flex; gap: 12px; align-items: flex-start; }
+  .switch { width: 40px; height: 24px; border-radius: 999px; background: var(--go); position: relative; flex: none; margin-top: 2px; }
+  .switch::after { content: ""; position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
+  .sources { margin: 14px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  .sources li { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 10px 0;
+    border-bottom: 1px solid var(--line); }
+  .sources .what { font-size: 14px; }
+  .sources .why { display: block; color: var(--text-2); font-size: 13px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text-2); white-space: nowrap; }
+  .tag.go { color: var(--go); border-color: rgba(48,209,88,.4); }
+  .link { background: none; border: 0; padding: 0; color: var(--info); font-size: 13px; text-decoration: underline; }
+  .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* the side drawer */
+  .scrim { position: fixed; inset: var(--topbar) 0 0 0; background: rgba(0,0,0,.45); }
+  .drawer { position: fixed; top: var(--topbar); right: 0; bottom: 0; width: min(400px, 100vw); background: var(--panel);
+    border-left: 1px solid var(--line-2); display: flex; flex-direction: column; box-shadow: -12px 0 40px rgba(0,0,0,.5); }
+  .drawer header { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+  .drawer header h2 { margin: 0; font-size: 17px; flex: 1; }
+  .close { width: 44px; height: 44px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--raised); display: grid; place-items: center; }
+  .hub { display: flex; gap: 10px; align-items: center; padding: 12px 18px; color: var(--text-2); font-size: 13px; border-bottom: 1px solid var(--line); }
+  .list { overflow: auto; flex: 1; padding: 8px 10px; }
+  .dev { border: 1px solid var(--line); background: var(--raised); border-radius: var(--r-lg); margin: 8px 0; }
+  .dev > button.row { width: 100%; min-height: 64px; display: grid; grid-template-columns: 36px 1fr auto; gap: 12px; align-items: center;
+    padding: 10px 12px; background: none; border: 0; text-align: left; border-radius: var(--r-lg); }
+  .dev > button.row:hover { background: var(--hover); }
+  .avatar { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #0b0c0e; }
+  .name { font-weight: 600; }
+  .state { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+  .bars i { width: 4px; background: var(--line-2); border-radius: 1px; }
+  .bars i:nth-child(1) { height: 5px; } .bars i:nth-child(2) { height: 9px; } .bars i:nth-child(3) { height: 14px; }
+  .bars.b3 i, .bars.b2 i:nth-child(-n+2), .bars.b1 i:nth-child(1) { background: var(--text); }
+  .sig { font-size: 12px; color: var(--text-2); display: flex; gap: 6px; align-items: center; }
+  .upd { font-size: 12px; color: var(--info); }
+  .detail { display: none; padding: 0 14px 14px 60px; font-size: 13px; color: var(--text-2); }
+  .dev.open .detail { display: block; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 12px; }
+  .kv dt { color: var(--text-3); } .kv dd { margin: 0; color: var(--text); }
+  .ota { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); margin-bottom: 12px; }
+  .btn { min-height: 44px; padding: 0 16px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--hover); font-weight: 600; }
+  .btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .steps { display: flex; gap: 6px; margin: 4px 0 8px; font-size: 12px; }
+  .steps span { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text-3); }
+  .steps span.now { color: var(--text); border-color: var(--info); }
+  .steps span.done { color: var(--go); border-color: rgba(48,209,88,.4); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--info); transition: width .3s linear; }
+  .safe { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+  .drawer footer { border-top: 1px solid var(--line); padding: 14px 18px; display: flex; gap: 10px; align-items: center; }
+  .drawer footer .note { flex: 1; margin: 0; }
+  @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+  @media (max-width: 900px) { .page { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">RaceLab</span>
+  <nav class="nav" aria-label="Navigation principale">
+    <a href="#">Course</a><a href="#">Séance</a><a href="#">Circuit</a><a href="#">Historique</a><a class="on" href="#">Réglages</a><a href="#">Système</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="chip"><span class="dot go"></span>CU · radio</span>
+  <button class="chip new" id="radioChip" aria-expanded="true" aria-controls="drawer" title="Les appareils radio : CU, voitures, hub">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01"/></svg>
+    Appareils 3/4 · 1 MAJ
+  </button>
+  <button class="stopbtn">STOP</button>
+</div>
+
+<main class="page">
+  <section>
+    <p class="label">Réglages › Extensions</p>
+    <div class="panel">
+      <div class="ext-head">
+        <span class="switch" role="img" aria-label="En marche"></span>
+        <div>
+          <h2>Suivi sans caméra</h2>
+          <p class="note" style="margin:0">Devine où est chaque voiture et la montre sur la carte. Plus il a de sources, plus il est précis.</p>
+        </div>
+      </div>
+      <ul class="sources" aria-label="Sources de position">
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--go)"><path d="M20 6 9 17l-5-5"/></svg>
+          <span class="what">Passages sur la ligne<span class="why">par la CU, toujours là</span></span>
+          <span class="tag go">utilisée</span>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--go)"><path d="M20 6 9 17l-5-5"/></svg>
+          <span class="what">IMU<span class="why">Voiture 1 · Jean, par radio (ESP32 n°1)</span></span>
+          <span class="tag go">1 voiture</span>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--text-3)"><circle cx="12" cy="12" r="9"/></svg>
+          <span class="what">Caméra<span class="why">l'extension Caméra est éteinte</span></span>
+          <span class="tag">éteinte</span>
+        </li>
+      </ul>
+      <p class="note"><button class="link" type="button">Voir les appareils radio</button> pour le signal et les mises à jour des capteurs.</p>
+    </div>
+    <p class="note" style="margin-top:14px">Le même panneau « Appareils » existe aussi dans <b>Système</b>, sous « Liaison avec la CU ».
+      Par MCP : <span style="font-family:var(--mono)">radio.devices</span>, <span style="font-family:var(--mono)">radio.update</span>,
+      <span style="font-family:var(--mono)">radio.set</span>.</p>
+  </section>
+</main>
+
+<div class="scrim" aria-hidden="true"></div>
+<aside class="drawer" id="drawer" aria-labelledby="dTitle">
+  <header>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01"/></svg>
+    <h2 id="dTitle">Appareils radio</h2>
+    <button class="close" aria-label="Fermer le panneau"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="hub"><span class="dot go"></span>Hub USB branché · canal 1 · 0 % de pertes</div>
+  <div class="list">
+
+    <div class="dev">
+      <button class="row" aria-expanded="false">
+        <span class="avatar" style="background:#ecebe6">CU</span>
+        <span><span class="name">Centrale (CU)</span><span class="state"><span class="dot go"></span>En ligne · liaison de course</span></span>
+        <span class="right"><span class="sig"><span class="bars b3"><i></i><i></i><i></i></span>Bon</span><span class="sig">À jour</span></span>
+      </button>
+      <div class="detail">
+        <dl class="kv"><dt>ESP32</dt><dd>dans la CU, n°0</dd><dt>Version</dt><dd>16 déc. 19:27</dd><dt>Émission</dt><dd>15 dBm</dd></dl>
+        <span class="ota">Se met à jour par radio · revient seule à l'ancienne version en cas de problème</span>
+      </div>
+    </div>
+
+    <div class="dev open" id="car1">
+      <button class="row" aria-expanded="true">
+        <span class="avatar" style="background:#2bb3c0">1</span>
+        <span><span class="name">Voiture 1 · Jean</span><span class="state"><span class="dot go"></span>En ligne · IMU 100/s</span></span>
+        <span class="right"><span class="sig"><span class="bars b2"><i></i><i></i><i></i></span>Moyen</span><span class="upd">Mise à jour dispo</span></span>
+      </button>
+      <div class="detail">
+        <dl class="kv"><dt>ESP32</dt><dd>n°1 · 7c:0c:5f:76:cf:e8</dd><dt>Version</dt><dd>16 déc. 19:15 → 17 déc. 10:02</dd>
+          <dt>Émission</dt><dd>8,5 dBm <button class="link" type="button">changer</button></dd><dt>Pertes</dt><dd>4 % (signal moyen : monte l'émission)</dd></dl>
+        <span class="ota">Se met à jour par radio · revient seule à l'ancienne version en cas de problème</span>
+        <div id="progress" hidden>
+          <div class="steps" aria-hidden="true"><span id="s1" class="now">1 · Envoi</span><span id="s2">2 · Redémarrage</span><span id="s3">3 · Vérification</span></div>
+          <div class="bar"><i id="fill"></i></div>
+          <p class="safe" role="status" aria-atomic="true" id="say">Envoi : 0 %</p>
+        </div>
+        <button class="btn primary" id="go">Mettre à jour · ~1 min</button>
+        <p class="safe">Garde la voiture sur la piste alimentée. Si ça coupe, elle garde sa version actuelle.</p>
+      </div>
+    </div>
+
+    <div class="dev">
+      <button class="row" aria-expanded="false">
+        <span class="avatar" style="background:#f2c94c">2</span>
+        <span><span class="name">Voiture 2 · Charles</span><span class="state"><span class="dot off"></span>Vue il y a 12 min</span></span>
+        <span class="right"><span class="sig" style="color:var(--text-3)">hors ligne</span><span class="sig">À jour</span></span>
+      </button>
+    </div>
+
+    <div class="dev">
+      <button class="row" aria-expanded="false">
+        <span class="avatar" style="background:#e5383b">?</span>
+        <span><span class="name">Nouvel appareil</span><span class="state"><span class="dot caution"></span>En ligne · sans numéro de voiture</span></span>
+        <span class="right"><span class="upd">Lui donner un numéro</span></span>
+      </button>
+    </div>
+  </div>
+  <footer>
+    <p class="note">1 mise à jour disponible</p>
+    <button class="btn">Tout mettre à jour</button>
+  </footer>
+</aside>
+
+<script>
+  document.querySelectorAll('.dev > button.row').forEach(b => b.addEventListener('click', () => {
+    const d = b.parentElement; d.classList.toggle('open'); b.setAttribute('aria-expanded', d.classList.contains('open'));
+  }));
+  document.getElementById('go').addEventListener('click', e => {
+    e.target.hidden = true;
+    const p = document.getElementById('progress'), fill = document.getElementById('fill'), say = document.getElementById('say');
+    p.hidden = false;
+    let pct = 0;
+    const t = setInterval(() => {
+      pct += 4;
+      if (pct <= 100) { fill.style.width = pct + '%'; say.textContent = 'Envoi : ' + pct + ' %'; return; }
+      clearInterval(t);
+      document.getElementById('s1').className = 'done'; document.getElementById('s2').className = 'now';
+      say.textContent = 'Redémarrage de la voiture…';
+      setTimeout(() => {
+        document.getElementById('s2').className = 'done'; document.getElementById('s3').className = 'now';
+        say.textContent = 'Vérification : la voiture répond…';
+        setTimeout(() => { document.getElementById('s3').className = 'done'; say.textContent = 'À jour. Version du 17 déc. 10:02.';
+          const u = document.querySelector('#car1 .upd'); u.textContent = 'À jour'; u.style.color = 'var(--text-2)';
+          document.querySelector('.drawer footer .note').textContent = 'Tout est à jour'; }, 1200);
+      }, 1200);
+    }, 120);
+  });
+</script>
+</body>
+</html>

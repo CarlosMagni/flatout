@@ -4,6 +4,7 @@
 - `GET  /ws`               WebSocket (see docs/api.md) — `?agent=<name>&state_hz=<n>&token=<t>`
 - `GET  /api/state|meta|laps|sessions|sessions/<id>|log`
 - `POST /api/<op>`         JSON body = arguments (e.g. `POST /api/bot.throttle {"slot":0,"value":6}`)
+- `POST /api/firmware/upload`, `POST /api/radio/upload`   a CU image (.HMF), a radio node image (.bin)
 - `GET  /plugins/<id>/<path>`  a plugin's web files (only under its `web` module's folder)
 """
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAX_STATE_HZ = 20.0
 MAX_UPLOAD = 512 * 1024
+MAX_NODE_UPLOAD = 2 * 1024 * 1024  # an ESP32 node image (radio/images.py checks it further)
 _ids = itertools.count(1)
 
 
@@ -184,16 +186,31 @@ def create_web_app(app: RaceLabApp) -> web.Application:
     async def get_log(request):
         return _json(list(app.log))
 
-    async def post_firmware(request: web.Request):
+    async def read_body(request: web.Request, limit: int) -> bytes | None:
         # read() returns whatever has arrived so far: loop until the end of the body
         data = bytearray()
         while chunk := await request.content.read(64 * 1024):
             data += chunk
-            if len(data) > MAX_UPLOAD:
-                return _json({"ok": False, "error": "file too large for a CU image"}, 413)
-        data = bytes(data)
+            if len(data) > limit:
+                return None
+        return bytes(data)
+
+    async def post_firmware(request: web.Request):
+        data = await read_body(request, MAX_UPLOAD)
+        if data is None:
+            return _json({"ok": False, "error": "file too large for a CU image"}, 413)
         try:
             info = app.add_firmware(data, request.query.get("name", "image.HMF"))
+        except OpError as e:
+            return _json({"ok": False, "error": str(e)}, 400)
+        return _json({"ok": True, "result": info})
+
+    async def post_radio_image(request: web.Request):
+        data = await read_body(request, MAX_NODE_UPLOAD)
+        if data is None:
+            return _json({"ok": False, "error": "file too large for a node image"}, 413)
+        try:
+            info = app.add_radio_image(data, request.query.get("name", "firmware.bin"))
         except OpError as e:
             return _json({"ok": False, "error": str(e)}, 400)
         return _json({"ok": True, "result": info})
@@ -229,7 +246,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
         except ValueError:
             hz = app.cfg.api.state_hz
         client = WSClient(ws, name, hz)
-        unsubscribe = [app.subscribe(client.push)]
+        unsubscribe = {"state": app.subscribe(client.push)}  # + "raw", "radio" on request
         pump = asyncio.create_task(client.pump())
         await ws.send_json({"type": "hello", "client": name, "meta": app.meta(),
                             "state": app.snapshot(), "log": list(app.log)})
@@ -266,12 +283,16 @@ def create_web_app(app: RaceLabApp) -> web.Application:
                 if op == "subscribe":
                     if "state_hz" in req:
                         client.state_every = 1.0 / max(0.5, min(MAX_STATE_HZ, float(req["state_hz"])))
-                    if req.get("raw") and len(unsubscribe) == 1:
+                    if req.get("raw") and "raw" not in unsubscribe:
                         # polls only when the console asked for them (the debug log may trace them anyway)
-                        unsubscribe.append(app.subscribe(
-                            lambda m: None if m.get("poll") and not app.console_polls else client.push(m), raw=True))
-                    elif req.get("raw") is False and len(unsubscribe) == 2:
-                        unsubscribe.pop()()
+                        unsubscribe["raw"] = app.subscribe(
+                            lambda m: None if m.get("poll") and not app.console_polls else client.push(m), raw=True)
+                    elif req.get("raw") is False and "raw" in unsubscribe:
+                        unsubscribe.pop("raw")()
+                    if req.get("radio") and "radio" not in unsubscribe:  # the hub's IMU lines (the imu add-on)
+                        unsubscribe["radio"] = app.subscribe_radio(client.push)
+                    elif req.get("radio") is False and "radio" in unsubscribe:
+                        unsubscribe.pop("radio")()
                     client.push({"type": "reply", "id": rid, "ok": True, "result": None})
                     continue
                 if str(op) in app.long_ops:  # answered in the background: STOP must not wait behind it
@@ -286,7 +307,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
                 task.cancel()
             if background:
                 await asyncio.gather(*background, return_exceptions=True)
-            for unsub in unsubscribe:
+            for unsub in unsubscribe.values():
                 unsub()
             pump.cancel()
             names.discard(name)
@@ -304,6 +325,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
         web.get("/api/sessions/{sid}", get_session),
         web.get("/api/log", get_log),
         web.post("/api/firmware/upload", post_firmware),
+        web.post("/api/radio/upload", post_radio_image),
         web.post("/api/{op}", post_op),
         web.static("/ui", WEB_DIR, append_version=False),
         web.get("/plugins/{pid}/{path:.+}", plugin_file),

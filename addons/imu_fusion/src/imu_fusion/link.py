@@ -9,6 +9,7 @@ import time
 from racelab.client import Event, RaceLabClient, RaceLabError
 
 from .hub import Hub
+from .sources import RaceLabSource
 
 log = logging.getLogger(__name__)
 
@@ -21,8 +22,10 @@ def ws_url(url: str) -> str:
 
 
 class Connector:
-    def __init__(self, hub: Hub, url: str, ui_url: str, token: str | None = None, name: str = "IMU") -> None:
+    def __init__(self, hub: Hub, url: str, ui_url: str, token: str | None = None, name: str = "IMU",
+                 lines: RaceLabSource | None = None) -> None:
         self.hub, self.url, self.ui_url, self.token, self.name = hub, ws_url(url), ui_url, token, name
+        self.lines = lines  # the IMU receiver's lines, from RaceLab's radio network
         self.state = "connecting"
         self.error: str | None = None
 
@@ -57,6 +60,9 @@ class Connector:
                     self.error = hub.set_map((ev.data or {}).get("geometry"))
 
             c.on_event("*", on_event)
+            if self.lines is not None:
+                c.on_event("radio.lines", lambda ev: self.lines.feed(ev.data.get("lines") or []))
+                await c.request("subscribe", radio=True)
             await c.set_connector(self.name, self.ui_url, self.status_line())
             period, last_card = 1.0 / hub.p.publish_hz, time.monotonic()
             while not c.closed:

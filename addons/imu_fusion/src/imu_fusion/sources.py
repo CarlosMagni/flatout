@@ -1,6 +1,7 @@
 """Receivers: each yields raw samples (node, seq, t_us, raw accel / gyro counts) with the arrival time.
 
 - `SerialSource`: the receiver's USB line protocol (SPEC §2), pyserial imported on use;
+- `RaceLabSource`: the same lines, handed over by RaceLab, which owns the receiver's port (its radio network);
 - `BleSource`: nodes used directly over BLE (SPEC §1), `bleak` imported on use;
 - `ReplaySource`: a recorded file (the lines `SerialSource(record=...)` writes).
 """
@@ -84,7 +85,7 @@ class SerialSource:
             import serial
         except ImportError:
             raise SourceUnavailable("pyserial is not installed: pip install 'imu-fusion[serial]'") from None
-        ser = serial.Serial(self.port, self.baud, timeout=0.5)
+        ser = serial.Serial(self.port, self.baud, timeout=0.5, exclusive=True)  # RaceLab reading it: fail, not share
         loop, q, stop = asyncio.get_running_loop(), asyncio.Queue(), threading.Event()
         rec = open(self.record, "a", buffering=1) if self.record else None  # noqa: SIM115
 
@@ -118,6 +119,34 @@ class SerialSource:
             ser.close()
             if rec:
                 rec.close()
+
+
+class RaceLabSource:
+    """The receiver's lines as RaceLab hands them over: RaceLab owns the hub's serial port (its radio network) and
+    sends its `I,` / `H,` lines to the connector (`subscribe {radio: true}`, `radio.lines` events), which calls
+    `feed()`. The arrival stamps are RaceLab's: same machine, same clock (else the arrival here)."""
+
+    def __init__(self) -> None:
+        self.health: dict[str, int] = {}
+        self.q: asyncio.Queue[tuple[float, str]] = asyncio.Queue(maxsize=5000)
+
+    def feed(self, lines: list[list[Any]]) -> None:
+        now = time.monotonic()
+        for rx, line in lines:
+            try:
+                self.q.put_nowait((rx if isinstance(rx, (int, float)) and abs(rx - now) < 2.0 else now, str(line)))
+            except asyncio.QueueFull:
+                return  # nobody reads them: drop
+
+    async def samples(self) -> AsyncIterator[RawSample]:
+        while True:
+            rx, line = await self.q.get()
+            h = parse_health(line)
+            if h:
+                self.health = h
+            s = parse_serial_line(line, rx)
+            if s:
+                yield s
 
 
 class ReplaySource:
