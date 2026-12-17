@@ -576,14 +576,23 @@ class TrackMap {
         const circle = s("circle", { r: this.r });
         const label = s("text", {});
         label.textContent = sc.slot + 1;
-        dot = s("g", { class: "car" }, circle, label);
+        dot = s("g", { class: "car" }, circle, label, s("title", {}));
         this.cars.append(dot);
         this.dots.set(sc.slot, dot);
       }
       dot.firstChild.setAttribute("fill", car?.color || "#888");
-      dot.lastChild.setAttribute("fill", inkOn(car?.color || "#888"));
+      dot.children[1].setAttribute("fill", inkOn(car?.color || "#888"));
+      // how sure the source is of this position (conf 0..1, from a connector such as the merger):
+      // under 0.5 the car is drawn faint and hollow, the tooltip says so
+      const guess = sc.conf != null && sc.conf < 0.5;
+      toggle(dot, "guess", guess);
+      dot.lastChild.textContent = sc.conf == null ? "" : t(guess ? "track.pos_guess" : "track.pos_sure");
       // s = lap fraction since the line; the drawn path starts at its own first point
       let [x, y] = this.place(this.finish + sc.s, sc.lane, car?.pit);
+      if (sc.lane_known === false && !car?.pit) {  // lane not known: on the track's centre line, between both
+        const [ox, oy] = this.place(this.finish + sc.s, 1 - sc.lane, false);
+        [x, y] = [(x + ox) / 2, (y + oy) / 2];
+      }
       if (sc.off && sc.aside) {  // off: where it lies, in lane gaps towards the other lane (out of the road, across)
         const [ox, oy] = this.place(this.finish + sc.s, 1 - sc.lane, false);
         [x, y] = [x + (ox - x) * sc.aside, y + (oy - y) * sc.aside];

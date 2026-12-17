@@ -473,6 +473,10 @@ h1.page {
 .trackmap .finish { stroke: var(--text); stroke-width: .8; }
 .trackmap .car circle { stroke: #0b0c0e; stroke-width: .5; }
 .trackmap .car.off circle { stroke: var(--stop); stroke-width: .9; }
+/* position the source is unsure of (conf < 0.5): faint fill, dashed ring */
+.trackmap .car.guess circle { fill-opacity: .35; stroke: var(--text-2); stroke-width: .5; stroke-dasharray: 1 .7; }
+.trackmap .car.guess text { opacity: .6; }
+.trackmap .plan .car.guess circle { stroke-width: 12; stroke-dasharray: 26 18; }
 .trackmap .stale .car { opacity: .35; }
 .trackmap svg.plan { max-height: 72vh; border-radius: var(--r-lg, 8px); background: #3b7f37; }   /* the track drawn as in the editor, in mm */
 .trackmap .plan .car circle { stroke-width: 10; }
