@@ -253,7 +253,8 @@ is the hardware, the rest the firmware.
 |---|---|---|---|
 | `5336`, `5337` | 5 (AVR) | yes: update to the stock `5339` | after the update |
 | `5338`, `5339` | 5 (AVR) | not needed | yes, as it is (`C`) |
-| `8339` and other `8…` | 8 (STM32, newer sets) | no: RaceLab's images are for hardware 5, and the app refuses to flash another one | through a [controller interface](controller-interface.md) |
+| `8339` and other stock `8…` | 8 (STM32, newer sets) | no: RaceLab's images are for hardware 5, and the app refuses to flash another one | through a [controller interface](controller-interface.md); most likely also as it is (`C`) on a USB-serial cable in the PC-Unit socket (untested; never through the Carrera Bluetooth module, which drops `C`) |
+| `8400` and up | 8, with [our firmware](../firmware/hw8/README.md) | yes, over the Bluetooth module or the cable (hardware 8 images only) | yes (`C`, or `E` through the Bluetooth module) |
 
 **Not needed for bots** on a V338/V339 CU. Panel **System → Advanced options** (folded
 by default; it opens by itself during an update or a recovery): the app lists the repository's `.HMF` images

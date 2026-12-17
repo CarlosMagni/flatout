@@ -27,7 +27,9 @@ from C, byte for byte, with an optional bot module ([`firmware/`](firmware/READM
 
 ## Hardware 8 CU (STM32)
 
-Its stock firmware has no bot command. Two ways around it:
+Through the Carrera Bluetooth module, its stock firmware takes no bot command: the module drops `C` (see
+below). On a USB-serial cable plugged into the PC-Unit socket, the stock 8339 most likely takes `C` like the
+hardware 5 does: untested, our 8339 was erased before we found out it was the module. Two sure ways meanwhile:
 
 - **build your own controller**: anything plugged into a controller socket can play a hand controller, and
   the CU stays stock. Everything is described ([`docs/controller-interface.md`](docs/controller-interface.md)),
