@@ -61,9 +61,9 @@ def test_connector_publishes_positions_and_the_card():
             assert card["name"] == "IMU" and card["ui_url"] == "http://127.0.0.1:8140/" and len(card["status"]) <= 80
             pos = [o for o in fake.ops if o["op"] == "track.positions"][-1]["cars"]
             assert {c["slot"] for c in pos} == {0, 1}
-            for c in pos:  # RaceLab's format: s a lap fraction from the line, lane 0/1 (never null), v m/s, off bool
-                assert set(c) == {"slot", "s", "lane", "v", "off", "conf"}
-                assert 0 <= c["conf"] <= 1 and 0 <= c["s"] < 1 and c["lane"] in (0, 1) and c["v"] >= 0 and c["off"] is False
+            for c in pos:  # RaceLab's format: s a lap fraction from the line, lane 0/1 when known, v m/s, off bool
+                assert set(c) - {"lane"} == {"slot", "s", "v", "off", "conf"}
+                assert 0 <= c["conf"] <= 1 and 0 <= c["s"] < 1 and c.get("lane", 0) in (0, 1) and c["v"] >= 0 and c["off"] is False
             bot = next(c for c in pos if c["slot"] == 0)  # told by state.bots: driven by the motor model, so it moves
             assert hub.cars[0].info(time.monotonic())["inputs"]["model"] == "motor"
             assert bot["v"] > 0.2

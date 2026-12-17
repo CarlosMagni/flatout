@@ -45,7 +45,7 @@ def test_unknown_lane_is_published_with_its_confidence():
     hub.camera([{"slot": 0, "s": 0.0}], 1.0)  # a camera fix without a lane
     car = hub.cars[0]
     pos = car.position(1.0)
-    assert pos["lane"] in (0, 1)  # never null in track.positions
+    assert "lane" not in pos  # unknown: left out, RaceLab marks it lane_known false and draws it between the lanes
     info = car.info(1.0)
     assert info["lane_known"] is False and info["lane_confidence"] == pytest.approx(0.5)
 

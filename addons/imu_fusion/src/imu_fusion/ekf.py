@@ -372,9 +372,11 @@ class Car:
             return None
         ahead = min(max(now - self.t, 0.0), 0.2) if self.t is not None else 0.0
         s = (self.x[0] + self.ratio() * self.x[1] * ahead) % self.tm.L
-        return {"slot": self.slot, "s": round(s / self.tm.L, 5), "lane": self.lane, "v": round(float(self.x[1]), 3),
-                "off": self.off(now),
-                "conf": round(self.p.conf(math.sqrt(self.P[0, 0])), 3)}
+        out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(float(self.x[1]), 3), "off": self.off(now),
+               "conf": round(self.p.conf(math.sqrt(self.P[0, 0])), 3)}
+        if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
+            out["lane"] = self.lane
+        return out
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731
