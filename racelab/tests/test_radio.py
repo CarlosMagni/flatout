@@ -212,7 +212,7 @@ def test_the_imu_lines_go_to_the_subscribers_only_when_asked(radio):
 def test_update_goes_through_its_three_steps_and_the_node_runs_the_new_image(radio):
     assert wait_for(lambda: device(radio) is not None)
     image = radio.images.add(make_image("22" * 8, "Dec 17 2026_10:02:00"), "car.bin")
-    assert device(radio)["update"] == {"image": image.id, "built": "Dec-17-2026_10:02:00"}
+    assert device(radio)["update"] == {"image": image.id, "built": "Dec-17-2026_10:02:00", "elf": "22" * 8}
     radio.update(1)
     assert wait_for(lambda: radio.updates[1]["stage"] in ("done", "failed"), 10)
     assert radio.updates[1]["stage"] == "done", radio.updates[1]["error"]
@@ -272,6 +272,14 @@ def test_a_port_is_the_hub_only_if_it_prints_health_lines(tmp_path, monkeypatch)
     assert ser is None and sure
     ser, sure = r._probe("/dev/hub")
     assert ser is not None and sure and not ser.written and r.channel == 1  # never written to while probing
+
+    class Gone(Port):
+        def read(self, n=1):
+            raise serial.SerialException("device disconnected")
+
+    monkeypatch.setattr(serial, "Serial", Gone)
+    ser, sure = r._probe("/dev/hub")
+    assert ser is None and not sure  # cannot tell: looked at again on the next scan
 
 
 # ---------------------------------------------------------------- through RaceLab: ops, upload, the imu add-on's lines

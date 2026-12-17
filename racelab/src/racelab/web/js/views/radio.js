@@ -187,7 +187,10 @@ class DeviceRow {
         h("option", { value: n, text: n === d.node ? t("radio.number_now", { n }) : n <= 6 ? t("radio.car", { n }) : t("radio.number_other", { n }) })));
       this.idEdit.sel.value = String(unnumbered ? [1, 2, 3, 4, 5, 6].find((n) => !taken.has(n)) ?? d.node : d.node);
     }
-    setText(this.kVersion.value, versionText(d.built) + (d.update ? ` → ${versionText(d.update.built)}` : ""));
+    // the same stamp on two builds (the library was not recompiled): the build ids tell them apart
+    const same = d.update && d.update.built === d.built;
+    const ver = (built, elf) => versionText(built) + (same && elf ? ` (${elf.slice(0, 6)})` : "");
+    setText(this.kVersion.value, ver(d.built, d.elf) + (d.update ? ` → ${ver(d.update.built, d.update.elf)}` : ""));
     setText(this.txEdit.now, d.tx_power != null ? dbm(d.tx_power) : "?");
     toggle(this.txEdit.change, "hidden", busy || !this.txEdit.edit.classList.contains("hidden"));
     const txs = [...new Set([...TX_CHOICES, ...(d.tx_power != null ? [d.tx_power] : [])])].sort((a, b) => a - b);

@@ -1488,6 +1488,8 @@ class RaceLabApp:
         def off() -> None:
             self._radio_listeners.discard(fn)
             self.radio.forward = bool(self._radio_listeners)
+            if not self.radio.forward:
+                self.radio.take_lines()  # not handed, much later, to the next subscriber
         return off
 
     def _radio_lines_ready(self) -> None:
@@ -1527,6 +1529,8 @@ class RaceLabApp:
 
     async def _op_radio_set(self, args, client):
         """Renumber a node (`number`) or set its radio power (`tx_power`, dBm): kept in the node."""
+        if args.get("number") is not None and self.engine.state not in IDLE_STATES:
+            raise OpError("end the session before renumbering a device: its car would change mid-race", "session")
         fut = self.radio.change(args["node"], new_id=args.get("number"), tx_power=args.get("tx_power"))
         try:
             node = await asyncio.wrap_future(fut)

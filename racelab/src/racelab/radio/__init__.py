@@ -262,7 +262,8 @@ class Radio:
         self._stop.wait(SCAN_S)
 
     def _probe(self, dev: str) -> tuple[Any, bool]:
-        """(the open port, True) if `dev` is the hub; (None, True) if it is not; (None, False) if it is busy."""
+        """(the open port, True) if `dev` is the hub; (None, True) if it read 2.5 s without an H line; (None, False)
+        if it could not tell (busy, or gone while reading: a C3 re-enumerating), to look at it again later."""
         import serial
 
         try:
@@ -281,9 +282,14 @@ class Radio:
                         return ser, True
                 buf = buf[-200:]
         except Exception:
+            definite = False
+        else:
+            definite = not self._stop.is_set()
+        try:
+            ser.close()
+        except Exception:
             pass
-        ser.close()
-        return None, True
+        return None, definite
 
     def _work_loop(self) -> None:
         while not self._stop.is_set():
@@ -453,7 +459,7 @@ class Radio:
                 "slot": nid - 1 if role == "imu-node" and nid in CAR_IDS else None,
                 "imu_hz": round(rate) if online else 0,
                 "loss_pct": loss if online and rate else None, "signal": signal_word(loss) if online and rate else None,
-                "update": {"image": latest.id, "built": latest.built} if newer else None,
+                "update": {"image": latest.id, "built": latest.built, "elf": latest.elf} if newer else None,
             })
         hub = None
         if self.ser is not None:
