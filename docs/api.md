@@ -344,6 +344,11 @@ to it. `state.radio`:
 }
 ```
 
+A device is its MAC: its `node` is the number the hub last gave for it (the hub keeps a renumbered node's old
+number listed until it restarts; an older report under another number is ignored). Two devices may show the same
+`node` (two fresh cars, both number 8): the ops reach the one the hub heard last; renumber it, then the other.
+`radio.set` with `number` returns once the hub sends to the new number (the node's next hello, ~2 s).
+
 "Update available" = the node's `elf` differs from the newest image of its kind and that image is not
 older than what it runs (`built`, the stamp the node reports and the image carries). Events: `radio.hub`
 (`{port}` found, `{port: null, lost}` unplugged), `radio.update` (each stage), `radio.build`.
