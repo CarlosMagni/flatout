@@ -108,8 +108,9 @@ void loop() {
   // Hub -> CU, in order, never blocking: only what the UART's FIFO takes now. A hub silent for 1 s is gone: what
   // it sent and the CU has not had is dropped, nothing of our own is ever sent, and the CU's own C-table expiry
   // hands the cars back to their controllers (design: link lost = today's safety).
-  if (millis() - hub_ms > HUB_SILENT_MS) tail = head;
-  uint32_t h = head, t = tail;
+  uint32_t h = head;  // first: a packet the callback adds from here on is fresh (hub_ms too), never dropped
+  if (millis() - hub_ms > HUB_SILENT_MS) tail = h;
+  uint32_t t = tail;
   if (h != t) {
     uint32_t n = h - t, at = t % RING, room = Serial1.availableForWrite();
     if (n > RING - at) n = RING - at;  // up to the end of the ring, the rest next time

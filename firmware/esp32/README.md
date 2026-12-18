@@ -119,7 +119,7 @@ otaLoop();
 
 | CU (PC-unit side) | ESP32-C3 SuperMini | Note |
 |---|---|---|
-| PA2, CU TX (pad 13 / R56) | GPIO20 (RX) | through a **Schottky** diode (BAT54, 1N5819), cathode to the CU; the ESP's internal pull-up is on |
+| PA2, CU TX (pad 13 / R56) | GPIO20 (RX) | through a small-signal **Schottky** diode (BAT54, BAT43, BAT85), cathode to the CU; the ESP's internal pull-up is on |
 | PA3, CU RX (pad 14) | GPIO21 (TX) | 3.3 V push-pull; PA3 is 5 V tolerant and has its own pull-up |
 | GND | G | |
 | CU supply 15-19 V | 3V3 pin | MP1584 set to 3.3 V, into the 3V3 pin (not 5V: bypasses the board's hot LDO) |
@@ -176,6 +176,11 @@ Hub serial lines, CU before everything else (in the hub's queue and between IMU 
   line) if it is not clean hex; a line longer than the hub's buffer is dropped whole.
 - hub -> host `C,<hex>`: one line per packet from the CU node, lowercase hex. A line that does not fit in the USB
   buffer (the host is not reading) is dropped whole, never cut; the `I,` lines too.
+- No flow control: the CU node holds 2 kB for the CU (~1 s of line at 19200), a packet that does not fit is dropped
+  whole and silently; the hub queues 16 CU packets for the host. The host paces itself: it waits for the CU's
+  replies (as the bootloader exchange does) and never sends faster than the CU's 19200 baud.
+- When no program has the port open, the hub's 4 kB USB buffer keeps the last lines: flush the input after opening
+  the port.
 
 The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer:
 
