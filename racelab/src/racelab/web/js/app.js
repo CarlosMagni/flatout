@@ -12,6 +12,7 @@ import { loadPlugins } from "./plugins.js";
 import { hub } from "./input.js";
 import { ScreenView } from "./views/screen.js";
 import { TrackView } from "./views/track.js";
+import "./voice.js"; // spoken announcements and "stop stop" (Settings > Voice, this device only)
 
 // `ecran` is the former (French) name of the big-screen route, kept for old bookmarks
 const ROUTES = { race: RaceView, setup: SetupView, track: TrackView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };

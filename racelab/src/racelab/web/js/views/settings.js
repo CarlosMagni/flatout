@@ -5,6 +5,7 @@ import { lang, t } from "../i18n.js";
 import { readJson, store, writeJson } from "../store.js";
 import { Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { mountSlot } from "../plugins.js";
+import { CATEGORIES, listenWhy, say, saveVoice, speakWhy, voiceSettings } from "../voice.js";
 
 const LIVE_KEY = "racelab.liveprogram";
 const LIVE_FIELDS = [
@@ -37,6 +38,16 @@ function LevelLights() {
   };
 }
 
+// a switch with its name and what it does; when this browser cannot do it, disabled with the reason
+function voiceSwitch(name, text, on, why, onChange) {
+  const sw = Toggle(on && !why, onChange, name);
+  sw.input.disabled = !!why;
+  return h("div.switch-row", {}, sw.el,
+    h("span.switch-text", { onclick: () => sw.input.click() },
+      h("span", { text: name }), h("span.dim", { text }),
+      why ? h("span.dim.ext-why", { text: why }) : null));
+}
+
 // a manifest's words ({"en": …, "fr": …}) in the UI language
 const words = (byLang) => byLang?.[lang] || byLang?.en || "";
 
@@ -57,7 +68,7 @@ export class SettingsView {
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.settings") }),
       h("div.sys-cols", {},
-        h("div.sys-col", {}, carPanel),
+        h("div.sys-col", {}, carPanel, this.buildVoice()),
         h("div.sys-col", {}, this.buildExtensions()))));
   }
 
@@ -138,6 +149,33 @@ export class SettingsView {
     } catch {
       sw.input.checked = !on;
     }
+  }
+
+  // ------------------------------------------------------------ voice (this device only: voice.js)
+
+  buildVoice() {
+    const v = voiceSettings();
+    const cats = h(`fieldset.voice-cats${v.announce && !speakWhy() ? "" : ".hidden"}`, {},
+      h("legend", { text: t("voice.cats") }),
+      CATEGORIES.map((c) => {
+        const box = h("input", { type: "checkbox" });
+        box.checked = v.cats[c];
+        box.addEventListener("change", () => saveVoice({ cats: { ...voiceSettings().cats, [c]: box.checked } }));
+        return h("label", {}, box, t(`voice.cat.${c}`));
+      }),
+      h("button.btn.sm", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test")));
+    const announce = voiceSwitch(t("voice.announce"), t("voice.announce_text"), v.announce, speakWhy(), (on) => {
+      saveVoice({ announce: on });
+      cats.classList.toggle("hidden", !on);
+      if (on) say(t("voice.test_phrase")); // this click also lets the browser speak later
+    });
+    const stop = voiceSwitch(t("voice.stop"), t("voice.stop_text"), v.stop, listenWhy(), (on) => saveVoice({ stop: on }));
+    return h("div.voice-card", {}, panel(t("voice.panel"), h("div.ext-list", {},
+      h("div.ext-row", {}, announce, cats),
+      h("div.ext-row", {}, stop,
+        h("p.warn-line", { text: t("voice.stop_extra") }),
+        h("p.note", { text: t("voice.stop_privacy") }))),
+    h("span.faint", { text: t("voice.sub") })));
   }
 
   // ------------------------------------------------------------ car setup (CU keys)
