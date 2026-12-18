@@ -58,8 +58,8 @@ ESP32-C3 SuperMini on USB (native USB-CDC). Today's `cc:68:c7:f8:64:bc` (add-on 
 
 | CU | ESP32-C3 | Note |
 |---|---|---|
-| PA2, CU TX (pad 13 / R56) | GPIO20 (RX) | if the line is still pulled to ~5 V with the module out: series diode (cathode to the CU) and the ESP32's 3.3 V pull-up |
-| PA3, CU RX (pad 14) | GPIO21 (TX) | 3.3 V push-pull, PA3 is 5 V tolerant |
+| PA2, CU TX (pad 13 / R56) | GPIO3 (RX) | if the line is still pulled to ~5 V with the module out: series diode (cathode to the CU) and the ESP32's 3.3 V pull-up |
+| PA3, CU RX (pad 14) | GPIO4 (TX) | 3.3 V push-pull, PA3 is 5 V tolerant |
 | GND | G | |
 
 - Open question to measure before soldering: R56's port-side voltage with the module unplugged (tells

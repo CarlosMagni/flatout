@@ -119,8 +119,8 @@ otaLoop();
 
 | CU (PC-unit side) | ESP32-C3 SuperMini | Note |
 |---|---|---|
-| PA2, CU TX (pad 13 / R56) | GPIO20 (RX) | through a small-signal **Schottky** diode (BAT54, BAT43, BAT85), cathode to the CU; the ESP's internal pull-up is on |
-| PA3, CU RX (pad 14) | GPIO21 (TX) | 3.3 V push-pull; PA3 is 5 V tolerant and has its own pull-up |
+| PA2, CU TX (pad 13 / R56) | GPIO3 (RX) | through a small-signal **Schottky** diode (BAT54, BAT43, BAT85), cathode to the CU; the ESP's internal pull-up is on |
+| PA3, CU RX (pad 14) | GPIO4 (TX) | 3.3 V push-pull; PA3 is 5 V tolerant and has its own pull-up |
 | GND | G | |
 | CU supply 15-19 V | 3V3 pin | MP1584 set to 3.3 V, into the 3V3 pin (not 5V: bypasses the board's hot LDO) |
 
@@ -129,7 +129,7 @@ own low level leaves no margin. The internal pull-up (~45 kohm) is fine at 19200
 external one (4.7 kohm to 3.3 V on the ESP side) gives sharper edges. Pins and speed are build flags if the
 wiring changes: `-DCU_RX_PIN=3 -DCU_TX_PIN=4 -DCU_BAUD=19200` (avoid GPIO 2, 8, 9: strapping pins).
 
-**GPIO21 at every ESP restart.** GPIO21 is also the C3's console: at power-on, a USB flash, an update or a rollback,
+**Why not GPIO20/21, the C3's UART pins.** Decided 2026-12-18, before soldering: GPIO21 is also the C3's console: at power-on, a USB flash, an update or a rollback,
 its ROM prints ~250 characters at 115200 baud before the firmware takes the pin (the first thing `setup()` does).
 The CU reads them at 19200 as ~50 garbage bytes. Simulated on the computer (3 boot texts, 0-4 idle bits between
 characters, clock mismatch +-3 %: 732 cases), the CU's parser (`firmware/hw8/app/protocol.c`) sees a `"` in a
@@ -137,8 +137,9 @@ quarter of them but never followed by a parameter command's letter: no command s
 has cleaned up before the node forwards anything. The one residual case: the garbage holds a `$` in 5 % of the
 cases, so a frame the CU was receiving at the very moment of the restart could be ended by garbage. An update's
 restart comes 300 ms after the node's last packet (past that timeout); only a crash within the ~8 ms of a frame
-on the wire could do it. To confirm on the bench (CU running, restart the ESP a few times). If it ever matters:
-other pins (flags above), or the eFuse that silences the ROM's print (irreversible: owner's call).
+on the wire could do it. Harmless almost always, but nothing is soldered yet: GPIO3/4 (free at boot, not strapping
+pins, nothing printed on them) remove the question instead of testing it. Still worth one bench check: CU running,
+restart the ESP a few times, nothing happens.
 
 ### Flashing
 

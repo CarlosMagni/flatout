@@ -15,10 +15,10 @@
 #include <cu_link.h>
 
 #ifndef CU_RX_PIN
-#define CU_RX_PIN 20  // from the CU's TX (PA2, open drain): through a Schottky diode, cathode to the CU; pull-up here
+#define CU_RX_PIN 3   // from the CU's TX (PA2, open drain): through a Schottky diode, cathode to the CU; pull-up here
 #endif
 #ifndef CU_TX_PIN
-#define CU_TX_PIN 21  // to the CU's RX (PA3, 5 V tolerant), 3.3 V push-pull
+#define CU_TX_PIN 4   // to the CU's RX (PA3, 5 V tolerant), 3.3 V push-pull
 #endif
 #ifndef CU_BAUD
 #define CU_BAUD 19200  // the CU's PC-unit port, 8N1
@@ -80,8 +80,7 @@ static void sendToHub(const uint8_t *data, int n) {
 }
 
 void setup() {
-  // First: GPIO21 carries the ESP's own console (UART0) until Serial1 takes it; the ROM's boot text before that
-  // cannot be avoided (README, "The CU node").
+  // GPIO3/4, not GPIO20/21: GPIO21 is the C3's console, where its ROM prints at every restart (README)
   Serial1.setRxBufferSize(1024);  // ~0.5 s of the CU's line: covers a flash write during an update
   Serial1.begin(CU_BAUD, SERIAL_8N1, CU_RX_PIN, CU_TX_PIN);
   gpio_pullup_en((gpio_num_t)CU_RX_PIN);  // the CU's TX only pulls low, through the diode
