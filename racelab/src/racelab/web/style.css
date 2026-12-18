@@ -104,7 +104,12 @@ a { color: inherit; }
   outline: 1px solid var(--line-2);
   outline-offset: 1px;
 }
-.tabs { display: flex; gap: 2px; }
+/* the tabs give way when the bar is short of room (long French labels, extra pills): they scroll
+   sideways; the right side (CU, BOTS, STOP) never shrinks, so STOP can never be pushed off screen */
+.tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs a { flex: none; }
+.brand { flex: none; }
 .tabs a {
   padding: 7px 12px;
   border-radius: var(--r);
@@ -114,7 +119,7 @@ a { color: inherit; }
 }
 .tabs a:hover { color: var(--text); background: var(--raised); }
 .tabs a.active { color: var(--text); background: var(--raised); }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; flex: none; }
 
 .link-pill {
   display: flex;
@@ -753,6 +758,12 @@ body.fw-on main { padding-top: 56px; }
   .session-bar .clock { display: none; }
   .session-actions { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
 }
+/* mid widths (French labels are long): tighter bar so every tab stays in view next to STOP */
+@media (max-width: 1060px) {
+  .topbar { gap: 14px; padding: 0 14px; }
+  .brand span.word { display: none; }
+  .tabs a { padding: 7px 9px; }
+}
 @media (max-width: 860px) {
   .topbar { gap: 14px; padding: 0 12px; }
   .tabs a { padding: 7px 8px; }
@@ -984,8 +995,8 @@ body.bigscreen { background: #000; overflow: hidden; }
 
 /* phone header: after the touch block so these compact rules win; the tab strip scrolls and fades out on the right,
    the Normal / With bots switch stays (compact) */
-@media (max-width: 560px) {
-  /* two rows: brand, link, mode and STOP on top; the four tabs get the whole width below (one row
+@media (max-width: 860px) {
+  /* two rows (phones and portrait tablets): brand, link, BOTS and STOP on top; the four tabs get the whole width below (one row
      left them about 44 px and the active tab out of view). --topbar follows, so every sticky offset
      (drawer, modal, hardware-test bar) stays under the bar and STOP is never covered. */
   :root { --topbar: 96px; }
