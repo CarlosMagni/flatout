@@ -163,7 +163,7 @@ export class SettingsView {
         box.addEventListener("change", () => saveVoice({ cats: { ...voiceSettings().cats, [c]: box.checked } }));
         return h("label", {}, box, t(`voice.cat.${c}`));
       }),
-      h("button.btn.sm", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test")));
+      h("button.btn", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test")));
     const announce = voiceSwitch(t("voice.announce"), t("voice.announce_text"), v.announce, speakWhy(), (on) => {
       saveVoice({ announce: on });
       cats.classList.toggle("hidden", !on);

@@ -21,6 +21,11 @@ export function saveVoice(patch) {
 const synth = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
 const Recognition = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
+// One tab of this browser talks and listens (the settings are shared by its tabs): the first one
+// opened; the next takes over when it closes. No Web Locks (plain http on another address): every tab.
+let leader = !navigator.locks;
+navigator.locks?.request("racelab.voice", () => { leader = true; applyListening(); return new Promise(() => {}); });
+
 // why this browser cannot do it (null = it can), in the UI language
 export const speakWhy = () => (synth ? null : t("voice.why.no_speech"));
 export const listenWhy = () => (!Recognition ? t("voice.why.no_recognition")
@@ -56,6 +61,9 @@ function pump() {
   if (performance.now() - at > STALE_MS) return; // too late to be news
   const u = new SpeechSynthesisUtterance(text);
   u.lang = locale;
+  // a voice of the device itself (macOS has them), never one sent over the network, when there is one
+  const local = synth.getVoices().filter((v) => v.localService && v.lang.replace("_", "-").startsWith(locale.slice(0, 2)));
+  u.voice = local.find((v) => v.default) || local.find((v) => v.lang.replace("_", "-") === locale) || local[0] || null;
   const done = () => { if (current?.u === u) current = null; pump(); };
   u.onend = done;
   u.onerror = (ev) => {
@@ -69,7 +77,7 @@ function pump() {
 
 function announce(cat, text) {
   const s = voiceSettings();
-  if (s.announce && s.cats[cat]) say(text, PRIORITY[cat]);
+  if (leader && s.announce && s.cats[cat]) say(text, PRIORITY[cat]);
 }
 
 const nameOf = (slot) => store.state?.cars.find((c) => c.slot === slot)?.name || t("driver.n", { n: slot + 1 });
@@ -87,7 +95,8 @@ onEvent("session", (d) => {
   if (d.state === "finishing" && !store.state?.session.laps) announce("final", t("voice.say.final"));
   if (d.state === "finished" && !winnerSaid) { // the winner already said is the end
     const p1 = store.state?.cars.find((c) => c.position === 1);
-    announce("winner", p1 ? t("voice.say.end_winner", { name: p1.name }) : t("voice.say.end"));
+    const best = rankedByBestLap(d.type) ? "end_best" : "end_winner";
+    announce("winner", p1 ? t(`voice.say.${best}`, { name: p1.name }) : t("voice.say.end"));
   }
 });
 onEvent("lap", (d) => {
@@ -122,6 +131,8 @@ document.getElementById("estop")?.before(pill);
 
 let rec = null;       // the recognition running, if any
 let startedAt = 0;
+let retryAt = 0;      // no new recognition before this time (ms)
+let fails = 0;        // recognitions in a row that ended at once (network, no micro…)
 let blocked = false;  // the micro was refused: wait for a click or touch before asking again
 let heard = [];       // when each stop word was heard (ms)
 let counted = [];     // stop words already counted, per result of the running recognition
@@ -148,31 +159,42 @@ function listen() {
   rec.lang = locale;
   rec.continuous = true;
   rec.interimResults = true;
-  rec.onresult = onResult;
+  rec.onresult = (ev) => { fails = 0; onResult(ev); };
   rec.onerror = (ev) => {
     if (ev.error !== "not-allowed" && ev.error !== "service-not-allowed") return;
     blocked = true;
     toast(t("voice.mic_denied"), "error");
     document.addEventListener("pointerdown", () => { blocked = false; applyListening(); }, { once: true });
   };
-  // the browser ends a continuous recognition now and then (silence, network): start it again,
-  // after 3 s if it ended at once (an error that repeats)
-  rec.onend = () => { rec = null; paintPill(); setTimeout(applyListening, performance.now() - startedAt < 2000 ? 3000 : 300); };
+  // the browser ends a continuous recognition now and then (silence, network): start it again, at once
+  // after a long one, 3 s after one that ended at once (an error that repeats: after 3, the pill goes)
+  rec.onend = () => {
+    rec = null;
+    const quick = performance.now() - startedAt < 2000;
+    fails = quick ? fails + 1 : 0;
+    if (fails === FAILS_SHOWN) toast(t("voice.not_listening"), "error");
+    retryAt = performance.now() + (quick ? 3000 : 300);
+    setTimeout(applyListening, quick ? 3000 : 300);
+    paintPill();
+  };
   counted = [];
   startedAt = performance.now();
-  try { rec.start(); } catch { rec = null; }
-  paintPill();
+  try { rec.start(); } catch { rec = null; fails++; retryAt = startedAt + 3000; setTimeout(applyListening, 3000); }
 }
 
 // listen while it is on here and the STOP button is shown (Bots on, a CU chosen)
+const FAILS_SHOWN = 3;
+let wanted = false;
 function applyListening() {
   const st = store.state;
-  const want = voiceSettings().stop && !listenWhy() && !blocked && st?.mode === "advanced" && st.link?.transport !== "none";
-  if (want && !rec) listen();
-  if (!want && rec) { rec.onend = null; rec.abort(); rec = null; }
+  wanted = leader && voiceSettings().stop && !listenWhy() && !blocked && st?.mode === "advanced" && st.link?.transport !== "none";
+  if (wanted && !rec && performance.now() >= retryAt) listen();
+  if (!wanted && rec) { rec.onend = null; rec.abort(); rec = null; }
+  if (!wanted) fails = 0;
   paintPill();
 }
-const paintPill = () => toggle(pill, "hidden", !rec);
+// shown while it listens, through the short gaps when the browser restarts it; not once it keeps failing
+const paintPill = () => toggle(pill, "hidden", !wanted || fails >= FAILS_SHOWN);
 
 onState(applyListening);
 window.addEventListener("storage", (ev) => { if (ev.key === KEY) applyListening(); }); // changed in another tab
