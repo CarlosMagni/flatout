@@ -47,17 +47,19 @@ export function deviceName(d) {
   return name ? t("radio.car_driver", { n: d.node, name }) : t("radio.car", { n: d.node });
 }
 
-// the last update of a node, if it runs or ended a moment ago
-function jobOf(radio, node) {
-  const job = (radio.updates || []).find((u) => u.node === node);
+// the last update of a device (by MAC: it keeps it across a renumbering), if it runs or ended a moment ago
+function jobOf(radio, mac) {
+  const job = (radio.updates || []).find((u) => u.mac === mac);
   if (!job) return null;
   return ACTIVE.has(job.stage) || (job.finished && Date.now() / 1000 - job.finished < RECENT_S) ? job : null;
 }
 
+// one device, by its MAC: the row stays the same when its number changes
 class DeviceRow {
-  constructor(panel, node) {
+  constructor(panel, mac) {
     this.panel = panel;
-    this.node = node;
+    this.mac = mac;
+    this.d = null; // its last state (its number: this.d.node)
     const detailId = `radio-dev-${++uid}`;
     this.avatar = h("span.radio-avatar", { "aria-hidden": "true" });
     this.name = h("span.radio-name");
@@ -109,7 +111,7 @@ class DeviceRow {
     this.detail = h("div.radio-detail", { id: detailId, hidden: true }, this.kv,
       h("p.radio-ota", { text: t("radio.ota_note") }), this.progress, this.go, this.safe);
     this.el = h("div.radio-dev", {}, this.toggleBtn, this.detail);
-    this.setOpen(panel.open.has(node));
+    this.setOpen(panel.open.has(mac));
   }
 
   setOpen(open) {
@@ -117,15 +119,14 @@ class DeviceRow {
     this.detail.hidden = !open;
     toggle(this.el, "open", open);
     this.toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) this.panel.open.add(this.node);
-    else this.panel.open.delete(this.node);
+    if (open) this.panel.open.add(this.mac);
+    else this.panel.open.delete(this.mac);
   }
 
   async apply(args) {
     try {
-      const d = await request("radio.set", { node: this.node, ...args }, 15000);
+      await request("radio.set", { node: this.d.node, ...args }, 15000); // a renumbering waits for the hub (~2 s)
       if (args.number != null) {
-        if (d) this.panel.open.add(d.node);
         toast(t("radio.renumbered", { n: args.number }));
       } else toast(t("radio.tx_set", { dbm: dbm(args.tx_power) }));
       return true;
@@ -136,11 +137,12 @@ class DeviceRow {
   }
 
   async update() {
-    try { await run("radio.update", { node: this.node }); } catch { /* shown by run() */ }
+    try { await run("radio.update", { node: this.d.node }); } catch { /* shown by run() */ }
   }
 
   render(d, radio) {
-    const job = jobOf(radio, d.node);
+    this.d = d;
+    const job = jobOf(radio, d.mac);
     const active = !!job && ACTIVE.has(job.stage);
     const failed = job?.stage === "failed";
 
@@ -179,7 +181,7 @@ class DeviceRow {
     // the car number: cars only; another device's number is not offered (the hub would mix the two up)
     toggle(this.idEdit.change, "hidden", d.role !== "imu-node" || busy || !this.idEdit.edit.classList.contains("hidden"));
     if (unnumbered && !busy && this.idEdit.sel.dataset.sig === undefined) this.idEdit.open(); // "give it a number"
-    const taken = new Set((radio.devices || []).filter((o) => o.node !== d.node).map((o) => o.node));
+    const taken = new Set((radio.devices || []).filter((o) => o.mac !== d.mac).map((o) => o.node));
     const idSig = `${d.node}:${[...taken].join(",")}`;
     if (this.idEdit.sel.dataset.sig !== idSig) {
       this.idEdit.sel.dataset.sig = idSig;
@@ -233,8 +235,8 @@ class DeviceRow {
 
 export class RadioPanel {
   constructor() {
-    this.rows = new Map(); // node -> DeviceRow
-    this.open = new Set(); // nodes whose details are open (kept across a renumbering)
+    this.rows = new Map(); // MAC -> DeviceRow
+    this.open = new Set(); // MACs whose details are open
     this.order = "";
     this.hubDot = h("span.dot");
     this.hubText = h("span");
@@ -267,17 +269,17 @@ export class RadioPanel {
         hub.loss_pct != null ? t("radio.hub_loss", { pct: hub.loss_pct.toLocaleString(locale) }) : null].filter(Boolean).join(" · ")
       : t("radio.no_hub"));
 
-    const devices = [...(radio.devices || [])].sort((a, b) => a.node - b.node);
-    const order = devices.map((d) => d.node).join(",");
-    for (const d of devices) if (!this.rows.has(d.node)) this.rows.set(d.node, new DeviceRow(this, d.node));
-    for (const [node, row] of this.rows) {
-      if (!devices.some((d) => d.node === node)) { row.el.remove(); this.rows.delete(node); }
+    const devices = [...(radio.devices || [])].sort((a, b) => a.node - b.node || a.mac.localeCompare(b.mac));
+    const order = devices.map((d) => d.mac).join(",");
+    for (const d of devices) if (!this.rows.has(d.mac)) this.rows.set(d.mac, new DeviceRow(this, d.mac));
+    for (const [mac, row] of this.rows) {
+      if (!devices.some((d) => d.mac === mac)) { row.el.remove(); this.rows.delete(mac); }
     }
     if (order !== this.order) {
       this.order = order;
-      this.list.replaceChildren(...devices.map((d) => this.rows.get(d.node).el));
+      this.list.replaceChildren(...devices.map((d) => this.rows.get(d.mac).el));
     }
-    for (const d of devices) this.rows.get(d.node).render(d, radio);
+    for (const d of devices) this.rows.get(d.mac).render(d, radio);
     toggle(this.empty, "hidden", devices.length > 0 || !hub);
 
     const { updates, total } = radioSummary(radio);
@@ -301,7 +303,7 @@ export class RadioPanel {
   async updateAll() {
     const radio = store.state?.radio || {};
     for (const d of radio.devices || []) {
-      if (!d.update || !d.online || ACTIVE.has(jobOf(radio, d.node)?.stage)) continue;
+      if (!d.update || !d.online || ACTIVE.has(jobOf(radio, d.mac)?.stage)) continue;
       try { await request("radio.update", { node: d.node }); } catch (e) { toast(e.message, "error", 5000); return; }
     }
   }

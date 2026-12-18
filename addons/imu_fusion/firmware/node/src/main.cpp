@@ -131,7 +131,7 @@ static void transportInit() {
 #endif
 #if TRANSPORT & TR_BLE
   char name[24];
-  snprintf(name, sizeof name, "racelab-imu-%d", NODE_ID);
+  snprintf(name, sizeof name, "racelab-imu-%d", node_id);  // its number now (flash), not the first one
   BLEDevice::init(name);
   BLEServer *srv = BLEDevice::createServer();
   srv->setCallbacks(new ServerCb());

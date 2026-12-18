@@ -214,8 +214,8 @@ def test_update_goes_through_its_three_steps_and_the_node_runs_the_new_image(rad
     image = radio.images.add(make_image("22" * 8, "Dec 17 2026_10:02:00"), "car.bin")
     assert device(radio)["update"] == {"image": image.id, "built": "Dec-17-2026_10:02:00", "elf": "22" * 8}
     radio.update(1)
-    assert wait_for(lambda: radio.updates[1]["stage"] in ("done", "failed"), 10)
-    assert radio.updates[1]["stage"] == "done", radio.updates[1]["error"]
+    assert wait_for(lambda: radio.updates["cc:68:c7:f8:64:cc"]["stage"] in ("done", "failed"), 10)
+    assert radio.updates["cc:68:c7:f8:64:cc"]["stage"] == "done", radio.updates["cc:68:c7:f8:64:cc"]["error"]
     stages = [d["stage"] for n, d in radio.notes if n == "radio.update"]
     assert stages[0] == "queued" and stages[1] == "send" and stages[-3:] == ["restart", "verify", "done"]
     d = device(radio)
@@ -226,7 +226,7 @@ def test_any_answer_of_the_node_keeps_it_online(radio):
     from racelab.radio import ota
 
     assert wait_for(lambda: device(radio) is not None)
-    radio.nodes[1]["seen"] -= 60  # as if no O,? came (an update keeps the worker busy)
+    radio.devices["cc:68:c7:f8:64:cc"]["seen"] -= 60  # as if no O,? came (an update keeps the worker busy)
     assert not device(radio)["online"]
     radio.submit(lambda relay: ota.query(relay, 1)).result(5)  # what each chunk of an update gets back
     assert device(radio)["online"]
@@ -242,8 +242,8 @@ def test_renumber_and_radio_power(radio):
     from racelab.errors import OpError
 
     assert wait_for(lambda: device(radio) is not None)
-    assert radio.change(1, tx_power=15).result(5) == 1 and device(radio)["tx_power"] == 15.0
-    assert radio.change(1, new_id=3).result(5) == 3
+    assert radio.change(1, tx_power=15).result(5) == "cc:68:c7:f8:64:cc" and device(radio)["tx_power"] == 15.0
+    assert radio.change(1, new_id=3).result(5) == "cc:68:c7:f8:64:cc"
     assert device(radio, 1) is None and device(radio, 3)["slot"] == 2 and radio.fake.node.id == 3
     with pytest.raises(OpError):
         radio.change(3, new_id=9)
@@ -363,10 +363,10 @@ def test_racelab_hands_the_imu_lines_to_its_subscriber_and_runs_the_ops(tmp_path
             r = await op(client, "radio.update", node=1)
             assert r["ok"] and r["result"]["stage"] == "queued"
             for _ in range(200):
-                if app.radio.updates[1]["stage"] in ("done", "failed"):
+                if app.radio.updates["cc:68:c7:f8:64:cc"]["stage"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            assert app.radio.updates[1]["stage"] == "done" and node.elf == "22" * 8
+            assert app.radio.updates["cc:68:c7:f8:64:cc"]["stage"] == "done" and node.elf == "22" * 8
             await imu.close()
             await ui.close()
         finally:
@@ -388,3 +388,73 @@ def test_a_silent_hub_is_closed_to_be_opened_again(tmp_path, monkeypatch):
         assert hub.closed and ("radio.hub", {"port": None, "lost": "/dev/fake-hub"}) in notes
     finally:
         r.stop()
+
+
+class RealHub(FakeHub):
+    """As the real hub after a SETID: the old number stays listed (its last hello's time, getting older) and the new
+    one only appears with the node's next hello."""
+
+    HELLO_S = 0.8
+
+    def __init__(self, node):
+        super().__init__(node)
+        self.ghosts: dict[int, tuple[str, float]] = {}  # old id -> (its info then, its last time heard)
+        self.new_from = 0.0
+
+    def write(self, data):
+        line = data.decode().strip()
+        if line == "O,?":
+            now, n = time.monotonic(), self.node
+            for gid, (info, t) in self.ghosts.items():
+                self.push(f"O,node,{gid},{n.mac},seen={int((now - t) * 1000)} {info}")
+            if now >= self.new_from:
+                self.push(f"O,node,{n.id},{n.mac},seen=100 {n.info()}")
+            self.push("O,end")
+            return
+        before = self.node.id
+        if line.startswith(f"O,{before},") and bytes.fromhex(line.split(",", 2)[2])[1] == 5:  # SETID
+            self.ghosts[before] = (self.node.info(), time.monotonic())
+            self.new_from = time.monotonic() + self.HELLO_S
+        super().write(data)
+
+
+def test_a_renumbered_node_is_ready_under_its_new_number_when_the_op_returns(tmp_path):
+    node = FakeNode()
+    r = Radio(tmp_path)
+    r.ser, r.port = RealHub(node), "/dev/fake-hub"
+    r.start()
+    try:
+        assert wait_for(lambda: device(r) is not None)
+        t0 = time.monotonic()
+        assert r.change(1, new_id=3).result(10) == "cc:68:c7:f8:64:cc"
+        assert time.monotonic() - t0 >= RealHub.HELLO_S  # it waited for the hub to hear the new number
+        r.images.add(make_image("22" * 8), "car.bin")
+        r.update(3)  # at once: the hub knows number 3
+        assert wait_for(lambda: r.updates["cc:68:c7:f8:64:cc"]["stage"] in ("done", "failed"), 10)
+        assert r.updates["cc:68:c7:f8:64:cc"]["stage"] == "done", r.updates["cc:68:c7:f8:64:cc"]["error"]
+        time.sleep(2.5)  # a few polls, the hub still listing number 1
+        assert device(r, 1) is None and device(r, 3)["online"]
+    finally:
+        r.stop()
+
+
+def test_the_hub_is_never_written_off_even_stuck(tmp_path, monkeypatch):
+    monkeypatch.setattr("racelab.radio.espressif_ports", lambda: [("/dev/hub", "CC:68:C7:F8:64:BC"), ("/dev/node", "N")])
+    r = Radio(tmp_path)
+    r.hub_key = "CC:68:C7:F8:64:BC"  # found before, then closed by the watchdog
+    monkeypatch.setattr(r, "_probe", lambda dev: (None, True))  # both read 2.5 s without an H line
+    monkeypatch.setattr("racelab.radio.SCAN_S", 0)
+    r._find()
+    assert r.not_hub == {"/dev/node": "N"}  # the hub is looked at again on the next scan
+
+
+def test_the_rule_a_device_is_its_mac_and_the_freshest_report_names_it(tmp_path):
+    r = Radio(tmp_path)
+    info = lambda nid: {"id": str(nid), "RLROLE": "imu-node;"}  # noqa: E731
+    r._merge({1: ("aa", {**info(1), "seen": "100"})})
+    r._merge({3: ("aa", {**info(3), "seen": "50"})})  # renumbered: heard under 3, fresher
+    r._merge({1: ("aa", {**info(1), "seen": "3000"}), 3: ("aa", {**info(3), "seen": "40"})})  # the hub keeps 1 listed
+    assert [(d["node"], d["mac"]) for d in r.state()["devices"]] == [(3, "aa")]
+    r._merge({8: ("bb", {**info(8), "seen": "10"})})
+    r._merge({8: ("cc", {**info(8), "seen": "10"})})  # two new devices with the default number: both shown
+    assert [(d["node"], d["mac"]) for d in r.state()["devices"]] == [(3, "aa"), (8, "bb"), (8, "cc")]

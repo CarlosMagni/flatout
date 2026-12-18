@@ -2,7 +2,8 @@
 #pragma once
 
 #ifndef NODE_ID
-#define NODE_ID 1          // 1..8, one per car, must be unique
+#define NODE_ID 8          // 1..8, first number only (kept in flash): 8 = no car yet, RaceLab's Devices panel
+                           // shows a new device to number; -DNODE_ID=3 to give it its number at the USB flash
 #endif
 #ifndef PIN_SDA
 #define PIN_SDA 8

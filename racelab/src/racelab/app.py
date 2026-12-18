@@ -1534,10 +1534,10 @@ class RaceLabApp:
             raise OpError("end the session before renumbering a device: its car would change mid-race", "session")
         fut = self.radio.change(args["node"], new_id=args.get("number"), tx_power=args.get("tx_power"))
         try:
-            node = await asyncio.wrap_future(fut)
+            mac = await asyncio.wrap_future(fut)
         except OtaError as e:
             raise OpError(str(e)) from None
-        return next((d for d in self.radio.state()["devices"] if d["node"] == node), None)
+        return next((d for d in self.radio.state()["devices"] if d["mac"] == mac), None)
 
     def _op_radio_build(self, args, client):
         """Build the node firmwares from source with PlatformIO, in the background (radio/images.py)."""

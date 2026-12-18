@@ -92,14 +92,15 @@ PlatformIO projects (Arduino, ESP32-C3) in `firmware/`: `node/` rides on the car
 (pins in `firmware/node/src/config.h`). `AD0` to GND gives address `0x68`, to 3V3 gives `0x69` (`MPU_ADDR`).
 
 **Settings**: everything is in `firmware/node/src/config.h` (or `build_flags = -DNODE_ID=3 ...` in `node/platformio.ini`):
-`NODE_ID` (1..8, unique per car, matched to a slot in the add-on page; only the first value: the node keeps its id
+`NODE_ID` (1..8, default 8 = no car yet: RaceLab's Devices panel shows it as a new device to give a number; matched
+to a slot in the add-on page; only the first value: the node keeps its id
 in flash, changed over the radio from RaceLab's Devices panel or `tools/espnow_ota.py --set-id`, so one image fits every car), `PIN_SDA`/`PIN_SCL`, `MPU_ADDR`,
 `CAR_AXIS`/`CAR_SIGN` (chip axes to car x forward, y left, z up), `TRANSPORT` (`TR_ESPNOW`, `TR_BLE`, `TR_ESPNOW | TR_BLE`),
 `WIFI_CHANNEL` (the receiver's `WIFI_CHANNEL` must be the same).
 
 **Flash** (quit RaceLab first: it reads the hub's port and any ESP32 port that appears):
 ```bash
-cd addons/imu_fusion/firmware/node     && pio run -t upload    # once per car over USB, with its own NODE_ID
+cd addons/imu_fusion/firmware/node     && pio run -t upload    # once per car over USB; its number in RaceLab after
 cd addons/imu_fusion/firmware/receiver && pio run -t upload
 ```
 

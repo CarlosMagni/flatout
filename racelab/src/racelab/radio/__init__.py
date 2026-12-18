@@ -9,6 +9,13 @@ Two threads:
 - the worker is the only one that writes to the hub: the update protocol (ota.py, through `_Relay`), the
   settings, and an `O,?` every 2 s while idle. One at a time, so an answer never lands in the wrong exchange.
 
+Rules:
+
+- a device is its MAC. Its number is what the hub last said of it: the hub keeps a renumbered node's old number
+  listed (until it restarts), so a report under another number counts only if it is fresher;
+- a device is online when heard in the last 8 s (its hello every 2 s, an IMU line, an answer);
+- the hub prints an H line every second: 5 s without a byte and its port is closed and looked for again.
+
 The app reads `state()` on its loop (the tables are behind `lock`) and gets `notify(name, data)` calls from
 these threads.
 """
@@ -34,6 +41,7 @@ log = logging.getLogger(__name__)
 
 BAUD = 921600
 ONLINE_S = 8.0  # a node says hello every 2 s (broadcast, never resent): one lost hello + the poll must not flicker
+RENUMBER_S = 8.0  # a renumbered node is heard under its new number at its next hello
 SILENT_S = 5.0  # the hub prints an H line every second: this long without a byte, its USB link is stuck: reopen it
 POLL_S = 2.0  # O,? while idle
 SCAN_S = 3.0  # looking for the hub
@@ -120,9 +128,7 @@ class _Relay(ota.Hub):
     def request(self, node: int, packet: bytes, timeout: float = 5.0) -> tuple[int, int, int, int, str]:
         self._drain()
         reply = super().request(node, packet, timeout)
-        with self.radio.lock:  # it answered: heard now (no O,? poll while an update keeps the worker busy)
-            if node in self.radio.nodes:
-                self.radio.nodes[node]["seen"] = time.monotonic()
+        self.radio.heard(node)  # no O,? poll while an update keeps the worker busy: its answers say it is there
         return reply
 
     def nodes(self) -> dict[int, tuple[str, dict[str, str]]]:
@@ -143,14 +149,15 @@ class Radio:
         self.port: str | None = None
         self.channel: int | None = None  # from the hub's start banner, if it was read
         self.not_hub: dict[str, str] = {}  # ports probed once and found not to be the hub -> their serial number
+        self.hub_key: str | None = None  # the hub's serial number (its MAC): never written off, even stuck
         self.replies: queue.Queue[str] = queue.Queue()
         self.jobs: queue.Queue[tuple[Callable[[_Relay], Any], Future]] = queue.Queue()
         self.relay = _Relay(self)
         self.lock = threading.Lock()  # what follows, read by the app's loop
-        self.nodes: dict[int, dict[str, Any]] = {}  # id -> {mac, seen (monotonic), info}
-        self.streams: dict[int, _Counts] = {}
+        self.devices: dict[str, dict[str, Any]] = {}  # MAC -> {id, seen (monotonic), info}
+        self.streams: dict[int, _Counts] = {}  # IMU figures, by the number in the lines
         self.hub_hist: deque[tuple[int, int]] = deque(maxlen=WINDOW)  # the hub's own H lines: (packets, lost)
-        self.updates: dict[int, dict[str, Any]] = {}  # node -> its last update's progress
+        self.updates: dict[str, dict[str, Any]] = {}  # MAC -> its last update's progress
         self.lines: list[tuple[float, str]] = []  # IMU lines waiting for the subscribers: (rx, line)
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -228,8 +235,7 @@ class Radio:
                 return
             with self.lock:
                 self.streams.setdefault(node, _Counts()).packet(seq)
-                if node in self.nodes:
-                    self.nodes[node]["seen"] = now
+            self.heard(node, now)
         elif m := _H.match(text):
             self.hub_hist.append((int(m.group(1)), int(m.group(2))))
         else:
@@ -242,6 +248,16 @@ class Radio:
                 self.lines.append((round(now, 4), text))
             if first:
                 self.on_lines()
+
+    def _by_id(self, nid: int) -> str | None:
+        """The MAC the hub sends number `nid` to: the freshest device with it (lock held)."""
+        found = [(d["seen"], mac) for mac, d in self.devices.items() if d["id"] == nid]
+        return max(found)[1] if found else None
+
+    def heard(self, nid: int, now: float | None = None) -> None:
+        with self.lock:
+            if (mac := self._by_id(nid)) is not None:
+                self.devices[mac]["seen"] = time.monotonic() if now is None else now
 
     def take_lines(self) -> list[tuple[float, str]]:
         with self.lock:
@@ -265,11 +281,11 @@ class Radio:
             ser, definite = self._probe(dev)
             if ser is not None:
                 with self.lock:
-                    self.ser, self.port = ser, dev
+                    self.ser, self.port, self.hub_key = ser, dev, serial_number or dev
                 log.info("radio hub on %s", dev)
                 self.notify("radio.hub", {"port": dev})
                 return
-            if definite:
+            if definite and (serial_number or dev) != self.hub_key:  # a hub that stays stuck is tried again
                 self.not_hub[dev] = serial_number
         self._stop.wait(SCAN_S)
 
@@ -322,24 +338,22 @@ class Radio:
             listing = self.relay.nodes()
         except ota.OtaError:
             return
+        self._merge(listing)
+
+    def _merge(self, listing: dict[int, tuple[str, dict[str, str]]]) -> None:
+        """The hub's list into the devices: same number, it is news; another number, only if fresher."""
         now = time.monotonic()
         with self.lock:
             for nid, (mac, info) in listing.items():
                 try:
-                    seen = now - int(info.pop("seen", 0)) / 1000
+                    seen = now - int(info.pop("seen", "0")) / 1000
                 except ValueError:
                     seen = now
-                old = self.nodes.get(nid)
-                if old and old["mac"] == mac:
-                    seen = max(seen, old["seen"])
-                self.nodes[nid] = {"mac": mac, "seen": seen, "info": info or (old or {}).get("info", {})}
-            # a renumbered node stays in the hub's list under its old number too: keep its freshest entry
-            best: dict[str, int] = {}
-            for nid, n in self.nodes.items():
-                if n["mac"] not in best or n["seen"] > self.nodes[best[n["mac"]]]["seen"]:
-                    best[n["mac"]] = nid
-            for nid in [nid for nid, n in self.nodes.items() if best[n["mac"]] != nid]:
-                del self.nodes[nid]
+                d = self.devices.get(mac)
+                if d is None:
+                    self.devices[mac] = {"id": nid, "seen": seen, "info": info}
+                elif nid == d["id"] or seen > d["seen"]:
+                    d.update(id=nid, seen=max(seen, d["seen"]) if nid == d["id"] else seen, info=info or d["info"])
 
     def submit(self, fn: Callable[[_Relay], Any]) -> Future:
         fut: Future = Future()
@@ -348,23 +362,25 @@ class Radio:
 
     # ------------------------------------------------------------ what the ops ask
 
-    def _node(self, node: Any) -> dict[str, Any]:
+    def _node(self, node: Any) -> tuple[str, dict[str, Any]]:
+        """(MAC, device) of number `node`, the one the hub talks to."""
         if self.ser is None:
             raise OpError("no radio hub: plug the hub (the ESP32 on USB) in")
         if not isinstance(node, int) or isinstance(node, bool):
             raise OpError("node: a number, 0 = the CU, 1..8 = the cars")
         with self.lock:
-            n = self.nodes.get(node)
-        if n is None:
+            mac = self._by_id(node)
+            d = None if mac is None else {**self.devices[mac], "info": dict(self.devices[mac]["info"])}
+        if d is None:
             raise OpError(f"no node {node} in the hub's list")
-        return n
+        return mac, d
 
     def busy(self) -> bool:
         return any(u["stage"] in ACTIVE for u in list(self.updates.values()))
 
     def update(self, node: Any, image_id: str | None = None) -> dict[str, Any]:
         """Queues an update of `node` (to the newest image of its kind by default); progress in `state()`."""
-        n = self._node(node)
+        mac, n = self._node(node)
         role = (n["info"].get("RLROLE") or "").rstrip(";") or None
         image = self.images.get(image_id) if image_id else self.images.latest(role)
         if image is None:
@@ -372,11 +388,11 @@ class Radio:
                           f"no image for node {node} ({role or 'kind unknown'}): import or build one first")
         if image.role != role:
             raise OpError(f"this is a {image.role} image, node {node} is a {role or 'device of unknown kind'}")
-        if (self.updates.get(node) or {}).get("stage") in ACTIVE:
+        if (self.updates.get(mac) or {}).get("stage") in ACTIVE:
             raise OpError(f"node {node} is already being updated")
-        status = {"node": node, "image": image.id, "built": image.built, "stage": "queued", "done": 0,
+        status = {"node": node, "mac": mac, "image": image.id, "built": image.built, "stage": "queued", "done": 0,
                   "total": image.size, "error": None, "started": time.time(), "finished": None}
-        self.updates[node] = status
+        self.updates[mac] = status
         self.submit(lambda relay: self._run_update(relay, status, image.path))
         self.notify("radio.update", dict(status))
         return dict(status)
@@ -398,14 +414,14 @@ class Radio:
         else:
             st.update(stage="done", done=st["total"])
             with self.lock:
-                if node in self.nodes:
-                    self.nodes[node].update(info=info, seen=time.monotonic())
+                if st["mac"] in self.devices:
+                    self.devices[st["mac"]].update(info=info, seen=time.monotonic())
         st["finished"] = time.time()
         self.notify("radio.update", dict(st))
 
     def change(self, node: Any, *, new_id: Any = None, tx_power: Any = None) -> Future:
-        """Renumbers `node` or sets its radio power, both kept in the node. A future of its new number."""
-        n = self._node(node)
+        """Renumbers `node` or sets its radio power, both kept in the node. A future of its MAC."""
+        mac, _ = self._node(node)
         if self.busy():
             raise OpError("an update is under way: wait until it ends")
         if new_id is not None:
@@ -414,8 +430,8 @@ class Radio:
             if not isinstance(new_id, int) or isinstance(new_id, bool) or not 1 <= new_id <= 8:
                 raise OpError("number: 1 to 8, one per car")
             with self.lock:
-                other = next((i for i, o in self.nodes.items() if i == new_id and o["mac"] != n["mac"]), None)
-            if other is not None:
+                other = any(d["id"] == new_id for m, d in self.devices.items() if m != mac)
+            if other:
                 raise OpError(f"number {new_id} is another device's: renumber that one first", "radio_id_taken",
                               id=new_id)
         if tx_power is not None:
@@ -424,38 +440,40 @@ class Radio:
         if new_id is None and tx_power is None:
             raise OpError("give number or tx_power")
 
-        def run(relay: _Relay) -> int:
-            target = node
+        def run(relay: _Relay) -> str:
             if tx_power is not None:
                 ota.set_tx(relay, node, float(tx_power))
                 with self.lock:
-                    if node in self.nodes:
-                        self.nodes[node]["info"]["tx"] = f"{float(tx_power):.1f}"
+                    self.devices[mac]["info"]["tx"] = f"{float(tx_power):.1f}"
             if new_id is not None and new_id != node:
                 ota.set_id(relay, node, new_id)
-                with self.lock:
-                    entry = self.nodes.pop(node, None)
-                    if entry:
-                        entry["info"]["id"] = str(new_id)
-                        self.nodes[new_id] = entry
-                    if node in self.updates:
-                        self.updates[new_id] = self.updates.pop(node)
-                target = new_id
-            return target
+                with self.lock:  # fresher than the hub's old-number entry from now on
+                    self.devices[mac].update(id=new_id, seen=time.monotonic())
+                    self.devices[mac]["info"]["id"] = str(new_id)
+                # the hub sends to a number only once the node's hello (every 2 s) told it: wait for that, so that
+                # what comes next (an update) reaches it
+                deadline = time.monotonic() + RENUMBER_S
+                while (listing := relay.nodes()).get(new_id, ("",))[0] != mac:
+                    if time.monotonic() > deadline:
+                        raise ota.OtaError(f"node {node} took number {new_id}, but the hub has not heard it under it "
+                                           "yet: check that it is powered")
+                    time.sleep(0.5)
+                self._merge(listing)
+            return mac
 
         return self.submit(run)
 
     def state(self) -> dict[str, Any]:
         now = time.monotonic()
         with self.lock:
-            nodes = sorted((nid, dict(n), dict(n["info"])) for nid, n in self.nodes.items())
+            nodes = sorted((d["id"], mac, d["seen"], dict(d["info"])) for mac, d in self.devices.items())
             streams = {nid: (c.rate(), c.loss_pct()) for nid, c in self.streams.items()}
             hub_hist = list(self.hub_hist)
         devices = []
-        for nid, n, info in nodes:
+        for nid, mac, seen, info in nodes:
             role = (info.get("RLROLE") or "").rstrip(";") or None
             rate, loss = streams.get(nid, (0.0, None))
-            online = now - n["seen"] < ONLINE_S
+            online = now - seen < ONLINE_S
             latest = self.images.latest(role)
             elf, built = info.get("elf"), info.get("built")
             newer = latest is not None and elf is not None and latest.elf != elf and (
@@ -466,7 +484,7 @@ class Radio:
             except (KeyError, ValueError):
                 tx = None
             devices.append({
-                "node": nid, "mac": n["mac"], "role": role, "online": online, "seen_s": round(now - n["seen"], 1),
+                "node": nid, "mac": mac, "role": role, "online": online, "seen_s": round(now - seen, 1),
                 "built": built, "elf": elf, "part": info.get("part"), "state": info.get("state"), "tx_power": tx,
                 "slot": nid - 1 if role == "imu-node" and nid in CAR_IDS else None,
                 "imu_hz": round(rate) if online else 0,

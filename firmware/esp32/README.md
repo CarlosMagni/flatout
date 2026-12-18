@@ -47,8 +47,9 @@ the hub's port and looks at every Espressif port that appears, so it would read 
 | An image for another kind of device | Each image carries a marker of its kind (`RLROLE=imu-node;`, `RLROLE=cu-node;`): a node refuses an image without its own. The tool says it before sending. | a CU-marked image refused by a car |
 | A damaged image | MD5 of the whole image, checked before the slot is switched. | wrong MD5 refused |
 
-Two cars with the same id (both USB-flashed with the default `NODE_ID=1`) share one entry in the hub, which
-cannot tell them apart: give each car its own `NODE_ID` at its USB flash.
+A freshly flashed car comes up as number 8 (`NODE_ID`'s default: no car yet) and RaceLab shows it as a new device
+to give a number. Two devices with the same number share one entry in the hub, which sends to whichever it heard
+last: RaceLab lists both (a device is its MAC); give one of them its number, then the other.
 
 Not protected: anyone with an ESP32 and this protocol within radio range could send a valid image. The
 network is a private bench network (the design's non-goal: no encryption); revisit if it ever leaves the house.
