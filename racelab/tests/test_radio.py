@@ -222,14 +222,20 @@ def test_update_goes_through_its_three_steps_and_the_node_runs_the_new_image(rad
     assert d["elf"] == "22" * 8 and d["update"] is None
 
 
-def test_any_answer_of_the_node_keeps_it_online(radio):
+def test_any_answer_of_the_node_keeps_it_online(tmp_path):
     from racelab.radio import ota
 
-    assert wait_for(lambda: device(radio) is not None)
-    radio.devices["cc:68:c7:f8:64:cc"]["seen"] -= 60  # as if no O,? came (an update keeps the worker busy)
-    assert not device(radio)["online"]
-    radio.submit(lambda relay: ota.query(relay, 1)).result(5)  # what each chunk of an update gets back
-    assert device(radio)["online"]
+    r = Radio(tmp_path)
+    r.ser, r.port = FakeHub(FakeNode()), "/dev/fake-hub"
+    threading.Thread(target=r._read_loop, daemon=True).start()  # the reader only: no worker, no O,? poll
+    try:
+        r._merge(r.relay.nodes())
+        r.devices["cc:68:c7:f8:64:cc"]["seen"] -= 60  # as if no O,? came (an update keeps the worker busy)
+        assert not device(r)["online"]
+        ota.query(r.relay, 1)  # what each chunk of an update gets back
+        assert device(r)["online"]
+    finally:
+        r.stop()
 
 
 def test_an_older_image_is_not_offered(radio):
