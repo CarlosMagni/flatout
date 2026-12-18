@@ -25,8 +25,8 @@ def disc():
 
 
 @pytest.fixture(scope="module")
-def model(disc):
-    return bench.map_from(disc)
+def model(default_model):
+    return default_model
 
 
 @pytest.fixture(scope="module")
@@ -121,6 +121,7 @@ def test_a_not_enough_laps_gives_a_clear_error(disc):
 
 # ----------------------------------------------------------------------------- (b) accuracy, (c) identity
 
+@pytest.mark.xdist_group("synth_race")  # share the module-scoped race_pipe on one worker
 def test_b_tracker_error_visible_and_after_occlusion(race_pipe, race_sess):
     sc = bench.score(race_pipe, race_sess)
     assert sc["samples"] > 2000
@@ -130,6 +131,7 @@ def test_b_tracker_error_visible_and_after_occlusion(race_pipe, race_sess):
     assert sc["ms_per_frame"] < 15
 
 
+@pytest.mark.xdist_group("synth_race")  # share the module-scoped race_pipe on one worker
 def test_c_identity_no_swaps_three_cars_bridge_and_hands(race_pipe, race_sess):
     sc = bench.score(race_pipe, race_sess)
     assert sc["labelled"] == [0, 1, 2]
@@ -137,13 +139,11 @@ def test_c_identity_no_swaps_three_cars_bridge_and_hands(race_pipe, race_sess):
     assert race_pipe.tracker.stats["anchored"] >= 20
 
 
-def test_c_identity_two_cars_side_by_side_crossing_the_line_together():
+def test_c_identity_two_cars_side_by_side_crossing_the_line_together(model):
     """Adjacent lanes, same speed, same start: both blobs touch in the image all the time and the two CU
     crossings are a few ms apart. Identity must hold (the CU names them, the lane separates them)."""
     # the outer lane is longer: a higher gain gives the same lap time, so they cross the line together every lap
     cars = [SynthCar(0, "bot", 0, 0.0, [(0.5, 9)], gain=0.72), SynthCar(1, "bot", 1, 0.0, [(0.5, 9)], gain=0.72 * 6.37 / 5.74)]
-    disc = bench.discovery()
-    model = bench.map_from(disc)
     sess = bench.race(cars=cars, duration=30.0, hands=(15.0,), seed=21)
     pipe = bench.run_race(model, sess)
     sc = bench.score(pipe, sess)
@@ -154,6 +154,7 @@ def test_c_identity_two_cars_side_by_side_crossing_the_line_together():
 
 # ----------------------------------------------------------------------------- (d) handedness
 
+@pytest.mark.xdist_group("synth_race")  # share the module-scoped race_pipe on one worker
 def test_d_lane_handedness_end_to_end(model, race_pipe, race_sess):
     # lane 0 is the LEFT lane in the driving direction: the inner lane of this counter-clockwise circuit
     lens = {ln.lane_id: ln.length for ln in model.lanes}

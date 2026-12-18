@@ -4,9 +4,61 @@ this file imports nothing heavy (the tracker and drive tests run on a bare Pytho
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
+import pickle
 import threading
 
 import pytest
+
+# One thread per process: under `-n auto` every worker runs its own OpenCV / BLAS pool, and the spinning
+# pools of ~10 workers cost more CPU than the work itself (set before numpy is imported).
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+try:
+    import cv2
+
+    cv2.setNumThreads(1)
+except ImportError:  # the tracker and drive tests run on a bare Python
+    pass
+
+
+@pytest.fixture(scope="session")
+def shared(tmp_path_factory):
+    """`shared(name, build)`: build an expensive deterministic object ONCE for the whole run, whichever xdist
+    worker asks first (file lock + pickle in the run's base temp dir); the others load it."""
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+
+    def get(name, build):
+        path = root / f"shared-{name}.pkl"
+        with open(root / f"shared-{name}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not path.exists():
+                tmp = path.with_suffix(".tmp")
+                tmp.write_bytes(pickle.dumps(build()))
+                tmp.replace(path)
+            return pickle.loads(path.read_bytes())
+
+    return get
+
+
+@pytest.fixture(scope="session")
+def small_model(shared):
+    """The map of the 640x360 noisy discovery lap that identify / recorder / serve / link tests all need."""
+    from trackloc import bench
+    from trackloc.synth import CameraSpec
+
+    return shared("small_model", lambda: bench.map_from(bench.discovery(CameraSpec(width=640, height=360), noise=1.0)))
+
+
+@pytest.fixture(scope="session")
+def default_model(shared):
+    """The map of the default (800x450) discovery lap used by the synthetic-pipeline tests."""
+    from trackloc import bench
+
+    return shared("default_model", lambda: bench.map_from(bench.discovery()))
 
 
 class RaceLabThread:

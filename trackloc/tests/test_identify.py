@@ -30,8 +30,8 @@ DEADMAN_S = 0.6
 
 
 @pytest.fixture(scope="module")
-def model():
-    return bench.map_from(bench.discovery(CAM, noise=1.0))
+def model(small_model):
+    return small_model
 
 
 @pytest.fixture(scope="module")

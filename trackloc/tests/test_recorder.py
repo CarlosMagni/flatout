@@ -11,6 +11,9 @@ import pytest
 
 pytest.importorskip("cv2")
 
+# one worker runs the module: the in-memory run and the recording are built once (see the module fixtures)
+pytestmark = pytest.mark.xdist_group("recorder")
+
 from trackloc import bench  # noqa: E402
 from trackloc.live import Live, Stream  # noqa: E402
 from trackloc.pipeline import Pipeline, PipelineConfig, run_stream  # noqa: E402
@@ -99,20 +102,34 @@ def test_jsonl_sink(tmp_path):
 
 
 @pytest.fixture(scope="module")
-def small_setup():
-    disc = bench.discovery(SMALL, noise=1.0)
-    model = bench.map_from(disc)
+def small_setup(small_model):
+    model = small_model
     sess = bench.race(SMALL, duration=11.0, hands=(5.0,), seed=51, noise=1.0)
     return model, sess
 
 
-def test_f_replay_of_a_recording_equals_the_in_memory_run_exactly(small_setup, tmp_path):
+@pytest.fixture(scope="module")
+def direct_run(small_setup):
+    """The in-memory run of the session, read (never changed) by the replay tests."""
     model, sess = small_setup
     direct = Pipeline(model, PipelineConfig(latency_s=bench.LATENCY))
     run_stream(direct, sess.stream())
-    bench.write_recording(sess, tmp_path / "rec", codec="ffv1")
+    return direct
+
+
+@pytest.fixture(scope="module")
+def ffv1_rec(small_setup, tmp_path_factory):
+    """The session recorded losslessly once; the tests only read it."""
+    rec = tmp_path_factory.mktemp("ffv1") / "rec"
+    bench.write_recording(small_setup[1], rec, codec="ffv1")
+    return rec
+
+
+def test_f_replay_of_a_recording_equals_the_in_memory_run_exactly(small_setup, direct_run, ffv1_rec):
+    model, sess = small_setup
+    direct = direct_run
     replay = Pipeline(model, PipelineConfig(latency_s=bench.LATENCY))
-    rd = RecordingReader(tmp_path / "rec")
+    rd = RecordingReader(ffv1_rec)
     run_stream(replay, rd.items())
     assert len(direct.log) == len(replay.log) > 250
     assert direct.log == replay.log  # every position of every car, every frame: identical floats
@@ -153,10 +170,9 @@ def test_f_the_live_machinery_logs_what_it_processes_and_replays_identically(sma
     assert live.crossing_count(0) >= 1
 
 
-def test_f_with_a_lossy_codec_the_replay_is_close_not_identical(small_setup, tmp_path):
+def test_f_with_a_lossy_codec_the_replay_is_close_not_identical(small_setup, direct_run, tmp_path):
     model, sess = small_setup
-    direct = Pipeline(model, PipelineConfig(latency_s=bench.LATENCY))
-    run_stream(direct, sess.stream())
+    direct = direct_run
     bench.write_recording(sess, tmp_path / "mjpg", codec="mjpg")
     lossy = Pipeline(model, PipelineConfig(latency_s=bench.LATENCY))
     run_stream(lossy, RecordingReader(tmp_path / "mjpg").items())
@@ -169,7 +185,7 @@ def wrap_(d):
     return (d + 0.5) % 1.0 - 0.5
 
 
-def test_offline_run_of_a_recording_publishes_the_cars_like_replay(small_setup, tmp_path):
+def test_offline_run_of_a_recording_publishes_the_cars_like_replay(small_setup, ffv1_rec, tmp_path):
     """`run --video <recording>/video.mkv --inputs <recording>` must time the frames on the recording's
     host clock (frames.jsonl), or no crossing ever lines up with a frame and no car is ever named."""
     from trackloc.__main__ import main
@@ -178,11 +194,11 @@ def test_offline_run_of_a_recording_publishes_the_cars_like_replay(small_setup, 
     if model.background is None:
         pytest.skip("synthetic map without a background image")
     model.save(tmp_path / "map.json")
-    bench.write_recording(sess, tmp_path / "rec", codec="ffv1")
+    rec = ffv1_rec
     args = ["--map", str(tmp_path / "map.json"), "--slots", "0,1,2"]
-    assert main(["run", "--video", str(tmp_path / "rec" / "video.mkv"), "--inputs", str(tmp_path / "rec"),
+    assert main(["run", "--video", str(rec / "video.mkv"), "--inputs", str(rec),
                  "--sink", str(tmp_path / "run.jsonl"), *args]) == 0
-    assert main(["replay", str(tmp_path / "rec"), "--sink", str(tmp_path / "replay.jsonl"), *args]) == 0
+    assert main(["replay", str(rec), "--sink", str(tmp_path / "replay.jsonl"), *args]) == 0
 
     def named(path):
         rows = [json.loads(x) for x in path.read_text().splitlines()][1:]  # first line: the track

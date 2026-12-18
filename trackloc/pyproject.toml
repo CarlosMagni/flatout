@@ -35,5 +35,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-n auto"  # every core (pytest-xdist): RaceLab 65 s -> 14 s, trackloc 4 min -> 1.5 min
+addopts = "-n auto --dist loadgroup"  # every core (pytest-xdist): RaceLab 65 s -> 14 s, trackloc 4 min -> 1.5 min
 pythonpath = ["src"]

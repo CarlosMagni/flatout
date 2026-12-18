@@ -477,8 +477,8 @@ def disc():
 
 
 @pytest.fixture(scope="module")
-def map_file(disc, tmp_path_factory):
-    model = bench.map_from(disc)
+def map_file(small_model, tmp_path_factory):
+    model = small_model
     path = tmp_path_factory.mktemp("map") / "track_map.json"
     model.save(path)
     return str(path), model

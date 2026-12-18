@@ -89,14 +89,14 @@ def test_crossings_and_throttles_arrive_as_plain_input_dicts(racelab_factory):
         link.close()
 
 
-def test_the_whole_pipeline_publishes_through_the_real_server(racelab_factory, tmp_path):
+def test_the_whole_pipeline_publishes_through_the_real_server(racelab_factory, tmp_path, small_model):
     pytest.importorskip("cv2")
     from trackloc import bench
     from trackloc.pipeline import Pipeline, PipelineConfig, run_stream
     from trackloc.synth import CameraSpec
 
     cam = CameraSpec(width=640, height=360)
-    model = bench.map_from(bench.discovery(cam, noise=1.0))
+    model = small_model
     sess = bench.race(cam, duration=10.0, hands=(), seed=61, noise=1.0)
     server = racelab_factory("none")
     link = RaceLabLink(server.url, "camera").connect()
