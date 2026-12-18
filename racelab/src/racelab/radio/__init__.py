@@ -33,7 +33,8 @@ from .images import ImageLibrary, can_build
 log = logging.getLogger(__name__)
 
 BAUD = 921600
-ONLINE_S = 5.0  # a node says hello every 2 s
+ONLINE_S = 8.0  # a node says hello every 2 s (broadcast, never resent): one lost hello + the poll must not flicker
+SILENT_S = 5.0  # the hub prints an H line every second: this long without a byte, its USB link is stuck: reopen it
 POLL_S = 2.0  # O,? while idle
 SCAN_S = 3.0  # looking for the hub
 PROBE_S = 2.5  # the hub prints an H line every second, unasked
@@ -118,7 +119,11 @@ class _Relay(ota.Hub):
 
     def request(self, node: int, packet: bytes, timeout: float = 5.0) -> tuple[int, int, int, int, str]:
         self._drain()
-        return super().request(node, packet, timeout)
+        reply = super().request(node, packet, timeout)
+        with self.radio.lock:  # it answered: heard now (no O,? poll while an update keeps the worker busy)
+            if node in self.radio.nodes:
+                self.radio.nodes[node]["seen"] = time.monotonic()
+        return reply
 
     def nodes(self) -> dict[int, tuple[str, dict[str, str]]]:
         self._drain()
@@ -180,14 +185,21 @@ class Radio:
 
     def _read_loop(self) -> None:
         buf, next_roll = b"", time.monotonic() + 1
+        heard = time.monotonic()
         while not self._stop.is_set():
             if self.ser is None:
                 buf = b""
                 self._find()
+                heard = time.monotonic()
                 continue
             try:
                 data = self.ser.read(self.ser.in_waiting or 1)  # returns at the first byte, or after 50 ms
-            except Exception as e:  # unplugged
+                if data:
+                    heard = time.monotonic()
+                elif time.monotonic() - heard > SILENT_S:
+                    # seen on the bench: the port open, the hub fine, nothing coming any more; a reopen gets it back
+                    raise OSError(f"nothing from the hub for {SILENT_S:.0f} s")
+            except Exception as e:  # unplugged, or its USB link stuck
                 port = self.port
                 self._close()
                 log.warning("radio hub %s lost: %s", port, e)

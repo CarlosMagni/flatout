@@ -332,7 +332,7 @@ to it. `state.radio`:
   "hub": {"port": "/dev/cu.usbmodem1101", "channel": 1, "packets_s": 100, "loss_pct": 0.4},  // null: no hub
   "devices": [{
     "node": 1, "mac": "cc:68:c7:f8:64:cc", "role": "imu-node",   // 0 = the CU's node, 1..8 = the cars
-    "online": true, "seen_s": 0.4,                              // a node says hello every 2 s; online = heard < 5 s ago
+    "online": true, "seen_s": 0.4,                              // a node says hello every 2 s; online = heard < 8 s ago
     "built": "Dec-16-2026_19:27:28", "elf": "2453b6af2dd9c670", "part": "app0", "state": "valid",
     "tx_power": 8.5, "slot": 0,                                 // node n = car n (slot n-1), as the imu add-on's default map; null: no car
     "imu_hz": 100, "loss_pct": 0.5, "signal": "good",          // from its IMU stream (good < 2 %, fair < 10 %, poor); null without one

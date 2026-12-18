@@ -222,6 +222,16 @@ def test_update_goes_through_its_three_steps_and_the_node_runs_the_new_image(rad
     assert d["elf"] == "22" * 8 and d["update"] is None
 
 
+def test_any_answer_of_the_node_keeps_it_online(radio):
+    from racelab.radio import ota
+
+    assert wait_for(lambda: device(radio) is not None)
+    radio.nodes[1]["seen"] -= 60  # as if no O,? came (an update keeps the worker busy)
+    assert not device(radio)["online"]
+    radio.submit(lambda relay: ota.query(relay, 1)).result(5)  # what each chunk of an update gets back
+    assert device(radio)["online"]
+
+
 def test_an_older_image_is_not_offered(radio):
     assert wait_for(lambda: device(radio) is not None)
     radio.images.add(make_image("22" * 8, "Dec 15 2026_10:02:00"), "older.bin")
@@ -363,3 +373,18 @@ def test_racelab_hands_the_imu_lines_to_its_subscriber_and_runs_the_ops(tmp_path
             await stopped(app, client)
 
     asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_a_silent_hub_is_closed_to_be_opened_again(tmp_path, monkeypatch):
+    monkeypatch.setattr("racelab.radio.SILENT_S", 0.3)
+    hub, notes = FakeHub(FakeNode()), []
+    hub.out.clear()
+    hub.write = lambda data: None  # stuck: takes requests, says nothing
+    r = Radio(tmp_path, notify=lambda name, data: notes.append((name, data)))
+    r.ser, r.port = hub, "/dev/fake-hub"
+    r.start()
+    try:
+        assert wait_for(lambda: r.ser is None, 3)
+        assert hub.closed and ("radio.hub", {"port": None, "lost": "/dev/fake-hub"}) in notes
+    finally:
+        r.stop()
