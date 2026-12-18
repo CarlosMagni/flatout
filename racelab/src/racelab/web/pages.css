@@ -787,3 +787,5 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 @media (max-width: 1280px) {
   body:has(.voice-pill:not(.hidden)) .link-pill:not(.voice-pill) .label, .voice-pill .dot { display: none; }
 }
+.garage-link { margin-top: 12px; justify-self: start; }
+.garage-page .garage-list { margin-top: 4px; }

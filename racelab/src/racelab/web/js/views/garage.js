@@ -105,6 +105,26 @@ export class GaragePanel {
   }
 }
 
+// ------------------------------------------------------------ the Garage tab
+
+// The cars one owns, in their own tab (asked for on the forum: easier to find than inside Session)
+export class GarageView {
+  constructor(root) {
+    this.panel = new GaragePanel();
+    this.panel.el.open = true;
+    this.panel.el.querySelector("summary").hidden = true;  // the page title already says Garage
+    this.metaRef = store.meta;
+    root.append(h("div.screen.garage-page", {},
+      h("h1.page", { text: t("nav.garage") }),
+      h("p.dim", { text: t("garage.page_hint") }),
+      h("section.panel", {}, this.panel.el)));
+  }
+
+  update() {
+    if (this.metaRef !== store.meta) { this.metaRef = store.meta; this.panel.render(); }  // a car changed elsewhere
+  }
+}
+
 // ------------------------------------------------------------ the form: fields + photo crop
 
 class CarForm {

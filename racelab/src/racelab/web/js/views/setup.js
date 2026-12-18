@@ -561,7 +561,7 @@ export class SetupView {
           extra)
         : null,
       this.roster,
-      this.garage.el);
+      h("a.btn.sm.garage-link", { href: "#/garage" }, t("setup.garage_link")));
     this.setSave("idle");
     this.renderRoster();
   }

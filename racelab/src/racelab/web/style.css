@@ -995,8 +995,8 @@ body.bigscreen { background: #000; overflow: hidden; }
 
 /* phone header: after the touch block so these compact rules win; the tab strip scrolls and fades out on the right,
    the Normal / With bots switch stays (compact) */
-@media (max-width: 860px) {
-  /* two rows (phones and portrait tablets): brand, link, BOTS and STOP on top; the four tabs get the whole width below (one row
+@media (max-width: 940px) {
+  /* two rows (phones, portrait tablets, narrow windows: seven tabs): brand, link, BOTS and STOP on top; the four tabs get the whole width below (one row
      left them about 44 px and the active tab out of view). --topbar follows, so every sticky offset
      (drawer, modal, hardware-test bar) stays under the bar and STOP is never covered. */
   :root { --topbar: 96px; }
@@ -1006,6 +1006,9 @@ body.bigscreen { background: #000; overflow: hidden; }
   .tabs a { padding: 6px 8px; font-size: 13px; }
   .estop { padding: 0 8px; min-width: 52px; font-size: 13px; letter-spacing: .04em; }
   .link-pill { gap: 5px; padding: 0 8px; }
+}
+@media (max-width: 480px) {
+  .tabs a { padding: 6px 5px; font-size: 12.5px; }
 }
 @media (max-width: 430px) {
   .brand { display: none; } /* the Race tab is the same link; the room goes to the tabs */
