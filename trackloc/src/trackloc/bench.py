@@ -84,6 +84,7 @@ def score(pipe: Pipeline, sess: Session, settle: float = 8.0) -> dict[str, Any]:
             "wrong_identity_samples": wrong_id, "false_off_samples": off_false,
             "labelled": sorted({c["slot"] for c in pipe.log[-1]["cars"]}) if pipe.log else [],
             "ms_per_frame": float(np.mean(pipe.times_ms)) if pipe.times_ms else float("nan"),
+            "cpu_ms_per_frame": float(np.mean(pipe.cpu_ms)) if pipe.cpu_ms else float("nan"),
             "samples": len(vis) + len(occ)}
 
 

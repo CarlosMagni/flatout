@@ -70,6 +70,7 @@ class Pipeline:
         self.clock = ClockSync()
         self.log: list[dict[str, Any]] = []  # one entry per frame: the output, for comparisons
         self.times_ms: list[float] = []
+        self.cpu_ms: list[float] = []
         self.last_blobs: list[Any] = []
         self.keep_log = True
         self.lock = threading.RLock()  # the live publisher reads while the worker updates
@@ -134,13 +135,14 @@ class Pipeline:
 
     def on_frame(self, t: float, image: np.ndarray) -> list[dict[str, Any]]:
         """Process a frame; returns the positions at the frame's effective time."""
-        t0 = time.perf_counter()
+        t0, c0 = time.perf_counter(), time.thread_time()
         t_eff = float(t) - self.cfg.latency_s
         dets = self.detections(t_eff, image)  # the heavy part, outside the lock
         with self.lock:
             self.tracker.update(t_eff, dets)
             cars = self._stamp(self.tracker.positions(t_eff), t_eff)
         self.times_ms.append((time.perf_counter() - t0) * 1000)
+        self.cpu_ms.append((time.thread_time() - c0) * 1000)  # what the frame costs, whatever the machine's load
         if self.keep_log:
             self.log.append({"t": t_eff, "cars": cars})
         return cars
