@@ -200,6 +200,36 @@ the car whatever the brain plans, also while it is stopped in the pits.
   and the controller interface, **Advanced options** (folded: CU firmware,
   raw console, full debug log) and Log, plus "Quit RaceLab".
 
+### Voice (Settings › Voice)
+
+Both switches are off by default and set **per device**: the computer or tablet with the speaker talks, the
+others stay silent (one RaceLab tab per browser talks and listens: the one where you switch it on).
+
+- **Spoken announcements**: start, final lap, session-best lap ("Meilleur tour, Jean, 6 secondes 13"),
+  winner and end, false start, emergency stop; tick the ones you want, **Try** says one. A stale
+  announcement (more than 3 s late) is dropped, the emergency stop cuts whatever is being said.
+  **Voice**: the browser's, or **Natural (RaceLab)**: a neural voice generated on the RaceLab computer
+  (Piper, French only, offline; installed once with its button, about 90 MB). If it fails, the browser
+  voice says that phrase.
+- **Say "stop stop" for the emergency stop**: the device listens to its microphone; "stop" (or "arrête")
+  twice within 2 s does what the STOP button does. It only listens while STOP is shown (bots on), shows
+  "Listening: STOP" in the top bar, and says when it cannot (microphone refused, another tab, bots off).
+  An extra, never a replacement for the STOP button, Escape or the controllers; depending on the browser
+  the sound may go to its speech service (Chrome: Google, Safari: Apple).
+
+### Where the cars are (Race map)
+
+With a map of the track, the Race page draws each car. Sources, combined by the **Tracking without a
+camera** extension: the CU's line crossings (always), the cars' IMU sensors over the radio, the
+**Camera** extension. A car whose position is uncertain is drawn faint with a dashed ring; a car whose
+lane is not known sits between the lanes. With our hardware 8 firmware the CU also tells which lane each
+car crossed the line on (one sensor per lane): the lane is then known at every lap, even without IMU or
+camera, once the merger has learnt which sensor is which lane (it learns it from a car whose lane the IMU
+or the camera knows, or set `cu_sensor_a_lane` in its settings).
+
+Camera latency: the camera page has **Measure on the screen**: point the camera at the screen, the page
+flashes for 10 s and fills the latency in. A wired webcam does much better than a phone over the air.
+
 ## Bot safety — what the app guarantees
 
 RaceLab reaches the cars with the stock firmware's `C` command (one frame for
