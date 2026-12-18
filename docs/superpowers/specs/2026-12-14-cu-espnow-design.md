@@ -129,8 +129,7 @@ duplicate filtering, 32-byte payload); its ideas kept: discovery beacon, heartbe
 
 ## Left to the builder (plan)
 
-- Exact packet layouts (beacon, CU, health), escaping of binary bytes on the `C` lines.
-- Hub queue sizes and the CU-first scheduling.
+- Exact packet layouts of the beacon and the health line (the CU packet and the `C` lines: settled, below).
 - How RaceLab and the IMU add-on share the hub port.
 - Baud switch handshake between CU firmware and the CU node (keep 19200 as the fallback).
 
@@ -159,6 +158,16 @@ duplicate filtering, 32-byte payload); its ideas kept: discovery beacon, heartbe
 - **Discovery by beacon.** Nodes learn the hub's MAC from its beacon; no MAC is configured anywhere.
 - **Budget.** 8 cars x 100 Hz + CU ~20 packets/s, ~40 bytes each, at 12 Mbit/s: under 5 % airtime. The ESP-NOW
   rate call must be checked on the pinned Arduino core (espressif32 6.9, IDF 4.4) during the plan.
+- **CU link, phase 1** (built 2026-12-18: `firmware/esp32/cu_node`, `firmware/esp32/lib/cu_link`, the hub's `C`
+  lines; `firmware/esp32/README.md`, "The CU node"). Packet: `0xC7`, session u16, seq u16 (little-endian), 0..240
+  bytes of the serial line. One packet per burst: a 1 ms pause on the CU's line ends it (an echoed letter alone, a
+  status reply in one), no frame parsing. Duplicates: only a repeat of the last packet taken (same session and seq)
+  is dropped. `C` lines: lowercase hex, one per packet, 1..240 bytes per host line (whole frames). Hub: 16 CU
+  packets queued, written before every `I` line; a line that does not fit in the USB buffer is dropped whole, never
+  cut nor kept stale. Addresses until the beacon exists: the hub learns the CU node's from its hello, the CU node
+  the hub's from its first CU packet (RaceLab speaks first). Hub silent 1 s: the CU node drops what the CU has not
+  had yet and sends nothing of its own. Fixed channel 1 like the cars; beacon, channel scan, PHY rate and 115200
+  baud are phase 2. The diode on the CU's TX is a Schottky (the C3 reads low below ~0.8 V).
 
 ## Owner decisions (2026-12-14)
 

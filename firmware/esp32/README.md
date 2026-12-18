@@ -1,7 +1,7 @@
 # ESP32 nodes: one radio protocol, updates over the air
 
 Every ESP32 of the RaceLab radio network speaks the same protocol, from one library
-(`lib/espnow_ota`): the CU's ESP32 (node 0, planned: `docs/superpowers/specs/2026-12-14-cu-espnow-design.md`)
+(`lib/espnow_ota`): the CU's ESP32 (node 0, `cu_node/`, below: "The CU node")
 and the cars' IMU nodes (1..8, `addons/imu_fusion/firmware/node`). The hub, the ESP32 on the computer's USB
 (`addons/imu_fusion/firmware/receiver`), relays between the computer and the nodes.
 
@@ -89,4 +89,96 @@ esp_now_register_recv_cb(onRecv);       // onRecv(...) { otaOnRecv(mac, data, le
 otaInit(RL_ROLE, getId, setId);         // id kept in NVS by the firmware
 // in loop():
 otaLoop();
+```
+
+## The CU node (node 0)
+
+`cu_node/`: the ESP32-C3 inside the hardware-8 CU, in place of the Carrera AppConnect module (design:
+`docs/superpowers/specs/2026-12-14-cu-espnow-design.md`). A transparent bridge between the CU's PC-unit serial port
+(19200 8N1) and the hub, over ESP-NOW: RaceLab speaks the CU protocol in the hub's `C,` lines as it would on a cable
+(the echoed letter, the `$`, the bootloader's `GB`/`E`/`F` lines all pass as they are).
+
+- **CU -> hub**: the bytes as they come, no frame reassembly. A 1 ms pause on the line ends a packet, so a burst is
+  one packet: the echoed letter of a parameter command goes alone at once, a 19-byte status reply in one; 240
+  bytes at most.
+- **Hub -> CU**: the bytes in order, a packet whole or not at all (the CU never gets half of a frame).
+- **Unicast** both ways (the radio acknowledges and retries); the receiver drops a retry it already has (below).
+- **Addresses**: the CU node learns the hub's from the hub's first CU packet, so it is silent until RaceLab sends
+  its first `C` line; the hub learns the CU node's from its hello (every 2 s): just after a hub restart, `C` lines
+  are dropped for up to 2 s (`#C line dropped: no CU node heard yet`, at most once a second).
+- **Hub gone**: after 1 s without a packet from the hub, whatever it sent that the CU has not had yet is dropped,
+  and the node never sends anything of its own to the CU. The CU's `C` table expires ~0.75 s after the last frame
+  and the cars go back to their controllers: today's safety (design, "Link lost").
+- **Updates**: node 0 of `espnow_ota` (`RLROLE=cu-node;`), radio power 15 dBm by default (`--tx-power` changes it).
+  `--set-id` on node 0 is answered OK and changes nothing: the CU is always 0. Updating the CU node stops the CU
+  link for the ~50 s of the transfer.
+- **Phase 1**: Wi-Fi channel 1, fixed, like the hub and the cars. Phase 2 (TODO in `cu_node/src/main.cpp`): the
+  hub's beacon and the channel scan, the faster ESP-NOW rate, 115200 baud with the CU firmware.
+
+### Wiring
+
+| CU (PC-unit side) | ESP32-C3 SuperMini | Note |
+|---|---|---|
+| PA2, CU TX (pad 13 / R56) | GPIO20 (RX) | through a **Schottky** diode (BAT54, 1N5819), cathode to the CU; the ESP's internal pull-up is on |
+| PA3, CU RX (pad 14) | GPIO21 (TX) | 3.3 V push-pull; PA3 is 5 V tolerant and has its own pull-up |
+| GND | G | |
+| CU supply 15-19 V | 3V3 pin | MP1584 set to 3.3 V, into the 3V3 pin (not 5V: bypasses the board's hot LDO) |
+
+A Schottky because the C3 reads low below ~0.8 V (0.25 x 3.3 V): a silicon diode's 0.6-0.7 V on top of the CU's
+own low level leaves no margin. The internal pull-up (~45 kohm) is fine at 19200 baud; at 115200 (phase 2) an
+external one (4.7 kohm to 3.3 V on the ESP side) gives sharper edges. Pins and speed are build flags if the
+wiring changes: `-DCU_RX_PIN=3 -DCU_TX_PIN=4 -DCU_BAUD=19200` (avoid GPIO 2, 8, 9: strapping pins).
+
+**GPIO21 at every ESP restart.** GPIO21 is also the C3's console: at power-on, a USB flash, an update or a rollback,
+its ROM prints ~250 characters at 115200 baud before the firmware takes the pin (the first thing `setup()` does).
+The CU reads them at 19200 as ~50 garbage bytes. Simulated on the computer (3 boot texts, 0-4 idle bits between
+characters, clock mismatch +-3 %: 732 cases), the CU's parser (`firmware/hw8/app/protocol.c`) sees a `"` in a
+quarter of them but never followed by a parameter command's letter: no command starts, and its 255 ms frame timeout
+has cleaned up before the node forwards anything. The one residual case: the garbage holds a `$` in 5 % of the
+cases, so a frame the CU was receiving at the very moment of the restart could be ended by garbage. An update's
+restart comes 300 ms after the node's last packet (past that timeout); only a crash within the ~8 ms of a frame
+on the wire could do it. To confirm on the bench (CU running, restart the ESP a few times). If it ever matters:
+other pins (flags above), or the eFuse that silences the ROM's print (irreversible: owner's call).
+
+### Flashing
+
+The first time, over USB, before it goes into the CU (bench, USB power only: not with the MP1584 also feeding the
+3V3 pin):
+
+```bash
+cd firmware/esp32/cu_node
+~/.pio-venv/bin/platformio run -t upload        # the C3's native USB; hold BOOT while plugging in if not found
+```
+
+Then, inside the CU, only over the radio, through the hub:
+
+```bash
+python tools/espnow_ota.py --list                                            # node 0 is listed
+python tools/espnow_ota.py --node 0 firmware/esp32/cu_node/.pio/build/cu_node/firmware.bin
+```
+
+### Packet and hub lines (`lib/cu_link/cu_link.h`)
+
+| Byte | Content |
+|---|---|
+| 0 | `0xC7` (IMU samples start with `0xA5`, updates with `0xB7`) |
+| 1-2 | the sender's session, u16 little-endian, random at each boot (never 0) |
+| 3-4 | its sequence number, u16 little-endian, +1 per packet |
+| 5.. | 0..240 bytes of the serial line |
+
+Duplicates: a receiver drops only the exact repeat (same session and seq) of the last packet it took: a radio
+retry whose acknowledgement was lost. A gap (lost packets) or a new session (the sender restarted) is taken. No
+other retry or acknowledgement: RaceLab resends on silence, as on a cable.
+
+Hub serial lines, CU before everything else (in the hub's queue and between IMU lines):
+
+- host -> hub `C,<hex>`: 1..240 bytes for the CU (node 0), one CU packet; whole frames per line. Refused (a `#`
+  line) if it is not clean hex; a line longer than the hub's buffer is dropped whole.
+- hub -> host `C,<hex>`: one line per packet from the CU node, lowercase hex. A line that does not fit in the USB
+  buffer (the host is not reading) is dropped whole, never cut; the `I,` lines too.
+
+The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer:
+
+```bash
+make -C firmware/esp32 test
 ```

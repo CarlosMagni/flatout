@@ -1,9 +1,18 @@
-// RaceLab IMU receiver: ESP-NOW packets in, text lines on USB serial out (SPEC §2).
+// RaceLab hub (was the IMU receiver): ESP-NOW packets in, text lines on USB serial out, and back (SPEC §2,
+// firmware/esp32/README.md). Lines to the host, CU first:
+//   C,<hex>    bytes from the CU, as the CU node sent them (one radio packet per line, lowercase hex)
+//   I,...      an IMU sample of a car (SPEC §2)
+//   H,...      health, every second
+//   O,...      answers to update requests (below), #... comments
+// Lines from the host:
+//   C,<hex>    1..240 bytes for the CU (node 0), sent as one CU packet: whole frames per line, never half of one
+//   O,...      update relay (otaCommand)
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <espnow_ota.h>  // OTA_MAGIC and the reply layout: the hub relays updates to the nodes (firmware/esp32/README.md)
+#include <cu_link.h>     // the CU packets: the hub relays the CU's serial line (firmware/esp32/README.md, "The CU node")
 
 #ifndef WIFI_CHANNEL
 #define WIFI_CHANNEL 1  // must equal the nodes'
@@ -34,12 +43,36 @@ static char node_info[9][sizeof(OtaReply::info)];  // its last hello: version, u
 static uint8_t ota_reply[sizeof(OtaReply)];
 static volatile int ota_reply_len = 0;
 
+// CU -> host: the CU node's packets, one line each, written before any IMU line. Same single-producer ring as the
+// IMU one; if full (loop() held up), the packet is lost and RaceLab resends on silence.
+struct CuMsg {
+  uint8_t n;
+  uint8_t d[CUL_MAX];
+};
+static const int CU_Q = 16;
+static CuMsg cu_q[CU_Q];
+static volatile uint32_t cu_head = 0, cu_tail = 0;
+static cul_rx_t from_cu;  // drops the CU node's radio retries
+static cul_tx_t to_cu;    // our own session and sequence to the CU node
+
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
 static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   const uint8_t *mac = info->src_addr;
 #else
 static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
 #endif
+  if (len > 0 && data[0] == CUL_MAGIC) {  // the CU's serial bytes
+    int n = cul_take(&from_cu, data, len);
+    if (n <= 0) return;  // a radio retry
+    memcpy(node_mac[0], mac, 6);
+    node_known[0] = true;
+    node_seen[0] = millis();
+    if (cu_head - cu_tail >= CU_Q) return;
+    cu_q[cu_head % CU_Q].n = (uint8_t)n;
+    memcpy(cu_q[cu_head % CU_Q].d, data + CUL_HDR, n);
+    cu_head = cu_head + 1;
+    return;
+  }
   if (len >= (int)sizeof(OtaHdr) && data[0] == OTA_MAGIC && (data[1] & OTA_REPLY)) {
     // A node's info (0 = the CU): learn where it is. Any length: older and newer nodes may have a shorter or a
     // longer info field than this hub.
@@ -73,6 +106,53 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
 
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
 
+static void addPeer(const uint8_t *mac) {
+  if (esp_now_is_peer_exist(mac)) return;
+  esp_now_peer_info_t p = {};
+  memcpy(p.peer_addr, mac, 6);
+  p.channel = 0;  // the current one
+  p.ifidx = WIFI_IF_STA;
+  esp_now_add_peer(&p);
+}
+
+// The CU's lines to the host, called before every IMU line. Whole lines or none: a line that does not fit in the
+// USB buffer (the host is not reading) is dropped, not cut (a cut line would also swallow the start of the next
+// one) and not kept (it would reach the host stale); RaceLab resends on silence.
+static void flushCu() {
+  static char line[2 + 2 * CUL_MAX + 1];
+  while (cu_tail != cu_head) {
+    const CuMsg &m = cu_q[cu_tail % CU_Q];
+    line[0] = 'C';
+    line[1] = ',';
+    cul_hex(m.d, m.n, line + 2);
+    int k = 2 + 2 * m.n;
+    line[k++] = '\n';
+    if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);
+    cu_tail = cu_tail + 1;
+  }
+}
+
+// Host -> CU: "C,<hex>", 1..240 bytes, one CU packet to node 0 (unicast: acknowledged and retried by the radio).
+// Not sent before the CU node's first hello (its address) or if the line is not clean hex.
+static void cuCommand(const char *hex) {
+  uint8_t d[CUL_MAX], pkt[CUL_HDR + CUL_MAX];
+  int n = cul_unhex(hex, d, CUL_MAX);
+  if (n <= 0) {
+    Serial.println("#C line refused: 1 to 240 bytes in hex");
+    return;
+  }
+  if (!node_known[0]) {
+    static uint32_t told;
+    if (millis() - told >= 1000) {
+      told = millis();
+      Serial.println("#C line dropped: no CU node heard yet");
+    }
+    return;
+  }
+  addPeer(node_mac[0]);
+  esp_now_send(node_mac[0], pkt, cul_pack(&to_cu, pkt, d, n));
+}
+
 // Host -> hub: "O,<node>,<hex packet>" sends an update packet to that node and waits for its answer:
 // "O,<node>,<hex reply>" or "O,<node>,timeout". "O,?" lists the nodes heard:
 // "O,node,<id>,<mac>,seen=<ms ago> <its info>", then "O,end".
@@ -97,13 +177,7 @@ static void otaCommand(char *line) {
   uint8_t pkt[sizeof(OtaData)];
   int n = 0;
   for (; hex[0] && hex[1] && n < (int)sizeof pkt; hex += 2) pkt[n++] = (uint8_t)(hexval(hex[0]) << 4 | hexval(hex[1]));
-  if (!esp_now_is_peer_exist(node_mac[node])) {
-    esp_now_peer_info_t p = {};
-    memcpy(p.peer_addr, node_mac[node], 6);
-    p.channel = 0;
-    p.ifidx = WIFI_IF_STA;
-    esp_now_add_peer(&p);
-  }
+  addPeer(node_mac[node]);
   for (int attempt = 0; attempt < 8; attempt++) {  // unicast: the radio retries too; a flash erase can take a while
     ota_reply_len = 0;
     esp_now_send(node_mac[node], pkt, n);
@@ -116,6 +190,7 @@ static void otaCommand(char *line) {
         ota_reply_len = 0;
         return;
       }
+      flushCu();  // the CU's replies do not wait for a car's update
       delay(1);
     }
   }
@@ -123,16 +198,24 @@ static void otaCommand(char *line) {
 }
 
 static void readHost() {
-  static char line[2 * sizeof(OtaData) + 16];
+  static char line[2 * sizeof(OtaData) + 16];  // a C line of 240 bytes is 482 characters
   static int n = 0;
+  static bool cut = false;  // longer than the buffer: dropped whole, never sent in part
   while (Serial.available()) {
     char c = Serial.read();
+    if (c == '\r') continue;
     if (c == '\n') {
       line[n] = 0;
-      if (n > 2 && line[0] == 'O' && line[1] == ',') otaCommand(line);
+      if (!cut && n > 2 && line[1] == ',') {
+        if (line[0] == 'C') cuCommand(line + 2);
+        else if (line[0] == 'O') otaCommand(line);
+      }
       n = 0;
+      cut = false;
     } else if (n < (int)sizeof line - 1) {
       line[n++] = c;
+    } else {
+      cut = true;
     }
   }
 }
@@ -140,6 +223,7 @@ static void readHost() {
 void setup() {
   setCpuFrequencyMhz(80);  // plenty for the relay, and a cooler board (its 3.3 V regulator sits by the USB-C)
   Serial.setRxBufferSize(2048);  // an update line is ~500 characters
+  Serial.setTxBufferSize(4096);  // whole lines or none (flushCu): room for full C lines among the IMU ones
   Serial.begin(921600);
   Serial.setTxTimeoutMs(0);  // no host reading: drop output instead of stalling
   WiFi.mode(WIFI_STA);
@@ -150,6 +234,8 @@ void setup() {
     return;
   }
   esp_now_register_recv_cb(onRecv);
+  do to_cu.session = (uint16_t)esp_random();  // random once the radio runs: a restart is a new session for the CU node
+  while (to_cu.session == 0);
   Serial.printf("#racelab-imu receiver, channel %d, 921600 baud\n", WIFI_CHANNEL);
 }
 
@@ -159,7 +245,9 @@ void loop() {
   static bool seen[9];
   static uint32_t n = 0, lost = 0, tH = millis();
 
-  while (tail != head) {
+  for (;;) {
+    flushCu();  // CU first, also between IMU lines
+    if (tail == head) break;
     Packet p;
     memcpy(&p, &ring[tail % RING], sizeof p);
     tail = tail + 1;
@@ -173,7 +261,7 @@ void loop() {
     char line[96];
     int k = snprintf(line, sizeof line, "I,%u,%u,%lu,%d,%d,%d,%d,%d,%d\n", p.node, p.seq, (unsigned long)p.t_us,
                      p.a[0], p.a[1], p.a[2], p.g[0], p.g[1], p.g[2]);
-    Serial.write((const uint8_t *)line, k);
+    if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);  // whole lines or none
   }
   if (millis() - tH >= 1000) {
     tH += 1000;
