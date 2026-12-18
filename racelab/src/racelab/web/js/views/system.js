@@ -454,6 +454,7 @@ export class SystemView {
     if (this.updating) return;
     const short = (sha) => (sha ? sha.slice(0, 7) : "?");
     setText(this.updateText, !info ? t("sys.update_checking")
+      : info.error ? t("sys.update_cant_check", { error: info.error })
       : t(info.available ? "sys.update_available" : "sys.update_latest", { current: short(info.current), latest: short(info.latest) }));
     toggle(this.updateBtn, "hidden", !info?.available);
   }

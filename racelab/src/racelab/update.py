@@ -38,6 +38,17 @@ def _latest_commit() -> str:
         return r.read().decode().strip()
 
 
+def code_id() -> str | None:
+    """Which code this folder holds: the git commit, or the VERSION a zip install wrote. Read once at launch,
+    so a RaceLab still running from before an update (or a manual copy over the folder) can be told apart."""
+    try:
+        if (ROOT / ".git").exists():
+            return _git("rev-parse", "HEAD", timeout=10).strip() or None
+        return VERSION.read_text().strip() or None if VERSION.exists() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def check() -> dict[str, Any]:
     """{method: git|zip, current, latest, available}; raises when offline. A download from before
     VERSION existed has no known commit: an update is offered."""

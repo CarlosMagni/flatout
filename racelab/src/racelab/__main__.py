@@ -20,12 +20,13 @@ import signal
 import subprocess
 import sys
 import urllib.request
+import time
 import webbrowser
 from pathlib import Path
 
 from aiohttp import web
 
-from . import __version__
+from . import __version__, update
 from .config import ConfigError, load_config
 
 
@@ -118,13 +119,29 @@ def open_ui(url: str, *, window: bool, profile_dir: Path) -> None:
     webbrowser.open(url)
 
 
-def running_instance(host: str, port: int) -> bool:
-    """Is a RaceLab already answering on this port?"""
+def running_instance(host: str, port: int) -> dict | None:
+    """The meta of a RaceLab already answering on this port, or None."""
     try:
         with urllib.request.urlopen(f"http://{host}:{port}/api/meta", timeout=1.5) as r:
-            return "session_types" in json.loads(r.read())
+            meta = json.loads(r.read())
+            return meta if "session_types" in meta else None
     except (OSError, ValueError):
-        return False
+        return None
+
+
+def stop_older(host: str, port: int) -> bool:
+    """Ask the RaceLab on this port to quit and wait for it; False if it is still there after 15 s."""
+    req = urllib.request.Request(f"http://{host}:{port}/api/app.quit", data=b"{}", method="POST",
+                                 headers={"Content-Type": "application/json", "X-Agent": "launcher"})
+    try:
+        urllib.request.urlopen(req, timeout=5).close()
+    except OSError:
+        return False  # too old to quit from outside, or busy (a firmware update)
+    for _ in range(30):
+        time.sleep(0.5)
+        if running_instance(host, port) is None:
+            return True
+    return False
 
 
 async def serve(cfg, *, window: bool = False) -> bool:
@@ -133,11 +150,21 @@ async def serve(cfg, *, window: bool = False) -> bool:
 
     host = "localhost" if cfg.app.host in ("127.0.0.1", "0.0.0.0") else cfg.app.host
     url = f"http://{host}:{cfg.app.port}/"
-    if running_instance(host, cfg.app.port):
-        print(f"RaceLab is already running: {url}")
-        if cfg.app.open_browser:
-            open_ui(url, window=window, profile_dir=cfg.data_path / "window")
-        return
+    running = running_instance(host, cfg.app.port)
+    if running is not None:
+        mine = update.code_id()
+        if mine is not None and running.get("code") == mine:  # this very code: just show it
+            print(f"RaceLab is already running: {url}")
+            if cfg.app.open_browser:
+                open_ui(url, window=window, profile_dir=cfg.data_path / "window")
+            return
+        # an older RaceLab left running (an update, or new files copied over the folder): its pages would come
+        # from the new files but its commands from the old code ("unknown command: ..."), so it makes way
+        print("An older RaceLab is still running: stopping it…")
+        if not stop_older(host, cfg.app.port):
+            print(f"It does not stop (a firmware update in progress, or too old to be stopped from here).\n"
+                  f"Quit it (System > Quit RaceLab, or close its window), then launch RaceLab again.")
+            return
 
     app = RaceLabApp(cfg)
     runner = web.AppRunner(create_web_app(app), access_log=None)

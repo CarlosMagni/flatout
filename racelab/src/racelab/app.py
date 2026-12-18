@@ -92,6 +92,7 @@ FIRMWARE_SAFE_OPS = frozenset({
 FIRMWARE_CONFIRM = "FLASH"
 UPDATE_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)  # offline, no git, GitHub down...
 UPDATE_EVERY_S = 6 * 3600  # an app left running checks again this often
+CODE_ID = update.code_id()  # the code this process loaded (commit or VERSION), read once at import
 CONNECTOR_LIMITS = {"name": 40, "ui_url": 300, "status": 80}
 
 
@@ -722,6 +723,7 @@ class RaceLabApp:
     def meta(self) -> dict[str, Any]:
         return {
             "version": __version__,
+            "code": CODE_ID,  # the launcher compares it: an older RaceLab still running is restarted (__main__)
             "mode": self.mode,
             "session_types": {k: v for k, v in SESSION_TYPES.items() if k not in self._off_session_types()},
             "session": self.engine.settings.to_dict(),
@@ -1522,8 +1524,8 @@ class RaceLabApp:
         while True:
             try:
                 self.update_info = await asyncio.get_running_loop().run_in_executor(None, update.check)
-            except UPDATE_ERRORS:
-                pass
+            except UPDATE_ERRORS as e:  # said, not hidden: else the page would read "checking…" forever
+                self.update_info = {"error": str(e) or type(e).__name__, "available": False}
             else:
                 if self.update_info["available"] and self.update_info["latest"] != announced:
                     announced = self.update_info["latest"]
