@@ -770,6 +770,12 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .voice-cats legend { padding: 0; font-size: 12.5px; color: var(--text-2); }
 .voice-cats label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
 .voice-cats input { width: 18px; height: 18px; margin: 0; accent-color: var(--go); }
+.voice-engine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 4px 46px; }
+.voice-engine-label { font-size: 12.5px; color: var(--text-2); }
+.voice-engine .seg button { min-height: 44px; }
+.voice-engine .btn { min-height: 44px; }
+.voice-engine .voice-bar { flex: 1 1 100%; margin: 0; }
+.voice-engine .voice-status { flex: 1 1 100%; }
 .voice-card .warn-line, .voice-card .note { margin: 0 0 0 46px; }
 /* top bar, while this device listens for "stop stop": the words say it, the dot only echoes them */
 .voice-label { color: var(--text); font-weight: 600; }

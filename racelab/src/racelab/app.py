@@ -7,6 +7,7 @@ messages are brought back into it with `call_soon_threadsafe`.
 from __future__ import annotations
 
 import asyncio
+import base64
 import dataclasses
 import importlib
 import inspect
@@ -55,6 +56,7 @@ from .race.tower import TowerManager
 from .debuglog import DebugLog
 from .plugin_api import PluginAPI
 from .plugins import PluginRunner, discover as discover_plugins
+from .tts import Tts
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
 from .garage import GarageStore
 from .track import TrackError, TrackFeed, normalize_geometry
@@ -93,6 +95,7 @@ FIRMWARE_CONFIRM = "FLASH"
 UPDATE_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)  # offline, no git, GitHub down...
 UPDATE_EVERY_S = 6 * 3600  # an app left running checks again this often
 CODE_ID = update.code_id()  # the code this process loaded (commit or VERSION), read once at import
+MAX_VOICE_TEXT = 200  # voice.say
 CONNECTOR_LIMITS = {"name": 40, "ui_url": 300, "status": 80}
 
 
@@ -215,6 +218,7 @@ class RaceLabApp:
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
         self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "",
                                     data_dir=cfg.data_path)
+        self.tts = Tts(cfg.data_path)  # the natural voice (tts.py), optional
         self.ops = dict(self._ops)  # + the ops the python plugins register
         self.long_ops = set(LONG_OPS)
         self.plugin_apis: dict[str, PluginAPI] = {}
@@ -684,6 +688,7 @@ class RaceLabApp:
             saved = self.cfg.car_settings.get(str(car["slot"]), {})
             car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
         snap["connectors"] = self.connectors()
+        snap["voice"] = self.tts.status()  # install progress shows here, like the plugins'
         snap["plugins"] = self.plugins_state()
         # the add-ons' former name and shape (camera / imu), kept for API clients
         snap["addons"] = [{"name": p["id"], **{k: p[k] for k in ("installed", "installing", "on", "running", "error")}}
@@ -1560,6 +1565,43 @@ class RaceLabApp:
         self.loop.call_later(0.5, self.request_quit)  # time for the reply to go out
         return {"version": sha}
 
+    def _op_voice_status(self, args, client):
+        """The natural voice (Piper): `{available, installed, voice, installing, stage, done, total, error}`."""
+        return self.tts.status()
+
+    async def _op_voice_say(self, args, client):
+        """`text` (1-200 characters) as speech: `{wav}`, a base64 WAV (French natural voice, cached on disk)."""
+        text = args.get("text")
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_VOICE_TEXT or len(text) > MAX_VOICE_TEXT:
+            raise OpError(f"text: a string of 1 to {MAX_VOICE_TEXT} characters")
+        if not self.tts.available:
+            raise OpError("the natural voice is not installed")
+        try:
+            wav = await self.loop.run_in_executor(None, self.tts.say, text)
+        except (RuntimeError, ValueError, OSError) as e:
+            raise OpError(f"voice: {e}") from None
+        return {"wav": base64.b64encode(wav).decode("ascii")}
+
+    def _op_voice_install(self, args, client):
+        """Installs the natural voice: piper-tts with pip if missing, then the French model (about 90 MB), in the
+        background; progress in the state's `voice`. Only when asked, never automatic."""
+        if self.tts.install_state["installing"]:
+            return self.tts.status()
+        if self.tts.available:
+            return self.tts.status()
+        self.tts.install_state.update(installing=True, stage="package", done=0, total=0, error=None)  # the reply says so
+        self.loop.create_task(self._install_voice())
+        return self.tts.status()
+
+    async def _install_voice(self) -> None:
+        self._log("info", "Installing the natural voice", "voice_installing")
+        try:
+            await self.loop.run_in_executor(None, self.tts.install)
+        except RuntimeError as e:
+            self._log("warn", f"Natural voice not installed: {e}", "voice_failed", error=str(e))
+            return
+        self._log("info", "Natural voice installed", "voice_installed")
+
     def _op_quit(self, args, client):
         if self.request_quit is None:
             raise OpError("quitting from the interface is unavailable")
@@ -1746,6 +1788,9 @@ class RaceLabApp:
         "debug.set": _op_debug_set,
         "addon.set": _op_addon_set,
         "plugin.set": _op_plugin_set,
+        "voice.status": _op_voice_status,
+        "voice.say": _op_voice_say,
+        "voice.install": _op_voice_install,
         "bots.source": _op_bots_source,
         "ops.list": _op_ops_list,
         "debug.status": lambda self, a, c: self.debug.status(),

@@ -1,13 +1,13 @@
 // Voice, on this device only (Settings > Voice, off by default): spoken race announcements
 // (speechSynthesis) and a spoken "STOP STOP" that engages the emergency stop (SpeechRecognition).
 import { h, toggle } from "./dom.js";
-import { locale, t } from "./i18n.js";
-import { onEvent, onState, rankedByBestLap, readJson, store, writeJson } from "./store.js";
+import { lang, locale, t } from "./i18n.js";
+import { onEvent, onState, rankedByBestLap, readJson, request, store, writeJson } from "./store.js";
 import { run, toast } from "./ui/components.js";
 
 const KEY = "racelab.voice";
 export const CATEGORIES = ["start", "final", "best", "winner", "false_start", "estop"];
-const DEFAULTS = { announce: false, cats: Object.fromEntries(CATEGORIES.map((c) => [c, true])), stop: false };
+const DEFAULTS = { announce: false, cats: Object.fromEntries(CATEGORIES.map((c) => [c, true])), stop: false, engine: "browser" };
 
 export const voiceSettings = () => {
   const saved = readJson(KEY, {});
@@ -44,7 +44,7 @@ lead();
 export function takeOver() { if (!leader) lead(true); }
 
 // why this browser cannot do it (null = it can), in the UI language
-export const speakWhy = () => (synth ? null : t("voice.why.no_speech"));
+export const speakWhy = () => (synth || naturalOn() ? null : t("voice.why.no_speech"));
 export const listenWhy = () => (!Recognition ? t("voice.why.no_recognition")
   : !window.isSecureContext ? t("voice.why.insecure") : null);
 
@@ -53,17 +53,26 @@ export const listenWhy = () => (!Recognition ? t("voice.why.no_recognition")
 const STALE_MS = 3000;     // an announcement not started by then is dropped
 const STUCK_MS = 8000;     // one still "speaking" after that is stuck (it happens in Chrome): cancelled
 let waiting = null;        // at most one announcement waits; a newer one takes its place
-let current = null;        // {u, at}: the one being said, kept (Chrome loses the events of a collected one)
+let current = null;        // {u, at, audio?}: the one being said, kept (Chrome loses the events of a collected one)
 let tapAsked = false;
 
 // what matters more is never pushed out of the waiting place by a newer one that matters less
 const PRIORITY = { best: 0, start: 1, final: 1, winner: 2, false_start: 2, estop: 3 };
 const URGENT = 3; // cuts what is being said
 
+// The natural voice (Piper, on the RaceLab computer, French only): used when chosen, installed and the UI is French
+export const naturalOn = () => lang === "fr" && voiceSettings().engine === "natural" && !!store.state?.voice?.available;
+
+function stopCurrent() {
+  if (!current) return;
+  if (current.audio) current.audio.pause(); else synth?.cancel();
+  current = null;
+}
+
 export function say(text, priority = 1) {
-  if (!synth) return;
+  if (!synth && !naturalOn()) return;
   const now = performance.now();
-  if (priority >= URGENT && current) { synth.cancel(); current = null; }
+  if (priority >= URGENT && current) stopCurrent();
   if (waiting && waiting.priority > priority && now - waiting.at <= STALE_MS) return;
   waiting = { text, at: now, priority };
   pump();
@@ -72,10 +81,38 @@ export function say(text, priority = 1) {
 function pump() {
   if (!waiting) return;
   if (current && performance.now() - current.at < STUCK_MS) return;
-  if (current) { synth.cancel(); current = null; }
+  stopCurrent();
   const { text, at } = waiting;
   waiting = null;
   if (performance.now() - at > STALE_MS) return; // too late to be news
+  if (naturalOn()) speakNatural(text); else speakBrowser(text);
+}
+
+// RaceLab makes the sound (voice.say: a WAV), this tab plays it; if that fails, the browser voice says this phrase
+async function speakNatural(text) {
+  const mine = { u: null, at: performance.now(), audio: null };
+  mine.u = mine;
+  current = mine;
+  const done = () => { if (current === mine) current = null; pump(); };
+  try {
+    const { wav } = await request("voice.say", { text }, 6000);
+    if (current !== mine) return; // cut meanwhile (emergency stop, stuck)
+    mine.audio = new Audio(`data:audio/wav;base64,${wav}`);
+    mine.audio.onended = done;
+    mine.audio.onerror = () => { if (current === mine) { current = null; if (synth) speakBrowser(text); } };
+    await mine.audio.play();
+  } catch (e) {
+    if (current !== mine) return;
+    current = null;
+    if (e?.name === "NotAllowedError") { // the page was not clicked yet
+      if (!tapAsked) { tapAsked = true; toast(t("voice.tap_to_speak"), "warn", 6000); }
+      pump();
+    } else if (synth) speakBrowser(text);
+    else pump();
+  }
+}
+
+function speakBrowser(text) {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = locale;
   // a voice of the device itself (macOS has them), never one sent over the network, when there is one

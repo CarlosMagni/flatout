@@ -32,6 +32,7 @@ dependencies = [
 bt-serial = ["pyobjc-framework-IOBluetooth; sys_platform == 'darwin'"]  # Bluetooth serial modules on macOS (drive/rfcomm.py)
 dev = ["pytest >= 8", "pytest-xdist >= 3"]
 mcp = ["mcp >= 1.2"]                                                    # RaceLab as an MCP server for an AI assistant (mcp_server.py)
+voice = ["piper-tts >= 1.3"]                                           # natural spoken announcements (tts.py), installed by Settings › Voice
 rl = ["gymnasium >= 1.0", "numpy"]
 
 [project.scripts]

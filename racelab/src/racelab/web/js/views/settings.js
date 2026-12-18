@@ -3,9 +3,9 @@
 import { IDLE_STATES, h } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { readJson, store, writeJson } from "../store.js";
-import { Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
+import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { mountSlot } from "../plugins.js";
-import { CATEGORIES, listenWhy, onVoiceChange, say, saveVoice, speakWhy, takeOver, voiceSettings, voiceStatus } from "../voice.js";
+import { CATEGORIES, listenWhy, naturalOn, onVoiceChange, say, saveVoice, speakWhy, takeOver, voiceSettings, voiceStatus } from "../voice.js";
 
 const LIVE_KEY = "racelab.liveprogram";
 const LIVE_FIELDS = [
@@ -165,8 +165,41 @@ export class SettingsView {
         box.checked = v.cats[c];
         box.addEventListener("change", () => saveVoice({ cats: { ...voiceSettings().cats, [c]: box.checked } }));
         return h("label", {}, box, t(`voice.cat.${c}`));
-      }),
-      h("button.btn", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test")));
+      }));
+    // the voice: the browser's, or the natural one RaceLab makes (French only, installed on demand)
+    const engineSeg = Segmented([{ value: "browser", label: t("voice.engine.browser") },
+      { value: "natural", label: t("voice.engine.natural") }], v.engine, (e) => {
+      saveVoice({ engine: e });
+      paintEngine();
+    }, t("voice.engine"));
+    const engineNote = h("span.voice-status", { role: "status", "aria-live": "polite" });
+    const installBtn = h("button.btn", { type: "button", onclick: () => run("voice.install").catch(() => {}) }, t("voice.natural.install"));
+    const fill = h("div.fw-fill");
+    const bar = h("div.fw-bar.voice-bar", { role: "progressbar", "aria-label": t("voice.engine") }, fill);
+    const testBtn = h("button.btn", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test"));
+    const engine = h("div.voice-engine", {},
+      h("span.voice-engine-label", { text: t("voice.engine") }), engineSeg.el, testBtn, installBtn, bar, engineNote);
+    const paintEngine = () => {
+      const vs = store.state?.voice, natural = voiceSettings().engine === "natural";
+      engineSeg.buttons[1].disabled = lang !== "fr";
+      engineSeg.set(lang !== "fr" ? "browser" : voiceSettings().engine);
+      const busy = !!vs?.installing, ready = naturalOn();
+      let note = "", tone = "";
+      if (lang !== "fr") note = t("voice.natural.fr_only");
+      else if (busy) {
+        note = vs.stage === "package" ? t("voice.natural.package")
+          : t("voice.natural.model", { pct: vs.total ? `${Math.floor((vs.done / vs.total) * 100)} %` : "…" });
+        tone = "caution";
+        fill.style.width = vs.stage === "model" && vs.total ? `${(vs.done / vs.total) * 100}%` : "100%";
+      } else if (vs?.error && !vs.available) { note = t("voice.natural.failed", { error: vs.error }); tone = "stop"; }
+      else if (natural && ready) { note = t("voice.natural.ready"); tone = "ok"; }
+      else if (natural) { note = t("voice.natural.not_ready"); tone = "caution"; }
+      engineNote.textContent = note;
+      engineNote.className = `voice-status${tone ? ` ${tone}` : ""}${note ? "" : " hidden"}`;
+      installBtn.classList.toggle("hidden", lang !== "fr" || !natural || !vs || vs.available || busy);
+      bar.classList.toggle("hidden", !busy);
+      bar.setAttribute("aria-valuenow", String(Math.round(parseFloat(fill.style.width) || 0)));
+    };
     // what each one is doing, in words (never by the switch's colour alone), kept up to date
     const status = () => h("span.voice-status", { role: "status", "aria-live": "polite" });
     const speakState = status(), listenState = status();
@@ -177,7 +210,8 @@ export class SettingsView {
         el.className = `voice-status${key ? ` ${STATUS_TONE[key]}` : " hidden"}`;
       }
     };
-    onVoiceChange(paint);
+    onVoiceChange(() => { paint(); paintEngine(); });
+    paintEngine();
     const announce = voiceSwitch(t("voice.announce"), t("voice.announce_text"), v.announce, speakWhy(), speakState, (on) => {
       saveVoice({ announce: on });
       cats.classList.toggle("hidden", !on);
@@ -189,7 +223,7 @@ export class SettingsView {
     });
     paint();
     return h("div.voice-card", {}, panel(t("voice.panel"), h("div.ext-list", {},
-      h("div.ext-row", {}, announce, cats),
+      h("div.ext-row", {}, announce, engine, cats),
       h("div.ext-row", {}, stop,
         h("p.warn-line", { text: t("voice.stop_extra") }),
         h("p.note", { text: t("voice.stop_privacy") }))),
