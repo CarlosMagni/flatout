@@ -158,6 +158,8 @@ but `radio.set` (an executor future); `radio.update` queues a job and its progre
 which brings their events into the loop with `call_soon_threadsafe`. The node images (`radio/images.py`) are
 kept in `<data dir>/radio/images/` under their SHA-256, checked like the node checks them (ESP32 image,
 `RLROLE` marker); "newest" is by the `built` stamp the library compiles into them, the one the node reports.
+The hub's `C,` lines (the CU node's bridge, firmware/esp32/README.md "The CU node") are not read yet: the CU link
+over the hub is the next step, and it will go through this same port and threads.
 
 **Refusals carry a reason.** `OpError` (`racelab/errors.py`) has an English message and an optional
 `code` + `params`, sent in the error reply (see [api.md](api.md)) the way a log entry carries its `key`:

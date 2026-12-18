@@ -20,8 +20,9 @@ from typing import Any
 from . import ota
 
 REPO = Path(__file__).resolve().parents[4]
-# kind -> (PlatformIO project, env): the node firmwares built from this checkout (the CU's node will be added here)
-SOURCES = {"imu-node": (REPO / "addons" / "imu_fusion" / "firmware" / "node", "node")}
+# kind -> (PlatformIO project, env): the node firmwares built from this checkout
+SOURCES = {"imu-node": (REPO / "addons" / "imu_fusion" / "firmware" / "node", "node"),
+           "cu-node": (REPO / "firmware" / "esp32" / "cu_node", "cu_node")}
 MAX_BYTES = 2 * 1024 * 1024  # a C3's update slot is 1.25 MB
 KEEP = 5  # images kept per kind; older ones are deleted
 
