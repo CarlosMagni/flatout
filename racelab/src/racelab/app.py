@@ -1472,7 +1472,8 @@ class RaceLabApp:
             if data.get("port"):
                 self._log("info", f"Radio hub found on {data['port']}", "radio_hub", port=data["port"])
             else:
-                self._log("warn", f"Radio hub unplugged ({data.get('lost')})", "radio_hub_lost", port=data.get("lost"))
+                self._log("warn", f"Radio hub lost ({data.get('lost')}): looking for it again", "radio_hub_lost",
+                          port=data.get("lost"))
         elif name == "radio.update" and data.get("stage") == "done":
             self._log("info", f"Radio node {data['node']} updated ({data.get('built')})", "radio_updated",
                       node=data["node"], built=data.get("built") or "")

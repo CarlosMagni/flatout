@@ -97,7 +97,7 @@ in flash, changed over the radio from RaceLab's Devices panel or `tools/espnow_o
 `CAR_AXIS`/`CAR_SIGN` (chip axes to car x forward, y left, z up), `TRANSPORT` (`TR_ESPNOW`, `TR_BLE`, `TR_ESPNOW | TR_BLE`),
 `WIFI_CHANNEL` (the receiver's `WIFI_CHANNEL` must be the same).
 
-**Flash**:
+**Flash** (quit RaceLab first: it reads the hub's port and any ESP32 port that appears):
 ```bash
 cd addons/imu_fusion/firmware/node     && pio run -t upload    # once per car over USB, with its own NODE_ID
 cd addons/imu_fusion/firmware/receiver && pio run -t upload

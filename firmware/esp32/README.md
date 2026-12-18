@@ -33,7 +33,8 @@ The hub's port is found by itself (the one Espressif USB device), else `--port`.
 hub's port (one reader per serial port): the tool says so and stops; use RaceLab's panel, or quit it first.
 
 The firmware images are PlatformIO's `.pio/build/<env>/firmware.bin`. The hub itself is on USB: it is
-flashed with `pio run -t upload`, like any board.
+flashed with `pio run -t upload`, like any board. **Quit RaceLab first** for any USB flash of an ESP32: it holds
+the hub's port and looks at every Espressif port that appears, so it would read the replies the flasher waits for.
 
 **Once per device, over USB**: the first image that contains the library. After that, only the radio.
 
