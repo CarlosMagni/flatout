@@ -57,7 +57,8 @@ def test_a_map_recovers_lanes_and_metric_length(disc, model):
 
 @pytest.mark.parametrize("elevation", [40.0, 70.0])
 def test_a_map_length_holds_at_other_camera_elevations(elevation):
-    sess = bench.discovery(CameraSpec(elevation_deg=elevation))
+    # 640x360: the property is the camera angle, not the pixel count (the 800x450 build is ~15 s)
+    sess = bench.discovery(CameraSpec(width=640, height=360, elevation_deg=elevation))
     err = bench.map_errors(bench.map_from(sess), sess)
     assert abs(err["centre_length_err_pct"]) < 3 and err["map_s_rms_m"] < 0.06
 
@@ -69,8 +70,8 @@ def test_a_the_motor_model_length_check_is_only_reported_never_trusted(model):
     assert abs(r["length_marker_m"] / model.length_c - 1) < 0.05  # the marker length is what is used
 
 
-def test_a_without_a_marker_the_length_comes_from_the_model_and_a_known_length_fixes_it(disc):
-    sess = bench.discovery(marker_size=0.15)
+def test_a_without_a_marker_the_length_comes_from_the_model_and_a_known_length_fixes_it():
+    sess = bench.discovery(CameraSpec(width=640, height=360))  # two builds: 640x360, the length logic is not about pixels
     inputs = [m for m in sess.inputs() if m["type"] == "crossing"]
     # hide the marker by painting over it in every frame
     cir = sess.circuit
@@ -110,7 +111,9 @@ def test_a_background_empty_builds_the_same_map():
     table = sess.static[car_px[1] - 3:car_px[1] + 4, car_px[0] - 3:car_px[0] + 4].astype(np.int16).mean(axis=(0, 1))
     assert np.abs(patch - table).max() < 12 and sc.empty_prefix_s == 3.0
     with pytest.raises(MapError, match="no frame"):
-        build_map(frames, inputs, MapConfig(background="empty", **cfg), empty_range=(T0 + 900, T0 + 901))
+        # no frame falls in the range whatever the number of frames scanned: 60 are enough (the full 37 s render is not)
+        build_map(lambda: sess.frames(stop=60), inputs, MapConfig(background="empty", **cfg),
+                  empty_range=(T0 + 900, T0 + 901))
 
 
 def test_a_not_enough_laps_gives_a_clear_error(disc):
@@ -173,20 +176,22 @@ def test_d_lane_handedness_end_to_end(model, race_pipe, race_sess):
     assert total > 500 and wrong == 0
 
 
-def test_d_a_mirrored_camera_swaps_the_lanes_and_mirror_fixes_it():
+def test_d_a_mirrored_camera_swaps_the_lanes_and_mirror_fixes_it(disc, model):
     import cv2
 
     from trackloc.sources import transform
 
-    sess = bench.discovery()
+    sess = disc
     inputs = [m for m in sess.inputs() if m["type"] == "crossing"]
     cfg = MapConfig(throttle=4, slot=0, latency_s=bench.LATENCY)
     flipped = build_map(lambda: ((t, cv2.flip(i, 1)) for t, i in sess.frames()), inputs, cfg)
     lens = {ln.lane_id: ln.length for ln in flipped.lanes}
     assert lens[0] > lens[1]  # a mirrored image reads the lanes the wrong way round...
-    fixed = build_map(lambda: ((t, transform(cv2.flip(i, 1), mirror=True)) for t, i in sess.frames()), inputs, cfg)
-    lens = {ln.lane_id: ln.length for ln in fixed.lanes}
-    assert lens[0] < lens[1]  # ...and --mirror puts it right
+    # ...and --mirror puts it right: it undoes the flip exactly, so the frames are the original ones and the map is
+    # the default map (same inputs, same config as `default_model`): no second build
+    assert all(np.array_equal(transform(cv2.flip(i, 1), mirror=True), i) for _, i in sess.frames(stop=5))
+    lens = {ln.lane_id: ln.length for ln in model.lanes}
+    assert lens[0] < lens[1]
 
 
 # ----------------------------------------------------------------------------- (e) off-track
