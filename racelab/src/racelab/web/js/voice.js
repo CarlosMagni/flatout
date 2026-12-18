@@ -21,10 +21,27 @@ export function saveVoice(patch) {
 const synth = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
 const Recognition = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
-// One tab of this browser talks and listens (the settings are shared by its tabs): the first one
-// opened; the next takes over when it closes. No Web Locks (plain http on another address): every tab.
+// One tab of this browser talks and listens (the settings are shared by its tabs): the first one opened, or
+// the one where it was last switched on (takeOver); the others wait their turn. No Web Locks (plain http on
+// another address): every tab.
 let leader = !navigator.locks;
-navigator.locks?.request("racelab.voice", () => { leader = true; applyListening(); return new Promise(() => {}); });
+let queued = null; // the AbortController of this tab's waiting lock request
+function lead(steal = false) {
+  if (!navigator.locks) return;
+  queued?.abort();
+  const ctl = steal ? null : (queued = new AbortController());
+  navigator.locks.request("racelab.voice", steal ? { steal: true } : { signal: ctl.signal },
+    () => { leader = true; applyListening(); return new Promise(() => {}); })
+    .catch(() => {
+      if (ctl?.signal.aborted) return; // our own waiting request, replaced
+      leader = false; // another tab took it over: wait for our turn again
+      applyListening();
+      lead();
+    });
+}
+lead();
+// this tab talks and listens from now on (switched on here: the person is in front of this one)
+export function takeOver() { if (!leader) lead(true); }
 
 // why this browser cannot do it (null = it can), in the UI language
 export const speakWhy = () => (synth ? null : t("voice.why.no_speech"));
@@ -194,7 +211,28 @@ function applyListening() {
   paintPill();
 }
 // shown while it listens, through the short gaps when the browser restarts it; not once it keeps failing
-const paintPill = () => toggle(pill, "hidden", !wanted || fails >= FAILS_SHOWN);
+const watchers = [];
+function paintPill() {
+  toggle(pill, "hidden", !wanted || fails >= FAILS_SHOWN);
+  watchers.forEach((fn) => fn());
+}
+// called whenever what voiceStatus() says may have changed (the settings card repaints)
+export const onVoiceChange = (fn) => watchers.push(fn);
+
+// what each feature is doing on this device, for the settings card (null = off)
+export function voiceStatus() {
+  const s = voiceSettings(), st = store.state;
+  const speak = !s.announce || speakWhy() ? null : leader ? "on" : "other_tab";
+  let listen = null;
+  if (s.stop && !listenWhy()) {
+    if (!leader) listen = "other_tab";
+    else if (st?.mode !== "advanced" || st.link?.transport === "none") listen = "paused"; // nothing to stop
+    else if (blocked) listen = "denied";
+    else if (fails >= FAILS_SHOWN) listen = "failing";
+    else listen = "listening";
+  }
+  return { speak, listen };
+}
 
 onState(applyListening);
 window.addEventListener("storage", (ev) => { if (ev.key === KEY) applyListening(); }); // changed in another tab

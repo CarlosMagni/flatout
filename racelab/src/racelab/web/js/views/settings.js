@@ -5,7 +5,7 @@ import { lang, t } from "../i18n.js";
 import { readJson, store, writeJson } from "../store.js";
 import { Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
 import { mountSlot } from "../plugins.js";
-import { CATEGORIES, listenWhy, say, saveVoice, speakWhy, voiceSettings } from "../voice.js";
+import { CATEGORIES, listenWhy, onVoiceChange, say, saveVoice, speakWhy, takeOver, voiceSettings, voiceStatus } from "../voice.js";
 
 const LIVE_KEY = "racelab.liveprogram";
 const LIVE_FIELDS = [
@@ -38,15 +38,18 @@ function LevelLights() {
   };
 }
 
-// a switch with its name and what it does; when this browser cannot do it, disabled with the reason
-function voiceSwitch(name, text, on, why, onChange) {
+// a switch with its name, what it does and what it is doing now (`status`, in words); when this browser cannot
+// do it, disabled with the reason
+function voiceSwitch(name, text, on, why, status, onChange) {
   const sw = Toggle(on && !why, onChange, name);
   sw.input.disabled = !!why;
   return h("div.switch-row", {}, sw.el,
     h("span.switch-text", { onclick: () => sw.input.click() },
       h("span", { text: name }), h("span.dim", { text }),
-      why ? h("span.dim.ext-why", { text: why }) : null));
+      why ? h("span.dim.ext-why", { text: why }) : status));
 }
+
+const STATUS_TONE = { on: "ok", listening: "ok", paused: "caution", other_tab: "caution", denied: "stop", failing: "stop" };
 
 // a manifest's words ({"en": …, "fr": …}) in the UI language
 const words = (byLang) => byLang?.[lang] || byLang?.en || "";
@@ -164,12 +167,27 @@ export class SettingsView {
         return h("label", {}, box, t(`voice.cat.${c}`));
       }),
       h("button.btn", { type: "button", onclick: () => say(t("voice.test_phrase")) }, t("voice.test")));
-    const announce = voiceSwitch(t("voice.announce"), t("voice.announce_text"), v.announce, speakWhy(), (on) => {
+    // what each one is doing, in words (never by the switch's colour alone), kept up to date
+    const status = () => h("span.voice-status", { role: "status", "aria-live": "polite" });
+    const speakState = status(), listenState = status();
+    const paint = () => {
+      const s = voiceStatus();
+      for (const [el, key] of [[speakState, s.speak], [listenState, s.listen]]) {
+        el.textContent = key ? t(`voice.state.${key}`) : "";
+        el.className = `voice-status${key ? ` ${STATUS_TONE[key]}` : " hidden"}`;
+      }
+    };
+    onVoiceChange(paint);
+    const announce = voiceSwitch(t("voice.announce"), t("voice.announce_text"), v.announce, speakWhy(), speakState, (on) => {
       saveVoice({ announce: on });
       cats.classList.toggle("hidden", !on);
-      if (on) say(t("voice.test_phrase")); // this click also lets the browser speak later
+      if (on) { takeOver(); say(t("voice.test_phrase")); } // this click also lets the browser speak later
     });
-    const stop = voiceSwitch(t("voice.stop"), t("voice.stop_text"), v.stop, listenWhy(), (on) => saveVoice({ stop: on }));
+    const stop = voiceSwitch(t("voice.stop"), t("voice.stop_text"), v.stop, listenWhy(), listenState, (on) => {
+      saveVoice({ stop: on });
+      if (on) takeOver();
+    });
+    paint();
     return h("div.voice-card", {}, panel(t("voice.panel"), h("div.ext-list", {},
       h("div.ext-row", {}, announce, cats),
       h("div.ext-row", {}, stop,

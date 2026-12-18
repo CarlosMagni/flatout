@@ -773,6 +773,10 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .voice-card .warn-line, .voice-card .note { margin: 0 0 0 46px; }
 /* top bar, while this device listens for "stop stop": the words say it, the dot only echoes them */
 .voice-label { color: var(--text); font-weight: 600; }
+.voice-status { font-weight: 500; font-size: 12.5px; }
+.voice-status.ok { color: var(--go); }
+.voice-status.caution { color: var(--caution); }
+.voice-status.stop { color: var(--stop); }
 /* its room comes from the CU pill's words and its own dot: the bar is no wider than without it */
 @media (max-width: 1280px) {
   body:has(.voice-pill:not(.hidden)) .link-pill:not(.voice-pill) .label, .voice-pill .dot { display: none; }
