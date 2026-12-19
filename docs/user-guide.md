@@ -48,7 +48,7 @@ throttle map).
 ## Running
 
 On the first launch, the welcome screen offers the AppConnect Bluetooth, the
-virtual CU or a serial cable; the choice is remembered
+virtual CU, a serial cable or, with the radio hub plugged in, the ESP32 radio; the choice is remembered
 (`<data_dir>/settings.json`) and changed afterwards in System → Connection,
 without a restart.
 
@@ -61,6 +61,7 @@ From the command line (options are never remembered):
 .venv/bin/racelab --sim --stock-firmware   # virtual CU with the stock firmware (bots through C)
 .venv/bin/racelab --ble [ADDRESS]      # AppConnect (without an address: search)
 .venv/bin/racelab --serial /dev/tty.usbserial-XXXX
+.venv/bin/racelab --radio              # the ESP32 radio: the hub on USB, the ESP32 inside the CU
 .venv/bin/racelab --classic            # bots off at start
 .venv/bin/racelab --scan               # list the AppConnects and serial adapters in range
 ```
@@ -281,6 +282,24 @@ check with the **car lifted**, wheels in the air:
 If the real throttle does not follow the setpoint, or the switch is inverted,
 please open an issue with the CU version shown in System → Connection.
 
+## The CU by radio (ESP32)
+
+For a hardware 8 CU fitted with an ESP32 in place of the Carrera Bluetooth module
+([firmware/esp32/README.md](../firmware/esp32/README.md), "The CU node"), running
+[our firmware](../firmware/hw8/README.md) (version `8400` and up).
+
+1. Plug the hub (the ESP32 on USB) into the computer, then start RaceLab: "Radio hub found" in the log, and
+   the Devices chip in the top bar lists "Control unit (CU)" once the CU is switched on.
+2. System → CU link → "Radio (ESP32)" (offered while the hub is plugged in) → Connect. Under it: whether the
+   CU's ESP32 is heard, and the share of exchanges lost.
+3. The link shows `v8400`, bots "ready"; everything works as over Bluetooth, faster (a status every ~40 ms
+   instead of ~130 ms).
+
+Range: the link works with losses (what is lost is asked again), but past half of the exchanges lost the bots'
+cars may stop for a moment, and a lap whose reply is lost is not counted. Keep the hub in sight of the CU;
+the line under the Radio choice and the API's `state.link` (`loss_pct`, `timeouts`, `late`, `rtt_p95_ms`) say how it goes. The hub
+unplugged or the CU switched off: the link is lost, bots held at 0, and it reconnects by itself.
+
 ## Updating the CU firmware
 
 **Which CU do I have?** System → Connection shows its version, e.g. `5339`: the first digit
@@ -291,7 +310,7 @@ is the hardware, the rest the firmware.
 | `5336`, `5337` | 5 (AVR) | yes: update to the stock `5339` | after the update |
 | `5338`, `5339` | 5 (AVR) | not needed | yes, as it is (`C`) |
 | `8339` and other stock `8…` | 8 (STM32, newer sets) | no: RaceLab's images are for hardware 5, and the app refuses to flash another one | through a [controller interface](controller-interface.md); most likely also as it is (`C`) on a USB-serial cable in the PC-Unit socket (untested; never through the Carrera Bluetooth module, which drops `C`) |
-| `8400` and up | 8, with [our firmware](../firmware/hw8/README.md) | yes, over the Bluetooth module or the cable (hardware 8 images only) | yes (`C`, or `E` through the Bluetooth module) |
+| `8400` and up | 8, with [our firmware](../firmware/hw8/README.md) | yes, over the Bluetooth module, the cable or the radio (hardware 8 images only) | yes (`C`, or `E` through the Bluetooth module) |
 
 **Not needed for bots** on a V338/V339 CU. Panel **System → Advanced options** (folded
 by default; it opens by itself during an update or a recovery): the app lists the repository's `.HMF` images
@@ -311,7 +330,8 @@ in [protocol.md](protocol.md).
   bootloader, which is never rewritten. **Recovery mode** = send the image
   again from the first line without going through `GB` again.
 - Duration: about 2 to 3 min over BLE for an image of roughly 900 lines, about
-  1 min over serial.
+  1 min over serial, 1 to 2 min over the radio (more when exchanges are lost: each lost one costs 0.4 s;
+  10 s without any reply ends the update, and recovery mode works over the radio too).
 - The panel lists the images built from source (`firmware/build/`, with their tag,
   e.g. `v339-bot.5`) and the ones you imported. If they are not built yet, **Build the
   images** builds them on this computer (`firmware/build.py`; needs Docker, a few minutes

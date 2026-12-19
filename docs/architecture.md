@@ -50,8 +50,8 @@ bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `t
   `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`, meta `pilots`, the rival and training
   sessions, and the Bots panel, profile drawer and controllers screens.
 
-The ESP32 radio network (the hub on USB, the cars' IMU nodes, later the CU's own node) is hardware management
-and belongs to the core, not to a plugin: the CU link will go through it too. The imu plugin ("Tracking without a
+The ESP32 radio network (the hub on USB, the cars' IMU nodes, the CU's own node) is hardware management
+and belongs to the core, not to a plugin: the CU link goes through it too (transport `radio`). The imu plugin ("Tracking without a
 camera") is one user of it: a position source that gets the hub's IMU lines from RaceLab.
 
 ## App modes
@@ -158,8 +158,15 @@ but `radio.set` (an executor future); `radio.update` queues a job and its progre
 which brings their events into the loop with `call_soon_threadsafe`. The node images (`radio/images.py`) are
 kept in `<data dir>/radio/images/` under their SHA-256, checked like the node checks them (ESP32 image,
 `RLROLE` marker); "newest" is by the `built` stamp the library compiles into them, the one the node reports.
-The hub's `C,` lines (the CU node's bridge, firmware/esp32/README.md "The CU node") are not read yet: the CU link
-over the hub is the next step, and it will go through this same port and threads.
+The CU by radio (transport `radio`, `radio/cu.py`): `RadioConnection` is a carreralib Connection on that same
+port, so `CULink` runs on it as on a cable. Its `send` writes one `C,<hex>` line (the CU link's thread is a
+second writer: every line is one write under `Radio.wlock`); the reader hands the bytes of the `C,` lines to
+the open connection's queue (`Radio.cu_rx`) and marks node 0 heard; `recv` returns them up to `$`, or raises
+after the wait. The radio loses exchanges, and what differs for it is in `cu/link.py` (`RADIO_*`): the link is
+lost after 3 s without any reply instead of `max_timeouts` misses; the handshake, the C table and the update's
+`GB` and lines are asked again when unanswered (never a button press: it could count twice); no letter is asked
+again while its late reply may still come (`RaceControlUnit.doubt`, `_service`); the wait for a reply follows
+the measured round trips; the C heartbeat is 150 ms. `link.radio` in the state is `Radio.cu_node()`.
 
 **Refusals carry a reason.** `OpError` (`racelab/errors.py`) has an English message and an optional
 `code` + `params`, sent in the error reply (see [api.md](api.md)) the way a log entry carries its `key`:

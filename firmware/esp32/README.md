@@ -125,6 +125,44 @@ otaLoop();
 - **Phase 1**: Wi-Fi channel 1, fixed, like the hub and the cars. Phase 2 (TODO in `cu_node/src/main.cpp`): the
   hub's beacon and the channel scan, the faster ESP-NOW rate, 115200 baud with the CU firmware.
 
+### From RaceLab (host side)
+
+RaceLab reaches the CU through this bridge when the CU connection is "Radio (ESP32)" (System, `racelab --radio`,
+`cu.connect transport: radio`): transport `radio` of the CU link, `racelab/src/racelab/radio/cu.py` and
+`cu/link.py`. It goes through the hub's port that RaceLab already reads (one owner of the port: nothing else may
+open it, and the `O,` exchanges of the node updates share it).
+
+- One request = one `C,<hex of "...$>` line = one radio packet; never a second request before the reply or its
+  timeout. The reply is the bytes of the `C,` lines that come back, up to `$` (or a lone `#`).
+- Nothing is resent below RaceLab's CU protocol: a lost request or reply is a timeout, and the link asks again
+  (the next poll, the same C table, the same update line). Half a reply left by a timeout is dropped.
+- A reply may come after its timeout. So no letter is asked again while its reply may still come: a silent `?` is
+  followed by the C table (or a version request `0` when the CU has none), a silent `C` by the same frame. A late
+  status or lap event still reaches the race; anything else late is dropped. Counted as `late`.
+- The wait for a reply follows the measured round trips (2.5 x their 95th centile, 80 ms at least, `[connection]
+  radio_timeout` = 0.25 s at most and until 10 are known). The link is lost after 3 s without any reply.
+- Bots: the plain `C` table (no `E`/`F` workaround), refreshed every 150 ms. Link lost: the CU's own expiry
+  (~0.75 s) hands the cars back, as on a cable.
+- CU firmware update: `GB` and every `.HMF` line through the same lines, each repeated while unanswered (0.4 s a
+  try, 10 s of silence ends the update, the CU then waits in its bootloader: recovery mode). The bootloader takes a
+  line once, at its place, so a repeat whose first copy was in is refused and changes nothing.
+- What the link saw is in `state.link`: `sent`, `answered`, `timeouts`, `late`, `loss_pct` (last second),
+  `rtt_p50_ms`, `rtt_p95_ms`, and `radio` (`{hub, node, online, seen_s}`: the hub's port, the CU node).
+
+With a fake hub (`racelab/tests/test_radio_cu.py`: 33 ms round trip, the measured one; no real radio), a bot's
+throttle changing twice a second:
+
+| Exchanges lost | Statuses per second | Longest time between two statuses | Throttle change to the CU, median / 95 % | Longest time between two C tables |
+|---|---|---|---|---|
+| 0 % | 20 | 80 ms | 60 / 110 ms | 190 ms |
+| 10 % | 15 | 320 ms | 70 / 190 ms | 350 ms |
+| 30 % | 7 | 760 ms | 180 / 420 ms | 630 ms |
+| 50 % | 3 | 1.3 s | 170 / 440 ms | 830 ms |
+
+At 50 % the C table can miss the CU's 0.75 s expiry: a bot's car then stops for a moment (the CU hands it back to
+its controller). Lap events are not repeated by the CU: one whose reply is lost on the radio is lost (the radio's
+own retries come first; `firmware/hw8/app/protocol.c` pops the event when it answers).
+
 ### Wiring
 
 | CU (PC-unit side) | ESP32-C3 SuperMini | Note |

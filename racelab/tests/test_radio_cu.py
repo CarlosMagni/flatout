@@ -309,11 +309,11 @@ def test_recovery_over_the_radio_catches_the_bootloader(rig):
     lines = parse_hmf(hw8_image(60)).lines
     cu = FakeCU(bots=False, version=b"8400")
     link, events, hub, _ = rig(cu, loss=0.3, boot_lines=lines)
-    hub.boot.active = True  # an interrupted update: the CU waits in its bootloader, the link has no version
+    hub.boot.active, hub.boot.n = True, 20  # an update cut at line 20: the CU waits in its bootloader, no version
     assert wait_for(lambda: link.state == "lost", 5)
     link.firmware_update(lines, recovery=True)
     assert wait_for(lambda: link.version == "8401" and link.state == "connected", 30)
-    assert hub.boot.taken == list(range(len(lines)))
+    assert hub.boot.taken == list(range(len(lines)))  # from line 1 again, whole
 
 
 def test_racelab_connects_by_radio_and_shows_the_cu_node(tmp_path):

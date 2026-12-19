@@ -105,7 +105,7 @@ is `hello.client`),
 | `console.send` | `frame` | (advanced mode) send one raw frame, e.g. `"?"`; returns the CU's answer. `G`, `E`, `F`, `C` and `B` are refused |
 | `console.trace` | `polls` (bool) | include the `?` polls in the raw-frame subscription |
 | `cu.scan` | `timeout?` (2..15 s, default 5) | `{devices: [{transport: ble\|serial, device, label}], errors: […]}` |
-| `cu.connect` | `transport: none\|ble\|serial\|sim`, `device?`, `stock?` | switch CU (outside a session): bots are stopped and handed back on the old one first; the choice is remembered |
+| `cu.connect` | `transport: none\|ble\|serial\|radio\|sim`, `device?`, `stock?` (`radio`: through the radio hub and the CU's ESP32, see [Radio devices](#radio-devices-esp32)) | switch CU (outside a session): bots are stopped and handed back on the old one first; the choice is remembered |
 | `interface.scan` | — | serial ports a [controller interface](controller-interface.md) could be on, Bluetooth ones included (on macOS, paired modules as `bt:<address>`, opened through RFCOMM): `{ports: [{device, label}], current, pairing}` (`pairing`: RaceLab can pair Bluetooth modules itself, macOS with blueutil) |
 | `interface.bt_scan` | — | classic Bluetooth modules in range not paired yet (~10 s): `{devices: [{address, name}]}` |
 | `interface.pair` | `address`, `name?` | pairs the module (PIN 1234, a stale pairing is dropped first), then uses its serial port as `interface.set` does |
@@ -162,7 +162,14 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
            "interface_kind": null, "interface_device": null, "interface_error": null,
            "interface_info": {},     // the device's last report, key=value (docs/controller-interface.md)
            "bot_module": false,      // the bot firmware module answered
-           "rtt_ms": 21.4, "rx_per_s": 38.0, "error": null, …},
+           "rtt_ms": 21.4, "rx_per_s": 38.0, "error": null,
+           // requests since this CU was chosen: sent, answered, left without a reply, and replies that came
+           // after their request was given up; loss_pct: unanswered in the last second; round trips of the
+           // last 200 answered
+           "sent": 5120, "answered": 5118, "timeouts": 2, "late": 0, "loss_pct": 0,
+           "rtt_p50_ms": 34.8, "rtt_p95_ms": 41.2,
+           // transport "radio" only: the hub's port (null: no hub) and the CU's ESP32 (node 0) as the hub hears it
+           "radio": {"hub": "/dev/cu.usbmodem1101", "node": "cc:68:c7:…", "online": true, "seen_s": 0.1}, …},
   "bots": [{"slot": 0, "active": true, "driver": "api", "throttle": 7, "requested": 7,
             "applied": 7, "gate": null, "agent": "rl-01", "api_age_ms": 40,
             "lane_pending": false, "profile": {…},
@@ -352,6 +359,14 @@ number listed until it restarts; an older report under another number is ignored
 "Update available" = the node's `elf` differs from the newest image of its kind and that image is not
 older than what it runs (`built`, the stamp the node reports and the image carries). Events: `radio.hub`
 (`{port}` found, `{port: null, lost}` unplugged), `radio.update` (each stage), `radio.build`.
+
+**The CU by radio.** `cu.connect {transport: "radio"}` (or `racelab --radio`) puts the CU link on the hub: the
+CU's serial protocol in the hub's `C,` lines, to the ESP32 inside the CU (node 0, `cu-node`), instead of the
+Carrera Bluetooth module. Everything works as on a cable (status, laps, buttons, bots through the `C` table,
+firmware update); what the radio loses is asked again, and `state.link` counts it (`sent`, `answered`,
+`timeouts`, `late`, `loss_pct`, `rtt_p50_ms`, `rtt_p95_ms`, `radio`). Without a hub, or before the hub has
+heard node 0, the link stays `connecting` with the reason in `error` and connects by itself when they appear.
+Updating node 0's own ESP32 (`radio.update`) stops the CU link for the ~50 s of the transfer.
 
 The hub's IMU lines go only to a client that asked (`subscribe {radio: true}`, `false` to stop): `radio.lines`
 events, `{"lines": [[rx, "I,1,…"], [rx, "H,…"], …]}`, batched every 20 ms, `rx` the server's
