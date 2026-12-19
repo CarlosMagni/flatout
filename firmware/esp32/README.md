@@ -253,6 +253,12 @@ Measured 2026-12-19, node soldered in the closed CU, hub on the Mac's USB, both 
 0 % of exchanges lost at 1-2 m, 17-71 % at 5-6 m, varying with nothing moved; the hub's antenna turned down: 100 %
 for a few seconds. A link at its edge: cars and people in the room will do worse.
 
+Measured 2026-12-19 afternoon, same place, nothing moving, hub power lowered step by step (`T,` line) while
+polling the CU, twice each way: long range was no better than the normal PHY (losses from ~3.5 dBm in LR, from
+~2.5 dBm in normal), and adds ~1 ms per exchange. So every device stays on the normal PHY; LR remains a build flag.
+(Part of the evening's losses may also have been the hub's USB output holding replies, fixed since.) Range comes
+from placement: the hub on a USB extension in view of the track, the CU node's antenna clear of the board.
+
 Every firmware (hub, CU node, car nodes) sets its radio with `radioPhy()` (`lib/espnow_ota/espnow_ota.h`): it always
 receives Espressif's long range PHY (LR) next to b/g/n, and sends LR only when built with `-DRADIO_LR` (500 kbit/s:
 more sensitivity, about twice the range per Espressif, at the cost of airtime). Any mix of LR and normal builds
