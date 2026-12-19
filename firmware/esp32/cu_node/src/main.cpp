@@ -96,7 +96,11 @@ void setup() {
   // GPIO3/4, not GPIO20/21: GPIO21 is the C3's console, where its ROM prints at every restart (README)
   Serial1.setRxBufferSize(1024);  // ~0.5 s of the CU's line: covers a flash write during an update
   Serial1.begin(CU_BAUD, SERIAL_8N1, CU_RX_PIN, CU_TX_PIN);
-  gpio_pullup_en((gpio_num_t)CU_RX_PIN);  // the CU's TX only pulls low, through the diode
+  // No pull on RX: the CU holds its TX high itself (~4.4 V at the pad, through R56 and D3) but its low is not 0 V
+  // (a transistor and D3): the ESP's own ~45 k pull-up lifted that low into the undefined band through the divider,
+  // and some 0 bits read as 1 (bench 2026-12-19: every reply came back garbled, always the same way)
+  gpio_pullup_dis((gpio_num_t)CU_RX_PIN);
+  gpio_pulldown_dis((gpio_num_t)CU_RX_PIN);
   Serial.begin(115200);
   setCpuFrequencyMhz(80);  // plenty for a 19200 baud bridge, and a cooler board inside the CU
   WiFi.mode(WIFI_STA);
