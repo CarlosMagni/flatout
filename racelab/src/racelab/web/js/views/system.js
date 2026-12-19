@@ -10,7 +10,7 @@ import { RadioPanel } from "./radio.js";
 import { mountSlot } from "../plugins.js";
 
 const TRANSPORT = {
-  ble: t("sys.transport.ble"), serial: t("sys.transport.serial"), sim: t("sys.transport.sim"), none: t("sys.transport.none"),
+  ble: t("sys.transport.ble"), serial: t("sys.transport.serial"), radio: t("sys.transport.radio"), sim: t("sys.transport.sim"), none: t("sys.transport.none"),
 };
 const LINK = {
   connected: { dot: "ok", label: t("sys.link.connected") },

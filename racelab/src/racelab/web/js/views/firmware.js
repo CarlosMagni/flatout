@@ -15,7 +15,8 @@ const STAGES = {
   verifying: t("fw.stage.verifying"),
 };
 // seconds per line, measured on the principle of carreralib.fw (BLE: 5 F blocks + 1 E per line)
-const SECONDS_PER_LINE = { ble: 0.16, serial: 0.06, sim: 0.03 };
+// radio: ~35 ms a round trip plus the line on the CU's 19200 baud port (bench 2026-12-19); more when exchanges are lost
+const SECONDS_PER_LINE = { ble: 0.16, serial: 0.06, radio: 0.08, sim: 0.03 };
 
 function kib(bytes) {
   return t("fmt.kib", { n: Math.round(bytes / 1024) });

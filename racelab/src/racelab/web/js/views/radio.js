@@ -25,7 +25,7 @@ export function versionText(built) {
 }
 const dbm = (v) => `${Number(v).toLocaleString(locale, { maximumFractionDigits: 2 })} dBm`;
 
-function seenText(s) {
+export function seenText(s) {
   if (s < 60) return t("radio.seen_s", { n: Math.round(s) });
   if (s < 3600) return t("radio.seen_min", { n: Math.round(s / 60) });
   return t("radio.seen_h", { n: Math.round(s / 3600) });

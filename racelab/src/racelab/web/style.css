@@ -728,6 +728,7 @@ h1.page {
 .cx-results { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .cx-results p { margin: 0; }
 .cx-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line-2); }
+.cx-node { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--text-2); font-size: 12.5px; }
 .cx-message { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r); border: 1px solid rgba(255, 179, 64, .45); color: var(--caution); font-size: 13px; line-height: 1.45; }
 .cx > .btn.ghost { margin-top: 10px; }
 .cx.compact .cx-row { padding: 12px 14px; gap: 14px; }

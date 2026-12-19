@@ -77,7 +77,7 @@ function updateTopbar(state) {
 
   const link = state.link;
   const transport = {
-    ble: t("topbar.transport.ble"), serial: t("topbar.transport.serial"), sim: t("topbar.transport.sim"),
+    ble: t("topbar.transport.ble"), serial: t("topbar.transport.serial"), radio: t("topbar.transport.radio"), sim: t("topbar.transport.sim"),
   }[link.transport] || link.transport;
   if (link.transport === "none") {
     pillDot.className = "dot";
