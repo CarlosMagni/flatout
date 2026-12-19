@@ -151,6 +151,15 @@ on the wire could do it. Harmless almost always, but nothing is soldered yet: GP
 pins, nothing printed on them) remove the question instead of testing it. Still worth one bench check: CU running,
 restart the ESP a few times, nothing happens.
 
+### Bench debug builds
+
+`PLATFORMIO_BUILD_FLAGS="-DCU_DEBUG" pio run -t upload` (CU node) prints once a second on its USB console: its
+radio channel, every radio packet received, the bytes from the hub, to the CU, from the CU and back to the hub,
+and the level of its RX pin. `-DHUB_DEBUG` (hub) prints, for each `C,` line, whether the CU node acknowledged
+the radio packet. Found on the bench 2026-12-19 with them: an ESP32-C3 whose receiver had died (it still
+transmitted: the hub heard its hellos, but it heard nothing, as a CU node, a car node or a hub). Check a board's
+reception before soldering it in (a hub query such as `tools/espnow_ota.py --node 0 --tx-power 15` must answer).
+
 ### Flashing
 
 The first time, over USB, before it goes into the CU (bench, USB power only: not with the MP1584 also feeding the

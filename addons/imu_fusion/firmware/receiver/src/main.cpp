@@ -106,6 +106,11 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
 
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
 
+#ifdef HUB_DEBUG
+static volatile int dbg_last_status = -1;
+static void onSent(const uint8_t *, esp_now_send_status_t s) { dbg_last_status = s; }
+#endif
+
 static void addPeer(const uint8_t *mac) {
   if (esp_now_is_peer_exist(mac)) return;
   esp_now_peer_info_t p = {};
@@ -150,7 +155,16 @@ static void cuCommand(const char *hex) {
     return;
   }
   addPeer(node_mac[0]);
-  esp_now_send(node_mac[0], pkt, cul_pack(&to_cu, pkt, d, n));
+  esp_err_t e = esp_now_send(node_mac[0], pkt, cul_pack(&to_cu, pkt, d, n));
+#ifdef HUB_DEBUG
+  const uint8_t *m = node_mac[0];
+  delay(30);  // the radio's own retries: then the acknowledgement status of this packet
+  Serial.printf("#dbg C sent to %02x:%02x:%02x:%02x:%02x:%02x: %s, delivered: %s\n", m[0], m[1], m[2], m[3], m[4],
+                m[5], esp_err_to_name(e), dbg_last_status == 0 ? "yes (acked)" : dbg_last_status == 1 ? "NO (no ack)" : "?");
+  dbg_last_status = -1;
+#else
+  (void)e;
+#endif
 }
 
 // Host -> hub: "O,<node>,<hex packet>" sends an update packet to that node and waits for its answer:
@@ -234,6 +248,9 @@ void setup() {
     return;
   }
   esp_now_register_recv_cb(onRecv);
+#ifdef HUB_DEBUG
+  esp_now_register_send_cb(onSent);
+#endif
   do to_cu.session = (uint16_t)esp_random();  // random once the radio runs: a restart is a new session for the CU node
   while (to_cu.session == 0);
   Serial.printf("#racelab-imu receiver, channel %d, 921600 baud\n", WIFI_CHANNEL);

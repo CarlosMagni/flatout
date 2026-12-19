@@ -48,13 +48,26 @@ static volatile uint32_t hub_ms;  // millis() of its last packet
 
 static cul_tx_t to_hub;
 
+#ifdef CU_DEBUG  // bench build: once a second on the USB console, what went each way (README "The CU node")
+static volatile uint32_t dbg_hub_pkts, dbg_hub_bytes, dbg_rx_any, dbg_rx_magic;
+static uint32_t dbg_to_cu, dbg_from_cu, dbg_sent;
+#endif
+
 static void cuPacket(const uint8_t *mac, const uint8_t *data, int len) {
+#ifdef CU_DEBUG
+  dbg_rx_any = dbg_rx_any + 1;
+  dbg_rx_magic = len > 0 ? data[0] | (uint32_t)len << 8 : 0;
+#endif
   if (otaOnRecv(mac, data, len)) return;
   int n = cul_take(&from_hub, data, len);
   if (n < 0) return;  // not a CU packet (a car's), or a radio retry
   memcpy(hub_mac, mac, 6);  // the latest wins: a swapped hub is followed
   hub_known = true;
   hub_ms = millis();
+#ifdef CU_DEBUG
+  dbg_hub_pkts = dbg_hub_pkts + 1;
+  dbg_hub_bytes = dbg_hub_bytes + n;
+#endif
   if ((uint32_t)n > RING - (head - tail)) return;  // full: lost like a radio packet, RaceLab resends on silence
   for (int i = 0; i < n; i++) ring[(head + i) % RING] = data[CUL_HDR + i];
   head = head + n;  // last: loop() may take them now
@@ -88,6 +101,7 @@ void setup() {
   setCpuFrequencyMhz(80);  // plenty for a 19200 baud bridge, and a cooler board inside the CU
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  esp_wifi_set_ps(WIFI_PS_NONE);  // the radio always listening: the hub talks to us whenever RaceLab does
   esp_wifi_set_max_tx_power(TX_POWER_QDBM);
   esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) {
@@ -114,7 +128,11 @@ void loop() {
     uint32_t n = h - t, at = t % RING, room = Serial1.availableForWrite();
     if (n > RING - at) n = RING - at;  // up to the end of the ring, the rest next time
     if (n > room) n = room;
-    tail = t + Serial1.write(ring + at, n);
+    size_t w = Serial1.write(ring + at, n);
+    tail = t + w;
+#ifdef CU_DEBUG
+    dbg_to_cu += w;
+#endif
   }
 
   // CU -> hub: what came in, one packet per burst (cul_flush_due)
@@ -124,12 +142,35 @@ void loop() {
   int k = Serial1.available();
   if (k > CUL_MAX - bn) k = CUL_MAX - bn;
   if (k > 0) {
-    bn += Serial1.read(batch + bn, k);
+    int r = Serial1.read(batch + bn, k);
+    bn += r;
     last_us = micros();
+#ifdef CU_DEBUG
+    dbg_from_cu += r;
+#endif
   }
   if (cul_flush_due(bn, micros(), last_us)) {
     if (hub_known) sendToHub(batch, bn);
+#ifdef CU_DEBUG
+    if (hub_known) dbg_sent += bn;
+#endif
     bn = 0;
   }
+#ifdef CU_DEBUG
+  static uint32_t dbg_at;
+  if (millis() - dbg_at >= 1000) {
+    dbg_at = millis();
+    uint8_t ch = 0;
+    wifi_second_chan_t ch2;
+    esp_wifi_get_channel(&ch, &ch2);
+    wifi_ps_type_t ps;
+    esp_wifi_get_ps(&ps);
+    Serial.printf("#dbg channel %u ps %d | ", ch, (int)ps);
+    Serial.printf("#dbg radio rx any: %lu (last magic %02lx len %lu) | hub: %lu pkts %lu B | to CU: %lu B | from CU: %lu B | sent to hub: %lu B | hub known %d | RX pin %d\n",
+                  (unsigned long)dbg_rx_any, (unsigned long)(dbg_rx_magic & 0xFF), (unsigned long)(dbg_rx_magic >> 8),
+                  (unsigned long)dbg_hub_pkts, (unsigned long)dbg_hub_bytes, (unsigned long)dbg_to_cu,
+                  (unsigned long)dbg_from_cu, (unsigned long)dbg_sent, (int)hub_known, digitalRead(CU_RX_PIN));
+  }
+#endif
   delay(1);
 }
