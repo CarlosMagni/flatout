@@ -156,9 +156,10 @@ restart the ESP a few times, nothing happens.
 `PLATFORMIO_BUILD_FLAGS="-DCU_DEBUG" pio run -t upload` (CU node) prints once a second on its USB console: its
 radio channel, every radio packet received, the bytes from the hub, to the CU, from the CU and back to the hub,
 and the level of its RX pin. `-DHUB_DEBUG` (hub) prints, for each `C,` line, whether the CU node acknowledged
-the radio packet. Found on the bench 2026-12-19 with them: an ESP32-C3 whose receiver had died (it still
-transmitted: the hub heard its hellos, but it heard nothing, as a CU node, a car node or a hub). Check a board's
-reception before soldering it in (a hub query such as `tools/espnow_ota.py --node 0 --tx-power 15` must answer).
+the radio packet. Found on the bench 2026-12-19 with them: a hub left at the radio's default 20 dBm that nobody
+heard (C3 SuperMini boards transmit badly at full power; the hub now uses 15 dBm like the nodes, `HUB_TX_QDBM`),
+while it heard everyone. Check both directions before soldering a node in: the hub lists it (it hears the node)
+and a query such as `tools/espnow_ota.py --node 0 --tx-power 15` answers (the node hears the hub).
 
 ### Flashing
 

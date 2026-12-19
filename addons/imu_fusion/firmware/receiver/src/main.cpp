@@ -14,6 +14,9 @@
 #include <espnow_ota.h>  // OTA_MAGIC and the reply layout: the hub relays updates to the nodes (firmware/esp32/README.md)
 #include <cu_link.h>     // the CU packets: the hub relays the CU's serial line (firmware/esp32/README.md, "The CU node")
 
+#ifndef HUB_TX_QDBM
+#define HUB_TX_QDBM 60  // 15 dBm, in 0.25 dBm steps, like the nodes
+#endif
 #ifndef WIFI_CHANNEL
 #define WIFI_CHANNEL 1  // must equal the nodes'
 #endif
@@ -242,6 +245,9 @@ void setup() {
   Serial.setTxTimeoutMs(0);  // no host reading: drop output instead of stalling
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  esp_wifi_set_ps(WIFI_PS_NONE);       // always listening
+  esp_wifi_set_max_tx_power(HUB_TX_QDBM);  // never full power: C3 SuperMini boards transmit badly at 20 dBm (seen
+                                           // 2026-12-19: a hub at the default 20 dBm was heard by nobody)
   esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) {
     Serial.println("#esp-now init failed");
