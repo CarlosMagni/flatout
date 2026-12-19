@@ -208,3 +208,31 @@ The packet, the duplicate filter, the batching rule and the hex are plain C, tes
 ```bash
 make -C firmware/esp32 test
 ```
+
+### Long range
+
+Measured 2026-12-19, node soldered in the closed CU, hub on the Mac's USB, both at 15 dBm, normal PHY (1 Mbit/s):
+0 % of exchanges lost at 1-2 m, 17-71 % at 5-6 m, varying with nothing moved; the hub's antenna turned down: 100 %
+for a few seconds. A link at its edge: cars and people in the room will do worse.
+
+Every firmware (hub, CU node, car nodes) sets its radio with `radioPhy()` (`lib/espnow_ota/espnow_ota.h`): it always
+receives Espressif's long range PHY (LR) next to b/g/n, and sends LR only when built with `-DRADIO_LR` (500 kbit/s:
+more sensitivity, about twice the range per Espressif, at the cost of airtime). Any mix of LR and normal builds
+keeps talking, so the switch goes one device at a time and can be undone over the radio:
+
+```bash
+cd addons/imu_fusion/firmware/receiver && ~/.pio-venv/bin/platformio run -t upload   # 1. hub (USB), still sending normal
+python tools/espnow_ota.py --list                                                    #    the CU node still answers
+cd firmware/esp32/cu_node && PLATFORMIO_BUILD_FLAGS=-DRADIO_LR ~/.pio-venv/bin/platformio run
+python tools/espnow_ota.py --node 0 firmware/esp32/cu_node/.pio/build/cu_node/firmware.bin  # 2. CU node sends LR
+cd addons/imu_fusion/firmware/receiver && PLATFORMIO_BUILD_FLAGS=-DRADIO_LR ~/.pio-venv/bin/platformio run -t upload  # 3. hub sends LR
+```
+
+Each step: same range test (poll the CU from 5-6 m). A node whose LR image cannot talk back is rolled back by itself
+after 30 s (the update is confirmed only over the radio). Airtime: the CU (a few 20-30 byte frames every ~100 ms) has
+plenty; car nodes at 100 samples/s each fill the channel at 500 kbit/s from about 6-8 cars (fewer samples per
+second, or several samples per packet, before going LR with a full grid).
+
+The hub's power can be changed live for a margin test: host line `T,<0.25 dBm steps, 8..80>`, answered `#tx <n>`,
+until its next restart. Lower the hub, never a node: a node's power is kept in its NVS, and a node set too low inside
+the CU may never be heard again.
