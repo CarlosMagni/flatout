@@ -230,8 +230,9 @@ cd addons/imu_fusion/firmware/receiver && PLATFORMIO_BUILD_FLAGS=-DRADIO_LR ~/.p
 
 Each step: same range test (poll the CU from 5-6 m). A node whose LR image cannot talk back is rolled back by itself
 after 30 s (the update is confirmed only over the radio). Airtime: the CU (a few 20-30 byte frames every ~100 ms) has
-plenty; car nodes at 100 samples/s each fill the channel at 500 kbit/s from about 6-8 cars (fewer samples per
-second, or several samples per packet, before going LR with a full grid).
+plenty; a car node (20-byte broadcasts, 100 per second, ~1.3 ms each at 500 kbit/s with the frame around them, an
+estimate) takes ~13 % of the airtime: crowded from about 4-5 cars, full at 8. Fewer packets per second, or several
+samples per packet, before going LR with a full grid.
 
 The hub's power can be changed live for a margin test: host line `T,<0.25 dBm steps, 8..80>`, answered `#tx <n>`,
 until its next restart. Lower the hub, never a node: a node's power is kept in its NVS, and a node set too low inside
