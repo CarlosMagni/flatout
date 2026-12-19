@@ -110,6 +110,25 @@ hub: RaceLab's Devices panel (top bar), or without RaceLab
 `python tools/espnow_ota.py --node 1 firmware/node/.pio/build/node/firmware.bin`. Its radio power is set the
 same way (`--tx-power 15`). Details and safety: `firmware/esp32/README.md`.
 
+**Power cuts** (a car loses its power at every braid bounce; measured 2026-12-19 on a car with a 100 µF capacitor
+before its regulator: 12 cuts by hand and rolling, every one restarted the node, none was bridged):
+- back on the air 208 ms after a restart (337 ms before: the sensor is configured first, without its 100 ms reset,
+  and settles while the radio starts; the Wi-Fi driver is started once, without Arduino's WiFi class). Where the
+  208 ms go: ~153 ms before `setup()` (the chip's ROM, the bootloader checking the image, ~0.14 ms per kB, and the
+  system's start: nothing an update over the radio can change), 2 ms sensor, 47 ms radio, 12 ms to the first packet
+  (the mean of 5 readings). A `-DBOOT_TRACE` build reports these times over the radio (`main.cpp`);
+- nothing read for 40 ms after the sensor wakes (its first values are wrong): the first packet is a good one;
+- never stuck: the I2C bus is freed before every sensor init (a cut can leave the sensor holding SDA low: up to
+  9 clocks, then a STOP), a missing sensor is tried again every 50 ms, a sensor that stops answering for 0.5 s or
+  lost its settings (it lost its power and the ESP did not) is reset and configured again, a `loop()` stopped for 3 s
+  restarts the node (watchdog; a `-DTEST_HANG` build shows it), and so do 3 s of packets the radio refuses;
+- each boot is seen from the computer: the node's hello (at boot, then every 2 s) carries why it booted and its
+  boot count (`rst=P/12`, `firmware/esp32/README.md`), `tools/espnow_ota.py --list` shows it;
+- its packets' clock starts from a random value at each boot (SPEC §1).
+
+The receiver cannot sleep between packets with this SDK (Arduino 2.0.17 / IDF 4.4: the ESP-NOW wake window is
+accepted and changes nothing, the node answered the hub in 12 ms at any time), so the node draws the same as before.
+
 **Run**: with RaceLab, switch the extension on (Settings › Extensions): RaceLab owns the receiver's port (its
 radio network) and hands this add-on the lines (`subscribe {radio: true}`, `sources.RaceLabSource`). Without
 RaceLab: plug the receiver in, find its port (`ls /dev/cu.usbmodem*`), then

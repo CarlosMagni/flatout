@@ -15,7 +15,7 @@ vibrations, barely smoothed. The filtering that depends on the car is the add-on
 | 0 | u8 | magic `0xA5` |
 | 1 | u8 | node id (1..8, set in the node's firmware) |
 | 2 | u16 | sequence number (wraps) |
-| 4 | u32 | node time, µs since boot (wraps) |
+| 4 | u32 | node time, µs (wraps); starts from a random value at each boot, so a reboot is a jump no clock mistakes for late packets |
 | 8 | i16 x3 | accelerometer x, y, z, raw MPU-6050 counts, range ±4 g (8192 LSB/g) |
 | 14 | i16 x3 | gyro x, y, z, raw counts, range ±500 °/s (65.5 LSB/°/s) |
 

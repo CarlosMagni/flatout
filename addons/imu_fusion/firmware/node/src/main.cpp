@@ -4,13 +4,16 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>
+#include <esp_task_wdt.h>
 #include "config.h"
 
 #if TRANSPORT & TR_ESPNOW
-#include <WiFi.h>
+#include <esp_event.h>
+#include <esp_netif.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <espnow_ota.h>
+extern "C" void phy_bbpll_en_usb(bool en);
 #endif
 #if TRANSPORT & TR_BLE
 #include <BLEDevice.h>
@@ -30,6 +33,21 @@ static_assert(sizeof(Packet) == 20, "packet must be 20 bytes");  // ESP32-C3 is 
 
 static uint16_t seq = 0;
 static bool mpu_ok;
+static uint32_t mpu_at;  // millis() when the sensor was last configured
+// The packets' clock starts from a random value at each boot. A car loses its power at every braid bounce and
+// reboots: a clock restarting from 0 a moment after its last value looks like packets from the past (the
+// fusion's clock map would need 2 s of difference to tell); a random jump cannot be mistaken (1 chance in 2000).
+static uint32_t t_base;
+
+#ifdef BOOT_TRACE  // bench build: where the boot time goes. The times (0.1 ms on micros(), which starts with the
+// chip) of: 0 setup() entered, 1 sensor configured, 2 Wi-Fi started, 3 ESP-NOW and updates ready, 4 first good
+// reading, 5 first packet; sent as the six values of a "node 8" packet next to each of the first 50 packets (the
+// hub prints I,8,...).
+static uint32_t tr[6];
+#define TRACE(i) do { if (!tr[i]) tr[i] = micros(); } while (0)
+#else
+#define TRACE(i) do {} while (0)
+#endif
 
 // What kind of firmware this is: an update image must carry the same marker (espnow_ota), so a CU node image
 // never lands on a car. `used`: kept in the image even though nothing reads it.
@@ -62,17 +80,56 @@ static bool mpuWrite(uint8_t reg, uint8_t val) {
   return Wire.endTransmission() == 0;
 }
 
-static bool mpuInit() {
+// A power cut can restart the ESP in the middle of a byte the sensor was sending: the sensor then holds SDA low
+// and waits for clocks that never come, and no I2C start gets through. Clock SCL until it lets go (9 at most:
+// one byte and its ack), then a STOP.
+static void busRecover() {
+  pinMode(PIN_SDA, INPUT_PULLUP);
+  pinMode(PIN_SCL, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_SCL, HIGH);
+  for (int i = 0; i < 9 && !digitalRead(PIN_SDA); i++) {
+    digitalWrite(PIN_SCL, LOW);
+    delayMicroseconds(5);
+    digitalWrite(PIN_SCL, HIGH);
+    delayMicroseconds(5);
+  }
+  digitalWrite(PIN_SCL, LOW);  // STOP: SDA rises while SCL is high
+  pinMode(PIN_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_SDA, LOW);
+  delayMicroseconds(5);
+  digitalWrite(PIN_SCL, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(PIN_SDA, HIGH);
+  delayMicroseconds(5);
+}
+
+// reset: the chip's own reset first, 100 ms. Not at boot (every register we depend on is written below, whether
+// the chip just powered up or kept our settings through an ESP restart: 100 ms sooner on the air), only when a
+// running sensor stopped answering or lost its settings.
+static bool mpuInit(bool reset) {
+  Wire.end();
+  busRecover();
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   Wire.setTimeOut(5);  // ms: never hang the loop on a stuck bus
-  bool ok = mpuWrite(0x6B, 0x80);  // reset
-  delay(100);
-  ok &= mpuWrite(0x6B, 0x01);      // wake, clock = gyro X PLL
-  ok &= mpuWrite(0x1A, 0x02);      // DLPF ~94 Hz accel / 98 Hz gyro: anti-aliasing for the 500 Hz reads
-  ok &= mpuWrite(0x19, 1);         // sample rate 1 kHz / (1 + 1) = 500 Hz: the registers refresh as fast as we read
-  ok &= mpuWrite(0x1B, 0x08);      // gyro  +-500 deg/s
-  ok &= mpuWrite(0x1C, 0x08);      // accel +-4 g
-  return ok;
+  if (reset) {
+    if (!mpuWrite(0x6B, 0x80)) return false;
+    delay(100);
+  }
+  mpu_at = millis();
+  return mpuWrite(0x6B, 0x01)     // wake, clock = gyro X PLL
+      && mpuWrite(0x6C, 0x00)     // no axis in standby
+      && mpuWrite(0x1A, 0x02)     // DLPF ~94 Hz accel / 98 Hz gyro: anti-aliasing for the 500 Hz reads
+      && mpuWrite(0x19, 1)        // sample rate 1 kHz / (1 + 1) = 500 Hz: the registers refresh as fast as we read
+      && mpuWrite(0x1B, 0x08)     // gyro  +-500 deg/s
+      && mpuWrite(0x1C, 0x08);    // accel +-4 g
+}
+
+// The sensor lost its power and we did not (it then sleeps and answers every read with the same values)?
+static bool mpuAsleep() {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x6B);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)1) != 1) return false;
+  return Wire.read() != 0x01;  // a read that fails is the failed reads' business (loop)
 }
 
 // 14-byte burst from 0x3B: ax ay az temp gx gy gz, big-endian. Fills car-frame a[3], g[3].
@@ -113,11 +170,19 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { otaOnRecv
 
 static void transportInit() {
 #if TRANSPORT & TR_ESPNOW
-  WiFi.mode(WIFI_STA);
-  radioPhy();  // long range received always, sent in a -DRADIO_LR build
-  WiFi.disconnect();
+  // The Wi-Fi driver directly, not Arduino's WiFi class: that one starts the radio, and radioPhy() must stop it
+  // and start it again; it also creates network interfaces ESP-NOW never uses (13 ms of every boot, 38 kB).
+  esp_netif_init();
+  esp_event_loop_create_default();
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  esp_wifi_init(&cfg);
+  phy_bbpll_en_usb(true);  // as Arduino does: the C3's USB console stays up next to the radio
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  esp_wifi_set_mode(WIFI_MODE_STA);
+  radioPhy();  // starts it; long range received always, sent in a -DRADIO_LR build
   esp_wifi_set_max_tx_power(TX_POWER_QDBM);
   esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  TRACE(2);
   if (esp_now_init() != ESP_OK) { Serial.println("#esp-now init failed"); return; }
   esp_now_peer_info_t p = {};
   memset(p.peer_addr, 0xFF, 6);  // broadcast: no pairing, no ack, never blocks
@@ -149,7 +214,11 @@ static void transportInit() {
 static void transportSend(const Packet &p) {
 #if TRANSPORT & TR_ESPNOW
   static const uint8_t bc[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-  esp_now_send(bc, (const uint8_t *)&p, sizeof p);  // queued, returns at once; a failure is just a lost sample
+  // queued, returns at once; a failure is just a lost sample, 3 s of nothing but failures is a radio that will
+  // not send again: restart
+  static uint16_t bad;
+  if (esp_now_send(bc, (const uint8_t *)&p, sizeof p) == ESP_OK) bad = 0;
+  else if (++bad >= 300 && !otaBusy()) ESP.restart();
 #endif
 #if TRANSPORT & TR_BLE
   if (bleUp) { bleChar->setValue((uint8_t *)&p, sizeof p); bleChar->notify(); }
@@ -159,9 +228,17 @@ static void transportSend(const Packet &p) {
 void setup() {
   Serial.begin(115200);
   setCpuFrequencyMhz(80);  // enough for 100 Hz, saves battery
+  TRACE(0);
+  // A loop() that stops turning for 3 s (a hung bus driver, anything) restarts the node. The longest things it
+  // does: checking a received image (~0.5 s), the 300 ms before a restart, a sensor reset (100 ms).
+  esp_task_wdt_init(3, true);
+  enableLoopWDT();
   loadId();
-  transportInit();  // first: a node whose sensor is dead can still be updated
-  mpu_ok = mpuInit();
+  mpu_ok = mpuInit(false);   // first: the sensor wakes and its filters settle while the radio starts (5 ms each
+  TRACE(1);                  // at most if it does not answer: a node whose sensor is dead can still be updated)
+  transportInit();
+  TRACE(3);
+  t_base = esp_random();
   Serial.printf("#racelab-imu node %d ready%s\n", node_id, mpu_ok ? "" : ", no sensor yet");
 }
 
@@ -169,13 +246,16 @@ void loop() {
 #if TRANSPORT & TR_ESPNOW
   otaLoop();
 #endif
-  if (!mpu_ok) {  // no sensor answered at boot: try again every second, keep the radio side alive
-    static uint32_t tryAt;
-    if (millis() - tryAt < 1000) { delay(1); return; }
+  if (!mpu_ok) {  // no sensor answered at boot (still powering up?): try again 20 times a second, keep the radio
+    static uint32_t tryAt;  // side alive
+    if (millis() - tryAt < 50) { delay(1); return; }
     tryAt = millis();
-    mpu_ok = mpuInit();
+    mpu_ok = mpuInit(false);
     return;
   }
+  // A sensor that just woke up gives wrong values for ~30 ms (seen: the first 3 packets after its reset, gyro
+  // hundreds of counts off): nothing is read before 40 ms. At boot the radio takes longer than that to start.
+  if (millis() - mpu_at < 40) { delay(1); return; }
   static uint32_t next = micros() + READ_PERIOD_US;
   static uint16_t fails = 0;
   static int32_t sa[3], sg[3];  // sums of the readings of the current packet
@@ -197,8 +277,9 @@ void loop() {
     for (int i = 0; i < 3; i++) { sa[i] += a[i]; sg[i] += g[i]; }
     n++;
     fails = 0;
+    TRACE(4);
   } else if (++fails == 250) {
-    mpuInit();  // sensor dropped out for 0.5 s (brown-out / bumped wire): re-init
+    mpuInit(true);  // sensor dropped out for 0.5 s (brown-out / bumped wire): free the bus, re-init
     fails = 0;
   }
   if (++reads < READS_PER_PACKET) return;
@@ -208,9 +289,28 @@ void loop() {
   Packet p;
   p.magic = 0xA5;
   p.node = node_id;
-  p.t_us = t0 + (t - t0) / 2;
+  p.t_us = t_base + t0 + (t - t0) / 2;
   for (int i = 0; i < 3; i++) { p.a[i] = (int16_t)(sa[i] / n); p.g[i] = (int16_t)(sg[i] / n); }
   n = 0;
   p.seq = seq++;
   transportSend(p);
+  TRACE(5);
+#ifdef BOOT_TRACE
+  if (seq <= 50) {
+    Packet q = p;
+    q.node = 8;
+    q.t_us = micros();
+    for (int i = 0; i < 3; i++) { q.a[i] = (int16_t)(tr[i] / 100); q.g[i] = (int16_t)(tr[3 + i] / 100); }
+    transportSend(q);
+  }
+#endif
+#ifdef TEST_HANG  // bench build: 20 s after a software restart, loop() stops for 15 s: the watchdog must restart
+  // the node (rst=W in its hello) after 3 s. Once: the next boot is not a software restart.
+  if (esp_reset_reason() == ESP_RST_SW && millis() > 20000) while (millis() < 35000) {}
+#endif
+  static uint8_t since;  // once a second
+  if (++since >= 100) {
+    since = 0;
+    if (mpuAsleep()) mpuInit(true);
+  }
 }
