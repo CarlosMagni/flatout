@@ -13,6 +13,19 @@
 #include <esp_wifi.h>
 #include <espnow_ota.h>  // OTA_MAGIC and the reply layout: the hub relays updates to the nodes (firmware/esp32/README.md)
 #include <cu_link.h>     // the CU packets: the hub relays the CU's serial line (firmware/esp32/README.md, "The CU node")
+#include <hal/usb_serial_jtag_ll.h>
+
+// The C3's USB serial (Arduino's HWCDC) arms its send interrupt only while it believes a host is there, and that
+// belief drops now and then: what was written then waits in its buffer for the next write. Bench 2026-12-19: 16 % of
+// the CU's replies reached the Mac 0.2-1 s late, always together with the next once-a-second H line. So after each
+// batch, while bytes wait: a flush (an empty FIFO then sends a zero-length packet, whose end raises "FIFO empty")
+// and the interrupt armed. Arming alone left 1 % stuck: the "empty" event fires on the change, not the state.
+static int usb_free_idle;  // the send buffer's free space with nothing in it
+static inline void usbKick() {
+  if (Serial.availableForWrite() >= usb_free_idle) return;
+  usb_serial_jtag_ll_txfifo_flush();
+  usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+}
 
 #ifndef HUB_TX_QDBM
 #define HUB_TX_QDBM 60  // 15 dBm, in 0.25 dBm steps, like the nodes
@@ -138,6 +151,7 @@ static void flushCu() {
     if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);
     cu_tail = cu_tail + 1;
   }
+  usbKick();
 }
 
 // Host -> CU: "C,<hex>", 1..240 bytes, one CU packet to node 0 (unicast: acknowledged and retried by the radio).
@@ -258,6 +272,7 @@ void setup() {
   Serial.setTxBufferSize(4096);  // whole lines or none (flushCu): room for full C lines among the IMU ones
   Serial.begin(921600);
   Serial.setTxTimeoutMs(0);  // no host reading: drop output instead of stalling
+  usb_free_idle = Serial.availableForWrite();
   WiFi.mode(WIFI_STA);
   radioPhy();  // long range received always, sent in a -DRADIO_LR build
   WiFi.disconnect();
@@ -311,5 +326,6 @@ void loop() {
     Serial.printf("H,%lu,%lu,%lu\n", (unsigned long)micros(), (unsigned long)n, (unsigned long)lost);
     n = lost = 0;
   }
+  usbKick();  // the IMU lines and anything printed above
   delay(1);
 }
