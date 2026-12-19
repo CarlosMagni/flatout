@@ -6,6 +6,20 @@
 // OTA_CONFIRM_MS of its first boot, else the bootloader goes back to the previous one.
 #pragma once
 #include <stdint.h>
+#include <esp_now.h>   // esp_wifi_config_espnow_rate
+#include <esp_wifi.h>
+
+// The radio of every RaceLab ESP-NOW device: it always receives Espressif's long range PHY (LR) next to b/g/n, and
+// sends LR only in a -DRADIO_LR build (500 kbit/s: more range, less airtime). Any mix of LR and normal builds keeps
+// talking. Call right after WiFi.mode(WIFI_STA): the ESP-NOW rate can only change while the radio is stopped.
+inline void radioPhy() {
+  esp_wifi_stop();
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+#ifdef RADIO_LR
+  esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_500K);
+#endif
+  esp_wifi_start();
+}
 
 #define OTA_MAGIC 0xB7  // IMU samples start with 0xA5: the two never mix
 #define OTA_DATA_MAX 240

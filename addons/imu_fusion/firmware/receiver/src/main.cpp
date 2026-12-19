@@ -259,14 +259,7 @@ void setup() {
   Serial.begin(921600);
   Serial.setTxTimeoutMs(0);  // no host reading: drop output instead of stalling
   WiFi.mode(WIFI_STA);
-  // Long range (Espressif's LR PHY): always received (LR next to b/g/n), sent only in an -DHUB_LR build. The radio's
-  // rate can only change while it is stopped (esp_wifi_config_espnow_rate).
-  esp_wifi_stop();
-  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
-#ifdef HUB_LR
-  esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_500K);
-#endif
-  esp_wifi_start();
+  radioPhy();  // long range received always, sent in a -DRADIO_LR build
   WiFi.disconnect();
   esp_wifi_set_ps(WIFI_PS_NONE);       // always listening
   esp_wifi_set_max_tx_power(HUB_TX_QDBM);  // never full power: C3 SuperMini boards transmit badly at 20 dBm (seen
@@ -282,7 +275,7 @@ void setup() {
 #endif
   do to_cu.session = (uint16_t)esp_random();  // random once the radio runs: a restart is a new session for the CU node
   while (to_cu.session == 0);
-#ifdef HUB_LR
+#ifdef RADIO_LR
   Serial.printf("#racelab-imu receiver, channel %d, 921600 baud, long range\n", WIFI_CHANNEL);
 #else
   Serial.printf("#racelab-imu receiver, channel %d, 921600 baud\n", WIFI_CHANNEL);

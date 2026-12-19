@@ -104,6 +104,7 @@ void setup() {
   Serial.begin(115200);
   setCpuFrequencyMhz(80);  // plenty for a 19200 baud bridge, and a cooler board inside the CU
   WiFi.mode(WIFI_STA);
+  radioPhy();  // long range received always, sent in a -DRADIO_LR build
   WiFi.disconnect();
   esp_wifi_set_ps(WIFI_PS_NONE);  // the radio always listening: the hub talks to us whenever RaceLab does
   esp_wifi_set_max_tx_power(TX_POWER_QDBM);

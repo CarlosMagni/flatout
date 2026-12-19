@@ -114,6 +114,7 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { otaOnRecv
 static void transportInit() {
 #if TRANSPORT & TR_ESPNOW
   WiFi.mode(WIFI_STA);
+  radioPhy();  // long range received always, sent in a -DRADIO_LR build
   WiFi.disconnect();
   esp_wifi_set_max_tx_power(TX_POWER_QDBM);
   esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
