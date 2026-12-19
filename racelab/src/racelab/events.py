@@ -66,7 +66,7 @@ class LinkState:
     """Link state, emitted on every transition."""
 
     state: str  # "connecting" | "connected" | "updating" | "lost" | "closed"
-    transport: str  # "ble" | "serial" | "sim"
+    transport: str  # "ble" | "serial" | "radio" | "sim"
     device: str | None = None
     version: str | None = None  # ex. "5339"
     bots_supported: bool | None = None  # software drivers available (C or B); None = not probed yet
@@ -100,6 +100,7 @@ class LinkStats:
     # reply (firmware/hw8/app/protocol.c). None on any other CU. Both uncalibrated (firmware/hw8/include/board.h)
     rail_v: float | None = None  # rail voltage, ~4.05 mV per count (bench 2026-12-14, +-3 %)
     track_a: float | None = None  # track current, 35.45 mA per count computed, not measured
+    loss_pct: float | None = None  # requests left without a reply, % of those sent in the period
 
 
 @dataclass(frozen=True)

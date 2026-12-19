@@ -264,13 +264,20 @@ class RaceLabApp:
                            conn_cfg=self.cfg.connection, safety=self.cfg.safety,
                            emit=lambda msg: self._from_link(msg, gen))
 
+    def _link(self) -> dict[str, Any]:
+        """link_info as the clients get it; on the radio transport, with the hub and the CU node (`radio`)."""
+        info = dict(self.link_info)
+        if info["transport"] == "radio":
+            info["radio"] = self.radio.cu_node()
+        return info
+
     def _build_interface(self) -> None:
         """The controller interface from cfg.interface, if any (docs/controller-interface.md); does
         not start it. Next to a real CU only: the virtual CU drives its own cars."""
         self._iface_gen += 1
         gen = self._iface_gen
         port = self.cfg.interface.port
-        on = bool(port) and self.link_info["transport"] in ("ble", "serial") \
+        on = bool(port) and self.link_info["transport"] in ("ble", "serial", "radio") \
             and self.cfg.connection.bot_source != "cu"  # "cu": the interface is ignored for bots
         self.interface = SerialInterface(
             port, self.cfg.safety, emit=lambda msg: self._from_link(msg, gen, "interface"),
@@ -315,6 +322,11 @@ class RaceLabApp:
             from carreralib.serial import SerialConnection
 
             return "serial", c.device, lambda: SerialConnection(c.device, timeout=c.timeout)
+        if c.transport == "radio":
+            from .radio.cu import RadioConnection
+
+            # through the hub's port, which self.radio owns (created after this, used once the link runs)
+            return "radio", "ESP32", lambda: RadioConnection(self.radio, timeout=c.radio_timeout)
         from carreralib.ble import BLEConnection
 
         from .cu import blescan
@@ -334,14 +346,14 @@ class RaceLabApp:
 
     async def set_connection(self, transport: str, device: str = "", *, stock: bool = False) -> None:
         """Switch CU on the fly: bots stopped and handed back on the old one, then a new connection."""
-        if transport not in ("none", "ble", "serial", "sim"):
-            raise OpError("connection: none, ble, serial or sim")
+        if transport not in ("none", "ble", "serial", "radio", "sim"):
+            raise OpError("connection: none, ble, serial, radio or sim")
         if transport == "serial" and not device:
             raise OpError("serial port required")
         self._check_relink("changing CU")
         await self._relink(lambda: apply_connection_choice(
             self.cfg, {"transport": transport, "device": device, "stock": stock}))
-        label = {"none": "none", "ble": "Bluetooth AppConnect", "serial": f"serial {device}",
+        label = {"none": "none", "ble": "Bluetooth AppConnect", "serial": f"serial {device}", "radio": "radio (ESP32)",
                  "sim": "virtual CU" + (" (stock firmware)" if stock else "")}[transport]
         self._log("info", f"CU selected: {label}",
                   "cu_selected." + transport + ("_stock" if transport == "sim" and stock else ""), device=device)
@@ -349,7 +361,7 @@ class RaceLabApp:
             self._log("info", "Connector track replaced by the virtual CU's", "track_replaced_sim")
         self._event("connection", {"transport": transport, "device": device or None})
         self._event("track", self.track_info())
-        self._event("link", dict(self.link_info))
+        self._event("link", self._link())
 
     async def set_interface(self, port: str) -> None:
         """Choose (or remove, "") the controller interface's port. Only the interface restarts: the
@@ -367,7 +379,7 @@ class RaceLabApp:
             self._log("info", f"Controller interface: {port}", "interface_set", port=port)
         else:
             self._log("info", "Controller interface removed", "interface_removed")
-        self._event("link", dict(self.link_info))
+        self._event("link", self._link())
 
     async def _stop_interface(self) -> None:
         old, self.interface = self.interface, None
@@ -510,7 +522,7 @@ class RaceLabApp:
             self.fw.on_link(msg)
             if msg.state != prev:
                 self._link_log(msg)
-            self._event("link", dict(self.link_info))
+            self._event("link", self._link())
         elif isinstance(msg, InterfaceState):
             was = self.link_info["interface"]
             self.link_info.update(interface=msg.state, interface_error=msg.error, interface_info=msg.info)
@@ -523,7 +535,7 @@ class RaceLabApp:
                               device=msg.device)
                     if was == "lost":
                         self.bots.outage()  # docs/bot-protocol.md §1: throttle 0 before resuming
-            self._event("link", dict(self.link_info))
+            self._event("link", self._link())
         elif isinstance(msg, LinkStats):
             self.link_info.update(dataclasses.asdict(msg))
         elif isinstance(msg, BotSent):
@@ -673,7 +685,7 @@ class RaceLabApp:
         snap["mode"] = self.mode
         snap["mode_preferred"] = self.preferred_mode
         snap["advanced_unavailable"] = self.advanced_unavailable()
-        snap["link"] = dict(self.link_info)
+        snap["link"] = self._link()
         snap["estop"] = self.bots.estopped
         snap["driven_by"] = [self.driven_by(d.slot) for d in self.cfg.drivers]  # per slot, as in effect
         snap["firmware"] = self.fw.status()
@@ -1083,7 +1095,7 @@ class RaceLabApp:
         await self._relink(lambda: (setattr(self.cfg.connection, "bot_source", source),
                                     self.link_info.update(bot_source=source)))
         self._log("info", f"Bots source: {source}", "bots_source", source=source)
-        self._event("link", dict(self.link_info))
+        self._event("link", self._link())
         return {"source": source, "bot_transport": self.link_info["bot_transport"]}
 
     # track assembler: layouts built from catalog pieces (assembler.py)
@@ -1604,7 +1616,7 @@ class RaceLabApp:
     async def _op_cu_connect(self, args, client):
         await self.set_connection(str(args.get("transport", "")), str(args.get("device") or ""),
                                   stock=bool(args.get("stock", False)))
-        return dict(self.link_info)
+        return self._link()
 
     async def _op_cu_scan(self, args, client):
         timeout = min(15.0, max(2.0, float(args.get("timeout", 5.0))))
@@ -1636,14 +1648,14 @@ class RaceLabApp:
         except Exception as e:
             raise OpError(f"pairing {name or address}: {e}") from None
         await self.set_interface(port)  # logs the new port
-        return dict(self.link_info)
+        return self._link()
 
     async def _op_interface_set(self, args, client):
         port = args.get("port") or ""
         if not isinstance(port, str) or len(port) > 200:
             raise OpError("port: a serial port path is expected")
         await self.set_interface(port)
-        return dict(self.link_info)
+        return self._link()
 
     async def check_updates(self) -> None:
         """From launch (__main__), then every UPDATE_EVERY_S: a newer RaceLab is announced once in the

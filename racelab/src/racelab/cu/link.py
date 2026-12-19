@@ -2,6 +2,7 @@
 
 Responsibilities (docs/bot-protocol.md, safety rules):
 - connection + automatic reconnection, version read, bot transport (stock C table or B module);
+  transports: "ble", "serial", "sim", and "radio" (radio/cu.py; what differs on it: RADIO_* below);
 - continuous `?` poll -> StatusMsg / TimerMsg;
 - command queue (buttons, position tower, programming);
 - bot throttle: coalescing (≤ 1 send per slot per rail cycle), heartbeat,
@@ -62,6 +63,14 @@ BOOTLOADER_WAIT_S = 2.0  # after `GB`, time for the bootloader to start (carrera
 # `GB` is repeated (one try per reply timeout) while the user power-cycles the CU
 RECOVERY_CATCH_S = 60.0
 REBOOT_WAIT_S = 3.0  # after the last line, before looking for the rebooted CU
+# The radio transport (radio/cu.py): it loses exchanges (bench 2026-12-19: none at 1-2 m, 17-71 % at 5-6 m), each
+# a timeout of [connection] radio_timeout. So on it: the link is lost after this long without one reply, not after
+# max_timeouts misses; what can be asked twice without harm (version, C table, GB, an update line) is asked again.
+RADIO_LOST_S = 3.0
+RADIO_TRIES = 4  # handshake requests
+RADIO_FWU_TIMEOUT_S = 0.4  # one update line: ~90 bytes at 19200 baud, a page write (~50 ms), the radio both ways
+RADIO_FWU_TRIES = 25  # per line: ~10 s of silence ends the update (the CU stays in its bootloader: recovery)
+RADIO_FWU_LAST_TRIES = 5  # the last line restarts the CU: no answer to its repeats is what success looks like too
 
 
 class LinkLost(Exception):
@@ -137,10 +146,15 @@ class CULink:
         self.trace_polls = False
 
         self._ever_connected = False
-        self._stats = {"rx": 0, "tx": 0, "bot": 0}
+        self._stats = {"rx": 0, "tx": 0, "bot": 0, "lost": 0}
         self._sense_nib: list[int | None] = [None] * 6  # see _raw
         self._lane_wait: set[int] = set()  # cars that crossed the line since their lane nibble last came (_raw)
         self._rtt: float | None = None
+        self._radio = transport == "radio"
+        self._timeout = conn_cfg.radio_timeout if self._radio else conn_cfg.timeout  # one reply
+        self._max_timeouts = conn_cfg.max_timeouts
+        if self._radio:
+            self._max_timeouts = max(self._max_timeouts, round(RADIO_LOST_S / self._timeout))
 
     # ------------------------------------------------------------ lifecycle
 
@@ -325,7 +339,7 @@ class CULink:
                 continue
             self._sense_nib = [None] * 6  # a new CU: no stale senses
             cu = RaceControlUnit(conn, on_message=self._dispatch, on_raw=self._raw,
-                                 response_timeout=self._cfg.timeout)
+                                 response_timeout=self._timeout)
             try:
                 job = self._job
                 if job is not None and job.recovery:
@@ -361,6 +375,7 @@ class CULink:
     def _session(self, cu: RaceControlUnit) -> None:
         self._handshake(cu)
         timeouts = 0
+        resync = False
         last_stats = time.monotonic()
         while True:
             if self._stop.is_set():
@@ -369,26 +384,44 @@ class CULink:
             if self._job is not None:
                 self._flash(cu, self._job)  # raises FirmwareFlashed / FirmwareFailed
             try:
+                if resync:
+                    # radio: the reply to the request that got none may still be on its way, and the next request
+                    # of the same letter would take it for its own (then every reply for the one before). A
+                    # version request cannot: a late status or lap goes to the app as it is, anything else is
+                    # dropped, and replies come in order, so once the version is back nothing older is left.
+                    cu.request(b"0")
+                    resync = False
                 self._service(cu)
                 timeouts = 0
                 if self._wake.wait(POLL_PAUSE_S):
                     self._wake.clear()
             except CUTimeoutError as e:
                 timeouts += 1
+                resync = self._radio
+                self._stats["lost"] += 1
                 if self._bench is not None:
                     self._bench.lost += 1
                 logger.debug("CU timeout (%d): %s", timeouts, e)
-                if timeouts >= self._cfg.max_timeouts:
+                if timeouts >= self._max_timeouts:
                     raise LinkLost(f"{timeouts} missed replies") from e
             now = time.monotonic()
             if now - last_stats >= 1.0:
                 self._publish_stats(now - last_stats)
                 last_stats = now
 
+    def _again(self, ask: Callable[[], object], tries: int = RADIO_TRIES) -> object:
+        """`ask()`; on the radio, asked again when no reply came (only for what can be received twice)."""
+        for _ in range(tries - 1 if self._radio else 0):
+            try:
+                return ask()
+            except CUTimeoutError:
+                self._stats["lost"] += 1
+        return ask()
+
     def _handshake(self, cu: RaceControlUnit) -> None:
         """Version, bot transport, and the bots back in a known state (throttle 0), before any poll."""
         try:
-            self.version = cu.version()
+            self.version = self._again(cu.version)
         except (CommandRejected, CUTimeoutError) as e:
             raise LinkLost("the CU does not give its version (powered off, or stuck in update mode?)",
                            "no_version") from e
@@ -399,7 +432,7 @@ class CULink:
             # ignore unknown commands (no '#' refusal): prove the link is alive with a
             # status poll, then treat the missing B answer as "stock firmware" (no module).
             try:
-                cu.poll_message()
+                self._again(cu.poll_message)
             except (CUTimeoutError, CommandRejected) as e:
                 raise LinkLost("the CU does not answer at all (powered off?)") from e
             module = False
@@ -418,14 +451,14 @@ class CULink:
             try:
                 if transport == "E":
                     cu.stream_open()
-                cu.setctl(list(frame.values), stream=transport == "E")
+                self._again(lambda: cu.setctl(list(frame.values), stream=transport == "E"))
             except (CommandRejected, CUTimeoutError) as e:
                 # an adapter that filters C: it refuses it ('#'), or drops it silently like the Carrera
                 # BLE module (AppConnect) does, which only relays the stock commands (bench 2026-12-14).
                 # A silent drop must not pass for a dead link: the status poll proves the CU answers.
                 if isinstance(e, CUTimeoutError):
                     try:
-                        cu.poll_message()
+                        self._again(cu.poll_message)
                     except (CUTimeoutError, CommandRejected) as e2:
                         raise LinkLost("the CU does not answer at all (powered off?)") from e2
                 logger.error("the CU (or its adapter) rejects or drops the C command: no C table")
@@ -639,26 +672,33 @@ class CULink:
                 self._low.clear()
                 self._bots.clear()
             if not job.recovery and self.bot_transport in ("C", "E"):
-                cu.setctl([None] * 6, stream=self.bot_transport == "E")  # rails: no host value during the flash
+                # rails: no host value during the flash
+                self._again(lambda: cu.setctl([None] * 6, stream=self.bot_transport == "E"))
             if not job.recovery and self.bot_module:
                 for slot in BOT_SLOTS:  # rails: no active bot during the flash
                     cu.setbot(slot, 0)
                     cu.botrelease(slot)
             cu.firmware_mode = True
+            if self._radio:
+                cu.firmware_timeout = RADIO_FWU_TIMEOUT_S
             if not job.recovery:
                 progress("bootloader")
-                cu.fwu_start()
+                # radio: `GB` again if unanswered (the application takes it, or the bootloader it started: both "G$")
+                self._again(cu.fwu_start)
                 if self._stop.wait(BOOTLOADER_WAIT_S):
                     raise FirmwareFailed("app shut down during the update")
             elif hmf_first_address(job.lines) == HW8_APP_START:
                 progress("bootloader")
                 self._catch_bootloader(cu, job)
-            last = 0.0
+            last, refused = 0.0, False
             for done, line in enumerate(job.lines, 1):
                 if job.abort.is_set() or self._stop.is_set():
                     done -= 1
                     raise FirmwareFailed(f"update interrupted at line {done + 1}/{total}")
-                cu.fwu_write(line)
+                if self._radio:
+                    refused = self._radio_line(cu, line, last=done == total, refused=refused)
+                else:
+                    cu.fwu_write(line)
                 now = time.monotonic()
                 if now - last >= 0.1 or done == total:
                     progress("write")
@@ -684,6 +724,34 @@ class CULink:
         self.bot_transport, self.bot_module = None, None
         raise FirmwareFlashed()
 
+    def _radio_line(self, cu: RaceControlUnit, line: bytes, *, last: bool, refused: bool) -> bool:
+        """One update line over the radio, sent again while nothing answers. True if the CU refused it.
+
+        A line is tied to its place in the image (firmware/hw8/boot/hexline.c decodes it with the count of bytes
+        before it), so the bootloader takes it once: when only the reply was lost, the repeat is refused ("E!").
+        A refusal at the first try is not the end either (a late reply to the line before reads the same): the
+        next line tells which it was (accepted: this one was in; refused at once too, `refused`: a real refusal,
+        nothing after it can pass). The last line restarts the CU,
+        which no longer answers its repeats: unanswered, it is left to the check of the restarted CU
+        (FirmwareUpdate, "verifying")."""
+        unanswered = False
+        for _ in range(RADIO_FWU_LAST_TRIES if last else RADIO_FWU_TRIES):
+            try:
+                cu.fwu_write(line)
+                return False
+            except CUTimeoutError:
+                unanswered = True
+                self._stats["lost"] += 1
+            except CommandRejected:
+                if unanswered:
+                    return False  # the repeat of a line whose reply was lost
+                if refused or last:
+                    raise
+                return True
+        if not last:
+            raise CUTimeoutError("no response")
+        return False
+
     def _catch_bootloader(self, cu: RaceControlUnit, job: _FirmwareJob) -> None:
         """Hardware 9 recovery: a hung application never answers `GB`, so keep asking until the
         bootloader does, in its listening window after the power cycle the user does now."""
@@ -693,7 +761,7 @@ class CULink:
             if job.abort.is_set() or self._stop.is_set():
                 raise FirmwareFailed("update interrupted before the bootloader answered")
             try:
-                cu.fwu_catch(self._cfg.timeout)
+                cu.fwu_catch(self._timeout)
                 return
             except (CommandRejected, CUTimeoutError):
                 continue
@@ -739,7 +807,7 @@ class CULink:
         self._emit(RawFrame(direction, data, time.monotonic()))
 
     def _publish_stats(self, dt: float) -> None:
-        s, self._stats = self._stats, {"rx": 0, "tx": 0, "bot": 0}
+        s, self._stats = self._stats, {"rx": 0, "tx": 0, "bot": 0, "lost": 0}
         n = self._sense_nib  # [shunt lo, mid, hi, rail lo, mid, hi]; a stock CU sends "00": never complete
         full = None not in n
         self._emit(LinkStats(
@@ -750,4 +818,5 @@ class CULink:
             tx_per_s=s["tx"] / dt,
             bot_tx_per_s=s["bot"] / dt,
             queue=self.queue_length(),
+            loss_pct=round(100 * s["lost"] / s["tx"]) if s["tx"] else None,
         ))

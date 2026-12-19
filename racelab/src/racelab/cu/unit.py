@@ -65,6 +65,7 @@ class RaceControlUnit(ControlUnit):
         self._response_timeout = response_timeout
         self.last_rtt: float | None = None
         self.firmware_mode = False  # update in progress: G/E/F allowed
+        self.firmware_timeout = FIRMWARE_TIMEOUT_S  # wait for one reply in update mode
 
     def setctl(self, throttles, lanes=(), *, stream=False):
         """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339).
@@ -120,7 +121,7 @@ class RaceControlUnit(ControlUnit):
         letter = buf[0:1]
         t0 = time.monotonic()
         if timeout is None:
-            timeout = FIRMWARE_TIMEOUT_S if self.firmware_mode else self._response_timeout
+            timeout = self.firmware_timeout if self.firmware_mode else self._response_timeout
         deadline = t0 + timeout
         self._on_raw("tx", bytes(buf))
         self._conn.send(buf)

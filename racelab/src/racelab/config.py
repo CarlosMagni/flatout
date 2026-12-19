@@ -50,9 +50,11 @@ BOT_SOURCES = ("auto", "interface", "cu")
 
 @dataclass
 class ConnectionConfig:
-    transport: str = "none"  # "none" (chosen in the UI) | "ble" | "serial" | "sim" | "auto"
+    transport: str = "none"  # "none" (chosen in the UI) | "ble" | "serial" | "radio" | "sim" | "auto"
     device: str = ""  # BLE address / macOS UUID, or serial port; empty = BLE scan
     timeout: float = 1.0  # max wait for a CU reply (s)
+    # the same on the radio transport, where a lost exchange is ordinary and costs this wait (round trip ~35 ms)
+    radio_timeout: float = 0.25
     connect_timeout: float = 20.0
     reconnect_delay: float = 1.5
     max_timeouts: int = 3  # missed replies in a row before declaring the link lost
@@ -327,8 +329,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
 def validate(cfg: Config) -> None:
     if cfg.app.mode not in ("classic", "advanced"):
         raise ConfigError("[app] mode must be 'classic' or 'advanced'")
-    if cfg.connection.transport not in ("none", "auto", "ble", "serial", "sim"):
-        raise ConfigError("[connection] transport: none | auto | ble | serial | sim")
+    if cfg.connection.transport not in ("none", "auto", "ble", "serial", "radio", "sim"):
+        raise ConfigError("[connection] transport: none | auto | ble | serial | radio | sim")
+    if cfg.connection.radio_timeout < 0.05:
+        raise ConfigError("[connection] radio_timeout: at least 0.05 s")
     if cfg.connection.bot_transport not in ("auto", "C", "B"):
         raise ConfigError("[connection] bot_transport: auto | C | B")
     if cfg.connection.bot_source not in BOT_SOURCES:
@@ -358,7 +362,7 @@ def validate(cfg: Config) -> None:
 
 def apply_connection_choice(cfg: Config, choice: dict[str, Any]) -> None:
     transport = choice.get("transport")
-    if transport not in ("none", "ble", "serial", "sim"):
+    if transport not in ("none", "ble", "serial", "radio", "sim"):
         raise ConfigError(f"invalid saved CU: {transport!r}")
     cfg.connection.transport = transport
     cfg.connection.device = str(choice.get("device") or "")

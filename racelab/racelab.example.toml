@@ -11,10 +11,11 @@ open_browser = true
 data_dir = "~/.racelab"  # recorded sessions, UI settings
 
 [connection]
-transport = "none"       # none (choose in the UI) | ble | serial | sim | auto
+transport = "none"       # none (choose in the UI) | ble | serial | radio (ESP32 hub) | sim | auto
 device = ""              # BLE: macOS UUID / MAC address; serial: /dev/tty.usbserial-…; empty = BLE scan
 # the choice made in the UI (System → Connection) is remembered and takes precedence over this file
 timeout = 1.0            # max wait for a CU reply (s)
+radio_timeout = 0.25     # the same on the radio transport (a lost exchange costs this wait)
 connect_timeout = 20.0
 reconnect_delay = 1.5
 max_timeouts = 3         # missed replies in a row before declaring the link lost

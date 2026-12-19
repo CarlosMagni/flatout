@@ -1,0 +1,349 @@
+"""The CU over the radio (racelab/radio/cu.py, cu/link.py transport "radio"): the CU link through a fake hub that
+relays the `C,` lines to a scripted CU, with losses and delays (firmware/esp32/README.md, "The CU node")."""
+import asyncio
+import random
+import threading
+import time
+
+import pytest
+from carreralib.connection import ConnectionError as CUConnectionError
+from carreralib.connection import TimeoutError as CUTimeoutError
+
+from racelab.config import ConnectionConfig, SafetyConfig
+from racelab.cu import link as link_mod
+from racelab.cu.firmware import parse_hmf
+from racelab.cu.link import CULink
+from racelab.events import FirmwareProgress, LinkState, LinkStats, StatusMsg, TimerMsg
+from racelab.radio import Radio
+from racelab.radio.cu import RadioConnection
+
+from .test_firmware import hw8_image
+from .test_link import FakeConnection, FakeCU
+from .test_radio import FakeHub, FakeNode, wait_for
+
+
+class CuNode(FakeNode):
+    def __init__(self):
+        super().__init__(nid=0)
+        self.mac = "cc:68:c7:f8:64:c0"
+
+    def info(self):
+        return super().info().replace("imu-node", "cu-node")
+
+
+class Bootloader:
+    """firmware/hw8's, as hexline.c answers: a line is taken once, at its place; its repeat is refused ("E!"),
+    the first line again starts over; the last one restarts the CU on the new firmware."""
+
+    def __init__(self, lines: list[bytes], cu: FakeCU):
+        self.lines, self.cu, self.n = lines, cu, 0
+        self.active = False
+        self.taken: list[int] = []  # the line numbers accepted, in order
+        self.refused_at: int | None = None  # a line the flash refuses for good (a write error)
+
+    def frame(self, buf: bytes) -> bytes | None:
+        if buf[:2] == b"GB":
+            self.active = True
+            return b"G$"
+        if not self.active:
+            return None
+        if buf[:1] != b"E":
+            return b"#"
+        line = buf[1:-1]
+        if self.n < len(self.lines) and line == self.lines[self.n] and self.n != self.refused_at:
+            self.taken.append(self.n)
+            self.n += 1
+        elif line == self.lines[0] and self.refused_at != 0:
+            self.taken.append(0)
+            self.n = 1
+        else:
+            return b"E!$"
+        if self.n == len(self.lines):
+            self.active, self.cu.version = False, b"8401"  # restarted on the new firmware
+        return b"E$"
+
+
+class CuHub(FakeHub):
+    """The hub with the CU node behind it: a `C,` line is one frame for the CU, whose reply comes back in `C,`
+    lines (the echoed letter in its own packet, as the real CU node sends it). `loss`: the share of requests,
+    and of replies, that the radio drops; `delay(reply)`: seconds before that reply goes back."""
+
+    def __init__(self, cu: FakeCU, loss=0.0, seed=1):
+        super().__init__(CuNode())
+        self.cu, self.conn = cu, FakeConnection(cu)
+        self.loss, self.rng = loss, random.Random(seed)
+        self.boot: Bootloader | None = None
+        self.delay = lambda reply: 0.0
+        self.c_lines: list[bytes] = []  # every frame sent to the hub, lost or not
+        self.gone = False
+
+    def read(self, n=1):
+        if self.gone:
+            raise OSError("device disconnected")
+        return super().read(n)
+
+    def write(self, data: bytes) -> None:
+        if self.gone:
+            raise OSError("device disconnected")
+        if not data.startswith(b"C,"):
+            return super().write(data)
+        assert data.endswith(b"\n") and data.count(b"\n") == 1
+        frame = bytes.fromhex(data[2:].decode())
+        assert frame[:1] == b'"' and frame[-1:] == b"$" and len(frame) <= 240
+        self.c_lines.append(frame[1:-1])
+        if self.rng.random() < self.loss:
+            return  # the request never reached the CU
+        reply = self.answer(frame[1:-1])
+        if reply is None or self.rng.random() < self.loss:
+            return  # the CU is silent, or its reply was lost
+        parts = [reply[:1], reply[1:]] if len(reply) > 1 else [reply]
+        send = lambda: [self.push("C," + p.hex()) for p in parts]  # noqa: E731
+        wait = self.delay(reply)
+        threading.Timer(wait, send).start() if wait else send()
+
+    def answer(self, buf: bytes) -> bytes | None:
+        if self.boot is not None and (self.boot.active or buf[:2] == b"GB"):
+            return self.boot.frame(buf)
+        self.conn.send(buf)
+        try:
+            reply = self.conn.recv()
+        except CUTimeoutError:
+            return None
+        return reply + b"$" if reply else b"#"
+
+
+def make_radio(tmp_path, hub) -> Radio:
+    r = Radio(tmp_path)
+    r.ser, r.port = hub, "/dev/fake-hub"
+    r.start()
+    assert wait_for(lambda: r.cu_node()["node"] is not None)  # the worker's first O,? lists node 0
+    return r
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    """make(cu, loss) -> (link, events, hub, radio): a CU link on the radio transport, connected."""
+    monkeypatch.setattr(link_mod, "BOOTLOADER_WAIT_S", 0.05)
+    monkeypatch.setattr(link_mod, "REBOOT_WAIT_S", 0.1)
+    monkeypatch.setattr(link_mod, "RADIO_FWU_TIMEOUT_S", 0.05)
+    made = []
+
+    def make(cu, loss=0.0, bot_transport="auto", boot_lines=None):
+        hub = CuHub(cu, loss)
+        if boot_lines:
+            hub.boot = Bootloader(boot_lines, cu)
+        radio = make_radio(tmp_path, hub)
+        events = []
+        cfg = ConnectionConfig(radio_timeout=0.05, reconnect_delay=0.05, bot_transport=bot_transport)
+        link = CULink(lambda: RadioConnection(radio, timeout=cfg.radio_timeout), transport="radio", device="ESP32",
+                      conn_cfg=cfg, safety=SafetyConfig(heartbeat_ms=200, min_bot_interval_ms=40), emit=events.append)
+        made.append((link, radio))
+        link.start()
+        assert wait_for(lambda: link.state == "connected")
+        return link, events, hub, radio
+
+    yield make
+    for link, radio in made:
+        link.stop()
+        radio.stop()
+
+
+def states(events):
+    return [e.state for e in events if isinstance(e, LinkState)]
+
+
+def test_a_request_is_one_c_line_and_the_reply_is_put_back_together(tmp_path):
+    hub = CuHub(FakeCU(version=b"8400"))
+    radio = make_radio(tmp_path, hub)
+    try:
+        conn = RadioConnection(radio, timeout=0.2)
+        conn.send(b"0")
+        assert hub.writes == [] or "C," not in "".join(hub.writes)  # C lines are not the worker's
+        assert hub.c_lines == [b"0"]
+        assert conn.recv() == b"08400<"  # came as "0" then "8400<$": two lines
+        conn.send(b"?")
+        assert conn.recv().startswith(b"?:")
+        with pytest.raises(CUTimeoutError):
+            conn.recv()
+        hub.push("C," + b"?:00".hex())  # half a reply, its end lost
+        with pytest.raises(CUTimeoutError):
+            conn.recv()
+        conn.send(b"0")
+        assert conn.recv() == b"08400<"  # the half was dropped, not glued to this one
+        with pytest.raises(ValueError):
+            conn.send(b"E" + b"0" * 240)
+        conn.close()
+        assert radio.cu_rx is None and radio.cu_node()["online"]
+        radio.ser = None
+        with pytest.raises(CUConnectionError, match="hub"):
+            RadioConnection(radio)
+    finally:
+        radio.ser = hub
+        radio.stop()
+
+
+def test_no_connection_until_the_hub_has_heard_the_cu_node(tmp_path):
+    r = Radio(tmp_path)
+    r.ser = FakeHub(FakeNode())  # not started: nothing listed
+    with pytest.raises(CUConnectionError, match="not heard"):
+        RadioConnection(r)
+
+
+def test_polling_lives_with_thirty_percent_of_the_exchanges_lost(rig):
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, radio = rig(cu, loss=0.3)
+    assert link.version == "8400" and link.bot_transport == "C"
+    events.clear()
+    time.sleep(1.5)
+    assert states(events) == []  # never lost, never reconnected
+    assert cu.opens == 0 and sum(isinstance(e, StatusMsg) for e in events) > 10
+    stats = [e for e in events if isinstance(e, LinkStats)]
+    assert stats and 20 < stats[-1].loss_pct < 80  # ~51 % of the exchanges (30 % each way), seen by the link
+    assert radio.cu_node()["online"]
+
+
+def test_a_reply_that_comes_late_is_not_taken_for_the_next_one(rig):
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu)
+    seen = len(hub.c_lines)
+    events.clear()
+    late = []
+
+    def delay(reply):  # the reply that carries the lap comes after the link gave up on it
+        if reply[:1] == b"?" and reply[1:2] != b":" and not late:
+            late.append(len(hub.c_lines))
+            return 0.12
+        return 0.0
+
+    hub.delay = delay
+    cu.timers.append((2, 12345, 1))
+    assert wait_for(lambda: any(isinstance(e, TimerMsg) for e in events))
+    timers = [e for e in events if isinstance(e, TimerMsg)]
+    assert [(e.address, e.timestamp) for e in timers] == [(2, 12345)]  # kept, once
+    assert late and late[0] > seen
+    assert hub.c_lines[late[0]] == b"0"  # after the silence: a version request, which no late reply can pass for
+    time.sleep(0.3)
+    assert states(events) == [] and link.state == "connected"
+    polls = [e for e in events if isinstance(e, StatusMsg)]
+    assert len(polls) > 3  # and the polling goes on, in step
+
+
+def test_the_hub_unplugged_then_plugged_back(rig, monkeypatch):
+    monkeypatch.setattr("racelab.radio.SCAN_S", 0.05)
+    monkeypatch.setattr("racelab.radio.espressif_ports", lambda: [])
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, radio = rig(cu)
+    link.set_bot(0, 5)
+    assert wait_for(lambda: link.bot_applied()[0] == 5)
+    hub.gone = True
+    assert wait_for(lambda: link.state == "lost")
+    assert wait_for(lambda: radio.ser is None) and "hub" in [e for e in events if isinstance(e, LinkState)][-1].error
+    assert "reconnect" in link.holds  # the bot is held at 0 until the app takes it again
+    hub.gone = False
+    with radio.lock:
+        radio.ser, radio.port = hub, "/dev/fake-hub"
+    assert wait_for(lambda: link.state == "connected")
+    assert link.version == "8400"
+
+
+def test_the_cu_switched_off_is_a_lost_link_and_back_when_it_answers_again(rig):
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, radio = rig(cu)
+    hub.loss = 1.0  # nothing passes: the CU is off, or out of range
+    t0 = time.monotonic()
+    assert wait_for(lambda: link.state == "lost", 5)
+    assert time.monotonic() - t0 > 1.0  # RADIO_LOST_S of silence, not three missed replies
+    hub.loss = 0.0
+    assert wait_for(lambda: link.state == "connected", 5)
+
+
+def test_bots_go_through_the_plain_c_table(rig):
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu, loss=0.3)
+    assert link.bot_transport == "C" and not any(f[:1] in (b"E", b"F", b"G") for f in hub.c_lines)
+    link.resume_bots()
+    link.set_bot(1, 7)
+    assert wait_for(lambda: link.bot_applied()[1] == 7)
+    n = len(cu.ctl_frames())
+    # the heartbeat keeps the table alive through the losses (the app's bot loop keeps asking, as it does)
+    assert wait_for(lambda: link.set_bot(1, 7) or len(cu.ctl_frames()) >= n + 3, 3)
+    assert cu.ctl_frames()[-1] == link_mod.RaceControlUnit.ctl_frame([None, 7, None, None, None, None])
+
+
+@pytest.mark.parametrize("loss", [0.0, 0.3])
+def test_firmware_update_over_the_radio(rig, loss):
+    lines = parse_hmf(hw8_image(60)).lines
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu, loss=loss, boot_lines=lines)
+    link.firmware_update(lines)
+    assert wait_for(lambda: link.version == "8401" and link.state == "connected", 30)
+    stages = [e.stage for e in events if isinstance(e, FirmwareProgress)]
+    assert "failed" not in stages and stages[-1] == "reboot"
+    assert hub.boot.taken == list(range(len(lines)))  # every line once, in order, whatever was lost
+    assert all(len(f) <= 238 for f in hub.c_lines)
+
+
+def test_a_line_the_cu_refuses_for_good_fails_the_update(rig):
+    lines = parse_hmf(hw8_image(60)).lines
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu, boot_lines=lines)
+    hub.boot.refused_at = 20
+    link.firmware_update(lines)
+    assert wait_for(lambda: any(isinstance(e, FirmwareProgress) and e.stage == "failed" for e in events), 10)
+    failed = next(e for e in events if isinstance(e, FirmwareProgress) and e.stage == "failed")
+    assert "rejected" in failed.error and "line 22/" in failed.error  # one line later: the next one tells
+    assert hub.boot.taken == list(range(20))
+
+
+def test_recovery_over_the_radio_catches_the_bootloader(rig):
+    lines = parse_hmf(hw8_image(60)).lines
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu, loss=0.3, boot_lines=lines)
+    hub.boot.active = True  # an interrupted update: the CU waits in its bootloader, the link has no version
+    assert wait_for(lambda: link.state == "lost", 5)
+    link.firmware_update(lines, recovery=True)
+    assert wait_for(lambda: link.version == "8401" and link.state == "connected", 30)
+    assert hub.boot.taken == list(range(len(lines)))
+
+
+def test_racelab_connects_by_radio_and_shows_the_cu_node(tmp_path):
+    from racelab.__main__ import build_config, parse_args
+    from racelab.app import RaceLabApp
+
+    from .test_api import make_config, op, started, stopped
+
+    assert build_config(parse_args(["--radio", "--data-dir", str(tmp_path / "cli")])).connection.transport == "radio"
+
+    async def go():
+        cfg = make_config(tmp_path)
+        cfg.connection.radio_timeout, cfg.connection.reconnect_delay = 0.1, 0.1
+        hub = CuHub(FakeCU(bots=False, version=b"8400"))
+        real_init = RaceLabApp.__init__
+
+        def init(self, cfg):  # the hub found before the radio thread starts
+            real_init(self, cfg)
+            self.radio.ser, self.radio.port = hub, "/dev/fake-hub"
+
+        RaceLabApp.__init__ = init
+        try:
+            app, client = await started(cfg)
+        finally:
+            RaceLabApp.__init__ = real_init
+        try:
+            assert not (await op(client, "cu.connect", transport="wifi"))["ok"]
+            r = await op(client, "cu.connect", transport="radio")
+            assert r["ok"] and r["result"]["transport"] == "radio" and r["result"]["radio"]["hub"] == "/dev/fake-hub"
+            for _ in range(200):
+                if app.link_info["state"] == "connected":
+                    break
+                await asyncio.sleep(0.05)
+            link = app.snapshot()["link"]
+            assert link["state"] == "connected" and link["version"] == "8400" and link["bot_transport"] == "C"
+            assert link["radio"]["online"] and link["radio"]["node"] == "cc:68:c7:f8:64:c0" and link["radio"]["seen_s"] < 3
+            assert app.cfg.connection_choice["transport"] == "radio"  # remembered, like any CU choice
+            await asyncio.sleep(1.2)
+            assert app.snapshot()["link"]["loss_pct"] == 0
+        finally:
+            await stopped(app, client)
+
+    asyncio.run(asyncio.wait_for(go(), 30))

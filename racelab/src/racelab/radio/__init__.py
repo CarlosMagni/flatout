@@ -7,7 +7,9 @@ Two threads:
   node's rate and losses and go to whoever subscribed (the imu add-on, over the WebSocket); the `O,` answers go
   to the worker;
 - the worker is the only one that writes to the hub: the update protocol (ota.py, through `_Relay`), the
-  settings, and an `O,?` every 2 s while idle. One at a time, so an answer never lands in the wrong exchange.
+  settings, and an `O,?` every 2 s while idle. One at a time, so an answer never lands in the wrong exchange;
+- the CU link's own thread writes the `C,` lines (cu.py: the CU's serial protocol through the CU node, node 0)
+  and takes their answers from the reader. A line is one write, under `wlock`: two writers never mix theirs.
 
 Rules:
 
@@ -108,7 +110,8 @@ class _Relay(ota.Hub):
         if ser is None:
             raise ota.OtaError("no radio hub")
         try:
-            ser.write(data)
+            with self.radio.wlock:
+                ser.write(data)
         except Exception as e:  # unplugged
             raise ota.OtaError(f"hub: {e}") from None
 
@@ -151,6 +154,8 @@ class Radio:
         self.not_hub: dict[str, str] = {}  # ports probed once and found not to be the hub -> their serial number
         self.hub_key: str | None = None  # the hub's serial number (its MAC): never written off, even stuck
         self.replies: queue.Queue[str] = queue.Queue()
+        self.wlock = threading.Lock()  # one line per write to the hub, whoever writes (the worker, the CU link)
+        self.cu_rx: queue.Queue[bytes] | None = None  # the CU's bytes (the `C,` lines) while a CU link is open
         self.jobs: queue.Queue[tuple[Callable[[_Relay], Any], Future]] = queue.Queue()
         self.relay = _Relay(self)
         self.lock = threading.Lock()  # what follows, read by the app's loop
@@ -226,6 +231,15 @@ class Radio:
     def _line(self, text: str, now: float) -> None:
         if text.startswith("O,"):
             self.replies.put(text)
+            return
+        if text.startswith("C,"):  # bytes from the CU's serial port, through its node (node 0)
+            try:
+                data = bytes.fromhex(text[2:])
+            except ValueError:
+                return
+            self.heard(0, now)
+            if (rx := self.cu_rx) is not None:
+                rx.put(data)
             return
         if text.startswith("I,"):
             f = text.split(",", 3)
@@ -462,6 +476,15 @@ class Radio:
             return mac
 
         return self.submit(run)
+
+    def cu_node(self) -> dict[str, Any]:
+        """The CU's radio link as the CU connection sees it: the hub's port, and the CU node (node 0)."""
+        now = time.monotonic()
+        with self.lock:
+            mac = self._by_id(0)
+            seen = None if mac is None else now - self.devices[mac]["seen"]
+        return {"hub": self.port if self.ser is not None else None, "node": mac,
+                "online": seen is not None and seen < ONLINE_S, "seen_s": None if seen is None else round(seen, 1)}
 
     def state(self) -> dict[str, Any]:
         now = time.monotonic()

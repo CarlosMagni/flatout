@@ -4,6 +4,7 @@
     racelab                       BLE AppConnect (scan for "Control_Unit")
     racelab --ble <address>       BLE AppConnect at a given address/UUID
     racelab --serial <port>       direct serial cable
+    racelab --radio               the ESP32 radio: the hub on USB, the CU's node inside the CU
     racelab --classic             classic mode (no software drivers)
     racelab --scan                list visible CUs and exit
 """
@@ -36,6 +37,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     link.add_argument("--sim", action="store_true", help="virtual CU (simulator)")
     link.add_argument("--ble", nargs="?", const="", metavar="ADDRESS", help="Bluetooth AppConnect")
     link.add_argument("--serial", metavar="PORT", help="serial port")
+    link.add_argument("--radio", action="store_true", help="ESP32 radio (the hub on USB, the node in the CU)")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--classic", action="store_true", help="classic mode")
     mode.add_argument("--advanced", action="store_true", help="advanced mode (software drivers, RL API)")
@@ -61,6 +63,8 @@ def build_config(args: argparse.Namespace):
         cfg.connection.transport, cfg.connection.device = "ble", args.ble
     elif args.serial:
         cfg.connection.transport, cfg.connection.device = "serial", args.serial
+    elif args.radio:
+        cfg.connection.transport, cfg.connection.device = "radio", ""
     if args.classic:
         cfg.app.mode = "classic"
     elif args.advanced:
