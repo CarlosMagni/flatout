@@ -101,6 +101,14 @@ class LinkStats:
     rail_v: float | None = None  # rail voltage, ~4.05 mV per count (bench 2026-12-14, +-3 %)
     track_a: float | None = None  # track current, 35.45 mA per count computed, not measured
     loss_pct: float | None = None  # requests left without a reply, % of those sent in the period
+    # since this CU was chosen: requests sent, answered, left without a reply; replies that came after their
+    # request was given up (kept if a status or a lap, else dropped). Round trips of the last 200 answered.
+    sent: int = 0
+    answered: int = 0
+    timeouts: int = 0
+    late: int = 0
+    rtt_p50_ms: float | None = None
+    rtt_p95_ms: float | None = None
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import deque
 from collections.abc import Callable
 
 from carreralib import ControlUnit, protocol
@@ -66,6 +67,18 @@ class RaceControlUnit(ControlUnit):
         self.last_rtt: float | None = None
         self.firmware_mode = False  # update in progress: G/E/F allowed
         self.firmware_timeout = FIRMWARE_TIMEOUT_S  # wait for one reply in update mode
+        # the link's own, handed to each connection's unit: requests sent / answered / left without a reply, replies
+        # that were not the awaited one (the CU never speaks unasked: the late reply to an earlier request), and
+        # the round trips of the answered ones (s)
+        self.count = {"sent": 0, "answered": 0, "timeouts": 0, "late": 0}
+        self.rtts: deque[float] = deque(maxlen=200)
+        # letters of the requests left without a reply since the last answered one: their replies may still come,
+        # and a new request of the same letter would take one for its own (cu/link.py, radio)
+        self.doubt: set[bytes] = set()
+
+    def set_timeout(self, seconds: float) -> None:
+        """The wait for one reply, on a connection whose own wait can follow (the radio's)."""
+        self._response_timeout = self._conn.timeout = seconds
 
     def setctl(self, throttles, lanes=(), *, stream=False):
         """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339).
@@ -125,34 +138,47 @@ class RaceControlUnit(ControlUnit):
         deadline = t0 + timeout
         self._on_raw("tx", bytes(buf))
         self._conn.send(buf)
+        self.count["sent"] += 1
+
+        def answered(res):
+            self.doubt.clear()  # replies come in order: nothing older than this one is still on its way
+            self.last_rtt = time.monotonic() - t0
+            self.rtts.append(self.last_rtt)
+            self.count["answered"] += 1
+            return res
+
         while True:
             try:
                 res = bytes(self._conn.recv(maxlength))
             except TimeoutError:
                 if self.firmware_mode and time.monotonic() < deadline:
                     continue  # wait longer for the response, resending nothing
+                self.count["timeouts"] += 1
+                self.doubt.add(bytes(letter))
                 raise
             self._on_raw("rx", res)
             if not res or res == b"#" or (self.firmware_mode and b"!" in res):
                 # firmware/hw8's bootloader echoes the letter at once, so a refused frame ends "!$"
                 # (read "E!" on serial, "?!" over BLE) instead of a lone "#"
+                self.count["answered"] += 1
                 raise CommandRejected(letter.decode(errors="replace"))
             msg = parse_message(res)
             if msg is not None:
                 if letter == b"?":
-                    self.last_rtt = time.monotonic() - t0
-                    return res
-                self._on_message(msg)  # spontaneous message: keep it
+                    return answered(res)
+                self.count["late"] += 1
+                self._on_message(msg)  # the reply to an earlier poll: a status or a lap, kept
             elif res.startswith(letter):
-                self.last_rtt = time.monotonic() - t0
-                return res
+                return answered(res)
             elif res == b"?" + letter:
                 # BLE: a "B$" echo is returned as "?B" by BLEConnection.recv
-                self.last_rtt = time.monotonic() - t0
-                return letter
+                return answered(letter)
             else:
+                self.count["late"] += 1
                 logger.debug("unexpected response to %r: %r", buf, res)
             if time.monotonic() > deadline:
+                self.count["timeouts"] += 1
+                self.doubt.add(bytes(letter))
                 raise TimeoutError(f"no response to {buf!r}")
 
     def poll_message(self) -> Parsed | None:

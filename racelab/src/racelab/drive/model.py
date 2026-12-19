@@ -178,10 +178,10 @@ class BotModel:
             self._last, self._lane_until, self._hb_pause_until = None, [0.0] * 6, 0.0
             self._presses.clear()  # a press from before the outage must not fire after it
 
-    def frame(self, now: float, *, probe: bool = False) -> Frame | None:
+    def frame(self, now: float, *, probe: bool = False, force: bool = False) -> Frame | None:
         """The frame to send at `now`, or None. `probe`: also send an unchanged frame (the hardware
-        test's latency probe), once the gap allows and while no bot is driven. Call `sent` once it
-        went out."""
+        test's latency probe), once the gap allows and while no bot is driven. `force`: a frame now,
+        changed or not (the radio CU link's resync). Call `sent` once it went out."""
         with self._lock:
             urgent, self._urgent = self._urgent, False
             if self._hb_pause_until and (urgent or now >= self._hb_pause_until):
@@ -201,7 +201,7 @@ class BotModel:
         if last is None:  # device state unknown: the app's bots start from 0
             return Frame(tuple(None if v is None else 0 for v in values), frozenset(), None)
         active = any(v is not None for v in values)
-        if (urgent
+        if (urgent or force
                 or (probe and not active and gap >= self.min_gap_s)
                 or ((values, lanes) != last and gap >= self.min_gap_s)
                 or (active and not paused and gap >= self.heartbeat_s)):

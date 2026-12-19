@@ -66,7 +66,7 @@ class Bootloader:
 class CuHub(FakeHub):
     """The hub with the CU node behind it: a `C,` line is one frame for the CU, whose reply comes back in `C,`
     lines (the echoed letter in its own packet, as the real CU node sends it). `loss`: the share of requests,
-    and of replies, that the radio drops; `delay(reply)`: seconds before that reply goes back."""
+    and of replies, that the radio drops (each way: 0.3 is half of the exchanges lost); `delay(reply)`: seconds before that reply goes back."""
 
     def __init__(self, cu: FakeCU, loss=0.0, seed=1):
         super().__init__(CuNode())
@@ -74,6 +74,7 @@ class CuHub(FakeHub):
         self.loss, self.rng = loss, random.Random(seed)
         self.boot: Bootloader | None = None
         self.delay = lambda reply: 0.0
+        self.free_at = 0.0
         self.c_lines: list[bytes] = []  # every frame sent to the hub, lost or not
         self.gone = False
 
@@ -98,8 +99,10 @@ class CuHub(FakeHub):
             return  # the CU is silent, or its reply was lost
         parts = [reply[:1], reply[1:]] if len(reply) > 1 else [reply]
         send = lambda: [self.push("C," + p.hex()) for p in parts]  # noqa: E731
-        wait = self.delay(reply)
-        threading.Timer(wait, send).start() if wait else send()
+        # in order, as on the CU's one serial line: a reply never overtakes the one before it
+        self.free_at = max(self.free_at + 0.002, time.monotonic() + self.delay(reply))
+        wait = self.free_at - time.monotonic()
+        threading.Timer(wait, send).start() if wait > 0 else send()
 
     def answer(self, buf: bytes) -> bytes | None:
         if self.boot is not None and (self.boot.active or buf[:2] == b"GB"):
@@ -189,7 +192,7 @@ def test_no_connection_until_the_hub_has_heard_the_cu_node(tmp_path):
         RadioConnection(r)
 
 
-def test_polling_lives_with_thirty_percent_of_the_exchanges_lost(rig):
+def test_polling_lives_with_half_of_the_exchanges_lost(rig):
     cu = FakeCU(bots=False, version=b"8400")
     link, events, hub, radio = rig(cu, loss=0.3)
     assert link.version == "8400" and link.bot_transport == "C"
@@ -199,11 +202,14 @@ def test_polling_lives_with_thirty_percent_of_the_exchanges_lost(rig):
     assert cu.opens == 0 and sum(isinstance(e, StatusMsg) for e in events) > 10
     stats = [e for e in events if isinstance(e, LinkStats)]
     assert stats and 20 < stats[-1].loss_pct < 80  # ~51 % of the exchanges (30 % each way), seen by the link
+    c = link._count
+    assert 0 <= c["sent"] - c["answered"] - c["timeouts"] <= 1 and c["timeouts"] > 5 and c["late"] == 0  # 1: in flight
     assert radio.cu_node()["online"]
 
 
-def test_a_reply_that_comes_late_is_not_taken_for_the_next_one(rig):
-    cu = FakeCU(bots=False, version=b"8400")
+@pytest.mark.parametrize("version, then", [(b"8400", b"C"), (b"5337", b"0")])
+def test_a_reply_that_comes_late_is_not_taken_for_the_next_one(rig, version, then):
+    cu = FakeCU(bots=False, version=version)
     link, events, hub, _ = rig(cu)
     seen = len(hub.c_lines)
     events.clear()
@@ -221,7 +227,10 @@ def test_a_reply_that_comes_late_is_not_taken_for_the_next_one(rig):
     timers = [e for e in events if isinstance(e, TimerMsg)]
     assert [(e.address, e.timestamp) for e in timers] == [(2, 12345)]  # kept, once
     assert late and late[0] > seen
-    assert hub.c_lines[late[0]] == b"0"  # after the silence: a version request, which no late reply can pass for
+    # after the silent poll, a request of another letter, which no late status can pass for: the C table when
+    # the CU has one, else the version
+    assert hub.c_lines[late[0]][:1] == then
+    assert link._count["late"] >= 1 and link._count["timeouts"] >= 1  # counted (link_info: late, timeouts)
     time.sleep(0.3)
     assert states(events) == [] and link.state == "connected"
     polls = [e for e in events if isinstance(e, StatusMsg)]
@@ -237,7 +246,8 @@ def test_the_hub_unplugged_then_plugged_back(rig, monkeypatch):
     assert wait_for(lambda: link.bot_applied()[0] == 5)
     hub.gone = True
     assert wait_for(lambda: link.state == "lost")
-    assert wait_for(lambda: radio.ser is None) and "hub" in [e for e in events if isinstance(e, LinkState)][-1].error
+    assert wait_for(lambda: radio.ser is None)
+    assert any("hub" in (e.error or "") for e in events if isinstance(e, LinkState) and e.state == "lost")
     assert "reconnect" in link.holds  # the bot is held at 0 until the app takes it again
     hub.gone = False
     with radio.lock:
@@ -342,7 +352,9 @@ def test_racelab_connects_by_radio_and_shows_the_cu_node(tmp_path):
             assert link["radio"]["online"] and link["radio"]["node"] == "cc:68:c7:f8:64:c0" and link["radio"]["seen_s"] < 3
             assert app.cfg.connection_choice["transport"] == "radio"  # remembered, like any CU choice
             await asyncio.sleep(1.2)
-            assert app.snapshot()["link"]["loss_pct"] == 0
+            link = app.snapshot()["link"]  # the counters the range test reads
+            assert link["loss_pct"] == 0 and link["timeouts"] == 0 and link["late"] == 0
+            assert link["sent"] == link["answered"] > 10 and 0 < link["rtt_p50_ms"] <= link["rtt_p95_ms"]
         finally:
             await stopped(app, client)
 

@@ -64,10 +64,20 @@ BOOTLOADER_WAIT_S = 2.0  # after `GB`, time for the bootloader to start (carrera
 RECOVERY_CATCH_S = 60.0
 REBOOT_WAIT_S = 3.0  # after the last line, before looking for the rebooted CU
 # The radio transport (radio/cu.py): it loses exchanges (bench 2026-12-19: none at 1-2 m, 17-71 % at 5-6 m), each
-# a timeout of [connection] radio_timeout. So on it: the link is lost after this long without one reply, not after
-# max_timeouts misses; what can be asked twice without harm (version, C table, GB, an update line) is asked again.
+# a timeout. So on it: the link is lost after this long without any reply, not after max_timeouts misses; a late
+# reply is never taken for the next request's (_service); what can be asked twice without harm (version, C table,
+# GB, an update line) is asked again.
 RADIO_LOST_S = 3.0
+# The wait for one reply follows the round trips measured (their 95th centile, over the last 200): this many
+# times it, never under the floor nor over [connection] radio_timeout, which is also the wait until 10 are known,
+# on every new connection, and again as soon as a reply came late (the wait was too short: measured afresh).
+# A wait cut too short only costs late replies (counted, and sorted out in _service), never a wrong one.
+RADIO_TIMEOUT_P95S = 2.5
+RADIO_TIMEOUT_MIN_S = 0.08
 RADIO_TRIES = 4  # handshake requests
+# the C table's heartbeat there: a frame costs ~40 ms instead of the AppConnect's, and several in a row can be
+# lost before the CU's 750 ms expiry (fake hub, half of the exchanges lost: 1.6 s without a frame at 300 ms)
+RADIO_CTL_HEARTBEAT_S = 0.15
 RADIO_FWU_TIMEOUT_S = 0.4  # one update line: ~90 bytes at 19200 baud, a page write (~50 ms), the radio both ways
 RADIO_FWU_TRIES = 25  # per line: ~10 s of silence ends the update (the CU stays in its bootloader: recovery)
 RADIO_FWU_LAST_TRIES = 5  # the last line restarts the CU: no answer to its repeats is what success looks like too
@@ -125,7 +135,8 @@ class CULink:
         self._thread: threading.Thread | None = None
 
         # bots: desired (app, the shared model) / applied (CU)
-        self._bots = BotModel(safety, heartbeat_s=min(safety.heartbeat_ms / 1000, CTL_HEARTBEAT_S),
+        self._bots = BotModel(safety, heartbeat_s=min(safety.heartbeat_ms / 1000,
+                                                      RADIO_CTL_HEARTBEAT_S if transport == "radio" else CTL_HEARTBEAT_S),
                               min_gap_s=safety.min_bot_interval_ms / 1000, wake=self._wake.set)
         self._sent: list[object] = [_UNKNOWN] * 6  # int | None | _UNKNOWN
         self._sent_at = [0.0] * 6
@@ -150,11 +161,13 @@ class CULink:
         self._sense_nib: list[int | None] = [None] * 6  # see _raw
         self._lane_wait: set[int] = set()  # cars that crossed the line since their lane nibble last came (_raw)
         self._rtt: float | None = None
+        self._cu: RaceControlUnit | None = None  # the open connection's
         self._radio = transport == "radio"
         self._timeout = conn_cfg.radio_timeout if self._radio else conn_cfg.timeout  # one reply
-        self._max_timeouts = conn_cfg.max_timeouts
-        if self._radio:
-            self._max_timeouts = max(self._max_timeouts, round(RADIO_LOST_S / self._timeout))
+        self._count = {"sent": 0, "answered": 0, "timeouts": 0, "late": 0}  # since RaceLab chose this CU
+        self._rtts: deque[float] = deque(maxlen=200)
+        self._late_seen = 0
+        self._ctl_tried: tuple | None = None  # (values, lanes) of the last C frame sent, answered or not
 
     # ------------------------------------------------------------ lifecycle
 
@@ -340,6 +353,9 @@ class CULink:
             self._sense_nib = [None] * 6  # a new CU: no stale senses
             cu = RaceControlUnit(conn, on_message=self._dispatch, on_raw=self._raw,
                                  response_timeout=self._timeout)
+            self._rtts.clear()  # a new connection starts from the full wait
+            cu.count, cu.rtts = self._count, self._rtts
+            self._cu = cu
             try:
                 job = self._job
                 if job is not None and job.recovery:
@@ -374,8 +390,8 @@ class CULink:
 
     def _session(self, cu: RaceControlUnit) -> None:
         self._handshake(cu)
+        heard = (time.monotonic(), self._count["answered"])  # radio: when the CU last answered anything
         timeouts = 0
-        resync = False
         last_stats = time.monotonic()
         while True:
             if self._stop.is_set():
@@ -384,25 +400,22 @@ class CULink:
             if self._job is not None:
                 self._flash(cu, self._job)  # raises FirmwareFlashed / FirmwareFailed
             try:
-                if resync:
-                    # radio: the reply to the request that got none may still be on its way, and the next request
-                    # of the same letter would take it for its own (then every reply for the one before). A
-                    # version request cannot: a late status or lap goes to the app as it is, anything else is
-                    # dropped, and replies come in order, so once the version is back nothing older is left.
-                    cu.request(b"0")
-                    resync = False
                 self._service(cu)
                 timeouts = 0
                 if self._wake.wait(POLL_PAUSE_S):
                     self._wake.clear()
             except CUTimeoutError as e:
                 timeouts += 1
-                resync = self._radio
                 self._stats["lost"] += 1
                 if self._bench is not None:
                     self._bench.lost += 1
                 logger.debug("CU timeout (%d): %s", timeouts, e)
-                if timeouts >= self._max_timeouts:
+                if self._radio:  # a lost exchange is ordinary there: the silence counts, not the misses
+                    if self._count["answered"] != heard[1]:
+                        heard = (time.monotonic(), self._count["answered"])
+                    if time.monotonic() - heard[0] >= RADIO_LOST_S:
+                        raise LinkLost(f"no reply for {RADIO_LOST_S:.0f} s") from e
+                elif timeouts >= self._cfg.max_timeouts:
                     raise LinkLost(f"{timeouts} missed replies") from e
             now = time.monotonic()
             if now - last_stats >= 1.0:
@@ -490,7 +503,24 @@ class CULink:
         self._set_state("connected")
 
     def _service(self, cu: RaceControlUnit) -> None:
-        if self.bot_transport in ("C", "E"):
+        # radio: the reply to a request that got none may still be on its way, and the next request of the same
+        # letter would take it for its own (then every reply for the one before). So while a letter is in doubt
+        # (RaceControlUnit.doubt), no new request of it:
+        # - after a silent poll, the next request is the C table when there is one (sent again, which it needs
+        #   anyway), else a version request. A late status or lap that turns up goes to the app as it is;
+        # - after a silent C frame, the same frame again, as often as it takes: the acknowledgement of either
+        #   copy says the CU has this table. C stays in doubt (the other copy's may follow) until a request of
+        #   another letter is answered: the poll below. A frame that changed meanwhile waits for that poll.
+        # Replies come in order, so once a request is answered nothing older is left.
+        doubt = cu.doubt if self._radio else ()
+        ctl = self.bot_transport in ("C", "E")
+        if ctl and b"C" in doubt:
+            if not self._service_ctl(cu, same_as=self._ctl_tried) and b"?" in doubt:
+                cu.request(b"0")
+        elif b"?" in doubt:
+            if not (ctl and self._service_ctl(cu, force=True)):
+                cu.request(b"0")
+        elif ctl:
             self._service_ctl(cu)
         elif self.bot_transport == "B":
             self._service_bots(cu)
@@ -566,13 +596,16 @@ class CULink:
             return "B" if module else None
         return table if ctl else ("B" if module else None)
 
-    def _service_ctl(self, cu: RaceControlUnit) -> None:
-        """Software drivers through the stock C table: one frame for the 6 controllers."""
+    def _service_ctl(self, cu: RaceControlUnit, force: bool = False, same_as: tuple | None = None) -> bool:
+        """Software drivers through the stock C table: one frame for the 6 controllers. True if one went out.
+        `force`: now, changed or not. `same_as`: only if it is still that (values, lanes), sent again."""
         now = time.monotonic()
         bench = self._bench
-        frame = self._bots.frame(now, probe=bench is not None and bench.wants_c_probe())
-        if frame is None:
-            return
+        frame = self._bots.frame(now, probe=bench is not None and bench.wants_c_probe(),
+                                 force=force or same_as is not None)
+        if frame is None or (same_as is not None and (frame.values, frame.lanes) != same_as):
+            return False
+        self._ctl_tried = (frame.values, frame.lanes)
         try:
             cu.setctl(list(frame.values), frame.lanes, stream=self.bot_transport == "E")
         except CommandRejected:
@@ -582,7 +615,9 @@ class CULink:
                 self.bots_supported = self.bot_transport is not None
                 self._sent = [_UNKNOWN] * 6
             self._set_state("connected", "C command rejected by the CU")
-            return
+            return False
+        if same_as is not None:
+            cu.doubt.add(b"C")  # the other copy's acknowledgement may still come
         self._bots.sent(frame, now)
         if bench is not None and cu.last_rtt is not None:
             bench.c.append(cu.last_rtt)
@@ -592,6 +627,7 @@ class CULink:
                 self._mark_sent(slot, frame.values[slot])
         for slot, value, lane in frame.changes():
             self._emit(BotSent(slot, value, lane=lane, host_t=time.monotonic()))
+        return True
 
     def _send_bot(self, cu: RaceControlUnit, slot: int, value: int | None) -> None:
         try:
@@ -644,7 +680,7 @@ class CULink:
             return
         if transport in ("C", "E"):
             try:
-                cu.setctl(list(self._bots.final_frame().values), stream=transport == "E")
+                self._again(lambda: cu.setctl(list(self._bots.final_frame().values), stream=transport == "E"))
             except Exception:
                 logger.warning("could not release the C table (it expires by itself in ~0.75 s)")
             return
@@ -810,6 +846,17 @@ class CULink:
         s, self._stats = self._stats, {"rx": 0, "tx": 0, "bot": 0, "lost": 0}
         n = self._sense_nib  # [shunt lo, mid, hi, rail lo, mid, hi]; a stock CU sends "00": never complete
         full = None not in n
+        rtts = sorted(self._rtts)
+        p50 = round(rtts[len(rtts) // 2] * 1000, 1) if rtts else None
+        p95 = round(rtts[int(len(rtts) * 0.95)] * 1000, 1) if rtts else None
+        cu = self._cu
+        if self._radio and cu is not None:
+            if self._count["late"] != self._late_seen:  # replies came after the wait: it was too short
+                self._late_seen = self._count["late"]
+                self._rtts.clear()
+                cu.set_timeout(self._timeout)
+            elif len(rtts) >= 10:
+                cu.set_timeout(min(self._timeout, max(RADIO_TIMEOUT_MIN_S, RADIO_TIMEOUT_P95S * p95 / 1000)))
         self._emit(LinkStats(
             rail_v=round((n[3] | n[4] << 4 | n[5] << 8) * 0.00405, 2) if full else None,
             track_a=round((n[0] | n[1] << 4 | n[2] << 8) * 0.03545, 2) if full else None,
@@ -819,4 +866,5 @@ class CULink:
             bot_tx_per_s=s["bot"] / dt,
             queue=self.queue_length(),
             loss_pct=round(100 * s["lost"] / s["tx"]) if s["tx"] else None,
+            **self._count, rtt_p50_ms=p50, rtt_p95_ms=p95,
         ))

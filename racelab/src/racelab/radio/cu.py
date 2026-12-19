@@ -31,7 +31,7 @@ class RadioConnection(Connection):
             raise ConnectionError("no radio hub: plug the hub (the ESP32 on USB) in")
         if radio.cu_node()["node"] is None:
             raise ConnectionError("the CU's radio node is not heard: is the CU powered on, within range?")
-        self._timeout = timeout
+        self.timeout = timeout  # the link shortens it to follow the round trips it measures
         self._buf = bytearray()
         self._rx: queue.Queue[bytes] = queue.Queue()  # fresh: nothing from before this connection
         self._radio = radio
@@ -58,7 +58,7 @@ class RadioConnection(Connection):
 
     def recv(self, maxlength=None):
         """The next message, without its `$` (a refusal `#` ends one too, as on a cable: b"" if it stands alone)."""
-        deadline = time.monotonic() + self._timeout
+        deadline = time.monotonic() + self.timeout
         while True:
             for i, c in enumerate(self._buf):
                 if c in b"$#":
