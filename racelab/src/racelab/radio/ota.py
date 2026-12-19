@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-MAGIC, BEGIN, DATA, END, INFO, SETID, SETTX, REPLY = 0xB7, 1, 2, 3, 4, 5, 6, 0x80
+MAGIC, BEGIN, DATA, END, INFO, SETID, SETTX, RESTART, REPLY = 0xB7, 1, 2, 3, 4, 5, 6, 7, 0x80
 DATA_MAX = 240
 STATUS = {0: "ok", 1: "not an image for this device", 2: "cannot start", 3: "out of order", 4: "flash write failed",
           5: "image check failed (size or MD5)", 6: "no update in progress"}
@@ -143,6 +143,13 @@ def set_tx(hub: Hub, node: int, dbm: float) -> None:
     _, _, status, _, _ = hub.request(node, _hdr(SETTX, random.randint(1, 0xFFFF)) + bytes([q]))
     if status:
         raise OtaError(f"radio power: {STATUS.get(status, status)}")
+
+
+def restart(hub: Hub, node: int) -> None:
+    """The node answers, then restarts 300 ms later (a firmware without the command answers "no update in progress")."""
+    _, _, status, _, _ = hub.request(node, _hdr(RESTART, random.randint(1, 0xFFFF)))
+    if status:
+        raise OtaError(f"restart: {STATUS.get(status, status)}")
 
 
 def update(hub: Hub, node: int, image: bytes, progress: Callable[[int, int], None] = lambda done, total: None,

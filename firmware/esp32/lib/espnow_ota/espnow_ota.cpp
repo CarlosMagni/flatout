@@ -33,6 +33,7 @@ static size_t tail_len;
 static bool pending;             // this image has not been confirmed yet
 static bool done;                // a complete image was accepted: restart after the reply
 static uint32_t last_rx;
+static uint16_t boots;           // this boot's number (NVS), in the info
 
 bool otaBusy() { return active; }
 
@@ -47,7 +48,19 @@ void otaInit(const char *role_marker, uint8_t (*getid)(), void (*setid)(uint8_t)
   Preferences p;  // the radio power set over the air wins over the firmware's own default
   p.begin("racelab", true);
   if (p.isKey("tx")) esp_wifi_set_max_tx_power((int8_t)p.getUChar("tx"));
+  boots = (p.getUShort("boots", 0) + 1) % 1000;  // written back by otaLoop, off the boot path
   p.end();
+}
+
+static char resetLetter() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return 'P';
+    case ESP_RST_BROWNOUT: return 'B';
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return 'W';
+    case ESP_RST_PANIC: return 'X';
+    case ESP_RST_SW: return 'S';
+    default: return 'U';
+  }
 }
 
 bool otaOnRecv(const uint8_t *mac, const uint8_t *data, int len) {
@@ -80,11 +93,11 @@ static void info(char *out, size_t n) {
     if (*c == ' ') *c = '-';
   int8_t tx = 0;
   esp_wifi_get_max_tx_power(&tx);
-  snprintf(out, n, "id=%u built=%s elf=%s part=%s state=%s tx=%.1f %s", get_id(), built, elf, p ? p->label : "?",
-           pending ? "pending" : "valid", tx / 4.0, marker);
+  snprintf(out, n, "id=%u built=%s elf=%s part=%s state=%s tx=%.1f rst=%c/%u %s", get_id(), built, elf,
+           p ? p->label : "?", pending ? "pending" : "valid", tx / 4.0, resetLetter(), boots, marker);
 }
 
-// Every 2 s, broadcast who we are (an INFO reply with session 0): the hub learns this node's MAC and version even
+// At boot, then every 2 s, broadcast who we are (an INFO reply with session 0): the hub learns this node's MAC and version even
 // when it sends nothing else (no sensor), and lists it.
 static void hello() {
   static const uint8_t bc[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -171,6 +184,9 @@ static int8_t handle(const uint8_t *d, int len) {
         return OTA_OK;
       }
       return OTA_ERR_BEGIN;
+    case OTA_RESTART:
+      done = true;  // otaLoop: reply, then restart
+      return OTA_OK;
     case OTA_SETTX:  // radio power in 0.25 dBm (8..84 = 2..21 dBm), kept in NVS
       if (len > (int)sizeof(OtaHdr) && d[sizeof(OtaHdr)] >= 8 && d[sizeof(OtaHdr)] <= 84) {
         Preferences p;
@@ -193,9 +209,18 @@ void otaLoop() {
     active = false;
   }
   static uint32_t hello_at;
-  if (!active && millis() - hello_at >= 2000) {
+  static bool said, counted;
+  if (!active && (!said || millis() - hello_at >= 2000)) {  // the first one at once: a reboot shows right away
+    said = true;
     hello_at = millis();
     hello();
+  }
+  if (!counted && millis() > 1000) {  // a flash write: after the first packets, not before. A boot that dies within
+    counted = true;                   // its first second is not counted.
+    Preferences p;
+    p.begin("racelab", false);
+    p.putUShort("boots", boots);
+    p.end();
   }
   if (in_len == 0) return;
   const OtaHdr h = *(const OtaHdr *)in_buf;

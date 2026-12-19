@@ -9,8 +9,9 @@ What a node gets from the library:
 
 - **Firmware updates over the radio**, from the computer through the hub: no cable, no screwdriver.
 - **Its settings kept in the node**, changed over the radio without reflashing: its id (cars), its radio power.
-- **A hello every 2 s** (id, firmware version, update state, radio power): the hub lists every node, even one
-  that sends nothing else (a car whose sensor is dead).
+- **A hello at boot, then every 2 s** (id, firmware version, update state, radio power, why it last booted and
+  how many times so far): the hub lists every node, even one that sends nothing else (a car whose sensor is dead),
+  and a node that reboots shows it (`rst=`).
 
 ## Using it
 
@@ -72,11 +73,15 @@ ESP-NOW unicast from the hub to the node, and back; first byte `0xB7` (IMU sampl
 | INFO | — | status, info text; confirms a new image |
 | SETID | id 1..8 | status |
 | SETTX | power in 0.25 dBm (8..84) | status |
-| hello (node, broadcast, every 2 s) | info text, session 0 | — |
+| RESTART | — | status; then the node restarts (300 ms later) |
+| hello (node, broadcast, at boot then every 2 s) | info text, session 0 | — |
 
-Info text: `id=1 built=Dec-16-2026_19:27:28 elf=2453b6af2dd9c670 part=app0 state=valid tx=15.0 RLROLE=imu-node;`
+Info text: `id=1 built=Dec-16-2026_19:27:28 elf=2453b6af2dd9c670 part=app0 state=valid tx=15.0 rst=P/12 RLROLE=imu-node;`
 (`elf`: the first 8 bytes of the build's ELF SHA-256, also in the image at byte 176: the tool checks the node
-runs exactly the image it sent).
+runs exactly the image it sent. `rst`: why it booted, `P` power-on, `B` brown-out, `W` watchdog, `X` crash, `S`
+restart asked by software (update, RESTART), `U` other; then its boot count, 0..999, kept in the node, a boot
+shorter than 1 s not counted. The text fills the 112-byte field with the longest role: nothing more fits).
+`tools/espnow_ota.py --list` shows it, `--node N --restart` restarts a node.
 
 Hub serial lines (USB, among the `I,`/`H,` IMU lines): the computer sends `O,<node>,<hex packet>`, the hub
 answers `O,<node>,<hex reply>`, `O,<node>,timeout` or `O,<node>,unknown`; `O,?` lists the nodes heard

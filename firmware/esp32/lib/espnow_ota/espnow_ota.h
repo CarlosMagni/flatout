@@ -26,6 +26,7 @@ inline void radioPhy() {
 #define OTA_CONFIRM_MS 30000
 
 enum : uint8_t { OTA_BEGIN = 1, OTA_DATA = 2, OTA_END = 3, OTA_INFO = 4, OTA_SETID = 5, OTA_SETTX = 6,
+                 OTA_RESTART = 7,  // the node answers, then restarts 300 ms later (bench: boot time)
                  OTA_REPLY = 0x80 };
 // reply status
 enum : int8_t { OTA_OK = 0, OTA_ERR_ROLE = 1, OTA_ERR_BEGIN = 2, OTA_ERR_ORDER = 3, OTA_ERR_WRITE = 4,
@@ -49,8 +50,11 @@ struct __attribute__((packed)) OtaReply {  // node -> hub
   OtaHdr h;        // type = request type | OTA_REPLY
   int8_t status;
   uint32_t next;   // the image offset the node expects next
-  char info[112];  // INFO: "id=<n> built=<date_time> elf=<16 hex> part=<slot> state=<pending|valid> tx=<dBm> <role>"
-                   // (session 0 = the node's own broadcast "hello", every 2 s)
+  char info[112];  // INFO: "id=<n> built=<date_time> elf=<16 hex> part=<slot> state=<pending|valid> tx=<dBm>
+                   // rst=<why>/<boots> <role>" (session 0 = the node's own broadcast "hello": one at boot, then
+                   // every 2 s). rst: why this boot (P power-on, B brown-out, W watchdog, X crash, S software
+                   // restart, U other) and how many boots so far (0..999, kept in NVS, counted after 1 s up).
+                   // 111 characters at most with the longest role ("RLROLE=imu-node;"): nothing more fits.
 };
 
 // role_marker: a string that is in this firmware's image and in no other kind ("RLROLE=imu-node;"): an image

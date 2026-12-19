@@ -4,6 +4,7 @@
     python tools/espnow_ota.py --node 1 firmware.bin     update node 1
     python tools/espnow_ota.py --node 1 --set-id 3       renumber a car (kept in the car, no reflash)
     python tools/espnow_ota.py --node 1 --tx-power 15    its radio power in dBm (kept in it too)
+    python tools/espnow_ota.py --node 1 --restart        restart it (its hello then says rst=S and one boot more)
 
 The protocol is RaceLab's (racelab/src/racelab/radio/ota.py). While RaceLab runs, it holds the hub's port:
 use its Devices panel or the ops radio.devices / radio.update / radio.set instead.
@@ -19,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "racelab" / "src"))  # a checkout without the venv
-from racelab.radio.ota import ESPRESSIF_VID, Hub, OtaError, set_id, set_tx, update  # noqa: E402
+from racelab.radio.ota import ESPRESSIF_VID, Hub, OtaError, restart, set_id, set_tx, update  # noqa: E402
 
 RACELAB = "http://127.0.0.1:8130"
 
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="list the nodes the hub hears")
     ap.add_argument("--set-id", type=int, metavar="N", help="renumber the node (1..8)")
     ap.add_argument("--tx-power", type=float, metavar="DBM", help="radio power of the node, 2..21 dBm")
+    ap.add_argument("--restart", action="store_true", help="restart the node")
     a = ap.parse_args(argv)
     held = _racelab_holds_hub()
     if held:
@@ -64,8 +66,11 @@ def main(argv: list[str] | None = None) -> int:
                 seen = int(info.get("seen", 0)) / 1000
                 print(f"node {nid}  {mac}  {'online' if seen < 5 else f'last seen {seen:.0f} s ago'}  "
                       f"built {info.get('built', '?')}  elf {info.get('elf', '?')}  {info.get('part', '?')} "
-                      f"{info.get('state', '?')}  tx {info.get('tx', '?')} dBm")
+                      f"{info.get('state', '?')}  tx {info.get('tx', '?')} dBm  boot {info.get('rst', '?')}")
             return 0
+        if a.restart:
+            restart(hub, a.node)
+            print(f"node {a.node} restarts")
         if a.tx_power is not None:
             set_tx(hub, a.node, a.tx_power)
             print(f"node {a.node}: radio power {a.tx_power} dBm")
