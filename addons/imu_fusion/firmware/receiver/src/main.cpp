@@ -214,6 +214,20 @@ static void otaCommand(char *line) {
   Serial.printf("O,%d,timeout\n", node);
 }
 
+// Host -> hub: "T,<power>" sets the hub's radio power now, in 0.25 dBm (8..80), until the next restart (bench: how
+// much margin a link has). Answers "#tx <power>".
+static void txCommand(const char *arg) {
+  int q = atoi(arg);
+  if (q < 8 || q > 80) {
+    Serial.println("#T line refused: 8 to 80 (0.25 dBm steps)");
+    return;
+  }
+  esp_wifi_set_max_tx_power((int8_t)q);
+  int8_t now = 0;
+  esp_wifi_get_max_tx_power(&now);
+  Serial.printf("#tx %d\n", now);
+}
+
 static void readHost() {
   static char line[2 * sizeof(OtaData) + 16];  // a C line of 240 bytes is 482 characters
   static int n = 0;
@@ -225,6 +239,7 @@ static void readHost() {
       line[n] = 0;
       if (!cut && n > 2 && line[1] == ',') {
         if (line[0] == 'C') cuCommand(line + 2);
+        else if (line[0] == 'T') txCommand(line + 2);
         else if (line[0] == 'O') otaCommand(line);
       }
       n = 0;
@@ -244,6 +259,14 @@ void setup() {
   Serial.begin(921600);
   Serial.setTxTimeoutMs(0);  // no host reading: drop output instead of stalling
   WiFi.mode(WIFI_STA);
+  // Long range (Espressif's LR PHY): always received (LR next to b/g/n), sent only in an -DHUB_LR build. The radio's
+  // rate can only change while it is stopped (esp_wifi_config_espnow_rate).
+  esp_wifi_stop();
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+#ifdef HUB_LR
+  esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_500K);
+#endif
+  esp_wifi_start();
   WiFi.disconnect();
   esp_wifi_set_ps(WIFI_PS_NONE);       // always listening
   esp_wifi_set_max_tx_power(HUB_TX_QDBM);  // never full power: C3 SuperMini boards transmit badly at 20 dBm (seen
@@ -259,7 +282,11 @@ void setup() {
 #endif
   do to_cu.session = (uint16_t)esp_random();  // random once the radio runs: a restart is a new session for the CU node
   while (to_cu.session == 0);
+#ifdef HUB_LR
+  Serial.printf("#racelab-imu receiver, channel %d, 921600 baud, long range\n", WIFI_CHANNEL);
+#else
   Serial.printf("#racelab-imu receiver, channel %d, 921600 baud\n", WIFI_CHANNEL);
+#endif
 }
 
 void loop() {
