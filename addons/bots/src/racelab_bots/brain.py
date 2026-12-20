@@ -42,6 +42,8 @@ PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close p
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
 WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car, a slow tick)
+PIT_NOW_LAPS = 2  # a "pit now" that could not be honoured (entry missed) is dropped after this many laps
+SLOW_LAP = 1.5  # a lap this much slower than the best clean one (a stop, a crash) does not count for the fuel per lap
 HOLD_MAX_S = 6.0  # a request is held (the button kept down) until its switch point is passed, at most this long
 PIT_BLIND_STOP_S = 0.5  # pit lane without a usable position: stop this long after the CU's pit flag
 EXPLORE_LAPS = 2  # `fastest`: clean laps on a lane before trying, then judging, the other one
@@ -245,8 +247,7 @@ class BrainProfile:
         self._asked: tuple[int, float] | None = None  # the same, once sent: until that point is passed
         self._fuel: int | None = None  # last tank reading (fuel mode on), for the laps
         self._fuel_rose = False
-        self._stint: list[int] | None = None  # this tank: [laps, fuel] at its first and its last crossing
-        self._used = [0, 0]  # the session's finished tanks: laps, fuel used
+        self._used = [0, 0]  # the session's clean laps: how many, fuel used over them
         self._lap_ms: list[int] = []  # recent clean laps (laps left in a timed session)
         self._seg: dict[str, Any] | None = None  # the stretch being timed (see _time_stretches)
         self._seg_times: dict[tuple[float, int], list[float]] = {}  # clean times per (stretch start, lane)
@@ -258,6 +259,9 @@ class BrainProfile:
         self._alt: int | None = None  # alternate: the lane to reach
         self._manual: int | str | None = None  # one-shot lane change: lane to reach, "flip" until known
         self._pit_now = self.pit["policy"] == "now"  # one-shot pit stop ("now": once per session)
+        self._pit_now_lap = 0  # crossings since it was asked: not chased for ever if the entry is missed
+        self._fuel_lap: int | None = None  # the tank at the last crossing
+        self._best_ms: int | None = None  # the best lap so far (a lap far slower had a stop: no fuel figure from it)
         self._last_pit_lap: int | None = None
         self._pit_phase: list[Any] | None = None  # in the pit lane: ["in" | "stop" | "out", since]
         self._warned = False
@@ -269,6 +273,7 @@ class BrainProfile:
 
     def on_lap(self, laps: int, ms: int, neutralized: bool) -> None:
         pit, self._lap_pit = self._lap_pit, self._pit_phase is not None
+        self._pit_now_lap += 1 if self._pit_now else 0
         self._model.on_lap(laps, ms, neutralized or pit)  # a lap with a pit stop teaches the pilot nothing
         if not (neutralized or pit or self._dirty):
             self._lap_ms = (self._lap_ms + [ms])[-5:]
@@ -278,11 +283,16 @@ class BrainProfile:
                     times.append(ms)
                     del times[:-3]
         self._ticks, self._dirty = [0, 0], False
-        if self._fuel is not None:  # fuel per lap over the session's tanks (readings are whole units)
-            self._stint = [laps, self._fuel] * 2 if self._stint is None else self._stint[:2] + [laps, self._fuel]
-            n, used = self._used[0] + self._stint[2] - self._stint[0], self._used[1] + self._stint[1] - self._fuel
-            if n >= 2 and used > 0:
-                self._per_lap = used / n
+        if self._fuel is not None:  # fuel per lap over the session's clean laps (readings are whole units)
+            # only laps driven through: a lap with a stop, a crash or a wait burns fuel standing (the tank follows the
+            # throttle, not the distance) and made the bot want a stop at every lap
+            self._best_ms = ms if neutralized or pit else min(self._best_ms or ms, ms)
+            clean = not (neutralized or pit) and ms <= SLOW_LAP * self._best_ms
+            if clean and self._fuel_lap is not None and self._fuel <= self._fuel_lap:
+                self._used = [self._used[0] + 1, self._used[1] + self._fuel_lap - self._fuel]
+                if self._used[0] >= 2 and self._used[1] > 0:
+                    self._per_lap = self._used[1] / self._used[0]
+            self._fuel_lap = self._fuel
         if self.lane["policy"] == "alternate" and laps % self.lane["every"] == 0 and self._lane is not None:
             self._alt = 1 - self._lane
 
@@ -303,7 +313,9 @@ class BrainProfile:
         """Manual one-shot, timed like the rest: "pit" = pit at the next pit entry, "lane" = change
         lane at the next changer. Dropped by `reset()` (new session, E-STOP)."""
         if what == "pit":
-            self._pit_now = True
+            if self.pit["policy"] == "off":
+                raise ValueError("pit stops are off for this bot")  # off means never
+            self._pit_now, self._pit_now_lap = True, 0
         elif what == "lane":
             self._manual = "flip"
         else:
@@ -363,9 +375,6 @@ class BrainProfile:
     def _arbiter(self, ctx: Context, value: int) -> int:
         fuel = ctx.fuel if ctx.fuel_mode else None
         self._fuel_rose = fuel is not None and self._fuel is not None and fuel > self._fuel
-        if self._fuel_rose and self._stint is not None:  # refuelled: that tank is done, a new one starts
-            self._used = [self._used[0] + self._stint[2] - self._stint[0], self._used[1] + self._stint[1] - self._stint[3]]
-            self._stint = None
         self._fuel = fuel
         if ctx.in_pit:
             self._lap_pit = True
@@ -383,7 +392,9 @@ class BrainProfile:
         lane_why = why or (None if view["changers"] else "brain.why.changers")
         pit_why = ("brain.why.fuel_mode" if not ctx.fuel_mode else "brain.why.pit_lane" if not ctx.pit_lane
                    else why or (None if view["zone"] else "brain.why.pit_zone"))
-        pit_want = self._pit_now or (self.pit["policy"] == "auto" and self._pit_due(ctx))
+        if self._pit_now and (self._pit_now_lap or 0) > PIT_NOW_LAPS:
+            self._pit_now = False  # two whole laps since it was asked and still not in: given up, not wanted at every lap
+        pit_want = self.pit["policy"] != "off" and (self._pit_now or (self.pit["policy"] == "auto" and self._pit_due(ctx)))
         target, intent = self._lane_target(ctx, view) if view else (None, None)
         if hasattr(self._model, "lane_wish"):  # the pilot's auto risk: an overtake is wanted (or asked for)
             self._model.lane_wish = bool(view) and target is not None and target != view["lane"]

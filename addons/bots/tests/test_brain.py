@@ -359,7 +359,7 @@ def test_pit_now_stops_at_the_next_pit_entry_once():
 
 
 def test_pit_request_button_is_timed_by_the_brain():
-    r = Race(brain_profile(pit={"policy": "off"}), fuel=9.0).run(lambda r: r.laps >= 1)
+    r = Race(brain_profile(pit={"policy": "auto"}), fuel=12.0).run(lambda r: r.laps >= 1)
     assert not r.visits
     r.bots.brain_request(0, "pit")
     r.run(lambda r: r.visits and "t_out" in r.visits[-1])
@@ -380,7 +380,7 @@ def test_lane_request_button_changes_lane_once():
 def test_a_pit_entry_on_one_lane_wins_over_the_lane_planner(side, flips):
     """`pit.lane`: the car gets to the pit side and stays there, even when `alternate` wants the
     other lane at the last changer before the entry (one changer on the map: no second chance)."""
-    r = Race(brain_profile({"policy": "alternate"}, {"policy": "off", "lane": side}), fuel=9.0)
+    r = Race(brain_profile({"policy": "alternate"}, {"policy": "auto", "lane": side}), fuel=12.0)
     r.geo = {**r.geo, "changers": [CHANGERS[0]]}
     r.run(lambda r: r.laps >= 1)  # on lane 0 at the line: alternate now wants lane 1
     r.bots.brain_request(0, "pit")
@@ -586,7 +586,7 @@ def test_live_params_are_refused_without_a_brain_or_a_risk():
 @pytest.mark.parametrize("side, flips", [(0, 0), (1, 1)])
 def test_the_track_map_tells_which_lane_the_pit_entry_is_taken_from(side, flips):
     """No `pit.lane` set: the map's `pit_lane_from` (an assembled plan) does the same job."""
-    r = Race(brain_profile({"policy": "alternate"}, {"policy": "off"}), fuel=9.0)
+    r = Race(brain_profile({"policy": "alternate"}, {"policy": "auto"}), fuel=12.0)
     r.geo = {**r.geo, "changers": [CHANGERS[0]], "pit_lane_from": side}
     r.run(lambda r: r.laps >= 1)
     r.bots.brain_request(0, "pit")
@@ -643,3 +643,40 @@ def test_fastest_chooses_per_stretch_and_does_not_oscillate():
     after = [f["t"] for f in r.flips][2:]
     gaps = [b - a for a, b in zip(after, after[1:])]
     assert not gaps or min(gaps) > 3.0                # no flip-flop: changes are a lap apart, not back to back
+
+
+def test_pit_stops_off_means_never():
+    """Not at an empty tank, not when asked by the button: "off" never wants the pit lane."""
+    r = Race(brain_profile(pit={"policy": "off"}), tank=0, fuel=3.0)
+    with pytest.raises(ValueError):
+        r.bots.brain_request(0, "pit")
+    r.run(lambda r: r.laps >= 6)
+    assert not r.visits and not any(q["pit"] for q in r.requests)
+    assert r.brain["intent_key"] != "brain.intent.pit" and r.brain["pit_policy"] == "off"
+
+
+def test_a_pit_now_that_misses_the_entry_is_not_chased_at_every_lap():
+    """The entry could not be taken (the request did not act): the one-shot is given up after two laps."""
+    r = Race(brain_profile(pit={"policy": "auto"}), fuel=12.0).run(lambda r: r.laps >= 1)
+    r.link.lane = lambda slot: None  # a link whose lane button does nothing
+    r.bots.brain_request(0, "pit")
+    r.run(lambda r: r.laps >= 2)
+    assert r.brain["intent_key"] == "brain.intent.pit"
+    r.run(lambda r: r.laps >= 5)
+    assert r.brain["intent_key"] != "brain.intent.pit" and not r.visits
+
+
+def test_laps_with_a_stop_do_not_inflate_the_fuel_per_lap():
+    """The tank follows the throttle, not the distance: a lap spent standing (a crash, a wait behind a car) burns
+    fuel for nothing. Counted in the fuel per lap it made `auto` want a stop at every lap with the tank half full."""
+    from racelab.bots.profiles import Context
+    p = brain.BrainProfile(pilot="target", pit={"policy": "auto"})
+    at = lambda fuel, laps: Context(now=10.0 * laps, since_cross_s=0.0, laps=laps, fuel=fuel, fuel_mode=True, pit_lane=True)  # noqa: E731
+    fuel = 15
+    for lap in range(1, 9):
+        slow = lap in (4, 6)  # two laps with a long stop: 3 units gone each
+        fuel -= 3 if slow else (lap % 2)  # else half a unit a lap
+        p.output(at(fuel, lap))
+        p.on_lap(lap, 60000 if slow else 10000, False)
+    assert p.status["fuel_per_lap"] == pytest.approx(0.5, abs=0.2)
+    assert fuel == 5 and not p._pit_due(at(fuel, 8))  # a third of a tank at half a unit a lap: no stop wanted

@@ -128,7 +128,13 @@ class BotManager:
 
     def set_profile(self, slot: int, data: dict[str, Any]) -> dict[str, Any]:
         s = self._slot(slot)
-        s.profile = profile_from_dict(data)
+        new = profile_from_dict(data)
+        self._save(s)  # a setting changed by hand must not cost the car what its bot learnt: it goes to the new one
+        s.profile = new
+        key = self._learn_key(slot)
+        doc = self.store.load(*key) if key and s.driver == "profile" else None
+        if doc and hasattr(new, "import_learned"):
+            new.import_learned(doc["profile"], saved=doc.get("saved"))
         self._kept.pop(str(slot), None)
         return s.profile.to_dict()
 
