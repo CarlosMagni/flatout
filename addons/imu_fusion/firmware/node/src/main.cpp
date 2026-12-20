@@ -1,5 +1,6 @@
 // RaceLab IMU node: MPU-6050 read at 500 Hz, the mean of 5 readings in each 100 Hz 20-byte packet
-// (addons/imu_fusion/SPEC.md §1)
+// (addons/imu_fusion/SPEC.md §1). Over ESP-NOW each packet also carries the IMU_REDUNDANCY samples before it
+// (imu_link.h): a packet lost on the radio costs nothing while one of the next ones gets through.
 // over ESP-NOW (broadcast, no pairing) and/or a BLE GATT notify characteristic.
 #include <Arduino.h>
 #include <Wire.h>
@@ -13,6 +14,7 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <espnow_ota.h>
+#include <imu_link.h>
 extern "C" void phy_bbpll_en_usb(bool en);
 #endif
 #if TRANSPORT & TR_BLE
@@ -211,13 +213,26 @@ static void transportInit() {
 #endif
 }
 
-static void transportSend(const Packet &p) {
+// redundant: with the samples before it (the cars' stream; not the bench packets of BOOT_TRACE)
+static void transportSend(const Packet &p, bool redundant = true) {
 #if TRANSPORT & TR_ESPNOW
   static const uint8_t bc[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  static iml_tx_t history;
+  uint8_t pkt[IML_MAX];
+  int len = sizeof p;
+  if (redundant) {
+    iml_sample_t s;
+    s.t_us = p.t_us;
+    memcpy(s.v, p.a, sizeof p.a);
+    memcpy(s.v + 3, p.g, sizeof p.g);
+    len = iml_pack(&history, pkt, p.node, p.seq, &s, IMU_REDUNDANCY);
+  } else {
+    memcpy(pkt, &p, sizeof p);
+  }
   // queued, returns at once; a failure is just a lost sample, 3 s of nothing but failures is a radio that will
   // not send again: restart
   static uint16_t bad;
-  if (esp_now_send(bc, (const uint8_t *)&p, sizeof p) == ESP_OK) bad = 0;
+  if (esp_now_send(bc, pkt, len) == ESP_OK) bad = 0;
   else if (++bad >= 300 && !otaBusy()) ESP.restart();
 #endif
 #if TRANSPORT & TR_BLE
@@ -301,7 +316,7 @@ void loop() {
     q.node = 8;
     q.t_us = micros();
     for (int i = 0; i < 3; i++) { q.a[i] = (int16_t)(tr[i] / 100); q.g[i] = (int16_t)(tr[3 + i] / 100); }
-    transportSend(q);
+    transportSend(q, false);
   }
 #endif
 #ifdef TEST_HANG  // bench build: 20 s after a software restart, loop() stops for 15 s: the watchdog must restart

@@ -38,9 +38,17 @@
 #define TX_POWER_QDBM 34   // WiFi TX power in 0.25 dBm (34 = 8.5 dBm): plenty for a track, saves battery
 #endif
 
+// Each ESP-NOW packet also carries this many earlier samples (0..3, 14 bytes each; imu_link.h): a lost packet costs
+// nothing while one of the next ones gets through. 0 = the 20-byte packet of before, which a hub that does not know
+// the longer ones still takes: build with -DIMU_REDUNDANCY=0 for such a hub.
+#ifndef IMU_REDUNDANCY
+#define IMU_REDUNDANCY 2
+#endif
+
 // The sensor is read at 500 Hz and each packet carries the mean of 5 readings: 100 Hz of clean raw data
 // (no aliasing of the motor and wheel vibrations, barely smoothed). The fusion filters per car from there.
 #define READ_PERIOD_US 2000     // 500 Hz
 #define READS_PER_PACKET 5      // -> 100 Hz packets
 
 static_assert(NODE_ID >= 1 && NODE_ID <= 8, "NODE_ID must be 1..8");
+static_assert(IMU_REDUNDANCY >= 0 && IMU_REDUNDANCY <= 3, "IMU_REDUNDANCY must be 0..3");

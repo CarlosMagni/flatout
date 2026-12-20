@@ -1,18 +1,32 @@
 // RaceLab hub (was the IMU receiver): ESP-NOW packets in, text lines on USB serial out, and back (SPEC §2,
 // firmware/esp32/README.md). Lines to the host, CU first:
+//   S,<hex>    the session and sequence number (4 + 4 hex digits) of the CU packet in the C line that follows:
+//              what a host that reads two hubs needs to take each packet once
 //   C,<hex>    bytes from the CU, as the CU node sent them (one radio packet per line, lowercase hex)
-//   I,...      an IMU sample of a car (SPEC §2)
-//   H,...      health, every second
+//   J,<hex>    a journal packet of the CU node, whole (cu_journal.h: the crossings it keeps until acknowledged)
+//   I,...      an IMU sample of a car (SPEC §2), each once and in order, also those a later packet brought
+//              (imu_link.h)
+//   H,...      health, every second (a listener: L,... with the same fields)
+//   Q,<node>,<packets>,<recovered>,<lost>,<rssi>   per node heard in the last second: its packets, the samples a
+//              later packet brought, those lost for good, its last signal in dBm (0: not known, the main hub)
 //   O,...      answers to update requests (below), #... comments
 // Lines from the host:
 //   C,<hex>    1..240 bytes for the CU (node 0), sent as one CU packet: whole frames per line, never half of one
+//   J,<hex>    an ack packet for the CU node's journal, sent as it is
 //   O,...      update relay (otaCommand)
+//
+// Built with -DHUB_LISTENER (pio run -e listener) this is a second hub that only listens: placed elsewhere around
+// the track, it gives the host what the main hub missed. It never transmits (no ESP-NOW, no acknowledgement: the
+// radio is in promiscuous mode and only reads), prints the same lines except H (L instead: a RaceLab that does not
+// know listeners never takes one for the hub) and takes no line from the host.
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <espnow_ota.h>  // OTA_MAGIC and the reply layout: the hub relays updates to the nodes (firmware/esp32/README.md)
 #include <cu_link.h>     // the CU packets: the hub relays the CU's serial line (firmware/esp32/README.md, "The CU node")
+#include <cu_journal.h>  // the CU node's journal packets, relayed whole both ways
+#include <imu_link.h>    // the cars' packets: each also carries the samples before it
 #include <hal/usb_serial_jtag_ll.h>
 
 // The C3's USB serial (Arduino's HWCDC) arms its send interrupt only while it believes a host is there, and that
@@ -62,30 +76,47 @@ static volatile int ota_reply_len = 0;
 // CU -> host: the CU node's packets, one line each, written before any IMU line. Same single-producer ring as the
 // IMU one; if full (loop() held up), the packet is lost and RaceLab resends on silence.
 struct CuMsg {
+  char kind;  // 'C': serial bytes (with their packet's session and seq), 'J': a journal packet, whole
   uint8_t n;
-  uint8_t d[CUL_MAX];
+  uint16_t session, seq;
+  uint8_t d[250];
 };
 static const int CU_Q = 16;
 static CuMsg cu_q[CU_Q];
 static volatile uint32_t cu_head = 0, cu_tail = 0;
 static cul_rx_t from_cu;  // drops the CU node's radio retries
 static cul_tx_t to_cu;    // our own session and sequence to the CU node
+static iml_rx_t imu_rx[9];  // per car: the last sample printed
+// per node, since the last Q line: packets heard, samples brought by a later packet, samples lost, last signal
+static volatile uint16_t q_rx[9], q_rec[9], q_lost[9];
+static volatile int8_t q_rssi[9];
 
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  const uint8_t *mac = info->src_addr;
-#else
-static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
+// A packet of the radio network, from the device `mac` (rssi: 0 = not known).
+static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi) {
+  if (len > 0 && (data[0] == CUL_MAGIC || data[0] == CUJ_MAGIC)) {  // from the CU node
+#ifdef HUB_LISTENER  // which also hears the hub's own packets to the CU node: only the node's, known by its hello
+    if (!node_known[0] || memcmp(mac, node_mac[0], 6)) return;
 #endif
-  if (len > 0 && data[0] == CUL_MAGIC) {  // the CU's serial bytes
-    int n = cul_take(&from_cu, data, len);
-    if (n <= 0) return;  // a radio retry
+    CuMsg &m = cu_q[cu_head % CU_Q];
+    int n = len;
+    if (data[0] == CUL_MAGIC) {  // the CU's serial bytes
+      n = cul_take(&from_cu, data, len);
+      if (n <= 0) return;  // a radio retry
+      data += CUL_HDR;
+    } else if (len < CUJ_HDR || len > (int)sizeof m.d || data[1] != CUJ_JOURNAL) {
+      return;
+    }
     memcpy(node_mac[0], mac, 6);
     node_known[0] = true;
     node_seen[0] = millis();
+    q_rx[0] = q_rx[0] + 1;
+    q_rssi[0] = (int8_t)rssi;
     if (cu_head - cu_tail >= CU_Q) return;
-    cu_q[cu_head % CU_Q].n = (uint8_t)n;
-    memcpy(cu_q[cu_head % CU_Q].d, data + CUL_HDR, n);
+    m.kind = n == len ? 'J' : 'C';
+    m.n = (uint8_t)n;
+    m.session = from_cu.session;
+    m.seq = from_cu.seq;
+    memcpy(m.d, data, n);
     cu_head = cu_head + 1;
     return;
   }
@@ -111,14 +142,51 @@ static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
     }
     return;
   }
-  if (len != sizeof(Packet) || data[0] != 0xA5 || data[1] < 1 || data[1] > 8) return;
-  memcpy(node_mac[data[1]], mac, 6);
-  node_known[data[1]] = true;
-  node_seen[data[1]] = millis();
-  if (head - tail >= RING) return;
-  memcpy(&ring[head % RING], data, sizeof(Packet));
-  head = head + 1;
+  // a car's samples: this packet's, and before it those of the packets missed that it still carries (imu_link.h)
+  iml_out_t out[IML_MAX_K + 1];
+  int lost, k = iml_unpack(imu_rx, data, len, out, &lost);
+  if (k < 0) return;
+  const int node = data[1] & 15;
+  memcpy(node_mac[node], mac, 6);
+  node_known[node] = true;
+  node_seen[node] = millis();
+  q_rx[node] = q_rx[node] + 1;
+  q_lost[node] = q_lost[node] + lost;
+  q_rssi[node] = (int8_t)rssi;
+  if (k > 1) q_rec[node] = q_rec[node] + (k - 1);
+  for (int i = 0; i < k && head - tail < RING; i++) {
+    Packet &p = ring[head % RING];
+    p.magic = 0xA5;
+    p.node = out[i].node;
+    p.seq = out[i].seq;
+    p.t_us = out[i].s.t_us;
+    memcpy(p.a, out[i].s.v, sizeof p.a);
+    memcpy(p.g, out[i].s.v + 3, sizeof p.g);
+    head = head + 1;
+  }
 }
+
+#ifdef HUB_LISTENER
+// Every management frame on the channel (the neighbours' beacons too): ESP-NOW's are vendor action frames. 24
+// bytes of 802.11 header (the sender's address at 10), category 127, Espressif's OUI, 4 random bytes, then one
+// vendor element: 221, its length, the OUI again, type 4, version, and the ESP-NOW payload (length - 5 bytes).
+static void onSniff(void *buf, wifi_promiscuous_pkt_type_t type) {
+  if (type != WIFI_PKT_MGMT) return;
+  const wifi_promiscuous_pkt_t *pkt = (const wifi_promiscuous_pkt_t *)buf;
+  const uint8_t *f = pkt->payload;
+  static const uint8_t oui[3] = {0x18, 0xFE, 0x34};
+  const int len = pkt->rx_ctrl.sig_len;
+  if (len < 39 || f[0] != 0xD0 || f[24] != 127 || memcmp(f + 25, oui, 3) || f[32] != 221 || f[33] < 5
+      || memcmp(f + 34, oui, 3) || f[37] != 4 || 39 + f[33] - 5 > len) return;
+  onPacket(f + 10, f + 39, f[33] - 5, pkt->rx_ctrl.rssi);
+}
+#elif ESP_ARDUINO_VERSION_MAJOR >= 3
+static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  onPacket(info->src_addr, data, len, info->rx_ctrl ? info->rx_ctrl->rssi : 0);
+}
+#else
+static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { onPacket(mac, data, len, 0); }
+#endif
 
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
 
@@ -140,13 +208,15 @@ static void addPeer(const uint8_t *mac) {
 // USB buffer (the host is not reading) is dropped, not cut (a cut line would also swallow the start of the next
 // one) and not kept (it would reach the host stale); RaceLab resends on silence.
 static void flushCu() {
-  static char line[2 + 2 * CUL_MAX + 1];
+  static char line[11 + 2 + 2 * sizeof(CuMsg::d) + 1];
   while (cu_tail != cu_head) {
     const CuMsg &m = cu_q[cu_tail % CU_Q];
-    line[0] = 'C';
-    line[1] = ',';
-    cul_hex(m.d, m.n, line + 2);
-    int k = 2 + 2 * m.n;
+    // S and C together or not at all: a C line never goes with another packet's numbers
+    int k = m.kind == 'C' ? snprintf(line, 12, "S,%04x%04x\n", m.session, m.seq) : 0;
+    line[k++] = m.kind;
+    line[k++] = ',';
+    cul_hex(m.d, m.n, line + k);
+    k += 2 * m.n;
     line[k++] = '\n';
     if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);
     cu_tail = cu_tail + 1;
@@ -182,6 +252,14 @@ static void cuCommand(const char *hex) {
 #else
   (void)e;
 #endif
+}
+
+// Host -> CU node: "J,<hex>", an ack packet for the node's journal (cu_journal.h), sent as it is.
+static void journalCommand(const char *hex) {
+  uint8_t pkt[CUJ_ACK_LEN];
+  if (cul_unhex(hex, pkt, sizeof pkt) != CUJ_ACK_LEN || pkt[0] != CUJ_MAGIC || pkt[1] != CUJ_ACK || !node_known[0]) return;
+  addPeer(node_mac[0]);
+  esp_now_send(node_mac[0], pkt, sizeof pkt);
 }
 
 // Host -> hub: "O,<node>,<hex packet>" sends an update packet to that node and waits for its answer:
@@ -251,11 +329,20 @@ static void readHost() {
     if (c == '\r') continue;
     if (c == '\n') {
       line[n] = 0;
+#ifdef HUB_LISTENER  // receive only: nothing a host says makes it transmit
+      static uint32_t told;
+      if (n > 0 && millis() - told >= 1000) {
+        told = millis();
+        Serial.println("#listener: receive only, no line is taken");
+      }
+#else
       if (!cut && n > 2 && line[1] == ',') {
         if (line[0] == 'C') cuCommand(line + 2);
+        else if (line[0] == 'J') journalCommand(line + 2);
         else if (line[0] == 'T') txCommand(line + 2);
         else if (line[0] == 'O') otaCommand(line);
       }
+#endif
       n = 0;
       cut = false;
     } else if (n < (int)sizeof line - 1) {
@@ -280,11 +367,24 @@ void setup() {
   esp_wifi_set_max_tx_power(HUB_TX_QDBM);  // never full power: C3 SuperMini boards transmit badly at 20 dBm (seen
                                            // 2026-12-19: a hub at the default 20 dBm was heard by nobody)
   esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
+#ifdef HUB_LISTENER
+  // No ESP-NOW at all: nothing here can send. Promiscuous mode hands over the frames addressed to others (the CU
+  // node's unicast replies to the main hub) without acknowledging them: the radio only acknowledges its own.
+  const wifi_promiscuous_filter_t only_mgmt = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+  esp_wifi_set_promiscuous_filter(&only_mgmt);
+  esp_wifi_set_promiscuous_rx_cb(onSniff);
+  esp_wifi_set_promiscuous(true);
+  esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  Serial.printf("#racelab-imu receiver, channel %d, 921600 baud, listener\n", WIFI_CHANNEL);
+  return;
+#endif
   if (esp_now_init() != ESP_OK) {
     Serial.println("#esp-now init failed");
     return;
   }
+#ifndef HUB_LISTENER
   esp_now_register_recv_cb(onRecv);
+#endif
 #ifdef HUB_DEBUG
   esp_now_register_send_cb(onSent);
 #endif
@@ -323,8 +423,17 @@ void loop() {
   }
   if (millis() - tH >= 1000) {
     tH += 1000;
+#ifdef HUB_LISTENER
+    Serial.printf("L,%lu,%lu,%lu\n", (unsigned long)micros(), (unsigned long)n, (unsigned long)lost);
+#else
     Serial.printf("H,%lu,%lu,%lu\n", (unsigned long)micros(), (unsigned long)n, (unsigned long)lost);
+#endif
     n = lost = 0;
+    for (int i = 0; i <= 8; i++) {
+      if (!q_rx[i]) continue;
+      Serial.printf("Q,%d,%u,%u,%u,%d\n", i, q_rx[i], q_rec[i], q_lost[i], q_rssi[i]);
+      q_rx[i] = q_rec[i] = q_lost[i] = 0;
+    }
   }
   usbKick();  // the IMU lines and anything printed above
   delay(1);

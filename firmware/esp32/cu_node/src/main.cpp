@@ -4,6 +4,11 @@
 // Bytes from the CU go to the hub as they come, one packet per burst (cu_link.h); bytes from the hub go to the CU
 // in order. Node 0 of the radio network, updated over the radio (espnow_ota).
 //
+// Next to the bridge, the journal (cu_journal.h, docs/superpowers/specs/2026-12-20-radio-transport-design.md): every
+// crossing the CU reports is kept here until the host acknowledges it, and while the hub is silent the node polls
+// the CU itself, so a radio fade of any length loses no lap. Only for a host that acknowledges (a RaceLab that
+// knows the journal): for any other, this node is the plain bridge it was.
+//
 // Phase 1. TODO phase 2 (design, "Channel"): the hub's beacon and the channel scan instead of the fixed channel,
 // the faster ESP-NOW PHY rate, the switch to 115200 baud with the CU firmware.
 #include <Arduino.h>
@@ -13,6 +18,7 @@
 #include <driver/gpio.h>
 #include <espnow_ota.h>
 #include <cu_link.h>
+#include <cu_journal.h>
 
 #ifndef CU_RX_PIN
 #define CU_RX_PIN 3   // from the CU's TX (PA2, open drain): through a Schottky diode, cathode to the CU; pull-up here
@@ -48,6 +54,13 @@ static volatile uint32_t hub_ms;  // millis() of its last packet
 
 static cul_tx_t to_hub;
 
+// The journal: loop()'s own. The radio callback only leaves it the host's last ack (ack_buf) and counts the hub's
+// packets (hub_pkts).
+static cuj_t journal;
+static uint8_t ack_buf[CUJ_ACK_LEN];
+static volatile bool ack_new;
+static volatile uint32_t hub_pkts;
+
 #ifdef CU_DEBUG  // bench build: once a second on the USB console, what went each way (README "The CU node")
 static volatile uint32_t dbg_hub_pkts, dbg_hub_bytes, dbg_rx_any, dbg_rx_magic;
 static uint32_t dbg_to_cu, dbg_from_cu, dbg_sent;
@@ -59,11 +72,22 @@ static void cuPacket(const uint8_t *mac, const uint8_t *data, int len) {
   dbg_rx_magic = len > 0 ? data[0] | (uint32_t)len << 8 : 0;
 #endif
   if (otaOnRecv(mac, data, len)) return;
+  if (len == CUJ_ACK_LEN && data[0] == CUJ_MAGIC && data[1] == CUJ_ACK) {  // the host's ack of the journal
+    memcpy(hub_mac, mac, 6);
+    hub_known = true;
+    hub_ms = millis();
+    hub_pkts = hub_pkts + 1;
+    memcpy(ack_buf, data, CUJ_ACK_LEN);  // the latest wins: acks are cumulative
+    ack_new = true;
+    return;
+  }
   int n = cul_take(&from_hub, data, len);
   if (n < 0) return;  // not a CU packet (a car's), or a radio retry
   memcpy(hub_mac, mac, 6);  // the latest wins: a swapped hub is followed
   hub_known = true;
   hub_ms = millis();
+  hub_pkts = hub_pkts + 1;
+  cuj_to_cu(&journal, data + CUL_HDR, n);  // an update frame: no polls of our own (it only clears one flag)
 #ifdef CU_DEBUG
   dbg_hub_pkts = dbg_hub_pkts + 1;
   dbg_hub_bytes = dbg_hub_bytes + n;
@@ -79,8 +103,8 @@ static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len
 static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { cuPacket(mac, data, len); }
 #endif
 
-static void sendToHub(const uint8_t *data, int n) {
-  uint8_t mac[6], pkt[CUL_HDR + CUL_MAX];
+static void sendToHub(const uint8_t *pkt, int len) {
+  uint8_t mac[6];
   memcpy(mac, hub_mac, 6);
   if (!esp_now_is_peer_exist(mac)) {
     esp_now_peer_info_t p = {};
@@ -89,7 +113,7 @@ static void sendToHub(const uint8_t *data, int n) {
     p.ifidx = WIFI_IF_STA;
     esp_now_add_peer(&p);
   }
-  esp_now_send(mac, pkt, cul_pack(&to_hub, pkt, data, n));  // unicast: acknowledged, retried by the radio
+  esp_now_send(mac, pkt, len);  // unicast: acknowledged, retried by the radio
 }
 
 void setup() {
@@ -117,6 +141,7 @@ void setup() {
   otaInit(RL_ROLE, getId, setId);
   do to_hub.session = (uint16_t)esp_random();  // random once the radio runs; a restart is a new session for the hub
   while (to_hub.session == 0);
+  cuj_init(&journal, (uint16_t)esp_random());
   Serial.printf("#racelab cu node, channel %d, CU port %d baud\n", WIFI_CHANNEL, CU_BAUD);
 }
 
@@ -126,10 +151,28 @@ void loop() {
   // Hub -> CU, in order, never blocking: only what the UART's FIFO takes now. A hub silent for 1 s is gone: what
   // it sent and the CU has not had is dropped, nothing of our own is ever sent, and the CU's own C-table expiry
   // hands the cars back to their controllers (design: link lost = today's safety).
+  // The journal's side of the line: while the hub is silent (and a host that acknowledges was heard in the last
+  // two minutes), a poll of our own every 100 ms; its reply is ours (the crossing into the journal, the status
+  // kept), not the hub's, and nothing else goes to the CU until it has ended (auto_wait, 50 ms at most).
+  static bool auto_wait;
+  static uint32_t pkts_seen;
+  const uint32_t now = millis();
+  if (ack_new) {
+    uint8_t a[CUJ_ACK_LEN];
+    ack_new = false;  // first: an ack that comes during the copy is taken at the next turn
+    memcpy(a, ack_buf, sizeof a);
+    cuj_on_ack(&journal, a, sizeof a, now);
+  }
+  if (hub_pkts != pkts_seen) {
+    pkts_seen = hub_pkts;
+    cuj_hub_heard(&journal);  // the path is back: what waits in the journal goes now
+  }
+  if (auto_wait && now - journal.poll_ms >= CUJ_POLL_WAIT_MS) auto_wait = false;
+
   uint32_t h = head;  // first: a packet the callback adds from here on is fresh (hub_ms too), never dropped
   if (millis() - hub_ms > HUB_SILENT_MS) tail = h;
   uint32_t t = tail;
-  if (h != t) {
+  if (h != t && !auto_wait) {
     uint32_t n = h - t, at = t % RING, room = Serial1.availableForWrite();
     if (n > RING - at) n = RING - at;  // up to the end of the ring, the rest next time
     if (n > room) n = room;
@@ -148,18 +191,35 @@ void loop() {
   if (k > CUL_MAX - bn) k = CUL_MAX - bn;
   if (k > 0) {
     int r = Serial1.read(batch + bn, k);
-    bn += r;
-    last_us = micros();
+    const bool ours = auto_wait;  // the reply to our own poll: read by the journal, not sent to the hub
+    for (int i = 0; i < r; i++)
+      if (cuj_sniff(&journal, batch[bn + i], now) != CUJ_NONE) auto_wait = false;
+    if (!ours) {
+      bn += r;
+      last_us = micros();
+    }
 #ifdef CU_DEBUG
     dbg_from_cu += r;
 #endif
   }
   if (cul_flush_due(bn, micros(), last_us)) {
-    if (hub_known) sendToHub(batch, bn);
+    uint8_t pkt[CUL_HDR + CUL_MAX];
+    if (hub_known) sendToHub(pkt, cul_pack(&to_hub, pkt, batch, bn));
 #ifdef CU_DEBUG
     if (hub_known) dbg_sent += bn;
 #endif
     bn = 0;
+  }
+  // our own poll: the line idle both ways (nothing of the hub's waiting, no reply half read)
+  if (cuj_poll_due(&journal, now, hub_ms) && !auto_wait && head == tail && bn == 0 && Serial1.availableForWrite() >= 3) {
+    Serial1.write((const uint8_t *)"\"?$", 3);
+    journal.poll_ms = now;
+    auto_wait = true;
+  }
+  // the journal to the host: new crossings at once, unacknowledged ones again (cuj_send_due)
+  if (hub_known && cuj_send_due(&journal, now)) {
+    uint8_t pkt[CUJ_PACKET_MAX];
+    sendToHub(pkt, cuj_pack(&journal, pkt, now));
   }
 #ifdef CU_DEBUG
   static uint32_t dbg_at;

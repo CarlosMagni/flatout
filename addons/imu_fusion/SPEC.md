@@ -13,11 +13,16 @@ vibrations, barely smoothed. The filtering that depends on the car is the add-on
 | offset | type | field |
 |---|---|---|
 | 0 | u8 | magic `0xA5` |
-| 1 | u8 | node id (1..8, set in the node's firmware) |
+| 1 | u8 | low half: node id (1..8, set in the node's firmware); high half: k, how many earlier samples follow the 20 bytes (0..3; 0 = the packet of before) |
 | 2 | u16 | sequence number (wraps) |
 | 4 | u32 | node time, µs (wraps); starts from a random value at each boot, so a reboot is a jump no clock mistakes for late packets |
 | 8 | i16 x3 | accelerometer x, y, z, raw MPU-6050 counts, range ±4 g (8192 LSB/g) |
 | 14 | i16 x3 | gyro x, y, z, raw counts, range ±500 °/s (65.5 LSB/°/s) |
+
+Then, over ESP-NOW only, k times 14 bytes, newest first: the samples of the k packets before this one
+(`IMU_REDUNDANCY`, 2 by default): `u16` how long before this packet's node time (µs), then the same 6 values. A
+packet lost on the radio costs nothing while one of the next k gets through: the receiver prints every sample
+once, in order (`firmware/esp32/lib/imu_link/imu_link.h`; why: docs/superpowers/specs/2026-12-20-radio-transport-design.md).
 
 Axes on the car: x forward, y left, z up (the node firmware remaps the chip's axes with a
 compile-time setting; the add-on can flip signs per node).
@@ -30,7 +35,8 @@ Bluetooth directly (no receiver):
 
 ## 2. Receiver -> computer (USB serial, 921600 baud, text lines)
 
-- `I,<id>,<seq>,<t_us>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>` once per received packet (same raw values);
+- `I,<id>,<seq>,<t_us>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>` once per sample (same raw values), in order: a received
+  packet's own, and before it those of the lost packets that it still carries;
 - `H,<receiver_t_us>,<packets_last_s>,<lost_last_s>` once a second;
 - `#...` for comments (boot banner, errors). Unknown lines are ignored.
 
