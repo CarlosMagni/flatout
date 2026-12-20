@@ -162,6 +162,8 @@ class CuSource(_Base):
         else:
             self.clock.observe(cu_ts / 1000.0, arrival, p.cu_clock_window_s)
             t = self.clock.to_local(cu_ts / 1000.0, p.fix_delay_s)
+            if t < arrival - 2.0:  # the CU's clock went back (it restarts with each session): its old offset no longer holds
+                t = arrival - p.fix_delay_s
         self.hub.emit(Measurement(slot, t, "sector", cu_sector - 1, p.fix_sigma_m, self.name, arrival))
 
 
