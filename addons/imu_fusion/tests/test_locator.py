@@ -220,3 +220,45 @@ def test_the_cu_clock_restart_of_a_new_session_does_not_misplace_the_crossings(w
     assert placed(True) == pytest.approx(want, abs=0.06)
     late = placed(False)  # not told: the first is taken for a crossing heard late, the second shows the restart
     assert late[1:] == pytest.approx(want[1:], abs=0.06) and late[0] < want[0] - 10
+
+
+def test_the_lane_is_told_by_the_radius_of_a_whole_curve_pass_and_a_narrowing_forces_it(world):
+    """Sample by sample a_y / w² is too noisy for the 5 cm between the lanes; summed over one pass of a curve it is
+    the radius driven. One clear pass says the lane (a car may have changed at the changer before it); the car's
+    own offset (its sensor is not on the guide) comes from a left and a right curve; a merge puts it on one lane."""
+    hub = hub_for(world)
+    run(hub, world, lane=1, T=8.0)
+    car, tm = hub.cars[0], hub.tm
+    assert car.lane_known and car.lane == 1
+    k = 1 / 0.3
+    rc, w = 1 / k, 4.0
+
+    def curve(radius, left=True, n=40):
+        car._pass = [0.0, 0.0, 0, 0, 0.0]
+        tm_kap, tm.kap = tm.kap, lambda lane, s: (k if left else -k, 0.0)  # the map: a curve of radius rc here
+        try:
+            for _ in range(n):
+                car._pass_vote(w if left else -w, w * w * radius)
+            car._pass_vote(0.0, 0.0)  # out of the curve: the pass is judged
+        finally:
+            tm.kap = tm_kap
+
+    curve(rc - tm.off)  # inner line of a left curve: the left lane, said by this one pass
+    assert car.lane_known and car.lane == 0
+    curve(rc - tm.off, left=False)  # inner line of a right curve: the right lane
+    assert car.lane == 1
+    llr = car.llr
+    curve(rc + tm.off, n=10)  # too short a pass says nothing
+    assert car.llr == llr
+    # a sensor 3 cm off the guide: every radius reads 3 cm long; a left and a right pass on one lane tell it
+    car.r_off, car._r_seen = None, {}
+    for _ in range(14):
+        curve(rc - tm.off + 0.03)
+        curve(rc + tm.off + 0.03, left=False)
+    assert car.r_off == pytest.approx(0.03, abs=0.005) and car.lane == 0
+    tm.merges = [(1.0, 1, 0)]  # a narrowing at 1 m
+    car._vote(1, 6.0)
+    car.x[0], car.t = 0.9, 100.0
+    car._predict(0.1, 100.1)  # ... driven through
+    assert car.x[0] > 1.0 and car.lane == 0
+    tm.merges = []

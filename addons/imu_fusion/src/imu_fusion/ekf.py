@@ -49,6 +49,9 @@ class Car:
         # the last yaw rates and lateral accelerations (time, value): the lane vote reads both at the same instant
         self._gh: deque = deque(maxlen=16)
         self._ah: deque = deque(maxlen=16)
+        self._pass = [0.0, 0.0, 0, 0, 0.0]  # the curve being passed: sum |a_y|, sum w², samples, lefts - rights, its curvature
+        self._r_seen: dict[bool, float] = {}  # the last radius measured in a left (True) / right curve
+        self.r_off: float | None = None  # this car's radius offset (m): its sensor is not on the guide
         self.shake = 1.0  # the acceleration's fast noise (m/s²): under still_vib_ms2 the car is not moving
         # in its rhythm: the lap before this one was driven through with no crash, no put-back, the locator never lost.
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
@@ -157,6 +160,9 @@ class Car:
         for i, (c, _) in enumerate(self.tm.changers):
             if (c - s0) % L <= (self.x[0] - s0) % L < L / 2 and (c - s0) % L > 0:
                 self._changer_pass(i, t)
+        for c, _a, b in self.tm.merges:  # a narrowing: whatever lane it was on, it is on that one now
+            if (c - s0) % L <= (self.x[0] - s0) % L < L / 2 and (c - s0) % L > 0:
+                self._vote(b, p.lane_vote_merge)
 
     def _update(self, name: str, y: float, H: list[float], R: float, gate: float | None = None) -> bool:
         """Scalar measurement in plain floats (3x3 through numpy costs more than it saves)."""
@@ -181,7 +187,7 @@ class Car:
 
     # ------------------------------------------------------------------ history: late measurements
     _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "off_t", "imu_t", "abs_t", "_imu_dt", "_g",
-             "fixes", "imu_n", "_bot", "lap_s", "blind", "silent_t", "rhythm", "_jumps")
+             "fixes", "imu_n", "_bot", "lap_s", "blind", "silent_t", "rhythm", "_jumps", "r_off")
 
     def _snapshot(self):
         mo, pr = self.motor, self.profile
@@ -333,7 +339,7 @@ class Car:
                 self._ah.append((m.t, m.value))
             if self.located and self._gh:
                 t = min(m.t, self._gh[-1][0])  # the two filters have different delays: the older of the two times
-                self._radius_vote(self._imu_dt, self._at(self._gh, t) - self.x[2], self._at(self._ah, t))
+                self._pass_vote(self._at(self._gh, t) - self.x[2], self._at(self._ah, t))
                 self.profile.learn(self.x[0], self.x[1])
         elif not self.locked and k != "pos":
             pass
@@ -383,7 +389,7 @@ class Car:
     def _v_ref(self):
         """The speed model's speed for the locator: the motor model's for a bot, the lap profile (per bin) for a human."""
         if self.throttle is not None:
-            return self.motor.v if self._bot else None
+            return (self.motor.v if self._bot else None) if self.p.pf_bot_model else None
         return np.asarray(self.profile.v) if self.rhythm else None
 
     @property
@@ -462,6 +468,32 @@ class Car:
         self.off_impact = False
         self.abs_t, self.fixes = tc, self.fixes + 1
         return gated
+
+    def _pass_vote(self, w: float, ay: float) -> None:
+        """The lane from one whole pass of a curve: sum |a_y| / sum w² is the radius driven (sample by sample the
+        ratio is far too noisy for the 5 cm between the lanes' lines). Voted when the pass ends."""
+        p, a = self.p, self._pass
+        if abs(w) >= p.lane_pass_omega:
+            k = self.tm.kap(None, self.x[0])[0]  # the tightest the map shows along the pass: its curve, not its edges
+            a[0], a[1], a[2], a[3] = a[0] + abs(ay), a[1] + w * w, a[2] + 1, a[3] + (1 if w > 0 else -1)
+            a[4] = k if abs(k) > abs(a[4]) else a[4]
+            return
+        self._pass = [0.0, 0.0, 0, 0, 0.0]
+        if a[2] < p.lane_pass_min or abs(a[3]) < 0.9 * a[2]:
+            return
+        left, r, kap = a[3] > 0, a[0] / a[1], a[4]
+        if abs(kap) < 1.0 or (kap > 0) != left or self.tm.off <= 0:
+            return  # the map has no such curve where the car is believed to be: not the moment to judge a lane
+        rc = 1.0 / abs(kap)
+        self._r_seen[left] = r - rc
+        if len(self._r_seen) == 2:  # inner + outer average to the centre line: what is left is the car's own offset
+            off = (self._r_seen[True] + self._r_seen[False]) / 2
+            # by small steps: the two passes may have been on different lanes (a changer between them)
+            self.r_off = max(-0.06, min(0.06, (self.r_off or 0.0) + 0.2 * (off - (self.r_off or 0.0))))
+        d = (r - rc - (self.r_off or 0.0)) / self.tm.off  # +1 = the outer lane's line, -1 = the inner one's
+        ev = max(-1.5, min(1.5, d)) * (1 if left else -1)  # outer on a left curve = the right lane = lane 1
+        m = p.lane_llr_max
+        self.llr = max(-m, min(m, p.lane_pass_keep * self.llr + p.lane_vote_pass * ev))
 
     def _radius_vote(self, dt: float, w: float, ay: float) -> None:
         """a_y / w^2 = the radius of the line the car is on: compare with each lane's radius."""

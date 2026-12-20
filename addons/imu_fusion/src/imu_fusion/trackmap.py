@@ -23,6 +23,9 @@ class TrackMap:
         self.off = off
         self.sectors = [((u - self.finish) % 1.0) * self.L for u in geometry.get("sectors") or []]
         moves = geometry.get("changer_moves") or []
+        # a narrowing: at `s` a car on lane `a` is moved to lane `b`, whatever it wants
+        self.merges = [(((m["at"] - self.finish) % 1.0) * self.L, int(m["from_lane"]), int(m["to_lane"]))
+                       for m in geometry.get("merges") or [] if isinstance(m, dict) and {"at", "from_lane", "to_lane"} <= set(m)]
         self.changers = [(((u - self.finish) % 1.0) * self.L, moves[i] if i < len(moves) else "both")
                          for i, u in enumerate(geometry.get("changers") or [])]
 

@@ -17,8 +17,8 @@ It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, 
 | a human car (no throttle known) | speed between fixes: its own lap-time profile along s, rescaled at each fix (and refined by the IMU when there is one) |
 | IMU samples | where the car is, from the curves it takes: a particle filter on (s, v) per car (`locator.py`), each hypothesis moved by the forward accel and weighted by the yaw rate against v·κ(s) (κ from `racelab.bots.profiles.curvature`). It finds a car with no crossing at all, and again after a crash; two possible places = a low `conf` |
 | camera (`POST /camera`) | absolute fix (+ speed, lane) |
-| lane | log-odds votes: IMU curve radius (a_y/ω² against each lane's radius), camera lane, and a bot's lane request at a changer (the map's `changer_moves`); the published lane flips only past a hysteresis |
-| `off` | an impact (|a| over a threshold), or no IMU sample for `off_silence_s`: the node is powered by the rails, so a silent IMU car has no power. It stands where it stopped (it is not driven on by a speed model) until its samples are back; then it is looked for around there, and anywhere |
+| lane | log-odds votes: the radius of each whole pass of a curve (Σ|a_y| / Σω² over the pass, against the two lanes' radii there, less the car's own offset learnt from a left and a right curve), a narrowing of the map (`merges`: every car ends on one lane), camera lane, a bot's lane request at a changer; the published lane flips only past a hysteresis |
+| `off` | no IMU sample for `off_silence_s` (a jolt alone is not an off: 5 in 6 are no crash; `impact_hold_s` > 0 brings it back): the node is powered by the rails, so a silent IMU car has no power. It stands where it stopped (it is not driven on by a speed model) until its samples are back; then it is looked for around there, and anywhere |
 
 Time is one clock: every record carries its capture time, source clocks (IMU node, CU `cu_ts`) are learnt automatically, late
 data is replayed or applied with its own sigma inflated, a source's accuracy and a camera's lag / bias are learnt from the CU's
@@ -32,7 +32,8 @@ the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with
 `overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample
 and no fix for `lost_laps` laps is dropped from the positions. A car seen crossing the line while its node was
 silent (worn braids: the node keeps restarting while the car drives) is driven on the speed model through its
-silences, until it does a whole lap with its node alive.
+silences, until it does a whole lap with its node alive. The `conf` of a silent car's place falls to 0 over
+`silent_forget_s`: by then it was picked up or moved, and no bot should wait behind it.
 
 ## Install and run
 

@@ -59,6 +59,8 @@ class Params:
     pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
     pf_accel_sigma: float = 2.0       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
     pf_model_tau_s: float = 0.3       # the speed is pulled to the speed model's (lap profile / motor) with this time constant; 0 = no pull
+    pf_bot_model: int = 0             # 1 = a bot's speed is pulled to the motor model's (its throttle is known). Off: on
+                                      # the real cars it put the bots half a metre off at the line (a linear motor they are not)
     pf_lost_fit: float = 0.1          # the gyro fits no hypothesis any more (mean likelihood under this ...
     pf_lost_s: float = 0.15           # ... averaged over this long): ...
     pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)
@@ -90,6 +92,15 @@ class Params:
     lane_tau_s: float = 0.3
     lane_min_curve_s: float = 0.2
     lane_vote_rate: float = 3.0       # IMU radius vote: log-odds per second of curve at full evidence
+    # ... for a car with a locator, per pass of a curve instead (the per-sample ratio is too noisy to tell 5 cm):
+    # sum |a_y| / sum w² over the pass = the radius driven, against the two lanes' radii there, less the car's own
+    # offset (its sensor is not on the guide: learnt from a left and a right curve, whose mean is the centre's)
+    lane_pass_omega: float = 2.6      # rad/s (150 deg/s): the pass is the stretch turning faster than this ...
+    lane_pass_min: int = 25           # ... of at least this many samples
+    lane_vote_pass: float = 5.0       # log-odds per pass at one lane offset of evidence ...
+    lane_pass_keep: float = 0.3       # ... added to this share of what was believed before (a car may have changed lane
+                                      # at the changer before the curve: one clear pass must be able to say so)
+    lane_vote_merge: float = 6.0      # log-odds set by a merge (a narrowing puts every car on one lane)
     lane_vote_changer: float = 4.0    # log-odds set by a bot's lane change at a changer
     lane_vote_camera: float = 6.0     # log-odds set by a camera lane
     lane_vote_cu: float = 6.0         # log-odds set by the CU's finish-line sensor (our hw8 firmware: `cu_lane`)

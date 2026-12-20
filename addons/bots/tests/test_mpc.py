@@ -94,3 +94,35 @@ def test_an_off_at_a_speed_drivers_hold_there_teaches_nothing():
     drive(q, 1)
     q.import_learned({"held_at": [[u, round(0.9 * ref, 3)]]})
     assert q._held == {0: round(0.9 * ref, 3)}
+
+
+def test_a_switch_piece_is_never_crawled_over_and_a_stall_on_it_is_not_a_crash():
+    """Switch pieces (lane changers, narrowings, pit entries) have a dead spot: a car that crawls onto one coasts
+    to a stop there, powerless. The plan carries at least `switch_speed` over them (braking before is fine), and an
+    "off" at a crawl on one is a stall to push, not a crash that costs the corner its grip."""
+    import copy
+
+    geo = copy.deepcopy(GEO)
+    p = MPCProfile(a_lat=10, switch_speed=1.0)
+    at = lambda s, v, off=False, t=0.0: Context(now=t, since_cross_s=None, laps=0, geometry=geo,  # noqa: E731
+                                                 pos={"s": s, "lane": 0, "v": v, "off": off, "age_ms": 0})
+    p.output(at(0.0, 1.0))
+    n, fin = len(p._near), p._geo["finish"]
+    i = next(k for k in range(n) if p._near[k] >= 0 and p._near[(k + 12) % n] >= 0)  # well inside a corner
+    u = (i + 6) / n
+    geo["changers"] = [u]  # a changer in the middle of that corner
+    s = (u - fin - 0.3 / p._geo["length"]) % 1.0  # 0.3 m before it, rolling at a crawl
+    outs = []
+    for k in range(8):
+        outs.append(p.output(at(s, 0.4, t=1.0 + 0.05 * k)))
+    assert max(outs) >= 5  # it adds throttle to get over, though the corner alone would let it coast
+    q = MPCProfile(a_lat=10, switch_speed=0.0)
+    q.output(at(0.0, 1.0))
+    key = (0, p._near[(i + 6) % n])
+    f0 = p._f.get(key, 1.0)
+    on = (u - fin) % 1.0
+    p.output(at(on, 0.5, t=3.0))
+    p.output(at(on, 0.3, off=True, t=3.1))  # gone silent on the switch at a crawl
+    assert p.why == "pilot.why.stalled_switch" and key not in p._crash and p._f.get(key, 1.0) == f0
+    p.output(at(on, 0.3, t=9.0))  # pushed: it goes on
+    assert p.why is None

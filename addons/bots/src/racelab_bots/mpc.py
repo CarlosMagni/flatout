@@ -66,6 +66,7 @@ CRASH_RELAX_S = 20.0  # auto risk: boldness is cut after an off track, regained 
 WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other lane / off the road / not known
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
+SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
 
 
@@ -304,6 +305,7 @@ class MPCProfile(CornersProfile):
             return None
         self._settings(ctx)
         self._prepare(geo)
+        self._prepare_switches(geometry, geo["n"])
         self._prepare_room(geometry, geo["n"])
         if self._motor is not None:
             self._apply_motor()
@@ -528,6 +530,10 @@ class MPCProfile(CornersProfile):
         kd, near, grip_c = self._kd[lane], self._near_np, self._grip(lane)
         dn, nid, kn = self._dn[lane], self._nid[lane], self._kn[lane]
         rf = self._rf[lane]
+        # a lower bound next to the corners' upper ones: the speed carried over a switch piece (its dead spot stops a
+        # crawling car for good). Braking hard before it is fine; arriving, or being, slower than that is not. Not
+        # behind a car we follow: stopping short of it comes first.
+        sw = np.array(self._sw, dtype=bool) if self.switch_speed > 0 and lead is None else None
         pen = PEN_SAFE + (PEN_ATTACK - PEN_SAFE) * self.risk_now
         ea, eb = math.exp(-PLAN_DT / self.tau_acc), math.exp(-PLAN_DT / self._tb)
         vgain = self.gain * self._vm / 15
@@ -554,6 +560,7 @@ class MPCProfile(CornersProfile):
             over = np.zeros(S)  # most m/s over the passing speed of a wreck
             overc = np.zeros(S)  # time over a corner's or a zone's limit, weighted by how far over (v^2 ratio - 1)
             viol = np.zeros(S)  # deepest intrusion into the safe gap behind the leader (m)
+            under = np.zeros(S)  # m/s under the speed to carry over a switch piece, summed over the steps on one
             for h in range(H):
                 vt = vgain * applied[:, h]
                 vn = vt + (v - vt) * np.where(vt >= v, ea, eb)
@@ -566,6 +573,8 @@ class MPCProfile(CornersProfile):
                 cost += np.where(new & (prev >= 0), pen * _logistic((seg - 1) / self.sigma), 0.0)
                 seg = np.where(new, r, np.maximum(seg, r))
                 overc += np.maximum(r - 1.0, 0.0)
+                if sw is not None:
+                    under += np.where(sw[j], np.maximum(self.switch_speed - v, 0.0), 0.0)
                 prev = c
                 for k, z in enumerate(zones):
                     inz = ((s % length) - z[0]) % length <= z[1]
@@ -578,7 +587,7 @@ class MPCProfile(CornersProfile):
                     gap = lead_p[h] - s
                     viol = np.maximum(viol, CAR_M + lead[3] + FOLLOW_S * np.maximum(v - lead_v[h], 0.0) - gap)
             cost += np.where(prev >= 0, pen * _logistic((seg - 1) / self.sigma), 0.0)
-            cost += OVER_PEN * PLAN_DT * overc
+            cost += OVER_PEN * PLAN_DT * overc + SWITCH_PEN * PLAN_DT * under
             j = np.floor((s % length) / ds).astype(int) % n  # can the next corner still be made?
             nc = nid[j]
             ve = np.maximum(v - BRAKE_REACH * dn[j] / self._tb, 0.0)

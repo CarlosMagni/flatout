@@ -40,6 +40,8 @@ HELD_MARGIN = 1.05  # an "off" at under this many times the speed a human holds 
 FORGIVE_PASSES, FORGIVE = 40, 1.01  # that many clean passes in a row since the last off there: the crash speed x this
 WEEK_S = 7 * 86400.0  # saved confidence halves every week
 ARM_S = 10.0  # a lane change request that no changer answers is forgotten after this
+SWITCH_HALF_M = 0.25  # a switch piece (lane changer, narrowing, pit entry / exit) reaches this far around its point
+STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed` is a stall on its dead spot, not a crash
 
 
 @dataclass
@@ -84,6 +86,9 @@ class CornersProfile(TargetLapProfile):
     tau_brake: float = 0.30  # s, lifting off
     f_max: float = F_MAX  # highest per-corner speed factor learned (the virtual CU tolerates 1.5)
     seed: int = 0  # imperfections of a weak bot (level < 0.9), with its slot
+    # switch pieces have a dead spot (no voltage over the frog): a car that crawls onto one coasts to a stop there
+    # and cannot restart. The speed (m/s) to carry over them at least; 0 = no such rule
+    switch_speed: float = 1.0
     car_data: bool = True  # start from what this car's other drivers showed (the speeds they hold in each corner)
 
     _src = None  # shape the tables were computed from (a cache: survives reset())
@@ -154,12 +159,28 @@ class CornersProfile(TargetLapProfile):
         self._u_prev = 0.0
         self._vf = 0.0
         self._pt: tuple[float, float] | None = None
+        self.why: str | None = None  # the pilot cannot go on by itself: a dictionary key for the UI (snapshot `brain.pilot_why`)
         self._at: tuple[int, int] | None = None  # (lane, track sample) of the last position driven on
         self._pos_conf: float | None = None
 
     def arm_lane(self) -> None:
         """A lane change was requested: the next changer counts as a corner (the manager calls this)."""
         self._arm_req = True
+
+    def _prepare_switches(self, geometry: dict[str, Any], n: int) -> None:
+        """Per track sample: on a switch piece (the map's lane changers, merges and pit entry / exit)."""
+        key = (id(geometry.get("changers")), id(geometry.get("merges")), id(geometry.get("pit")), n)
+        if getattr(self, "_sw_key", None) == key:
+            return
+        self._sw_key, self._sw = key, [False] * n
+        num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+        pts = [c for c in geometry.get("changers") or [] if num(c)]
+        pts += [m["at"] for m in geometry.get("merges") or [] if isinstance(m, dict) and num(m.get("at"))]
+        pts += [c for c in geometry.get("pit") or [] if num(c)]
+        half = round(SWITCH_HALF_M / self._geo["ds"])
+        for u in pts:
+            for d in range(-half, half + 1):
+                self._sw[(int((u % 1.0) * n) + d) % n] = True
 
     def _settings(self, ctx: Context) -> None:
         """The CU settings scale the motor priors: speed 0..15 -> top speed x0.85..1.15 (7.5 = as given),
@@ -524,6 +545,7 @@ class CornersProfile(TargetLapProfile):
             return None
         self._settings(ctx)
         self._prepare(geo)
+        self._prepare_switches(geometry, geo["n"])
         n, ds = geo["n"], geo["ds"]
         lane = 1 if pos.get("lane") == 1 else 0
         fi = ((s + geo["finish"]) % 1.0) * n
@@ -605,6 +627,13 @@ class CornersProfile(TargetLapProfile):
                 self._arm = min(range(len(self._chg)), key=lambda k: (self._chg[k] - i + self._chg_half) % n)
                 self._arm_t, self._cin, self._cvmin = now, False, math.inf
         blamed = self._watch_changer(lane, i, v, edge, now)
+        sw = getattr(self, "_sw", None)
+        if edge and not blamed and sw and sw[i] and self.switch_speed > 0 and max(v, self._v_prev) < STALL_SHARE * self.switch_speed:
+            # slow, on a switch, and gone: it stalled on the dead spot (its node lost its power with it). Not a crash:
+            # no crash speed, no grip lost. It needs a push.
+            blamed, self.why = True, "pilot.why.stalled_switch"
+        if not off:
+            self.why = None
         if edge and not blamed:
             corner = self._last_c if self._last_c is not None else self._nearest(i)
             if corner is not None:
