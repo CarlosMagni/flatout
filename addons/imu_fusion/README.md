@@ -15,10 +15,10 @@ It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, 
 | CU `crossing` events | absolute fixes: sector 1 = finish line (s = 0), sectors 2/3 = the map's `sectors` |
 | a bot's throttle (`state.bots[].applied`) | speed between fixes: RaceLab's simulator motor model (`racelab.sim.physics`), its gain learnt per car at each fix |
 | a human car (no throttle known) | speed between fixes: its own lap-time profile along s, rescaled at each fix (and refined by the IMU when there is one) |
-| IMU samples | yaw rate = v·κ(s), lateral accel = v²·κ(s) (κ from `racelab.bots.profiles.curvature`, in the lane's own curvature), forward accel moves v between measurements, gyro bias |
+| IMU samples | where the car is, from the curves it takes: a particle filter on (s, v) per car (`locator.py`), each hypothesis moved by the forward accel and weighted by the yaw rate against v·κ(s) (κ from `racelab.bots.profiles.curvature`). It finds a car with no crossing at all, and again after a crash; two possible places = a low `conf` |
 | camera (`POST /camera`) | absolute fix (+ speed, lane) |
 | lane | log-odds votes: IMU curve radius (a_y/ω² against each lane's radius), camera lane, and a bot's lane request at a changer (the map's `changer_moves`); the published lane flips only past a hysteresis |
-| `off` | an impact (|a| over a threshold) or no IMU sample for 300 ms; cleared by the next fix |
+| `off` | an impact (|a| over a threshold), or no IMU sample for `off_silence_s`: the node is powered by the rails, so a silent IMU car has no power. It stands where it stopped (it is not driven on by a speed model) until its samples are back; then it is looked for around there, and anywhere |
 
 Time is one clock: every record carries its capture time, source clocks (IMU node, CU `cu_ts`) are learnt automatically, late
 data is replayed or applied with its own sigma inflated, a source's accuracy and a camera's lag / bias are learnt from the CU's
@@ -28,8 +28,11 @@ Each car also carries `conf` (0..1, from the position standard deviation: 1 at <
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
 `track.positions` never carries `lane: null`: an unsure lane is published as the most likely one, and
-the page / `GET /api/status` show `lane_known` and `lane_confidence`. A human car with no IMU and no
-fix for `lost_laps` laps is dropped from the positions.
+the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
+`overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample
+and no fix for `lost_laps` laps is dropped from the positions. A car seen crossing the line while its node was
+silent (worn braids: the node keeps restarting while the car drives) is driven on the speed model through its
+silences, until it does a whole lap with its node alive.
 
 ## Install and run
 
@@ -62,6 +65,25 @@ cd addons/imu_fusion && ../../.venv/bin/python -m pytest -s
 Synthetic data comes from RaceLab's simulator (`sim.physics.Car` on an assembled layout with a changer and a Check
 Lane); the IMU is built from the true curvature of the simulated lane plus noise and gyro bias. No hardware.
 
+
+## Measuring and tuning on recordings (tools/)
+
+`tools/replay_eval.py` replays recordings of real driving (the hub's lines, RaceLab's events and state, as written by
+a recorder) through a fresh Hub, faster than real time, and compares what it would have published with what is known
+of where the cars were: the CU's crossings at their own time (s = 0 there), and the gyro heading aligned on the map's
+heading (s inside the curves). It reports two sets apart: **good laps** (no hole in the node's samples, no pit, a lap
+time within 25 % of the car's median: the trusted set) and **odd laps** (crash, put back by hand, a stop: how fast the
+fusion recovers). One figure sums it up, in metres: the error of a position the bots would use (capped at 2 m), 0.5 m
+for a position they would ignore (`conf` < 0.3).
+
+`tools/tune.py` searches the parameters that minimise that figure on some recordings and reports it on others it
+never saw (`--fit`, `--validate`); keep a set of values only if both improve. Recordings are private data: they are
+given on the command line, never stored in the repository.
+
+```bash
+../../.venv/bin/python tools/replay_eval.py RECORDINGS_DIR --params '{"node_slots": {"1": 0}}'
+cd tools && ../../../.venv/bin/python tune.py --fit REC_A --validate REC_B --out best.json
+```
 
 ## Usage
 

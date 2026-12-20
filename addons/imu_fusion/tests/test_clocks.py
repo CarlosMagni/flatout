@@ -115,7 +115,7 @@ def test_a_very_late_fix_is_applied_with_an_inflated_sigma(world):
         hub.add(f)
         hub.crossing(0, 1, hub.p.fix_delay_s)
         car = hub.cars[0]
-        for k in range(1, 41):  # 4 s of clock: far beyond the 0.5 s of history
+        for k in range(1, 26):  # 2.5 s of clock: far beyond the 0.5 s of history (and under 1.5 laps: not overdue yet)
             car.tick(0.1 * k)
         before = car.P[0, 0]
         s_before = car.x[0]
@@ -123,7 +123,7 @@ def test_a_very_late_fix_is_applied_with_an_inflated_sigma(world):
         return car, before, s_before
 
     fresh, b0, s0 = run(0.0)
-    old, b1, s1 = run(3.0)
+    old, b1, s1 = run(2.0)
     assert old.P[0, 0] < b1 and fresh.P[0, 0] < b0  # a measurement only ever reduces the uncertainty
     assert old.P[0, 0] > fresh.P[0, 0]               # ... the old one by less: its own sigma grew with its age
     assert abs(old.x[0] - s1) < abs(fresh.x[0] - s0)  # and it pulls the state less

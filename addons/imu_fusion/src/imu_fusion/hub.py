@@ -126,6 +126,12 @@ class Hub:
         """A CU crossing (CU sector numbering: 1 = finish line) that reached us at `t`, with the CU's `cu_ts` (ms) if known."""
         self.sources["cu"].crossing(slot, sector, t, cu_ts)
 
+    def session(self, state: str | None) -> None:
+        """RaceLab's session changed state. On "grid" (a start) the CU's clock restarts from 0: without this the first
+        crossings of the session would be placed with the old session's clock, seconds away from where they happened."""
+        if state == "grid":
+            self.sources["cu"].restart()
+
     def cu_lane(self, slot: int, sensor: int) -> None:
         """The CU's finish-line sensor (0 = A, 1 = B: one per lane) that saw `slot` at its last crossing.
 

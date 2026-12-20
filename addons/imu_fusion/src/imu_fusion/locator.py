@@ -1,0 +1,218 @@
+"""Where a car with an IMU is: a particle filter on (s, v), driven by the yaw rate against the map's curvature.
+
+Why not the EKF alone: the yaw rate v * kappa(s) is a step function of s (straight / curve of one radius), the same
+for every curve of the track. One Gaussian around one s cannot say "one of these three right hairpins", cannot find a
+car put back somewhere else after a crash, and its linearisation at a curve's edge throws the speed anywhere.
+A few hundred particles can: each is one (s, v) hypothesis, moved by the forward acceleration, weighted by how well
+v * kappa(s) explains the gyro; the sequence of curves (direction, length, the straights between) leaves one cluster.
+
+Positions are metres along the centre line; in these the yaw rate is v * kappa(centre) whatever the lane (the lane's
+radius and its length ratio cancel). The spread of the particles is the position's standard deviation: two clusters
+= a large one = a low confidence, honestly.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .params import Params
+from .trackmap import TrackMap
+
+HIST_DT, HIST_N = 0.1, 32  # the distance each particle has driven, kept every 0.1 s for 3.2 s: a late crossing is placed with it
+
+
+class Locator:
+    def __init__(self, tm: TrackMap, p: Params, seed: int = 0, s: float | None = None, sigma: float = 0.0, v: float = 0.0) -> None:
+        """Around `s` +- `sigma` (m) at speed `v`, or anywhere on the track (`s` None)."""
+        self.tm, self.p, self.L = tm, p, tm.L
+        self.rng = np.random.default_rng(seed)
+        n = self.n = max(50, int(p.pf_n))
+        self.kap = self._smooth(p.kappa_smooth_m)
+        if s is None:
+            self.s = self.rng.uniform(0, self.L, n)
+            self.v = self.rng.uniform(0, 0.6 * p.v_max, n)
+        else:
+            self.s = (s + sigma * self.rng.standard_normal(n)) % self.L
+            self.v = np.clip(v + 0.3 * self.rng.standard_normal(n), 0, p.v_max)
+        self.w = np.full(n, 1.0 / n)
+        self.odo = np.zeros(n)
+        self.h_t: list[float] = []
+        self.h_odo: list[np.ndarray] = []
+        self.t: float | None = None
+        self.fit = 1.0  # how well the particles explain the gyro lately (mean likelihood, 1 = perfectly)
+        self.jumps = 0  # times hypotheses were moved by hand: put back after a crash, lost and looked for again
+        self._est()
+
+    def _smooth(self, width_m: float) -> np.ndarray:
+        """The centre line's curvature per map sample, averaged over `width_m`: a car's yaw rate sets in over its own
+        length, the map's curvature in one step."""
+        k = np.asarray(self.tm._k[0], dtype=float)
+        m = int(round(width_m / self.tm.ds)) | 1
+        if m <= 1:
+            return k
+        return np.convolve(np.concatenate([k[-(m // 2):], k, k[: m // 2]]), np.ones(m) / m, mode="valid")
+
+    def _kappa(self, s: np.ndarray) -> np.ndarray:
+        return self.kap[((self.tm.finish + s / self.L) % 1.0 * self.tm.n).astype(int) % self.tm.n]
+
+    # ------------------------------------------------------------------ time
+    def step(self, t: float, yaw: float, ax: float, v_ref: np.ndarray | float | None = None, still: bool = False) -> bool:
+        """One IMU sample (yaw rate rad/s, forward acceleration m/s²) at time t; `v_ref`: the speed model's speed
+        (per profile bin, or one value), a weak pull; `still`: the car does not shake, it stands (every speed is 0,
+        nothing moves, the gyro tells nothing). Returns False when it came too soon after the last one."""
+        p = self.p
+        if self.t is None:
+            self.t = t
+            return False
+        dt = t - self.t
+        if dt < 0.8 / p.pf_hz:
+            return False
+        self.t, dt = t, min(dt, 0.2)
+        if still:
+            self.v[:] = 0.0
+            self.mean_v = self.sigma_v = 0.0
+            return True
+        n, s, v = self.n, self.s, self.v
+        v = v + p.ax_gain * ax * dt + p.pf_accel_sigma * math.sqrt(dt) * self.rng.standard_normal(n)
+        if v_ref is not None and p.pf_model_tau_s > 0:
+            ref = v_ref[np.minimum((s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)] if isinstance(v_ref, np.ndarray) else v_ref
+            v += (ref - v) * min(1.0, dt / p.pf_model_tau_s)
+        v = np.clip(v, 0.0, p.v_max)
+        d = (self.v + v) / 2 * dt
+        self.s, self.v = s, v = (s + d) % self.L, v
+        self.odo += d
+        if not self.h_t or t - self.h_t[-1] >= HIST_DT:
+            self.h_t.append(t)
+            self.h_odo.append(self.odo.copy())
+            del self.h_t[:-HIST_N], self.h_odo[:-HIST_N]
+        # the gyro: v * kappa(s), within the car's own noise and a share of the rate (slides, the map's radius)
+        r = yaw - v * self._kappa(s)
+        lik = np.exp(-0.5 * r * r / (p.pf_yaw_sigma ** 2 + (p.pf_yaw_rel * yaw) ** 2)) + p.pf_outlier
+        mean_lik = float(self.w @ lik)
+        self.fit += min(1.0, dt / p.pf_lost_s) * (mean_lik - self.fit)
+        self.w = self.w * lik ** min(1.0, dt / p.pf_tau_s)  # samples closer than pf_tau_s are not independent
+        self.w /= self.w.sum()
+        if 1.0 / float(self.w @ self.w) < 0.5 * n:
+            self._resample()
+        if self.fit < p.pf_lost_fit:
+            self._reseed(yaw, min(n // 2, max(1, round(p.pf_lost_share * n * dt / p.pf_lost_s))))
+        self._est()
+        return True
+
+    def _reseed(self, yaw: float, k: int) -> None:
+        """Nothing explains the gyro any more: the car is not where any particle is. The `k` least likely ones start
+        over at a place that fits what the gyro shows now: in a curve that turns this way (at the speed the gyro
+        gives there), or on a straight. Like a car put back by hand: the nearest such place to a hypothesis held so
+        far if there is one within 2 putback_sigma_m (the car was only a little ahead or behind), else, and for a
+        share putback_any of them, any such place of the track. The ones that go on fitting take over."""
+        p, n, rng = self.p, self.n, self.rng
+        turning = abs(yaw) > p.pf_turn_rad_s
+        bins = np.flatnonzero((self.kap * yaw > 0) & (np.abs(self.kap) > 1.0) if turning else np.abs(self.kap) < 0.3)
+        if not len(bins):
+            return
+        self.jumps += 1
+        j = np.argsort(self.w)[:k]
+        b = rng.choice(bins, k)
+        near = ((self.tm.finish + self.s[rng.choice(n, k, p=self.w)] / self.L) % 1.0 * self.tm.n).astype(int) % self.tm.n
+        i = np.searchsorted(bins, near)
+        lo, hi = bins[(i - 1) % len(bins)], bins[i % len(bins)]
+        d_lo, d_hi = (near - lo) % self.tm.n, (hi - near) % self.tm.n
+        nb, d = np.where(d_lo < d_hi, lo, hi), np.minimum(d_lo, d_hi) * self.tm.ds
+        local = (d < 2 * p.putback_sigma_m) & (rng.random(k) >= p.putback_any)
+        b[local] = nb[local]
+        self.s[j] = ((b + rng.random(k)) / self.tm.n - self.tm.finish) % 1.0 * self.L
+        self.v[j] = (np.clip(yaw / self.kap[b] * (1 + 0.1 * rng.standard_normal(k)), 0, p.v_max) if turning
+                     else rng.uniform(0, 0.6 * p.v_max, k))
+        self.odo[j] = 0.0
+        for h in self.h_odo:
+            h[j] = 0.0
+        self.w[j] = 1.0 / n
+        self.w /= self.w.sum()
+
+    def _resample(self) -> None:
+        n, p = self.n, self.p
+        idx = np.searchsorted(np.cumsum(self.w), (self.rng.random() + np.arange(n)) / n).clip(0, n - 1)
+        self.s, self.v, self.odo = self.s[idx], self.v[idx], self.odo[idx]
+        self.h_odo = [h[idx] for h in self.h_odo]
+        self.s = (self.s + 0.01 * self.rng.standard_normal(n)) % self.L
+        self.v = np.clip(self.v + 0.03 * self.rng.standard_normal(n), 0, p.v_max)
+        self.w = np.full(n, 1.0 / n)
+
+    def _est(self) -> None:
+        a = self.s * (2 * math.pi / self.L)
+        c, sn = float(self.w @ np.cos(a)), float(self.w @ np.sin(a))
+        r = min(1.0, math.hypot(c, sn))
+        self.mean_s = math.atan2(sn, c) % (2 * math.pi) * self.L / (2 * math.pi)
+        self.sigma_s = min(self.L / 2, math.sqrt(max(0.0, -2.0 * math.log(max(r, 1e-12)))) * self.L / (2 * math.pi))
+        self.mean_v = float(self.w @ self.v)
+        self.sigma_v = math.sqrt(max(0.0, float(self.w @ (self.v - self.mean_v) ** 2)))
+
+    # ------------------------------------------------------------------ events
+    def gap(self, dt: float, rebooted: bool, v_ref: np.ndarray | float | None = None) -> None:
+        """The samples are back after `dt` s without any. The node is powered by the rails: if it `rebooted` the car
+        had no power. A short cut (a braid bounce) = it coasted on; a long one = it left the rails (crash, lifted)
+        and was put back: near where it stopped, or anywhere. A node that kept its clock was only out of radio
+        range: the car drove on for dt, at the speed model's speed `v_ref` if there is one."""
+        p, n, rng = self.p, self.n, self.rng
+        if not rebooted:
+            for _ in range(max(1, math.ceil(dt / 0.1))):
+                h = dt / max(1, math.ceil(dt / 0.1))
+                self.v = self.v + p.pf_accel_sigma * math.sqrt(h) * rng.standard_normal(n)
+                if v_ref is not None:
+                    ref = (v_ref[np.minimum((self.s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)]
+                           if isinstance(v_ref, np.ndarray) else v_ref)
+                    self.v += (ref - self.v) * min(1.0, h / 0.2)
+                self.v = np.clip(self.v, 0, p.v_max)
+                self.s, self.odo = (self.s + self.v * h) % self.L, self.odo + self.v * h
+        else:
+            v1 = np.maximum(0.0, self.v - p.coast_decel * dt)
+            d = (self.v ** 2 - v1 ** 2) / (2 * p.coast_decel)
+            self.s, self.odo, self.v = (self.s + d) % self.L, self.odo + d, v1
+            if dt >= p.off_silence_s:
+                self.v = np.abs(0.2 * rng.standard_normal(n))
+                self.scatter(p.putback_sigma_m, p.putback_any)
+        if self.t is not None:
+            self.t += dt
+        self._est()
+
+    def scatter(self, sigma: float, anywhere: float) -> None:
+        """The car may have been moved: each hypothesis is shifted by a draw of std dev `sigma` (m), and a share
+        `anywhere` of them restart at any place of the track."""
+        n, rng = self.n, self.rng
+        self.jumps += 1
+        self.s = (self.s + sigma * rng.standard_normal(n)) % self.L
+        j = rng.random(n) < anywhere
+        self.s[j] = rng.uniform(0, self.L, int(j.sum()))
+        self.odo[:] = 0.0
+        self.h_t, self.h_odo = [], []
+        self.w = np.full(n, 1.0 / n)
+        self.fit = 1.0
+        self._est()
+
+    def fix(self, s_fix: float, t_fix: float, sigma: float) -> None:
+        """The car was at `s_fix` at `t_fix` (a CU crossing, maybe heard late): each particle is put there plus what
+        it has driven since."""
+        n = self.n
+        if self.t is None or t_fix >= self.t or not self.h_t:
+            since = np.zeros(n) if self.t is None or t_fix >= self.t else self.v * (self.t - t_fix)
+        elif t_fix <= self.h_t[0]:
+            since = self.odo - self.h_odo[0] + self.v * (self.h_t[0] - t_fix)
+        else:
+            k = int(np.searchsorted(self.h_t, t_fix, side="right")) - 1
+            t0, o0 = self.h_t[k], self.h_odo[k]
+            t1, o1 = (self.h_t[k + 1], self.h_odo[k + 1]) if k + 1 < len(self.h_t) else (self.t, self.odo)
+            since = self.odo - (o0 + (o1 - o0) * ((t_fix - t0) / (t1 - t0) if t1 > t0 else 0.0))
+        self.s = (s_fix + since + sigma * self.rng.standard_normal(n)) % self.L
+        self.fit = 1.0
+        self._est()
+
+    def pos(self, s: float, sigma: float) -> None:
+        """A position seen by another source (the camera) now."""
+        d = (self.s - s + self.L / 2) % self.L - self.L / 2
+        self.w = self.w * (np.exp(-0.5 * (d / sigma) ** 2) + 1e-3)
+        self.w /= self.w.sum()
+        if 1.0 / float(self.w @ self.w) < 0.5 * self.n:
+            self._resample()
+        self._est()

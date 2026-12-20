@@ -89,7 +89,7 @@ def run(hub: Hub, world: World, slot: int = 0, lane: int = 0, T: float = 40.0, s
             a = (nrng.normal(0, 0.2) + (v - v_prev) / DT, v * v * k + nrng.normal(0, 0.3), G + nrng.normal(0, 0.2))
             g = (nrng.normal(0, 0.01), nrng.normal(0, 0.01), v * k + bias + nrng.normal(0, 0.02))
             hub.ingest(raw_sample(slot + 1, seq, t, a, g, t + rng.uniform(0, 0.004), p))
-            seq += 1
+        seq += 1  # the node numbers every sample it takes, heard or not (a counter that restarts = a node that rebooted)
         v_prev = v
         if fixes and crossed is not None:
             hub.crossing(slot, 1, t - crossed + p.fix_delay_s)

@@ -46,6 +46,8 @@ class Profile:
         self.tm, self.p = tm, p
         self.v = [p.init_speed] * p.profile_bins
         self.last: tuple[float, float] | None = None
+        w = tm.L / p.profile_bins
+        self.curve = [abs(tm.kap(None, (i + 0.5) * w)[0]) > 1.0 for i in range(p.profile_bins)]  # bins inside a curve
 
     def _bin(self, s: float) -> int:
         return min(int(s % self.tm.L / self.tm.L * len(self.v)), len(self.v) - 1)
@@ -64,17 +66,29 @@ class Profile:
             yield i, step
             s, dist = s + step, dist - step
 
-    def on_fix(self, s: float, t: float) -> None:
-        if self.last is not None and t - self.last[1] > 0.05:
+    def on_fix(self, s: float, t: float, learn: bool = True, straights: bool = False) -> None:
+        """A fix at `s` at time `t`: the speeds driven through since the last one are rescaled so that their time is
+        the time it took. `learn` False: only remembered (a lap with a crash teaches nothing). `straights`: the car
+        has an IMU, which gives the speed in the curves (yaw rate x radius): only the straights are rescaled, to
+        make up the rest of the time."""
+        if learn and self.last is not None and t - self.last[1] > 0.05:
             s0, dt = self.last[0], t - self.last[1]
             L = self.tm.L
             D = (s - s0) % L
-            D += L * max(0, round((self.mean() * dt - D) / L))
-            if D > 0.1:
-                steps = list(self._walk(s0, D))
-                f = min(3.0, max(0.3, sum(ds / self.v[i] for i, ds in steps) / dt))
+            if D < 1e-6:
+                D = L  # the same sensor twice: exactly one lap (the CU reports every crossing), however long it took
+            else:
+                D += L * max(0, round((self.mean() * dt - D) / L))
+            steps = list(self._walk(s0, D))
+            f = sum(ds / self.v[i] for i, ds in steps) / dt
+            if straights:
+                t_curves = sum(ds / self.v[i] for i, ds in steps if self.curve[i])
+                steps = [(i, ds) for i, ds in steps if not self.curve[i]]
+                f = sum(ds / self.v[i] for i, ds in steps) / (dt - t_curves) if dt > t_curves and steps else 0.0
+            if f >= 0.4:  # much slower than the profile: the car stood somewhere (crash, pit, pause), not a lap to learn
+                f = min(3.0, f)
                 for i, _ in steps:
-                    self.v[i] = min(8.0, max(0.2, self.v[i] * f ** self.p.profile_alpha))
+                    self.v[i] = min(self.p.v_max, max(0.2, self.v[i] * f ** self.p.profile_alpha))
         self.last = (s, t)
 
     def learn(self, s: float, v: float) -> None:

@@ -18,7 +18,7 @@ from .clock import ClockMap
 from .measure import Measurement
 from .params import Params
 from .sources import RawSample, SourceUnavailable
-from .vibration import AdaptiveLowPass
+from .vibration import D2_MAD, AdaptiveLowPass
 
 log = logging.getLogger(__name__)
 G = 9.80665
@@ -58,6 +58,10 @@ class Node:
         self.last_rx: float | None = None
         self.t_node = 0.0
         self.dt = 0.0
+        self.gap, self.rebooted = 0.0, False  # this sample: the silence before it (s), and whether the node restarted in it
+        # how much the acceleration shakes right now (m/s², over ~0.1 s); `_shake_s`: for how long it has been measured
+        # since the last hole (under 0.1 s it is not known yet: reported as shaking)
+        self.shake, self._shake, self._shake_s, self._a1, self._a2 = 9.9, 0.0, 0.0, None, None
         self._f: dict[str, AdaptiveLowPass] = {}
         self._f_key: tuple | None = None
 
@@ -74,13 +78,22 @@ class Node:
     def convert(self, s: RawSample, p: Params, throttle_zero: bool | None) -> tuple[float, tuple, tuple]:
         """-> (capture time on the add-on's clock, accel m/s², gyro rad/s minus the learnt bias). `throttle_zero`: the
         slot's throttle is known to be 0 (True), known non-zero (False) or unknown (None)."""
-        if s.t_us < self.t_prev - 2 ** 31:
-            self.wraps += 1
-        dt = self.dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
+        wrapped = s.t_us < self.t_prev - 2 ** 31
+        dt = (s.t_us - self.t_prev) % 2 ** 32 / 1e6 if self.n else 0.0
+        # the node is powered by the rails: a power cut restarts it (its clock starts from anything, seq from 0).
+        # Seen as: its sample counter and its clock no longer agree on the time since the last sample.
+        self.gap = s.rx - self.last_rx if self.last_rx is not None else 0.0
+        dseq = ((s.seq - self.last_seq) & 0xFFFF) / p.imu_hz if self.last_seq is not None else dt
+        self.rebooted = self.n > 0 and abs(dseq - dt) > max(0.05, 0.05 * dt)
+        if self.rebooted:
+            dt, self.wraps, self.clock, self.still_t = max(self.gap, 0.0), 0, ClockMap(), 0.0
+        self.dt = dt
         self.t_prev = s.t_us
+        if wrapped and not self.rebooted:
+            self.wraps += 1
         self.t_node = (s.t_us + self.wraps * 2 ** 32) / 1e6
         self.clock.observe(self.t_node, s.rx, p.clock_window_s)
-        if self.last_seq is not None:
+        if self.last_seq is not None and not self.rebooted:
             gap = (s.seq - self.last_seq) & 0xFFFF
             if 1 < gap < 1000:
                 self.lost += gap - 1
@@ -100,6 +113,16 @@ class Node:
             k = min(1.0, dt / p.bias_tau_s)
             self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
             self.level(a, 1.0 if self.still_t - dt < p.still_min_s and self.up == (0.0, 0.0, 1.0) else k)
+        # the fast noise of the raw acceleration over the last ~0.1 s (second difference, as vibration.py): a standing
+        # car is dead quiet, a moving one never is (motor, wheels, rail joints)
+        if self._a2 is not None and 0 < dt < 0.05:
+            d2 = max(abs(x - 2 * y + z) for x, y, z in zip(a, self._a1, self._a2)) / D2_MAD
+            self._shake += min(1.0, dt / 0.1) * (d2 - self._shake) if self._shake_s else d2
+            self._shake_s += dt
+        elif dt >= 0.05:
+            self._shake_s, self._a1 = 0.0, None
+        self.shake = self._shake if self._shake_s >= 0.1 else 9.9
+        self._a1, self._a2 = a, self._a1
         g = tuple(g - b for g, b in zip(graw, self.bias))
         return self.clock.to_local(self.t_node, p.link_latency_s), _apply(self.rot, a), _apply(self.rot, g)
 
@@ -151,7 +174,11 @@ class CuSource(_Base):
 
     def __init__(self, hub: Any) -> None:
         super().__init__(hub)
-        self.clock, self.last_ts = ClockMap(), None
+        self.clock, self.last_ts, self._far = ClockMap(), None, None
+
+    def restart(self) -> None:
+        """The CU's clock starts again from 0 (RaceLab starts a session): the offset is learnt anew."""
+        self.clock, self.last_ts, self._far = ClockMap(), None, None
 
     def crossing(self, slot: int, cu_sector: int, arrival: float, cu_ts: float | None = None) -> None:
         """`arrival`: when the event reached us (add-on clock); `cu_ts`: the CU's own timestamp in ms, if the event has one.
@@ -160,8 +187,19 @@ class CuSource(_Base):
         if cu_ts is None:
             t = arrival - p.fix_delay_s
         else:
+            d = arrival - cu_ts / 1000.0
             if self.last_ts is not None and cu_ts < self.last_ts - 1000:  # the CU's clock restarts with each session
-                self.clock = ClockMap()
+                self.restart()
+            elif self.clock.q and d - self.clock.q[0][1] > 2.0:
+                # far later than the clock says: a crossing heard late (the radio's journal after a fade), or the
+                # clock restarted and landed on a later time than the last one. Two in a row the same amount off
+                # = a restart; the first one alone is taken as late.
+                if self._far is not None and abs(d - self._far) < 0.5:
+                    self.restart()
+                else:
+                    self._far = d
+            else:
+                self._far = None
             self.last_ts = cu_ts
             self.clock.observe(cu_ts / 1000.0, arrival, p.cu_clock_window_s)
             t = self.clock.to_local(cu_ts / 1000.0, p.fix_delay_s)
@@ -214,6 +252,8 @@ class SpeedModelSource(_Base):
             car._bot = False
             ref, sig = car.profile.at(x[0]), p.model_sigma_human
             dv = ref - car.profile.at(s_old)
+        if car.located:
+            return  # the locator has the speed; it takes the model's as a weak pull itself
         if not imu:  # no accelerometer: the model says how the speed moves, then its level is a measurement
             self.hub.emit(Measurement(car.slot, car.t, "dspeed", dv, 0.0, self.name, car.t))
         self.hub.emit(Measurement(car.slot, car.t, "speed", ref, sig * math.sqrt(max(1.0, p.model_tau_s / dt)), self.name, car.t))
@@ -264,6 +304,8 @@ class ImuSource(_Base):
             return
         emit, n = hub.emit, self.name
         f, dt = node.filters(p), node.dt
+        if node.gap > 0.1:
+            emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))
         yaw, ax, ay, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
         # a crash is a jolt: the high-passed acceleration (gravity and the car's own moves removed) far above
         # both a floor and this car's usual vibration
@@ -271,7 +313,7 @@ class ImuSource(_Base):
         if jolt > max(p.impact_ms2, p.impact_k * max(f[k].noise for k in ("ax", "ay", "az"))):
             emit(Measurement(slot, t, "off", 1.0, 0.0, n, raw.rx))
         # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
-        emit(Measurement(slot, t - f["ax"].delay, "accel", ax, 0.0, n, raw.rx))
+        emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx))
         emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx))
         emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
 

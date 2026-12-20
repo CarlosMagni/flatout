@@ -81,6 +81,7 @@ true, `sigma` its standard deviation in its own unit, `source` the emitter's nam
 | `speed` | speed m/s | m/s | no |
 | `yaw` / `ay` | gyro z minus bias rad/s (= v·κ) / lateral accel m/s² (= v²·κ) | same unit | yes |
 | `accel` | forward accel m/s²: moves v between measurements, marks the IMU alive | - | no |
+| `restart` | the IMU samples are back after `value` s without any | 1 = the node rebooted (it had no power), 0 = it kept its clock (out of radio range) | no |
 | `dspeed` | change of speed (the speed model's feed-forward) | - | no |
 | `lane` / `off` | 0 or 1: a lane vote / off the track | - | no |
 
@@ -95,6 +96,41 @@ Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s]
 <= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (50 cm), linear between. It is published in `track.positions`
 (optional field, see docs/api.md) and in `GET /api/status` (`cars[].conf`, plus `sources[]`: name, state ok / stale / idle,
 records, outliers gated, age, extras).
+
+### A car with an IMU: the locator (locator.py)
+
+From its first sample a car has a particle filter on (s, v), `pf_n` hypotheses, stepped at `pf_hz`: each is moved by
+the forward acceleration (`ax_gain`, noise `pf_accel_sigma`, a weak pull to the speed model `pf_model_tau_s`, speed in
+0..`v_max`) and weighted by the yaw rate against v·κ(s) (κ averaged over `kappa_smooth_m`; noise `pf_yaw_sigma` +
+`pf_yaw_rel` of the rate; a floor `pf_outlier`). Its weighted circular mean and standard deviation are the car's s and
+sigma (so `conf`); the EKF's own `yaw` / `ay` updates are not used for such a car (one Gaussian around one s cannot
+hold "one of these three hairpins", and its linearisation at a curve's edge threw the speed anywhere). In centre-line
+metres the yaw rate is v·κ(centre) whatever the lane.
+
+- a CU crossing puts every hypothesis at the line plus what it has driven since the crossing's own time (each keeps
+  3 s of its own odometer: a crossing heard 1.5 s late is placed exactly);
+- no crossing needed: a car is found from the sequence of curves alone, and locked once its sigma is under `conf_sigma_lo_m`;
+- samples back after a hole (`restart`): the node kept its clock = radio hole, the hypotheses drive on for that long;
+  it rebooted = the car had no power: it coasted (`coast_decel`), and after `off_silence_s` or more it was taken off
+  and put back: each hypothesis is moved by `putback_sigma_m` (std dev) and a share `putback_any` of them restart anywhere;
+- lost (the mean likelihood under `pf_lost_fit` over `pf_lost_s`): a share `pf_lost_share` of the least likely
+  hypotheses restart where the gyro fits now (a curve turning that way, or a straight), near a current hypothesis first;
+- while an IMU car is silent it stands still (`off`), it is not driven by the speed model. Exception: a car seen
+  crossing the line while silent drives without its IMU (`blind`): speed model through the silences, a wide locator
+  at each return, used once it has found the car, until a whole lap with the node alive.
+
+- standing: a car whose acceleration does not shake (fast noise over ~0.1 s under `still_vib_ms2`; measured 0.02-0.03
+  m/s² standing, over 0.6 as soon as the motor turns) is not moving: every hypothesis is held at speed 0;
+- in its rhythm (the lap before was driven through with no crash, no put-back, the locator never lost): the speeds
+  are pulled to the car's lap profile (`pf_model_tau_s`), learnt on such laps only: the IMU gives the speed in the
+  curves, the lap time gives the rest to the straights. A real accelerometer says little of the speed on a straight
+  (its integral over a straight correlates 0.05-0.55 with the speed change seen at the curves).
+
+A node reboot is told from a radio hole by its sample counter and its clock no longer agreeing on the time since the
+last sample (`Node.rebooted`); its clock map then starts anew.
+
+The CU's clock restarts with each session start: RaceLab's `session` event with state `grid` resets the CU clock map
+(`Hub.session`); without the event, two crossings in a row the same amount later than the clock says do.
 
 ### Per-car IMU filtering (vibration.py)
 

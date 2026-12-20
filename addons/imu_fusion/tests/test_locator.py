@@ -1,0 +1,222 @@
+"""The particle filter that says where an IMU car is (locator.py): found from the curves alone, found again after
+a crash, a silent car stands still, the CU's clock restart, a rebooted node."""
+
+import math
+
+import numpy as np
+import pytest
+
+from imu_fusion.hub import Hub
+from imu_fusion.locator import Locator
+from imu_fusion.params import Params
+from imu_fusion.sources import RawSample
+from imu_fusion.speed import Profile
+
+from .synth import World, raw_sample, run
+from .test_estimator import hub_for
+
+pytestmark = pytest.mark.filterwarnings("ignore")
+
+K = 1 / 0.297  # every curve of the home layouts is an R1
+# (length m, curvature): right 120, left 120, right hairpin, a long straight, right hairpin, left hairpin, right hairpin
+SEGMENTS = [(1.85, 0), (0.62, -K), (0.4, 0), (0.62, K), (1.3, 0), (0.93, -K), (4.0, 0), (0.93, -K), (1.2, 0), (0.93, K),
+            (2.2, 0), (0.93, -K), (3.0, 0)]
+
+
+class Map:
+    """What the locator reads of a TrackMap, for a track given as straights and curves."""
+
+    def __init__(self) -> None:
+        self.ds = 0.05
+        k = np.concatenate([np.full(round(length / self.ds), kap) for length, kap in SEGMENTS])
+        self.n, self.L, self.finish, self._k = len(k), len(k) * self.ds, 0.0, [k]
+
+
+class Drive:
+    """A car on that track: slow in the curves, faster on the straights; its gyro and forward acceleration, noisy."""
+
+    def __init__(self, tm: Map, s: float = 0.0, seed: int = 1) -> None:
+        self.tm, self.s, self.v, self.t, self.rng = tm, s, 0.0, 0.0, np.random.default_rng(seed)
+
+    def kap(self, s: float) -> float:
+        return float(self.tm._k[0][int(s % self.tm.L / self.tm.ds) % self.tm.n])
+
+    def step(self, dt: float = 0.01) -> tuple[float, float, float]:
+        ahead = any(self.kap(self.s + d) for d in (0.0, 0.2, 0.4))
+        a = float(np.clip(((1.3 if ahead else 2.8) - self.v) / 0.25, -6.0, 4.0))
+        self.v += a * dt
+        self.s = (self.s + self.v * dt) % self.tm.L
+        self.t += dt
+        return self.t, self.v * self.kap(self.s) + self.rng.normal(0, 0.03), a + self.rng.normal(0, 0.5)
+
+
+def params() -> Params:
+    """The defaults, tuned on real cars, but for this car's clean accelerometer (a real one says little of the
+    speed on a straight: pf_accel_sigma leaves it free; this one is exact)."""
+    p = Params()
+    p.pf_accel_sigma = 0.5
+    return p
+
+
+def err(loc: Locator, car: Drive) -> float:
+    return abs((loc.mean_s - car.s + loc.L / 2) % loc.L - loc.L / 2)
+
+
+def follow(loc: Locator, car: Drive, seconds: float) -> list[tuple[float, float]]:
+    """-> [(error m, sigma m)] at each step."""
+    out = []
+    for _ in range(round(seconds / 0.01)):
+        if loc.step(*car.step()):
+            out.append((err(loc, car), loc.sigma_s))
+    return out
+
+
+def test_a_car_is_found_from_the_curves_alone_and_followed():
+    tm = Map()
+    loc, car = Locator(tm, params(), seed=3), Drive(tm, s=7.0)
+    assert loc.sigma_s > 3.0  # anywhere on the track
+    follow(loc, car, 14.0)  # about a lap and a half, no crossing ever
+    rows = follow(loc, car, 14.0)
+    e = np.array([r[0] for r in rows])
+    print(f"error median {np.median(e):.3f} m, p95 {np.percentile(e, 95):.3f} m")
+    assert np.median(e) < 0.15 and np.percentile(e, 95) < 0.6
+
+
+def test_a_car_put_back_elsewhere_after_a_crash_is_found_again_and_never_sure_of_a_wrong_place():
+    tm, p = Map(), params()
+    loc, car = Locator(tm, p, seed=4, s=0.0, sigma=0.05), Drive(tm)
+    follow(loc, car, 6.0)
+    assert err(loc, car) < 0.5
+    crash_s = car.s
+    car.s, car.v = (crash_s + 7.0) % tm.L, 0.0  # it flew off; somebody puts it back 7 m further, 5 s later
+    car.t += 5.0
+    loc.gap(5.0, rebooted=True)
+    assert loc.sigma_s > p.conf_sigma_lo_m  # it could be anywhere: no confidence
+    rows = follow(loc, car, 12.0)
+    sure_wrong = np.mean([e > 0.5 and p.conf(s) >= 0.3 for e, s in rows])
+    late = np.array([e for e, _ in rows[len(rows) * 2 // 3:]])
+    print(f"sure of a wrong place {100 * sure_wrong:.0f} % of the time; error at the end p90 {np.percentile(late, 90):.2f} m")
+    assert sure_wrong < 0.1 and np.percentile(late, 90) < 0.5
+
+
+def test_a_short_power_cut_is_a_car_that_coasts_on():
+    tm = Map()
+    loc, car = Locator(tm, params(), seed=5, s=0.0, sigma=0.05), Drive(tm)
+    follow(loc, car, 3.0)
+    for _ in range(25):  # a braid bounce: 0.25 s without power, the node restarts
+        car.step()
+    loc.gap(0.25, rebooted=True)
+    rows = follow(loc, car, 3.0)
+    assert np.percentile([e for e, _ in rows], 90) < 0.5
+
+
+def test_a_crossing_heard_late_puts_the_car_where_it_has_driven_since():
+    tm = Map()
+    loc, car = Locator(tm, params(), seed=6), Drive(tm, s=tm.L - 3.0)  # anywhere
+    t_cross = None
+    for _ in range(400):
+        s0 = car.s
+        loc.step(*car.step())
+        if t_cross is None and car.s < s0:
+            t_cross = car.t
+        if t_cross is not None and car.t - t_cross >= 1.2:  # the radio delivers it 1.2 s late
+            break
+    loc.fix(0.0, t_cross, 0.02)
+    assert err(loc, car) < 0.25 and loc.sigma_s < 0.3
+
+
+# ------------------------------------------------------------------ in the hub
+@pytest.fixture(scope="module")
+def world():
+    return World()
+
+
+def test_a_silent_imu_car_stands_where_it_stopped_until_it_is_seen_again(world):
+    hub = hub_for(world)
+    run(hub, world, T=6.0)
+    car = hub.cars[0]
+    t, s = car.imu_t, float(car.x[0])
+    for k in range(1, 30):  # 3 s with no sample (over a lap of this track): it has no power, it is not lapping on a speed model
+        hub.tick(t + 0.1 * k)
+    assert abs(hub.tm.wrap(car.x[0] - s)) < 0.3 and car.off(t + 3.0)
+    pos = car.position(t + 3.0)
+    assert pos["off"] and abs(hub.tm.wrap(pos["s"] * hub.tm.L - s)) < 0.3
+    # ... but a car that crosses the line while its node is silent does drive, without its IMU: the speed model takes over
+    hub.crossing(0, 1, t + 3.0)
+    assert car.blind and car.loc is None
+    hub.tick(t + 3.5)
+    assert 0.2 < car.x[0] < 2.0 and not car.off(t + 3.5 + hub.p.imu_lost_s)
+
+
+def test_a_car_with_no_imu_whose_crossing_is_overdue_stops_and_is_not_trusted(world):
+    hub = hub_for(world)
+    for k in range(4):  # laps of 3 s, then nothing: it crashed
+        hub.crossing(0, 1, 3.0 * k)
+        hub.tick(3.0 * k + 0.1)
+    car = hub.cars[0]
+    for k in range(1, 40):
+        hub.tick(9.0 + 0.1 * k)
+    assert not car.overdue(12.9) and car.x[1] > 0.5  # under 1.5 laps late: still driven by the profile
+    for k in range(40, 100):
+        hub.tick(9.0 + 0.1 * k)
+    s = float(car.x[0])
+    hub.tick(25.0)
+    pos = car.position(25.0)
+    assert float(car.x[0]) == s and (pos is None or pos["conf"] == 0.0)
+
+
+def test_the_lap_profile_counts_one_lap_between_two_crossings_and_ignores_a_stop(world):
+    hub = hub_for(world)
+    pr = Profile(hub.tm, hub.p)
+    lap = hub.tm.L / 2.0
+    for k in range(8):
+        pr.on_fix(0.0, lap * k)  # laps at 2 m/s
+    assert pr.mean() == pytest.approx(2.0, rel=0.05)
+    before = list(pr.v)
+    pr.on_fix(0.0, lap * 7 + 60.0)  # the car stood for a minute: still one lap, and not one to learn from
+    assert pr.v == before
+    pr.on_fix(0.0, lap * 7 + 60.0 + 0.2)  # however short the lap, no speed beyond what a car can do
+    for _ in range(20):
+        pr.on_fix(0.0, pr.last[1] + 0.2)
+    assert max(pr.v) <= hub.p.v_max
+
+
+def test_a_rebooted_node_is_told_from_a_radio_hole(world):
+    hub = hub_for(world)
+    p, seen = hub.p, []
+    emit = hub.emit
+    hub.emit = lambda m: (seen.append(m) if m.kind == "restart" else None, emit(m))[1]
+    t, seq = 0.0, 0
+    for _ in range(100):
+        t, seq = t + 0.01, seq + 1
+        hub.ingest(raw_sample(1, seq, 500.0 + t, (0, 0, 9.81), (0, 0, 0), t, p))
+    t, seq = t + 0.5, seq + 50  # half a second lost on the air: the node's counter and clock went on together
+    hub.ingest(raw_sample(1, seq, 500.0 + t, (0, 0, 9.81), (0, 0, 0), t, p))
+    assert [(round(m.value, 2), m.sigma) for m in seen] == [(0.5, 0.0)]
+    t += 0.3  # a power cut: the counter starts again from 0, the clock from anything
+    hub.ingest(RawSample(1, 0, 123456, (0, 0, 8192), (0, 0, 0), t))
+    assert [(round(m.value, 2), m.sigma) for m in seen][1:] == [(0.3, 1.0)]
+    node = hub.nodes[1]
+    assert node.rebooted and node.dt == pytest.approx(0.3)
+    hub.ingest(RawSample(1, 1, 133456, (0, 0, 8192), (0, 0, 0), t + 0.01))
+    assert not node.rebooted and node.dt == pytest.approx(0.01)
+    assert abs(node.clock.to_local(node.t_node, 0.0) - (t + 0.01)) < 0.02  # its new clock is mapped at once
+
+
+def test_the_cu_clock_restart_of_a_new_session_does_not_misplace_the_crossings(world):
+    def placed(tell_session: bool) -> list[float]:
+        hub, out = hub_for(world), []
+        emit = hub.emit
+        hub.emit = lambda m: (out.append(m.t) if m.kind == "sector" else None, emit(m))[1]
+        for k in range(5):  # a session: the CU's clock is 100 s behind ours
+            hub.crossing(0, 1, 100.0 + 3.0 * k + 0.05, cu_ts=3000.0 * k)
+        if tell_session:
+            hub.session("grid")
+        for k in range(4):  # the next one: its clock restarted at 130 and already shows more than the last one did
+            hub.crossing(0, 1, 130.0 + 14.0 + 3.0 * k + 0.05, cu_ts=14000.0 + 3000.0 * k)
+        return out[5:]
+
+    want = [144.0 + 3.0 * k for k in range(4)]
+    assert placed(True) == pytest.approx(want, abs=0.06)
+    late = placed(False)  # not told: the first is taken for a crossing heard late, the second shows the restart
+    assert late[1:] == pytest.approx(want[1:], abs=0.06) and late[0] < want[0] - 10

@@ -38,13 +38,35 @@ class Params:
     # vibration so that about this much noise is left; that noise also lowers the IMU's weight for that car
     imu_hz: float = 100.0             # the node's sample rate (it averages 500 Hz readings by 5)
     yaw_fc_min: float = 4.0
-    yaw_fc_max: float = 15.0
+    yaw_fc_max: float = 28.0
     yaw_noise: float = 0.02           # rad/s
     acc_fc_min: float = 2.0
-    acc_fc_max: float = 10.0
+    acc_fc_max: float = 22.0
     acc_noise: float = 0.3            # m/s²
     vib_tau_s: float = 2.0            # how fast a car's vibration level is learnt
     init_speed: float = 1.5           # m/s before anything is known
+    still_vib_ms2: float = 0.2        # a car whose acceleration shakes less than this (fast noise, ~0.1 s) is not moving:
+                                      # measured 0.02-0.03 m/s² standing, over 0.6 as soon as the motor turns
+    v_max: float = 4.5                # m/s, no car goes faster on this kind of track (speeds are capped here)
+    # a car with an IMU: the particle filter on (s, v) of locator.py says where it is
+    pf_n: int = 2000                  # particles per car (0.1 ms a step: 0.5 % of a core per car)
+    pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
+    pf_hz: float = 50.0               # at most this many steps per second (the samples in between are skipped)
+    kappa_smooth_m: float = 0.2       # the map's curvature is averaged over this length (a car's yaw sets in over its own)
+    pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
+    pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
+    pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
+    pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
+    pf_accel_sigma: float = 2.0       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
+    pf_model_tau_s: float = 0.3       # the speed is pulled to the speed model's (lap profile / motor) with this time constant; 0 = no pull
+    pf_lost_fit: float = 0.1          # the gyro fits no hypothesis any more (mean likelihood under this ...
+    pf_lost_s: float = 0.15           # ... averaged over this long): ...
+    pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)
+    pf_turn_rad_s: float = 1.0        # a yaw rate above this is a curve
+    coast_decel: float = 4.0          # m/s², a car whose power is cut slows down this fast
+    putback_sigma_m: float = 1.5      # a car back after a crash is put back this close (std dev) to where it left ...
+    putback_any: float = 0.3          # ... or, with this probability, anywhere on the track
+    overdue_laps: float = 1.5         # no IMU: no crossing after this many times the last lap = not where the model says
     # absolute fixes
     fix_sigma_m: float = 0.01         # a CU crossing is the ground truth: near-certain, never gated
     fix_delay_s: float = 0.03         # CU crossing -> event on the clock
@@ -78,7 +100,7 @@ class Params:
     impact_ms2: float = 20.0          # a jolt (high-passed |a|, gravity and slow moves removed) above this = off ...
     impact_k: float = 8.0             # ... and above this many times the car's own vibration (a shaky car: higher)
     impact_hold_s: float = 1.0        # ... for this long only, while the IMU keeps streaming (a real deslot cuts its power)
-    off_silence_s: float = 0.3        # no IMU sample for this long = off ...
+    off_silence_s: float = 1.0        # no IMU sample for this long = off (a shorter cut: a braid bounce, the car coasts on) ...
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3
     publish_hz: float = 20.0
@@ -117,7 +139,7 @@ class Params:
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                     raise ValueError(f"{k}: a finite number is expected")
                 v = type(cur)(v)
-                if v < 0 or (k in ("accel_lsb", "gyro_lsb", "publish_hz", "profile_bins") and v <= 0):
+                if v < 0 or (k in ("accel_lsb", "gyro_lsb", "publish_hz", "profile_bins", "pf_hz", "v_max", "coast_decel") and v <= 0):
                     raise ValueError(f"{k}: out of range")
             clean[k] = v
         for k, v in clean.items():

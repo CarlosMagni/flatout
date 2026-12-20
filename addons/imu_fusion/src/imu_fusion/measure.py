@@ -13,10 +13,11 @@ KINDS = {
     "speed": "speed",                                         # m/s, m/s
     "yaw": "yaw rate, gyro z, bias already removed",          # rad/s, rad/s
     "ay": "lateral acceleration",                             # m/s², m/s²
-    "accel": "forward acceleration, moves v between measurements (also marks the IMU alive)",  # m/s²
+    "accel": "forward acceleration, moves v between measurements (also marks the IMU alive); sigma: its fast noise right now",  # m/s²
     "dspeed": "change of speed since the last record (a speed model's feed-forward)",  # m/s
     "lane": "lane seen, 0 or 1 (a vote, sigma unused)",
     "off": "off the track, 0 or 1 (sigma unused)",
+    "restart": "the IMU samples are back after `value` seconds without any; sigma 1 = the node rebooted (it had no power), 0 = it kept its clock",
 }
 
 

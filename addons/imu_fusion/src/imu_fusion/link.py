@@ -56,6 +56,8 @@ class Connector:
                     hub.crossing(ev.data["slot"], ev.data.get("sector", 1), t, ev.data.get("cu_ts"))
                 elif ev.name == "cu_lane" and "slot" in ev.data:
                     hub.cu_lane(ev.data["slot"], ev.data.get("sensor", 0))
+                elif ev.name == "session":
+                    hub.session(ev.data.get("state"))
                 elif ev.name == "track":
                     self.error = hub.set_map((ev.data or {}).get("geometry"))
 
