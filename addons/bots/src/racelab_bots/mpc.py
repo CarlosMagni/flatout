@@ -33,7 +33,7 @@ from typing import Any
 
 import numpy as np
 
-from racelab.bots.profiles import MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, lane_curvature
+from racelab.bots.profiles import MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, lane_curvature, moving
 
 from .corners import CONF0, CornersProfile
 
@@ -175,7 +175,10 @@ class MPCProfile(CornersProfile):
         last = self._last_out
         if last is not None and not self._instant and not (self._brake_now and value < last):
             step = max(1, math.ceil(RATE_STEP * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
-            value = int(max(last - step, min(last + step, value)))
+            limited = int(max(last - step, min(last + step, value)))
+            # the rate limit never parks the throttle in 1..min_move-1: on the way up it starts at the lowest
+            # throttle that moves the car, on the way down it ends at 0
+            value = moving(limited, self.min_move, rising=value > last) if limited != value else value
         self._last_out, self._last_t = value, ctx.now
         self._sent.append((ctx.now, float(value)))  # what really goes out (ramp, rounding, cap)
         while len(self._sent) > 2 and self._sent[1][0] < ctx.now - 2.0:
@@ -271,7 +274,7 @@ class MPCProfile(CornersProfile):
             self._lat = best
         self.latency_est = self._lat
         u = self._sent_at(mid - self._lat)
-        if u >= 3:  # enough excitation: top-speed gain, least squares with forgetting
+        if u >= max(3.0, self.min_move):  # enough excitation: top-speed gain, least squares with forgetting
             vss = self.gain * self._vm * u / 15
             a = math.exp(-dt / (self.tau_acc if vss >= v0 else self._tb))
             x, y = (1 - a) * self._vm * u / 15, v - a * v0
@@ -280,7 +283,7 @@ class MPCProfile(CornersProfile):
             self.gain = max(0.5, min(1.6, (self._sxy + 0.3) / (self._sxx + 0.3)))
 
     def _model_g(self, v: float, u: float, dt: float, g: float) -> float:
-        vss = g * self._vm * u / 15
+        vss = g * self._vm * u / 15 if u >= self.min_move else 0.0
         return vss + (v - vss) * math.exp(-dt / (self.tau_acc if vss >= v else self._tb))
 
     # ------------------------------------------------------------ driving
@@ -333,8 +336,8 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
-            if not o.get("off") or not isinstance(o.get("s"), (int, float)):
-                continue
+            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < MIN_CONF:
+                continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")
             kind = "unknown" if not isinstance(blocks, list) else "beside" if blocks else "out"
             if kind != "unknown" and lane in blocks:
@@ -507,6 +510,7 @@ class MPCProfile(CornersProfile):
             self._brake_now = ve0 * ve0 * self._kn[lane][nc0] / grip0[nc0] > BRAKE_NOW
         cap = max(0, min(15, math.floor(self.cap * self.level)))
         H, S, E = max(2, round(self.horizon_s / PLAN_DT)), self.samples, self.elite
+        mm = math.ceil(self.min_move - 1e-9)
         if self._mu is None or len(self._mu) != H:
             self._mu = np.full(H, min(cap, 6.0))
         elif self._t_plan is not None:  # receding horizon: shift by the time that passed
@@ -539,7 +543,10 @@ class MPCProfile(CornersProfile):
         for _ in range(self.iters):
             U = np.clip(np.rint(mu + sd * self._rng.standard_normal((S, H))), 0, cap)
             U[0] = np.clip(np.rint(mu), 0, cap)
+            if 1 < mm <= cap:  # only what can be sent: 0, or a throttle that moves the car
+                U = np.where(U < mm / 2, 0.0, np.maximum(U, mm))
             applied = np.where(from_plan, U[:, np.clip(plan_idx, 0, H - 1)], sent)
+            applied = np.where(applied >= self.min_move, applied, 0.0)  # under the threshold the motor does not drive
             s = np.full(S, s0)
             v = np.full(S, max(0.0, v0))
             seg, prev, cost = np.zeros(S), np.full(S, -2), np.zeros(S)
@@ -586,9 +593,9 @@ class MPCProfile(CornersProfile):
             elite = U[np.argpartition(cost, E)[:E]]
             mu, sd = elite.mean(axis=0), elite.std(axis=0) + 0.7
         self._mu = mu
-        if lead is not None:  # following: the elites' median (their mean is pulled up by the 0 floor)
-            return float(np.clip(np.rint(np.median(elite[:, 0])), 0, cap))
-        return float(np.clip(np.rint(mu[0]), 0, cap))
+        # the elites' median: their mean is pulled up by the 0 floor when following, and falls into 1..min_move-1
+        # (a throttle that does not exist) when half of them brake and half drive
+        return float(np.clip(np.rint(np.median(elite[:, 0])), 0, cap))
 
 
 # the race brain's pilot registry loads this module (brain.load_pilot("mpc")): Pilot is defined

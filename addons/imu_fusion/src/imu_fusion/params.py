@@ -77,6 +77,7 @@ class Params:
     model_sigma_bot: float = 0.5      # m/s, trust in the motor model (a bot's throttle)
     model_sigma_human: float = 0.6    # m/s, trust in the lap-time profile
     model_tau_s: float = 0.05        # the model counts as one measurement per this many seconds
+    min_move_throttle: float = 5.0    # a throttle under this does not drive a car (it brakes): the motor model's speed is 0
     bot_gain0: float = 1.0            # starting gain of the motor model (learnt per car at each fix)
     gain_alpha: float = 0.5
     profile_bins: int = 48
@@ -99,8 +100,12 @@ class Params:
     # off the track
     impact_ms2: float = 20.0          # a jolt (high-passed |a|, gravity and slow moves removed) above this = off ...
     impact_k: float = 8.0             # ... and above this many times the car's own vibration (a shaky car: higher)
-    impact_hold_s: float = 1.0        # ... for this long only, while the IMU keeps streaming (a real deslot cuts its power)
+    impact_hold_s: float = 0.0        # ... for this long while the IMU keeps streaming. 0 = a jolt alone is never "off":
+                                      # of 300 jolts recorded on real cars 249 were no crash (a hard launch, a knock, a joint),
+                                      # and a bot stops for an off car. A real deslot cuts the node's power: the silence tells
     off_silence_s: float = 1.0        # no IMU sample for this long = off (a shorter cut: a braid bounce, the car coasts on) ...
+    silent_forget_s: float = 10.0     # the confidence of a silent car's place falls to 0 over this long: after that it
+                                      # was most likely picked up or moved, and nobody should wait behind it
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3
     publish_hz: float = 20.0

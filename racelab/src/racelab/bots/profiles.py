@@ -27,6 +27,19 @@ STOP_GAP_M = 1.0  # a stopped car this close ahead in our lane: full stop
 STOP_ZONE_LOOK_M = 1.5  # a single-file zone this close ahead counts as "entering it"
 STOP_ZONE_RANGE_M = 3.0  # ... and a stopped car in it, up to this far ahead, stops us
 POS_MAX_AGE_MS = 500  # positions older than this are not used to drive (profiles fall back)
+MIN_MOVE = 5.0  # default of `min_move`: a throttle under this does not drive a real car, it brakes it
+
+
+def moving(value: float, min_move: float, rising: bool | None = None) -> int:
+    """The throttle 0..15 to send for `value`: 0, or one that moves the car (at least `min_move`). A real car does
+    not drive under a threshold (about 5): 1-4 are not "slowly", they are a brake that keeps the motor humming.
+    In between, the nearer of the two; `rising` (the throttle is going up / down) decides instead when given."""
+    v = max(0, min(15, int(value + 0.5)))
+    floor = min(15, math.ceil(min_move - 1e-9))
+    if floor <= 1 or v == 0 or v >= floor:
+        return v
+    up = value >= min_move / 2 if rising is None else rising
+    return floor if up else 0
 
 
 @dataclass
@@ -62,6 +75,7 @@ class Profile:
     kind = "base"
     ramp_s: float = 1.2  # throttle ramp-up at the start (avoids wheelspin / leaving the track)
     lane_every: int = 0  # change lane every N laps (0 = never)
+    min_move: float = MIN_MOVE  # lowest throttle that drives the car: 1..min_move-1 are never sent (0 = no such threshold)
 
     def __post_init__(self) -> None:
         self._launch: float | None = None
@@ -96,9 +110,10 @@ class Profile:
         t = ctx.now - self._launch - self._react
         if t < 0:
             return 0
-        if self.ramp_s > 0:
-            value *= min(1.0, t / self.ramp_s)
-        return max(0, min(15, int(value + 0.5)))  # round to nearest, .5 rounds up
+        if self.ramp_s > 0:  # the ramp starts at the lowest throttle that moves the car, not at 0
+            base = min(value, max(0.0, self.min_move))
+            value = base + (value - base) * min(1.0, t / self.ramp_s)
+        return moving(value, self.min_move)  # round to nearest, .5 rounds up; never 1..min_move-1
 
     def to_dict(self) -> dict[str, Any]:
         return {"kind": self.kind, **asdict(self)}
@@ -439,6 +454,18 @@ def load_extensions() -> list[str]:
             except Exception:  # an optional extension never takes the app down
                 logger.exception("bot extension %s could not be loaded", ep.name)
     return [ep.name for ep in eps]
+
+
+DEFAULT_PROFILE = {"kind": "brain", "pilot": "mpc"}  # what a bot slot drives with until told otherwise
+
+
+def default_profile() -> Profile:
+    """The default AI of a bot slot: the race brain with the predictive pilot (the bots extension); without the
+    extension (or numpy), the plain constant throttle."""
+    try:
+        return profile_from_dict(DEFAULT_PROFILE)
+    except (ValueError, ImportError):
+        return ConstantProfile()
 
 
 def profile_from_dict(data: dict[str, Any]) -> Profile:

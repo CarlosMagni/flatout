@@ -203,6 +203,10 @@ class CULink:
     def lane(self, slot: int) -> None:
         self._bots.lane(slot)
 
+    def hold_lane(self, slot: int, on: bool) -> None:
+        """Keep the slot's lane button down until told otherwise (see BotModel.hold_lane)."""
+        self._bots.hold_lane(slot, on)
+
     def estop(self) -> None:
         """Emergency stop: throttle 0 on all active bots, before any other frame."""
         self._bots.estop()

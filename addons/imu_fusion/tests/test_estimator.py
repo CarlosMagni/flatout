@@ -13,6 +13,7 @@ def hub_for(world):
     p = Params()
     p.fix_jitter_s, p.fix_sigma_m = 0.003, 0.02  # the synthetic crossings carry exact times (the CU's are ~20 ms late and jittery)
     p.pf_accel_sigma = 0.5  # ... and the synthetic accelerometer is exact (a real one says little of the speed on a straight)
+    p.min_move_throttle = 0.0  # ... its motor has no dead band (the simulator's moves at any throttle)
     p.pf_model_tau_s = 0.0  # ... and its driver changes speed at random: his last laps say nothing of this one
     h = Hub(p)
     assert h.set_map(world.meta) is None
@@ -81,9 +82,14 @@ def test_off_on_impact_and_silence(world):
     assert not car.off(hub.nodes[1].last_rx)
     assert car.off(car.imu_t + hub.p.off_silence_s + 0.1)  # no samples: no power
     assert car.off(car.imu_t + 5.0)  # ... for as long as it is silent (the rails feed the node)
+    late = car.imu_t + hub.p.off_silence_s + hub.p.silent_forget_s
+    assert car._silent_trust(car.imu_t + 0.5) == 1.0 and 0 < car._silent_trust(late - 1.0) < 0.2  # and trusted less and less
+    assert car._silent_trust(late + 1.0) == 0.0  # by then it was picked up or moved: nobody waits behind it
     from .synth import raw_sample
     t = hub.nodes[1].t_node + 0.01  # the next sample (imu_t is the filtered values' time: a little earlier)
     hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))
+    assert car.off_impact and not car.off(t)  # a jolt alone is no crash (5 in 6 are not, on real cars): the silence tells
+    hub.p.impact_hold_s = 1.0  # ... unless asked for: off for that long
     assert car.off(t)
     t2 = t
     for i in range(int(hub.p.impact_hold_s / 0.01) + 10):  # the samples keep coming: a knock, not a deslot

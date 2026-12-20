@@ -54,3 +54,32 @@ def test_the_race_brain_lists_and_drives_with_the_mpc_pilot():
     b = profile_from_dict({"kind": "brain", "pilot": "mpc"})
     value = b.output(Context(now=1.0, since_cross_s=None, laps=0, pos=FRESH, geometry=GEO))
     assert 0 <= value <= 15
+
+
+def test_it_never_sends_a_throttle_that_does_not_move_the_car():
+    """Under `min_move` (5) a real car does not drive: the plans, the rate limit and the launch ramp only use 0
+    and 5..cap, and the motor model knows that 1-4 are a brake."""
+    p = MPCProfile(a_lat=10)
+    sent = []
+    out = p.output
+    p.output = lambda ctx: (sent.append(out(ctx)), sent[-1])[1]
+    times, offs, _top = drive(p, 6)
+    assert offs == 0 and len(times) == 6
+    assert sent and not any(0 < u < 5 for u in sent) and 0 in sent and max(sent) >= 8
+    assert p._model_g(1.0, 4, 0.3, 1.0) < 1.0 < p._model_g(1.0, 6, 0.3, 1.0)  # 4 slows a car at 1 m/s, 6 speeds it up
+
+
+def test_an_off_at_a_speed_drivers_hold_there_teaches_nothing():
+    """A node that loses its power reads as an off track. A corner's limit never goes under the speed the car's
+    other drivers hold there lap after lap, and an "off" at such a speed is not recorded as a crash."""
+    p = MPCProfile(a_lat=10)
+    drive(p, 2)
+    ref = p._ref((0, 0))
+    p.import_learned({**p.export_learned(), "held": {"0": round(0.9 * ref, 3)}})
+    f0 = p._f.get((0, 0), 1.0)
+    for _ in range(6):
+        p._crashed((0, 0), 0.6 * ref)  # six "crashes" at a crawl: power cuts
+    assert (0, 0) not in p._crash and p._f.get((0, 0), 1.0) == f0
+    p._crashed((0, 0), 1.3 * ref)  # a real one, well over what holds
+    assert p._crash[(0, 0)] == pytest.approx(1.3 * ref) and p._lim((0, 0)) * ref >= 0.9 * ref - 1e-6
+    assert p.export_learned()["held"] == {"0": round(0.9 * ref, 3)}

@@ -13,7 +13,7 @@ from typing import Any
 
 from racelab.bots.profiles import (  # noqa: F401  the core's profile interface and map helpers
     CON_EXPLAINS, CON_SHARE, Context, HIT_EXCUSE_S, HUMAN_BELOW, PAD_M, POS_MAX_AGE_MS, TargetLapProfile,
-    _conf, blocked_by_stopped_car, curvature, lane_curvature, segment_corners,
+    _conf, blocked_by_stopped_car, curvature, lane_curvature, moving, segment_corners,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,8 @@ CONF_CRASH = 0.25  # confidence is multiplied by this after an off track
 CONF_DRIFT = 0.03  # a pass slower than predicted
 CRASH_CAP = 0.97  # the limit stays under this share of the lowest recorded crash speed (an off costs a marshal)
 CRASH_PLAUSIBLE = 0.6  # a crash speed under this share of the corner's speed at factor 1 is not recorded
+HELD_MARGIN = 1.05  # an "off" at under this many times the speed a human holds there lap after lap is not the corner's
+# doing (a node that lost its power, a car lifted): nothing is learned from it
 FORGIVE_PASSES, FORGIVE = 40, 1.01  # that many clean passes in a row since the last off there: the crash speed x this
 WEEK_S = 7 * 86400.0  # saved confidence halves every week
 ARM_S = 10.0  # a lane change request that no changer answers is forgotten after this
@@ -103,6 +105,9 @@ class CornersProfile(TargetLapProfile):
         self._conf: dict[tuple[int, int], float] = {}  # confidence 0..1 (CONF0 when absent)
         self._crash: dict[tuple[int, int], float] = {}  # lowest speed (m/s) an off track happened at
         self._ncrash: dict[tuple[int, int], int] = {}
+        # corner -> speed (m/s) drivers hold there without leaving the track (from human laps: fit_drive / the watch):
+        # the limit never goes under it, whatever an off track seemed to say. Either lane (humans' lane is not tracked).
+        self._held: dict[int, float] = {}
         self._since_off: dict[tuple[int, int], int] = {}  # clean passes in a row since the last off there
         self._upd: dict[tuple[int, int], float] = {}  # epoch of the last change
         self._gf = 1.0  # global factor of the first laps
@@ -204,6 +209,9 @@ class CornersProfile(TargetLapProfile):
             ref = self._ref(key)
             if ref:
                 f = min(f, CRASH_CAP * self._crash[key] / ref / self._gf)
+        held = self._held.get(key[1])
+        if held and self._ref(key):  # ... nor under what a human holds there
+            f = max(f, min(hi, held / self._ref(key) / self._gf))
         self._f[key] = max(F_MIN, min(hi, f))
         self._touch(key)
 
@@ -228,6 +236,9 @@ class CornersProfile(TargetLapProfile):
         Not when another car had just hit us: that was not the corner's doing."""
         if self._hit_flag:
             return
+        held = self._held.get(key[1])
+        if held and (v is None or v < HELD_MARGIN * held):
+            return  # slower than what holds there lap after lap: it did not slide off (power cut, lifted, pushed)
         self._ncrash[key] = self._ncrash.get(key, 0) + 1
         self._since_off[key] = 0
         ref = self._ref(key)
@@ -283,9 +294,10 @@ class CornersProfile(TargetLapProfile):
         if self._key is None:
             return self._pending
         keys = sorted(set(self._f) | set(self._conf) | set(self._crash))
-        if not keys:
+        if not keys and not self._held:
             return None
         return {"ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
+                "held": {str(c): round(v, 3) for c, v in sorted(self._held.items())},
                 "corners": [{"lane": k[0], "c": k[1], "f": round(self._f.get(k, 1.0), 4),
                              "conf": round(self._conf.get(k, CONF0), 3), "crash": self._crash.get(k),
                              "n": self._ncrash.get(k, 0), "t": round(self._upd.get(k, 0.0))} for k in keys]}
@@ -315,6 +327,13 @@ class CornersProfile(TargetLapProfile):
                     crash[k] = float(e["crash"])
                 nc[k], upd[k] = int(e.get("n", 0)), float(e.get("t", 0))
             self._f, self._conf, self._crash, self._ncrash, self._upd = f, conf, crash, nc, upd
+            self._held = {int(c): float(v) for c, v in (d.get("held") or {}).items() if 0 <= int(c) < len(self._spans) and v > 0}
+            for k in list(self._crash):  # a crash recorded under what holds there was no crash
+                if self._crash[k] < HELD_MARGIN * self._held.get(k[1], 0.0):
+                    del self._crash[k]
+                    self._ncrash[k] = 0
+            for k in {(lane, c) for lane in (0, 1) for c in self._held} | set(self._f):
+                self._set_f(k, self._f.get(k, 1.0))  # the limits back above the held speeds
             self._gf, self._gdone = max(0.7, min(1.3, float(d.get("gf", 1.0)))), True
             self._prof = [None, None]
             self._cc.clear()
@@ -494,11 +513,12 @@ class CornersProfile(TargetLapProfile):
         tau = self.tau_acc if vt >= vp else self._tb
         e = math.exp(-HORIZON_S / tau)
         u = 15 * max(0.0, (vt - vp * e) / (1 - e)) / self._vm  # first-order motor: reach vt in HORIZON_S
-        self._u_prev = max(0.0, min(float(self.cap), u, 15.0))
+        # what will really be sent: 0 or a throttle that moves the car (the model must know which)
+        self._u_prev = float(moving(max(0.0, min(float(self.cap), u, 15.0)), self.min_move))
         return self._u_prev
 
     def _model(self, v: float, u: float, h: float) -> float:
-        vss = self._vm * u / 15
+        vss = self._vm * u / 15 if u >= self.min_move else 0.0  # under the threshold the motor does not drive
         return vss + (v - vss) * math.exp(-h / (self.tau_acc if vss >= v else self._tb))
 
     def _new_corner_offset(self, ctx: Context, i: int, ds: float) -> None:

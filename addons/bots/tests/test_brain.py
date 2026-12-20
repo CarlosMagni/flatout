@@ -448,13 +448,13 @@ def test_without_a_map_in_metres_it_says_why(env):
 def test_blind_in_the_pit_lane_stops_then_leaves(env):
     """No position inside the pit lane (a camera that does not see it): the CU's pit flag drives it."""
     bots, link, clock = env
-    drive(bots, brain_profile(pit={"policy": "auto", "throttle": 3}, pilot_params={"start": 8, "ramp_s": 0}))
+    drive(bots, brain_profile(pit={"policy": "auto", "throttle": 6}, pilot_params={"start": 8, "ramp_s": 0}))
     bots.tick(engine(pit=True, fuel=3), None, geo())
-    assert link.sent[0] == 3  # in the pit lane: capped
+    assert link.sent[0] == 6  # in the pit lane: capped
     clock.t += brain.PIT_BLIND_STOP_S
     for fuel in (3, 6, 15):
         bots.tick(engine(pit=True, fuel=fuel), None, geo())
-        assert link.sent[0] == (0 if fuel < 15 else 3)  # stopped until the tank is full, then out
+        assert link.sent[0] == (0 if fuel < 15 else 6)  # stopped until the tank is full, then out
     bots.tick(engine(pit=False, fuel=15), None, geo())
     assert link.sent[0] == 8 and link.lanes == []
 
@@ -508,7 +508,7 @@ def test_a_pilot_failure_stops_the_car(env, monkeypatch):
 
 def test_a_planner_failure_leaves_the_pilot_alone(env, monkeypatch):
     bots, link, _ = env
-    drive(bots, brain_profile({"policy": "alternate"}, {"policy": "now", "throttle": 3},
+    drive(bots, brain_profile({"policy": "alternate"}, {"policy": "now", "throttle": 6},
                               pilot_params={"start": 8, "ramp_s": 0}))
     g = geo()
     bots.on_engine_event("lap", {"slot": 0, "lap": 4, "ms": 6000})
@@ -517,7 +517,7 @@ def test_a_planner_failure_leaves_the_pilot_alone(env, monkeypatch):
     assert link.sent[0] == 8 and link.lanes == []  # the pilot drives, nothing else is asked for
     assert bots.snapshot()[0]["brain"]["intent_args"]["why"] == "brain.why.error"
     bots.tick(engine(pit=True, fuel=3), None, g)
-    assert link.sent[0] == 3  # in the pit lane the pilot is still capped
+    assert link.sent[0] == 6  # in the pit lane the pilot is still capped
 
 
 # ------------------------------------------------------------------ reading
@@ -533,6 +533,7 @@ def test_snapshot_fields():
     assert r.brain["intent_key"] == "brain.intent.alternate" and r.brain["intent_args"] == {"n": 1}
     r.run(lambda r: r.brain["next"] == "pit")
     assert r.brain["intent_key"] == "brain.intent.pit" and r.brain["intent_args"]["fuel"] <= 4
+    r.bots.set_profile(1, {"kind": "constant"})
     assert r.bots.snapshot()[1]["brain"] is None  # another kind of profile
 
 

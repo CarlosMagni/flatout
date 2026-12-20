@@ -361,15 +361,15 @@ def test_missing_or_stale_inputs_fall_back_to_target_pace():
 
 
 def test_losing_the_positions_never_jumps_to_a_hotter_throttle(monkeypatch):
-    """In a corner at throttle 3, the positions go stale: the lap-average pace (8) would be too hot.
+    """In a corner at throttle 6, the positions go stale: the lap-average pace (8) would be too hot.
     For FALLBACK_HOLD_S the output stays at most the last driven throttle, then target pace."""
     p = target_pace()
-    out = {"v": 3.0}
+    out = {"v": 6.0}
     monkeypatch.setattr(CornersProfile, "_drive", lambda self, c: out["v"])
     at = lambda t: Context(now=t, since_cross_s=None, laps=0, pos=FRESH, geometry=GEO)
-    assert p.output(at(1.0)) == 3
+    assert p.output(at(1.0)) == 6
     out["v"] = None  # positions lost
-    assert p.output(at(1.2)) == 3 and p.output(at(1.0 + FALLBACK_HOLD_S)) == 3
+    assert p.output(at(1.2)) == 6 and p.output(at(1.0 + FALLBACK_HOLD_S)) == 6
     assert p.output(at(1.0 + FALLBACK_HOLD_S + 0.1)) == 8  # then the target pace takes over
 
 

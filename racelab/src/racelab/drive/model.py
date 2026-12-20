@@ -73,6 +73,7 @@ class BotModel:
         self._urgent = False  # an E-STOP is waiting to go out
         self._presses: set[int] = set()  # lane presses waiting for a frame to carry them
         self._lane_until = [0.0] * 6  # lane button held until (monotonic), from the frame that carried it
+        self._held: set[int] = set()  # slots whose lane button is kept down (hold_lane)
         self._hb_pause_until = 0.0  # hand-back test: no idle heartbeat until then, 0 = off
         self._last: tuple | None = None  # (values, lanes) of the last frame sent; None = device state unknown
         self._sent_at = 0.0
@@ -101,6 +102,17 @@ class BotModel:
             if self._target[slot] is not None:
                 self._presses.add(slot)
         self._wake()
+
+    def hold_lane(self, slot: int, on: bool) -> None:
+        """Keep the slot's lane button down (`on`) after a press, until told otherwise: a changer only acts while
+        the car is over its sensor, which may be seconds after the press. Released with the slot's throttle."""
+        if slot not in BOT_SLOTS:
+            raise ValueError("invalid bot slot")
+        with self._lock:
+            changed = (slot in self._held) != bool(on)
+            (self._held.add if on else self._held.discard)(slot)
+        if changed:
+            self._wake()
 
     def estop(self) -> None:
         """Throttle 0 on every driven bot, sent before any other frame."""
@@ -196,7 +208,8 @@ class BotModel:
             values = tuple(self._target)
             self._presses = {s for s in self._presses if values[s] is not None}  # handed back meanwhile: gone
             lanes = frozenset(s for s in BOT_SLOTS
-                              if values[s] is not None and (s in self._presses or self._lane_until[s] > now))
+                              if values[s] is not None and (s in self._presses or self._lane_until[s] > now
+                                                            or s in self._held))
             last, gap = self._last, now - self._sent_at
         if last is None:  # device state unknown: the app's bots start from 0
             return Frame(tuple(None if v is None else 0 for v in values), frozenset(), None)

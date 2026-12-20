@@ -490,6 +490,12 @@ class Car:
         jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
         return jolt or silent
 
+    def _silent_trust(self, now: float) -> float:
+        """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s."""
+        if self.loc is None or self.blind or self.imu_t is None or self.p.silent_forget_s <= 0:
+            return 1.0
+        return max(0.0, min(1.0, 1.0 - (now - self.imu_t - self.p.off_silence_s) / self.p.silent_forget_s))
+
     def stale(self, now: float) -> bool:
         """A human with no IMU and no fix for a few laps: the profile alone has drifted off."""
         if not self.locked:
@@ -505,7 +511,7 @@ class Car:
         ahead = min(max(now - self.t, 0.0), 0.2) if self.t is not None else 0.0
         s = (self.x[0] + self.ratio() * self.x[1] * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(float(self.x[1]), 3), "off": self.off(now),
-               "conf": 0.0 if self.overdue(now) else round(self.p.conf(math.sqrt(self.P[0, 0])), 3)}
+               "conf": 0.0 if self.overdue(now) else round(self.p.conf(math.sqrt(self.P[0, 0])) * self._silent_trust(now), 3)}
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
         return out

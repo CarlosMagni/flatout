@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile
+from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, moving
 
 from .corners import CornersProfile
 
@@ -42,6 +42,7 @@ PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close p
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
 WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car, a slow tick)
+HOLD_MAX_S = 6.0  # a request is held (the button kept down) until its switch point is passed, at most this long
 PIT_BLIND_STOP_S = 0.5  # pit lane without a usable position: stop this long after the CU's pit flag
 EXPLORE_LAPS = 2  # `fastest`: clean laps on a lane before trying, then judging, the other one
 CRASH_RATIO = 1.25  # a lap this much slower than the lane's best is an incident: it teaches nothing
@@ -54,7 +55,7 @@ LANE_DEFAULTS: dict[str, Any] = {
     "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25,
 }
 PIT_DEFAULTS: dict[str, Any] = {
-    "policy": "auto", "reserve_laps": 2.0, "last_laps": 1, "min_laps": 5, "throttle": 4,
+    "policy": "auto", "reserve_laps": 2.0, "last_laps": 1, "min_laps": 5, "throttle": 5,
     "max_stop_s": 12.0, "zone": None, "lane": None,
 }
 LIMITS = {  # key: (low, high, whole number)
@@ -193,7 +194,7 @@ class BrainProfile:
     """The race brain (module docstring). Not a `Profile` subclass: the throttle is the pilot's."""
 
     kind = "brain"
-    pilot: str = "corners"
+    pilot: str = "corners"  # the default of a bare {"kind": "brain"}; a bot slot's own default is brain + "mpc" (profiles.DEFAULT_PROFILE)
     pilot_params: dict[str, Any] = field(default_factory=dict)
     lane: dict[str, Any] = field(default_factory=dict)
     pit: dict[str, Any] = field(default_factory=dict)
@@ -240,6 +241,7 @@ class BrainProfile:
         """New session (also E-STOP, reconnection): every plan is dropped; the fuel per lap is kept."""
         self._model.reset()
         self._ask: tuple[int, float] | None = None  # (point, metres to it) to request this tick
+        self._now = self._asked_t = 0.0
         self._asked: tuple[int, float] | None = None  # the same, once sent: until that point is passed
         self._fuel: int | None = None  # last tank reading (fuel mode on), for the laps
         self._fuel_rose = False
@@ -288,8 +290,14 @@ class BrainProfile:
         """True once when a request is due now: the manager sends it through its lane path."""
         if self._ask is None:
             return False
-        self._asked, self._ask = self._ask, None
+        self._asked, self._ask, self._asked_t = self._ask, None, self._now
         return True
+
+    def lane_held(self) -> bool:
+        """The lane button must stay down: on the track it only acts while the car is over the changer's sensor,
+        and a press sent up to 2 m before it (0.12 s long) is over a second or two too early. From the request
+        until its switch point is passed (at most HOLD_MAX_S); the manager holds it on links that can."""
+        return self._asked is not None and self._now - self._asked_t <= HOLD_MAX_S
 
     def request(self, what: str) -> None:
         """Manual one-shot, timed like the rest: "pit" = pit at the next pit entry, "lane" = change
@@ -338,10 +346,10 @@ class BrainProfile:
         getattr(self._model, "import_learned", lambda d, **k: None)(data, **kw)
 
     def output(self, ctx: Context) -> int:
-        self._ask = None
+        self._ask, self._now = None, ctx.now
         value = self._model.output(ctx)  # a pilot failure goes up to the manager's guard: throttle 0
-        try:
-            return self._arbiter(ctx, value)
+        try:  # the brain's own caps (pit lane, easing for a pit entry) never leave a throttle that does not move the car
+            return moving(self._arbiter(ctx, value), getattr(self._model, "min_move", 0.0), rising=True)
         except Exception:
             if not self._warned:
                 logger.exception("race brain: planner failure, the pilot drives alone")

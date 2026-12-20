@@ -346,3 +346,18 @@ def test_a_stalled_app_loop_stops_the_bots():
     assert send(m, t + 1.2).values[1] == 0      # nobody set the targets for over 1 s: stop
     m.set_bot(1, 8)                             # the loop is back
     assert send(m, t + 1.3).values[1] == 8
+
+
+def test_a_held_lane_button_stays_down_until_released():
+    """A changer only acts while the car is over its sensor: the press is kept in every frame until told otherwise."""
+    m = make()
+    now = started(m)
+    m.set_bot(1, 8)
+    m.lane(1)
+    m.hold_lane(1, True)
+    frames = [f for f in (send(m, now + 0.05 + 0.11 * k) for k in range(12)) if f is not None]
+    assert len(frames) >= 8 and all(1 in f.lanes for f in frames)  # over a second: the press alone lasts 0.12 s
+    m.hold_lane(1, False)
+    assert 1 not in send(m, now + 1.5).lanes
+    with pytest.raises(ValueError):
+        m.hold_lane(9, True)

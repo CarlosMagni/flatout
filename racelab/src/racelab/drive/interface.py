@@ -91,6 +91,10 @@ class ControllerInterface:
     def lane(self, slot: int) -> None:
         self._bots.lane(slot)
 
+    def hold_lane(self, slot: int, on: bool) -> None:
+        """Keep the slot's lane button down until told otherwise (see BotModel.hold_lane)."""
+        self._bots.hold_lane(slot, on)
+
     def estop(self) -> None:
         """Throttle 0 on every active bot, sent before any other frame."""
         self._bots.estop()

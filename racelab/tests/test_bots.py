@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from racelab.bots.manager import BotManager
-from racelab.bots.profiles import Context, MapProfile, TargetLapProfile, profile_from_dict
+from racelab.bots.profiles import ConstantProfile, Context, MapProfile, TargetLapProfile, default_profile, profile_from_dict
 from racelab.config import SafetyConfig
 from racelab.events import LinkState
 
@@ -204,10 +204,10 @@ def test_profile_lane_every_and_ramp(env):
     bots.set_profile(5, {"kind": "constant", "value": 10, "ramp_s": 1.0, "lane_every": 2})
     bots.take(5, "profile")
     bots.tick(snap())
-    assert link.sent[5] == 0  # start of the ramp
+    assert link.sent[5] == 5  # start of the ramp: the lowest throttle that moves a car, never 1-4
     clock.t += 0.5
     bots.tick(snap())
-    assert link.sent[5] == 5
+    assert link.sent[5] == 8
     clock.t += 1
     bots.tick(snap())
     assert link.sent[5] == 10
@@ -275,7 +275,7 @@ def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
     bots, _link, _clock = env
     saved = {"kind": "some_extension_kind", "x": 1}
     bots.load_profiles({"0": saved, "1": {"kind": "constant", "value": 4}})
-    assert bots.slots[0].profile.kind == "constant"  # it drives with the default meanwhile
+    assert bots.slots[0].profile.kind == default_profile().kind  # it drives with the default meanwhile
     assert bots.dump_profiles()["0"] == saved and bots.dump_profiles()["1"]["value"] == 4
     bots.set_profile(0, {"kind": "constant", "value": 2})  # changed by hand: that one is saved
     assert bots.dump_profiles()["0"]["value"] == 2
@@ -304,3 +304,51 @@ def test_a_short_circuit_stops_the_bots(env):
     bots.set_manual(0, 9)
     bots.tick(snap(phase=10), None)
     assert link.sent[0] == 0 and bots.slots[0].gate == "short"
+
+
+# ------------------------------------------------------------------ the throttle that moves a car
+
+
+def test_a_throttle_under_the_moving_threshold_is_never_sent():
+    """A real car does not drive under about 5: 1-4 only brake it (and keep the motor humming). Every profile
+    sends 0 or at least `min_move`; `min_move` 0 = a car that moves at any throttle (the simulator)."""
+    from racelab.bots.profiles import ConstantProfile, moving
+
+    assert [moving(v, 5.0) for v in (0, 1, 2.4, 2.5, 4, 4.6, 5, 9, 15.7)] == [0, 0, 0, 5, 5, 5, 5, 9, 15]
+    assert moving(3, 5.0, rising=True) == 5 and moving(3, 5.0, rising=False) == 0  # going up: start to move; down: brake
+    assert [moving(v, 0.0) for v in (1, 3, 4)] == [1, 3, 4]
+    at = lambda t: Context(now=t, since_cross_s=None, laps=0)  # noqa: E731
+    for value in range(16):
+        p = ConstantProfile(value=value, ramp_s=1.0)
+        outs = [p.output(at(0.1 * k)) for k in range(15)]
+        assert not any(0 < o < 5 for o in outs) and outs[-1] == (value if value >= 5 else 5 if value >= 3 else 0)
+    assert ConstantProfile(value=3, ramp_s=0, min_move=0).output(at(0.0)) == 3
+
+
+def test_a_lane_request_goes_out_while_the_bot_brakes_and_the_button_is_held_until_the_changer_is_passed(env):
+    """0 is a bot's brake, used in every corner: a request must not wait for the next non-zero throttle. And on a
+    real link the button stays down while the profile says so (a changer only acts with the car over its sensor)."""
+    bots, link, _clock = env
+    held: list[tuple[int, bool]] = []
+    link.hold_lane = lambda slot, on: held.append((slot, on))
+
+    class Braking(ConstantProfile):
+        asks, holding = 1, True
+
+        def take_lane_request(self):
+            self.asks, due = 0, bool(self.asks)
+            return due
+
+        def lane_held(self):
+            return self.holding
+
+    from racelab.bots.profiles import ConstantProfile as _C  # noqa: F401
+    bots.take(0, "profile")
+    p = bots.slots[0].profile = Braking(value=0)
+    bots.tick(snap())
+    assert link.sent[0] == 0 and link.lanes == [0] and held[-1] == (0, True)
+    bots.tick(snap())
+    assert link.lanes == [0] and held[-1] == (0, True) and bots.snapshot()[0]["lane_pending"]
+    p.holding = False  # the changer is behind
+    bots.tick(snap())
+    assert held[-1] == (0, False)

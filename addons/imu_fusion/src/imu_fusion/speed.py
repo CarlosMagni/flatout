@@ -19,7 +19,7 @@ class Motor:
         self.g, self.v, self.d, self.last = p.bot_gain0, 0.0, 0.0, None
 
     def step(self, dt: float, throttle: int, r: float) -> float:
-        target = self.g * VMAX * throttle / 15
+        target = self.g * VMAX * throttle / 15 if throttle >= self.p.min_move_throttle else 0.0
         self.v += (target - self.v) * min(1.0, dt / (TAU_ACC if target >= self.v else TAU_BRAKE))
         self.d += self.v * r * dt
         return self.v

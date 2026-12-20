@@ -20,7 +20,7 @@ from typing import Any, Protocol
 from ..config import SafetyConfig
 from ..events import BOT_SLOTS, LinkState
 from .learned import LearnedStore
-from .profiles import POS_MAX_AGE_MS, ConstantProfile, Context, Profile, profile_from_dict
+from .profiles import POS_MAX_AGE_MS, Context, Profile, default_profile, profile_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class BotSlot:
     manual: int = 0
     manual_t: float = 0.0  # when the manual value was last set (dead man)
     manual_by: str | None = None  # the client that set it: it leaving drops the throttle to 0
-    profile: Profile = field(default_factory=ConstantProfile)
+    profile: Profile = field(default_factory=default_profile)
     agent: str | None = None
     api_value: int = 0
     api_last: float = 0.0
@@ -263,8 +263,17 @@ class BotManager:
             if s.driver is None:
                 continue
             self._push(s, now=now, force=True)  # every tick: the link's watchdog sees the manager alive
-            if s.driver == "profile" and s.output and s.profile.take_lane_request():
+            # a bot that is free to drive (no gate), whatever its throttle right now: 0 is its brake, used in every
+            # corner, and a request that waited for the next non-zero throttle missed its changer
+            free = s.driver == "profile" and s.output is not None and s.gate is None
+            if free and s.profile.take_lane_request():
                 self.lane(s.slot)
+            hold = getattr(self._link, "hold_lane", None)  # a real link: the button stays down until the changer is passed
+            if hold is not None:
+                held = bool(free and getattr(s.profile, "lane_held", lambda: False)())
+                hold(s.slot, held)
+                if held:
+                    s.lane_pending_until = now + 0.3
 
     # ------------------------------------------------------------ what bots learned
 
