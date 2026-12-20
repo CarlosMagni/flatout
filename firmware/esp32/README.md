@@ -298,8 +298,10 @@ the CU may never be heard again.
   (~400 packets/s): every car 96-100 received per second, 0-3 % lost. The channel is far from full.
 - **Fades are bodies and hands, and they last seconds:** someone standing between the PC and the CU cut the CU link
   for ~15-20 s while every car stayed fine (the node's chip antenna sits inside the case, next to the board); a
-  hand around the hub dropped every link at once. Laps are not lost during such a fade (the CU queues its
-  crossings and delivers them when polled again); bots stop by the CU's own `C` expiry (0.75 s). Fixes in order:
+  hand around the hub dropped every link at once. During a total fade the CU queues its crossings, but only 16
+  (`NUM_EVENTS`, oldest dropped: six cars overflow it in ~11 s), and in a partial fade a request that gets through
+  pops a crossing whose reply may be lost: laps ARE lost today (the fix, a journal in the CU node, is on the
+  `radio-transport` branch). Bots stop by the CU's own `C` expiry (0.75 s). Fixes in order:
   the hub on a USB extension, raised above the track; boards with an external antenna; the CU node's antenna out of
   the case; then the transport work in `docs/superpowers/specs/2026-12-20-radio-transport-design.md`.
 - **Car power cuts:** the 100 µF hold-up rides through cuts of ~50 ms; longer ones reboot the node, back with good
