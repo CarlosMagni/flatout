@@ -352,3 +352,35 @@ def test_a_lane_request_goes_out_while_the_bot_brakes_and_the_button_is_held_unt
     p.holding = False  # the changer is behind
     bots.tick(snap())
     assert held[-1] == (0, False)
+
+
+def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_car(tmp_path):
+    """bots/cardata.py: a human's clean passes give, per corner, the speed that holds there; it lands in the
+    (layout, car) file the bots load, told by place on the lap."""
+    import math
+
+    from racelab.bots.cardata import CarWatch, merge_held
+    from racelab.bots.learned import LearnedStore
+
+    pts = [(0.5 + 0.4 * math.cos(a), 0.5 + 0.25 * math.sin(a) * (1 + 0.6 * math.cos(a) ** 2))
+           for a in (2 * math.pi * k / 200 for k in range(200))]
+    geo = {"points": pts, "length_m": 6.0, "finish": 0.0}
+    w = CarWatch()
+    for lap in range(4):
+        for k in range(300):
+            s = k / 300
+            off = lap == 3 and 0.2 < s < 0.3  # the last lap: it leaves the track in one corner
+            w.observe(2, {"s": s, "v": 1.5 + 0.5 * math.cos(4 * math.pi * s) + 0.01 * lap, "off": off, "conf": 0.9}, geo)
+    held = w.held(2)
+    assert 2 <= len(held) <= 4 and all(0 <= u < 1 and 0.9 < v < 2.1 for u, v in held)
+    merged = merge_held(held, [[held[0][0] + 0.002, 9.0]])  # the same corner told twice: the higher speed
+    assert w.held(1) == [] and len(merged) == len(held) and max(v for _, v in merged) == 9.0
+    w.observe(2, {"s": 0.5, "v": 1.0, "conf": 0.1}, geo)  # a doubtful position teaches nothing
+    assert w.held(2) == held
+
+    link, clock = FakeLink(), Clock()
+    bots = BotManager(link, SafetyConfig(deadman_ms=500, max_throttle=13), clock=clock)
+    bots.store, bots.layout, bots.car_of = LearnedStore(tmp_path), (lambda: "Home"), (lambda slot: "Audi")
+    bots._watch = w
+    bots.on_engine_event("lap", {"slot": 2, "lap": 4, "ms": 9000})
+    assert bots.store.load("Home", "Audi")["profile"]["held_at"] == sorted(held)

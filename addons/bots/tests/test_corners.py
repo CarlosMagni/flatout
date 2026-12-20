@@ -241,7 +241,7 @@ def test_a_confident_corner_nudges_its_limit_less_than_an_unsure_one():
     laps_through(p, 1, 9.0, 8)
     f = p._f[(0, 1)]
     laps_through(p, 1, 9.0, 1)
-    assert first == pytest.approx(0.03, abs=1e-3) and p._conf[(0, 1)] == pytest.approx(1.0)
+    assert first == pytest.approx(profiles.F_UP - 1, abs=1e-3) and p._conf[(0, 1)] == pytest.approx(1.0)
     assert p._f[(0, 1)] / f - 1 < first
 
 
@@ -301,7 +301,7 @@ def test_clean_passes_raise_only_corners_that_ran_at_the_target():
         p.output(Context(now=t, since_cross_s=None, laps=0, pos=at_corner(p, c, v=v), geometry=GEO))
         t += 0.1
         p.output(Context(now=t, since_cross_s=None, laps=0, pos={**FRESH, "s": 0.0}, geometry=GEO))
-    assert p._f[(0, 1)] == pytest.approx(1.03) and (0, 3) not in p._f
+    assert p._f[(0, 1)] == pytest.approx(profiles.F_UP) and (0, 3) not in p._f
 
 
 def test_slow_lap_without_off_flag_blames_the_corner_where_time_was_lost():

@@ -75,11 +75,22 @@ def test_an_off_at_a_speed_drivers_hold_there_teaches_nothing():
     p = MPCProfile(a_lat=10)
     drive(p, 2)
     ref = p._ref((0, 0))
-    p.import_learned({**p.export_learned(), "held": {"0": round(0.9 * ref, 3)}})
+    n, fin = len(p._near), p._geo["finish"]
+    u = (((p._spans[0].start + p._spans[0].stop) / 2 / n) - fin) % 1.0  # the middle of corner 0, from the finish line
+    p.import_learned({**p.export_learned(), "held_at": [[u, round(0.9 * ref, 3)]]})
     f0 = p._f.get((0, 0), 1.0)
     for _ in range(6):
         p._crashed((0, 0), 0.6 * ref)  # six "crashes" at a crawl: power cuts
     assert (0, 0) not in p._crash and p._f.get((0, 0), 1.0) == f0
     p._crashed((0, 0), 1.3 * ref)  # a real one, well over what holds
     assert p._crash[(0, 0)] == pytest.approx(1.3 * ref) and p._lim((0, 0)) * ref >= 0.9 * ref - 1e-6
-    assert p.export_learned()["held"] == {"0": round(0.9 * ref, 3)}
+    held = p.export_learned()["held_at"]
+    assert len(held) == 1 and held[0][1] == round(0.9 * ref, 3) and abs(held[0][0] - u) < 0.01
+    q = MPCProfile(a_lat=10, car_data=False)  # the option off: the car's other drivers are not listened to
+    drive(q, 1)
+    q.import_learned({"held_at": [[u, round(0.9 * ref, 3)]]})
+    assert not q._held
+    q = MPCProfile(a_lat=10)  # a file a human's laps wrote before any bot drove the car: only held speeds
+    drive(q, 1)
+    q.import_learned({"held_at": [[u, round(0.9 * ref, 3)]]})
+    assert q._held == {0: round(0.9 * ref, 3)}

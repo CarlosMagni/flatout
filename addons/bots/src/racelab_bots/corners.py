@@ -25,12 +25,12 @@ V_MIN = 0.3  # m/s, a target never asks the car to stall
 F_MIN, F_MAX = 0.5, 1.2  # per-corner speed factor range; F_MAX is the default of the `f_max` parameter
 # (1.2 = 1.44x the model's grip: raise it once a real car's grip is measured)
 FALLBACK_HOLD_S = 1.0  # positions lost: for this long, never more throttle than the last driven value
-F_UP, F_DOWN = 1.03, 0.92  # clean pass (at confidence CONF0) / off track
+F_UP, F_DOWN = 1.06, 0.92  # clean pass (at confidence CONF0) / off track (1.03 took 20 laps to find a real car's grip)
 DRIVEN = 0.9  # a pass only teaches if the car kept at least this share of the target
 # confidence per corner (0..1): the target is the learned limit minus a margin that shrinks as it grows
 CONF0 = 0.5  # a corner not met yet
 UNSURE = 0.06  # share of the limit taken off at confidence 0
-CONF_UP = 0.12  # confidence regained by a clean pass (divided by 1 + earlier crashes there)
+CONF_UP = 0.2  # confidence regained by a clean pass (divided by 1 + earlier crashes there)
 CONF_CRASH = 0.25  # confidence is multiplied by this after an off track
 CONF_DRIFT = 0.03  # a pass slower than predicted
 CRASH_CAP = 0.97  # the limit stays under this share of the lowest recorded crash speed (an off costs a marshal)
@@ -84,6 +84,7 @@ class CornersProfile(TargetLapProfile):
     tau_brake: float = 0.30  # s, lifting off
     f_max: float = F_MAX  # highest per-corner speed factor learned (the virtual CU tolerates 1.5)
     seed: int = 0  # imperfections of a weak bot (level < 0.9), with its slot
+    car_data: bool = True  # start from what this car's other drivers showed (the speeds they hold in each corner)
 
     _src = None  # shape the tables were computed from (a cache: survives reset())
     _geo = None
@@ -153,6 +154,8 @@ class CornersProfile(TargetLapProfile):
         self._u_prev = 0.0
         self._vf = 0.0
         self._pt: tuple[float, float] | None = None
+        self._at: tuple[int, int] | None = None  # (lane, track sample) of the last position driven on
+        self._pos_conf: float | None = None
 
     def arm_lane(self) -> None:
         """A lane change was requested: the next changer counts as a corner (the manager calls this)."""
@@ -181,6 +184,20 @@ class CornersProfile(TargetLapProfile):
                 "faster": sum(f > 1 for f in self._f.values()), "slower": sum(f < 1 for f in self._f.values()),
                 "unsure": sum(c < CONF0 for c in self._conf.values()), "global": round(self._gf, 3)}
 
+    @property
+    def confidence(self) -> dict[str, Any]:
+        """Where the pilot is not sure, live (snapshot `brain.confidence`, for a bar under the level slider):
+        `corner` 0..1 = how well it knows the grip of the corner it is in or coming to (None before the track is
+        known), `position` 0..1 = the confidence of the position it drives on (None: no usable position, it
+        drives blind on the lap pace), `risk` 0..1 = the boldness in use (the MPC's)."""
+        corner = None
+        if self._key is not None and self._at is not None:
+            lane, i = self._at
+            c = self._near[i] if self._near[i] >= 0 else self._nearest(i)
+            corner = None if c is None else round(self._conf.get((lane, c), CONF0), 2)
+        return {"corner": corner, "position": self._pos_conf if self.source == "map" else None,
+                "risk": round(float(getattr(self, "risk_now", 0.5)), 2)}
+
     def _lim(self, key: tuple[int, int]) -> float:
         return self._f.get(key, 1.0) * self._gf
 
@@ -198,6 +215,13 @@ class CornersProfile(TargetLapProfile):
                 self._refc[key] = min(self._raw[lane][i % len(self._near)] for i in self._spans[c])
         return self._refc[key]
 
+    def _held_v(self, key: tuple[int, int]) -> float | None:
+        """The speed (m/s) drivers hold in this corner, as far as it is believed: never over the corner's speed at
+        factor 1 (a held speed read too high must not put the limit where no crash could bring it down)."""
+        held = self._held.get(key[1]) if key[1] >= 0 else None
+        ref = self._ref(key) if held else None
+        return min(held, ref) if held and ref else None
+
     def _touch(self, key: tuple[int, int]) -> None:
         self._upd[key] = time.time()
         self._prof[key[0]] = None
@@ -209,8 +233,8 @@ class CornersProfile(TargetLapProfile):
             ref = self._ref(key)
             if ref:
                 f = min(f, CRASH_CAP * self._crash[key] / ref / self._gf)
-        held = self._held.get(key[1])
-        if held and self._ref(key):  # ... nor under what a human holds there
+        held = self._held_v(key)
+        if held:  # ... nor under what a human holds there
             f = max(f, min(hi, held / self._ref(key) / self._gf))
         self._f[key] = max(F_MIN, min(hi, f))
         self._touch(key)
@@ -236,7 +260,7 @@ class CornersProfile(TargetLapProfile):
         Not when another car had just hit us: that was not the corner's doing."""
         if self._hit_flag:
             return
-        held = self._held.get(key[1])
+        held = self._held_v(key)
         if held and (v is None or v < HELD_MARGIN * held):
             return  # slower than what holds there lap after lap: it did not slide off (power cut, lifted, pushed)
         self._ncrash[key] = self._ncrash.get(key, 0) + 1
@@ -296,8 +320,10 @@ class CornersProfile(TargetLapProfile):
         keys = sorted(set(self._f) | set(self._conf) | set(self._crash))
         if not keys and not self._held:
             return None
+        n, fin = len(self._near), self._geo["finish"]
+        mid = lambda r: (((r.start + r.stop - 1) / 2 / n) - fin) % 1.0  # noqa: E731  a corner's middle, from the finish line
         return {"ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
-                "held": {str(c): round(v, 3) for c, v in sorted(self._held.items())},
+                "held_at": [[round(mid(self._spans[c]), 4), round(v, 3)] for c, v in sorted(self._held.items())],
                 "corners": [{"lane": k[0], "c": k[1], "f": round(self._f.get(k, 1.0), 4),
                              "conf": round(self._conf.get(k, CONF0), 3), "crash": self._crash.get(k),
                              "n": self._ncrash.get(k, 0), "t": round(self._upd.get(k, 0.0))} for k in keys]}
@@ -316,10 +342,9 @@ class CornersProfile(TargetLapProfile):
     def _apply_pending(self) -> None:
         d, self._pending = self._pending, None
         try:
-            if d["ncorners"] != len(self._spans) or d["nchangers"] != len(self._chg):
-                return  # another track shape: nothing to reuse
+            same = d.get("ncorners", len(self._spans)) == len(self._spans) and d.get("nchangers", len(self._chg)) == len(self._chg)
             f, conf, crash, nc, upd = {}, {}, {}, {}, {}
-            for e in d["corners"]:
+            for e in d.get("corners", []) if same else []:  # another track shape: only what is told by place is reused
                 k = (int(e["lane"]), int(e["c"]))
                 f[k] = max(F_MIN, min(1.5, float(e["f"])))
                 conf[k] = max(0.0, min(1.0, float(e["conf"]) * d["decay"]))
@@ -327,14 +352,21 @@ class CornersProfile(TargetLapProfile):
                     crash[k] = float(e["crash"])
                 nc[k], upd[k] = int(e.get("n", 0)), float(e.get("t", 0))
             self._f, self._conf, self._crash, self._ncrash, self._upd = f, conf, crash, nc, upd
-            self._held = {int(c): float(v) for c, v in (d.get("held") or {}).items() if 0 <= int(c) < len(self._spans) and v > 0}
+            self._held = {}
+            n, fin = len(self._near), self._geo["finish"]
+            for u, v in (d.get("held_at") or []) if self.car_data else []:  # by place: any pilot's corners
+                c = self._near[int(((float(u) + fin) % 1.0) * n) % n]
+                if c >= 0 and v > 0:
+                    self._held[c] = max(self._held.get(c, 0.0), float(v))
             for k in list(self._crash):  # a crash recorded under what holds there was no crash
-                if self._crash[k] < HELD_MARGIN * self._held.get(k[1], 0.0):
+                if self._crash[k] < HELD_MARGIN * (self._held_v(k) or 0.0):
                     del self._crash[k]
                     self._ncrash[k] = 0
+            self._gf, self._gdone = max(0.7, min(1.3, float(d.get("gf", 1.0)))) if same else 1.0, True
             for k in {(lane, c) for lane in (0, 1) for c in self._held} | set(self._f):
                 self._set_f(k, self._f.get(k, 1.0))  # the limits back above the held speeds
-            self._gf, self._gdone = max(0.7, min(1.3, float(d.get("gf", 1.0)))), True
+                if k[1] in self._held:
+                    self._conf[k] = max(self._conf.get(k, CONF0), CONF0)  # somebody holds it: not an unknown corner
             self._prof = [None, None]
             self._cc.clear()
         except (KeyError, TypeError, ValueError):
@@ -434,6 +466,7 @@ class CornersProfile(TargetLapProfile):
         self._following = False
         self._instant = False  # this tick's output must not be rate-limited (stop rule, off track)
         pos = ctx.pos or {}
+        self._pos_conf = round(_conf(pos.get("conf")), 2) if ctx.pos else None
         hit = pos.get("hit")
         if isinstance(hit, int) and not isinstance(hit, bool):
             if self._taken is not None and hit > self._taken:
@@ -544,6 +577,7 @@ class CornersProfile(TargetLapProfile):
         """Learning: corner and changer passes, off tracks, time lost per corner."""
         dt = 0.0 if self._t_prev is None else max(0.0, min(0.5, now - self._t_prev))
         self._t_prev = now
+        self._at = (lane, i)
         self._hit_flag = self._hit_t is not None and now - self._hit_t < HIT_EXCUSE_S
         prof = self._table(geo, lane)
         c = self._near[i]

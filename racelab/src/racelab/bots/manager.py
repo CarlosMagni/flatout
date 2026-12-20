@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 from ..config import SafetyConfig
 from ..events import BOT_SLOTS, LinkState
+from .cardata import CarWatch, merge_held
 from .learned import LearnedStore
 from .profiles import POS_MAX_AGE_MS, Context, Profile, default_profile, profile_from_dict
 
@@ -82,6 +83,7 @@ class BotManager:
         self._geometry: dict[str, Any] | None = None
         self._positions_at = 0.0
         self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
+        self._watch = CarWatch()  # what the human drivers show of their cars (bots/cardata.py)
         # what bots learn per (layout, car), kept between sessions; all three set = persistence on
         self.store: LearnedStore | None = None
         self.layout: Callable[[], str] | None = None  # the layout in use
@@ -228,6 +230,8 @@ class BotManager:
     def on_engine_event(self, name: str, data: dict[str, Any]) -> None:
         if name == "lap":
             s = self._slot_or_none(data["slot"])
+            if s is not None and s.driver is None:
+                self._keep_held(s.slot)  # a human's lap: what it showed of the car is kept for its bots
             if s is not None and s.driver == "profile":
                 # empty tank: the car crawls, this lap teaches the profile nothing
                 skip = data.get("neutralized", False) or self._fuel_empty(s.slot)
@@ -259,8 +263,11 @@ class BotManager:
                 self._reset(s)
             self._link.resume_bots()
             self._on_event("bots_reset", {"reason": "reconnection"})
+        fresh = {c["slot"]: c for c in self._fresh_positions(now)} if positions and geometry else {}
         for s in self.slots:
             if s.driver is None:
+                if fresh or s.slot in self._watch._cur:
+                    self._watch.observe(s.slot, fresh.get(s.slot), geometry)  # a human drives: its corner speeds
                 continue
             self._push(s, now=now, force=True)  # every tick: the link's watchdog sees the manager alive
             # a bot that is free to drive (no gate), whatever its throttle right now: 0 is its brake, used in every
@@ -289,7 +296,19 @@ class BotManager:
         key = self._learn_key(s.slot)
         data = getattr(s.profile, "export_learned", lambda: None)() if key and s.driver == "profile" else None
         if data:
-            self.store.save(*key, data)
+            old = (self.store.load(*key) or {}).get("profile") or {}
+            self.store.save(*key, {**data, "held_at": merge_held(old.get("held_at"), data.get("held_at"))})
+
+    def _keep_held(self, slot: int) -> None:
+        """The speeds the human on `slot` holds in the corners, into the car's file (the bots' priors)."""
+        key, held = self._learn_key(slot), self._watch.held(slot)
+        if not key or not key[1] or not held:
+            return
+        doc = self.store.load(*key) or {}
+        old = doc.get("profile") or {}
+        merged = merge_held(old.get("held_at"), held)
+        if merged != old.get("held_at"):
+            self.store.save(*key, {**old, "held_at": merged})
 
     def _reset(self, s: BotSlot) -> None:
         """New session for the profile: it forgets, then takes back what was saved for this layout and car."""

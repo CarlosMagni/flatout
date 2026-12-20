@@ -529,6 +529,8 @@ def test_snapshot_fields():
     assert set(b) >= {"intent_key", "intent_args", "lane_policy", "pit_policy", "next", "fuel_per_lap"}
     assert (b["lane_policy"], b["pit_policy"], b["pilot"]) == ("alternate", "auto", "corners")
     assert b["fuel_per_lap"] > 0 and r.bots.snapshot()[0]["drive"] == "map"
+    c = b["confidence"]  # live, for the UI: the corner ahead, the position driven on, the boldness
+    assert 0 <= c["corner"] <= 1 and c["position"] == 1.0 and 0 <= c["risk"] <= 1
     r.run(lambda r: r.brain["next"] == "lane")
     assert r.brain["intent_key"] == "brain.intent.alternate" and r.brain["intent_args"] == {"n": 1}
     r.run(lambda r: r.brain["next"] == "pit")
