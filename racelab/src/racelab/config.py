@@ -195,6 +195,8 @@ class Config:
     car_settings: dict[str, dict[str, int]] = field(default_factory=dict)
     layout: str = ""  # name of the track layout in use: records are kept per layout
     debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
+    # keep each session's radio lines, events and state next to its file (race/trace.py), ~40 MB an hour
+    record_telemetry: bool = True
     record_references: bool = True  # learn reference laps from the people driving (bots/reference.py)
     # per layout (key: name, case aside): {"min_lap_ms", "mode": "time" | "lap"}, a lap faster than
     # that is a wrong one (car put back past the line, sensor fired twice)
@@ -299,6 +301,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ConfigError(f"invalid {key}: {value!r}")
             cfg.plugins_on = list(value)
+        elif key == "record_telemetry":
+            if not isinstance(value, bool):
+                raise ConfigError(f"invalid record_telemetry: {value!r}")
+            cfg.record_telemetry = value
         elif key == "record_references":
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid record_references: {value!r}")
@@ -416,6 +422,7 @@ def save_overrides(cfg: Config) -> Path:
         "debug_log": cfg.debug_log,
         "bot_source": cfg.connection.bot_source,
         "record_references": cfg.record_references,
+        "record_telemetry": cfg.record_telemetry,
         "layout_rules": cfg.layout_rules,
         "plugins_on": cfg.plugins_on,
     }

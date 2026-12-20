@@ -3,6 +3,10 @@
 # Drivers, session settings and bot profiles changed in the UI are saved
 # separately, in <data_dir>/settings.json.
 
+# Each session's radio lines (IMU), events and state are kept next to its file, gzipped
+# (<data_dir>/sessions/<id>-radio.txt.gz ...; ~40 MB an hour with 4 cars). false = off.
+record_telemetry = true
+
 [app]
 mode = "advanced"        # "advanced" (software drivers + RL API) or "classic"
 host = "127.0.0.1"       # "0.0.0.0" to drive from a tablet on the local network

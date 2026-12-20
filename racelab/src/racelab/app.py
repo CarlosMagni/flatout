@@ -51,6 +51,7 @@ from .hwtest import HwTestBench
 from .race.engine import RaceEngine
 from .race.modes import SESSION_TYPES, SessionSettings
 from .race.recorder import SessionRecorder
+from .race.trace import SessionTrace
 from .race.records import exclude, name_key, records
 from .race.tower import TowerManager
 from .debuglog import DebugLog
@@ -216,6 +217,8 @@ class RaceLabApp:
         self.bots.layout = lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout
         self.bots.car_of = lambda slot: next((d.car for d in self.cfg.drivers if d.slot == slot), "")
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
+        self.trace = SessionTrace(cfg.data_path / "sessions")  # radio, events and state of the session (race/trace.py)
+        self._trace_off: Callable[[], None] | None = None
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
         self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "",
@@ -473,6 +476,8 @@ class RaceLabApp:
                 logger.exception("broadcast")
 
     def _event(self, name: str, data: dict[str, Any]) -> None:
+        if self.trace.active:
+            self.trace.event(name, data, time.monotonic())
         self._broadcast({"type": "event", "name": name, "data": data, "t": time.monotonic()})
 
     def _log(self, level: str, text: str, key: str | None = None, /, **params: Any) -> None:
@@ -542,6 +547,8 @@ class RaceLabApp:
             if self._recording:
                 self.recorder.record("bot_tx", {"slot": msg.slot, "value": msg.value,
                                                 "lane": msg.lane}, msg.host_t)
+            if self.trace.active:
+                self.trace.event("bot_tx", {"slot": msg.slot, "value": msg.value, "lane": msg.lane}, msg.host_t)
         elif isinstance(msg, RawFrame):
             data = msg.data.decode("latin-1")
             poll = data == "?" if msg.direction == "tx" else data.startswith("?:")
@@ -628,9 +635,16 @@ class RaceLabApp:
         })
         self._recording = True
         self._bot_slots = set(self.bots.computer_slots())
+        if self.cfg.record_telemetry and session.get("id"):
+            self.trace.begin(session["id"])
+            self._trace_off = self.subscribe_radio(lambda msg: self.trace.radio(msg["data"]["lines"]))
 
     def _end_recording(self) -> None:
         self._recording = False
+        if self._trace_off is not None:
+            self._trace_off()
+            self._trace_off = None
+        self.trace.end()
         try:
             # drivers and layout again: they may have changed between `grid` and the start;
             # the bots' slots let the records keep only the laps people drove
@@ -652,8 +666,13 @@ class RaceLabApp:
                     self.bots.tick(self.engine.snapshot(), positions, geometry)
                 if self._learning() and positions and not positions.get("stale"):
                     self.ref_rec.feed(positions["cars"], self.bots.computer_slots())
-                if self._listeners:
-                    self._broadcast({"type": "state", "data": self.snapshot()})
+                trace_due = self.trace.state_due(now)
+                if self._listeners or trace_due:
+                    snap = self.snapshot()
+                    if trace_due:
+                        self.trace.state(snap, now)
+                    if self._listeners:
+                        self._broadcast({"type": "state", "data": snap})
             except Exception:
                 logger.exception("tick")
             await asyncio.sleep(TICK_S)
