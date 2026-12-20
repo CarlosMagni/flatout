@@ -83,6 +83,11 @@ def test_off_on_impact_and_silence(world):
     t = hub.nodes[1].t_node + 0.01  # the next sample (imu_t is the filtered values' time: a little earlier)
     hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))
     assert car.off(t)
+    t2 = t
+    for i in range(int(hub.p.impact_hold_s / 0.01) + 10):  # the samples keep coming: a knock, not a deslot
+        t2 += 0.01
+        hub.ingest(raw_sample(1, 10000 + i, t2, (0, 0, 9.80665), (0, 0, 0), t2, hub.p))
+    assert not car.off(t2)
     hub.crossing(0, 1, t + 1)  # back on the track: a fix clears it
     assert not car.off_impact
 

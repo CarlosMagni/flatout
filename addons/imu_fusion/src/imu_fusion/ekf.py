@@ -39,7 +39,7 @@ class Car:
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
         self._bot = False
-        self.off_impact = False
+        self.off_impact, self.off_t = False, None  # a jolt was felt (and when)
         self.ax = 0.0  # forward acceleration (IMU, bias-corrected): the mean of the speed prediction
         self.imu_t = self.abs_t = None  # last IMU record; last absolute fix (pos / sector)
         self.seen: dict[str, float] = {}  # source name -> time of its last record
@@ -157,7 +157,7 @@ class Car:
         return gated
 
     # ------------------------------------------------------------------ history: late measurements
-    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "imu_t", "abs_t", "_imu_dt", "_g",
+    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "off_t", "imu_t", "abs_t", "_imu_dt", "_g",
              "fixes", "imu_n", "_bot")
 
     def _snapshot(self):
@@ -269,7 +269,7 @@ class Car:
         if k == "sector":
             return self._sector(name, m)
         if k == "off":
-            self.off_impact = bool(m.value)
+            self.off_impact, self.off_t = bool(m.value), m.t
         elif k == "lane":
             self._vote(int(m.value), p.lane_vote_camera)
         elif k == "dspeed":
@@ -367,7 +367,10 @@ class Car:
 
     def off(self, now: float) -> bool:
         silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t < self.p.imu_lost_s
-        return self.off_impact or silent
+        # a node is powered by the rails: a car really off the track goes silent. A jolt while the samples keep
+        # coming is a hard corner or a knock, not a deslot: it only counts for impact_hold_s.
+        jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
+        return jolt or silent
 
     def stale(self, now: float) -> bool:
         """A human with no IMU and no fix for a few laps: the profile alone has drifted off."""

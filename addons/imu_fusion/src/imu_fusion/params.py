@@ -77,6 +77,7 @@ class Params:
     # off the track
     impact_ms2: float = 20.0          # a jolt (high-passed |a|, gravity and slow moves removed) above this = off ...
     impact_k: float = 8.0             # ... and above this many times the car's own vibration (a shaky car: higher)
+    impact_hold_s: float = 1.0        # ... for this long only, while the IMU keeps streaming (a real deslot cuts its power)
     off_silence_s: float = 0.3        # no IMU sample for this long = off ...
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3
