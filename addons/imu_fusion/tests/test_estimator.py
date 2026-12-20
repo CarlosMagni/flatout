@@ -100,3 +100,21 @@ def test_camera_fix_locks_a_car_and_takes_its_lane(world):
     car = hub.cars[2]
     assert car.locked and car.x[0] / hub.tm.L == pytest.approx(0.25)
     assert car.lane == 1 and car.lane_known
+
+
+def test_what_the_radio_loses_and_what_it_costs_the_position(world):
+    """The figures behind the cars' part of docs/superpowers/specs/2026-12-20-radio-transport-design.md: a few
+    samples lost here and there cost nothing; a bad spot (35 % lost) throws the position off, and is harmless
+    once each packet repeats the two samples before it (35 % of the packets lost = 4.3 % of the samples); across a
+    gap of 2 s (a fade: nothing to repeat) a driver who laps alike is carried by his speed profile."""
+    import random
+
+    def p95(lost, by_position=True, gap=None):
+        rng = random.Random(2)
+        imu = (lambda t: not gap[0] < t <= gap[1]) if gap else (lambda t: rng.random() >= lost)
+        return errs(run(hub_for(world), world, T=40.0, imu=imu, tick=True, by_position=by_position))[0]
+
+    clean, few, bad, repeated = p95(0.0), p95(0.03), p95(0.35), p95(0.35 ** 3)
+    print(f"s error p95: none lost {clean:.3f} m, 3 % {few:.3f}, 35 % {bad:.3f}, 35 % with 2 repeats {repeated:.3f}")
+    assert few < clean + 0.02 and repeated < clean + 0.02 and bad > 2 * clean
+    assert p95(0.0, gap=(20.0, 22.0)) < 0.2

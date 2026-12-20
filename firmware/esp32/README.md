@@ -221,6 +221,32 @@ python tools/espnow_ota.py --list                                            # n
 python tools/espnow_ota.py --node 0 firmware/esp32/cu_node/.pio/build/cu_node/firmware.bin
 ```
 
+### Fades: the journal, the cars' repeated samples, a second hub that listens
+
+Design, figures and deployment order: `docs/superpowers/specs/2026-12-20-radio-transport-design.md`. In short:
+
+- **The journal** (`lib/cu_link/cu_journal.h`, packets `0xC8`): the CU node reads every reply of the CU that passes
+  through it and keeps the crossings, numbered, until RaceLab acknowledges them; while the hub is silent for 300 ms
+  it polls the CU itself (every 100 ms, for 2 minutes at most after RaceLab's last sign of life), so the CU's 16
+  places never overflow. RaceLab takes each crossing once, in order, with the time the node saw it. Only for a
+  RaceLab that says hello (`J,` lines): for any other the node is the plain bridge. Never during a CU firmware
+  update (a `G`/`E`/`F` frame stops the node's own polls until the CU answers a poll again).
+- **The cars** send, in each packet, the two samples before it (`lib/imu_link/imu_link.h`, `-DIMU_REDUNDANCY=0..3`):
+  the hub prints every sample once, in order. The hub first: one that does not know these packets drops them (the
+  car still says hello and can be updated back).
+- **A listener**: a second ESP32-C3 on another USB port, elsewhere around the track, flashed with
+  `cd addons/imu_fusion/firmware/receiver && pio run -e listener -t upload`. It never transmits (no ESP-NOW,
+  promiscuous reception only) and prints what it hears like the hub (`L,` health lines instead of `H,`). RaceLab
+  finds it by itself and merges the two (`state.radio.hub.listener`, `devices[].hubs`).
+- New hub lines: `S,<session><seq>` before each `C,` line (its packet's numbers, for the merge), `J,<hex>` both ways
+  (journal packets and their acks, relayed whole), `Q,<node>,<packets>,<recovered>,<lost>,<rssi>` every second per
+  node heard. A RaceLab from before ignores them.
+
+```bash
+make -C firmware/esp32 test                                    # the plain-C parts
+python racelab/tests/radiosim.py                               # a fading radio on the computer: the design's tables
+```
+
 ### Packet and hub lines (`lib/cu_link/cu_link.h`)
 
 | Byte | Content |
@@ -246,7 +272,8 @@ Hub serial lines, CU before everything else (in the hub's queue and between IMU 
 - When no program has the port open, the hub's 4 kB USB buffer keeps the last lines: flush the input after opening
   the port.
 
-The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer:
+The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer (with the
+journal and the cars' packets):
 
 ```bash
 make -C firmware/esp32 test
