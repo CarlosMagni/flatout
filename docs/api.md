@@ -336,13 +336,20 @@ to it. `state.radio`:
 
 ```jsonc
 {
-  "hub": {"port": "/dev/cu.usbmodem1101", "channel": 1, "packets_s": 100, "loss_pct": 0.4},  // null: no hub
+  "hub": {"port": "/dev/cu.usbmodem1101", "channel": 1, "packets_s": 100, "loss_pct": 0.4,   // null: no hub
+          "listener": {"port": "/dev/cu.usbmodem2101", "packets_s": 100},  // a second hub that only listens; null: none
+          // the CU node's journal (it keeps the crossings until acknowledged): active = the node has it
+          "journal": {"active": true, "packets": 10, "events": 4, "repeats": 0, "missed": 0, "stale": 0}},
   "devices": [{
     "node": 1, "mac": "cc:68:c7:f8:64:cc", "role": "imu-node",   // 0 = the CU's node, 1..8 = the cars
     "online": true, "seen_s": 0.4,                              // a node says hello every 2 s; online = heard < 8 s ago
     "built": "Dec-16-2026_19:27:28", "elf": "2453b6af2dd9c670", "part": "app0", "state": "valid",
     "tx_power": 8.5, "slot": 0,                                 // node n = car n (slot n-1), as the imu add-on's default map; null: no car
     "imu_hz": 100, "loss_pct": 0.5, "signal": "good",          // from its IMU stream (good < 2 %, fair < 10 %, poor); null without one
+    // per hub that heard it in the last 3 s: its packets, the samples a later packet brought back, those lost
+    // for good, its signal (dBm; a listener's only), and the samples that hub was the first to bring
+    "hubs": {"main": {"packets_s": 97, "recovered_s": 3, "lost_s": 0, "rssi": null, "taken_s": 99},
+             "listener": {"packets_s": 99, "recovered_s": 1, "lost_s": 0, "rssi": -58, "taken_s": 1}},
     "update": {"image": "36a5b2a6c635", "built": "Dec-17-2026_10:02:00"}  // a newer image of its kind; null: up to date
   }],
   "updates": [{"node": 1, "stage": "send", "done": 48000, "total": 757280, "image": "…", "built": "…", "error": null, …}],
@@ -358,7 +365,8 @@ number listed until it restarts; an older report under another number is ignored
 
 "Update available" = the node's `elf` differs from the newest image of its kind and that image is not
 older than what it runs (`built`, the stamp the node reports and the image carries). Events: `radio.hub`
-(`{port}` found, `{port: null, lost}` unplugged), `radio.update` (each stage), `radio.build`.
+(`{port}` found, `{port: null, lost}` unplugged), `radio.listener` (the same, for the listener), `radio.update`
+(each stage), `radio.build`.
 
 **The CU by radio.** `cu.connect {transport: "radio"}` (or `racelab --radio`) puts the CU link on the hub: the
 CU's serial protocol in the hub's `C,` lines, to the ESP32 inside the CU (node 0, `cu-node`), instead of the

@@ -43,7 +43,7 @@ from ..events import (
 )
 from .bench import C_PROBES, Bench
 from .firmware import HW8_APP_START, custom_hw8, hmf_first_address
-from .unit import FORBIDDEN_LETTERS, CommandRejected, Parsed, RaceControlUnit
+from .unit import FORBIDDEN_LETTERS, CommandRejected, Parsed, RaceControlUnit, parse_message
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,11 @@ REBOOT_WAIT_S = 3.0  # after the last line, before looking for the rebooted CU
 # reply is never taken for the next request's (_service); what can be asked twice without harm (version, C table,
 # GB, an update line) is asked again.
 RADIO_LOST_S = 3.0
+# A fade there lasts seconds and ends without notice: once lost, the link is asked for again this soon (not after
+# [connection] reconnect_delay), with the reply wait it had learnt, so it is back ~0.2 s after the path is. And
+# no lap is lost meanwhile when the CU node keeps its journal (radio/journal.py): the crossings then come from the
+# journal alone, each once and in order, with the time the node saw them, and the ones in poll replies are skipped.
+RADIO_RECONNECT_S = 0.1
 # The wait for one reply follows the round trips measured (their 95th centile, over the last 200): this many
 # times it, never under the floor nor over [connection] radio_timeout, which is also the wait until 10 are known,
 # on every new connection, and again as soon as a reply came late (the wait was too short: measured afresh).
@@ -342,6 +347,7 @@ class CULink:
     def _run(self) -> None:
         while not self._stop.is_set():
             pause = self._cfg.reconnect_delay
+            self._journal_in()  # a listener hub may bring the crossings while the CU itself cannot be reached
             self._set_state("lost" if self._ever_connected and not self._rebooting else "connecting")
             try:
                 conn = self._opener()
@@ -353,9 +359,11 @@ class CULink:
             self._sense_nib = [None] * 6  # a new CU: no stale senses
             cu = RaceControlUnit(conn, on_message=self._dispatch, on_raw=self._raw,
                                  response_timeout=self._timeout)
-            self._rtts.clear()  # a new connection starts from the full wait
+            if not self._radio:
+                self._rtts.clear()  # a new connection starts from the full wait
             cu.count, cu.rtts = self._count, self._rtts
             self._cu = cu
+            self._radio_wait(cu)  # the radio's wait: what the round trips before the fade taught
             try:
                 job = self._job
                 if job is not None and job.recovery:
@@ -370,6 +378,8 @@ class CULink:
                 self._set_state("lost", str(e))
             except (LinkLost, CUConnectionError, CommandRejected, OSError) as e:
                 logger.warning("CU link lost: %s", e)
+                if self._radio and isinstance(e, LinkLost):
+                    pause = min(pause, RADIO_RECONNECT_S)
                 self._bots.hold_at_zero()  # throttle 0 and hold until the app takes control again
                 with self._lock:
                     self._sent = [_UNKNOWN] * 6
@@ -399,6 +409,7 @@ class CULink:
                 return
             if self._job is not None:
                 self._flash(cu, self._job)  # raises FirmwareFlashed / FirmwareFailed
+            self._journal_in()
             try:
                 self._service(cu)
                 timeouts = 0
@@ -812,8 +823,34 @@ class CULink:
                 return []
             return [s for s in BOT_SLOTS if self._last_known[s] not in (None, 0)]
 
-    def _dispatch(self, msg: Parsed) -> None:
-        now = time.monotonic()
+    def _journal(self):
+        """The CU node's journal (radio/journal.py), on the radio transport."""
+        return getattr(getattr(self._cu, "_conn", None), "journal", None)
+
+    def _journal_in(self) -> None:
+        """The crossings the CU node kept (during a fade, or because a reply was lost), each with the time the
+        node saw it; and the CU's status when the node polled it itself."""
+        journal = self._journal()
+        if journal is None:
+            return
+        events, status = journal.take()
+        for raw, seen in events + ([status] if status else []):
+            msg = parse_message(raw)
+            if msg is not None:
+                self._dispatch(msg, seen)
+
+    def _radio_wait(self, cu: RaceControlUnit) -> None:
+        """The wait for one reply on the radio, from the round trips measured (RADIO_TIMEOUT_*)."""
+        rtts = sorted(self._rtts)
+        if self._radio and len(rtts) >= 10:
+            p95 = rtts[int(len(rtts) * 0.95)]
+            cu.set_timeout(min(self._timeout, max(RADIO_TIMEOUT_MIN_S, RADIO_TIMEOUT_P95S * p95)))
+
+    def _dispatch(self, msg: Parsed, seen: float | None = None) -> None:
+        """`seen`: from the CU node's journal, when the node saw it (host clock)."""
+        if seen is None and isinstance(msg, ControlUnit.Timer) and getattr(self._journal(), "active", False):
+            return  # a crossing in a poll reply: the journal brings it too, once and in its place
+        now = time.monotonic() if seen is None else seen
         self._stats["rx"] += 1
         if isinstance(msg, ControlUnit.Status):
             self._emit(StatusMsg(tuple(msg.fuel), msg.start, msg.mode, tuple(msg.pit),
@@ -855,8 +892,8 @@ class CULink:
                 self._late_seen = self._count["late"]
                 self._rtts.clear()
                 cu.set_timeout(self._timeout)
-            elif len(rtts) >= 10:
-                cu.set_timeout(min(self._timeout, max(RADIO_TIMEOUT_MIN_S, RADIO_TIMEOUT_P95S * p95 / 1000)))
+            else:
+                self._radio_wait(cu)
         self._emit(LinkStats(
             rail_v=round((n[3] | n[4] << 4 | n[5] << 8) * 0.00405, 2) if full else None,
             track_a=round((n[0] | n[1] << 4 | n[2] << 8) * 0.03545, 2) if full else None,

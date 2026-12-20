@@ -29,6 +29,8 @@ class RadioConnection(Connection):
         self._radio = None  # for close() if what follows raises
         if radio.ser is None:
             raise ConnectionError("no radio hub: plug the hub (the ESP32 on USB) in")
+        radio.cu_used = time.monotonic()  # the journal's hello goes on while the CU link is wanted
+        self.journal = radio.journal  # the crossings the CU node keeps until acknowledged (radio/journal.py)
         if radio.cu_node()["node"] is None:
             raise ConnectionError("the CU's radio node is not heard: is the CU powered on, within range?")
         self.timeout = timeout  # the link shortens it to follow the round trips it measures
@@ -50,6 +52,7 @@ class RadioConnection(Connection):
         ser = radio.ser
         if ser is None:
             raise ConnectionError("radio hub lost")
+        radio.cu_used = time.monotonic()
         try:
             with radio.wlock:
                 ser.write(b"C," + frame.hex().encode() + b"\n")
