@@ -314,8 +314,9 @@ class Car:
         self.profile.last = (s, t)
 
     def _sector(self, name: str, m: Measurement) -> bool:
-        """A CU crossing at a known s: the anchor (never gated). Its s is the map's plus the sensor offset learnt for
-        that sector (calib.py). Not advanced to: the car's own clock is the reference."""
+        """A CU crossing at a known s: the anchor (never gated; a car that disagrees beyond the gate is put back on it).
+        Its s is the map's plus the sensor offset learnt for that sector (calib.py). Not advanced to: the car's own
+        clock is the reference."""
         j = int(m.value)
         s_nom = self.tm.fix_s(j)
         if s_nom is None:
@@ -331,7 +332,14 @@ class Car:
             r, v = self.ratio(), self.x[1]
             s_meas = s_fix + r * v * (self.t - tc)  # the car moved on since the crossing
             R = m.sigma ** 2 + (r * v * p.fix_jitter_s) ** 2
-            gated = self._update(name, self.tm.wrap(s_meas - self.x[0]), [1, 0, 0], R)
+            y = self.tm.wrap(s_meas - self.x[0])
+            if y * y > p.gate_sigma ** 2 * (self.P[0, 0] + R):  # the filter was lost, sure of a wrong s: the crossing wins
+                self.innov[name] = (y, y * y / (self.P[0, 0] + R))
+                self.x[0] = s_meas % self.tm.L
+                self.P[0, :] = self.P[:, 0] = 0.0
+                self.P[0, 0] = R
+            else:
+                gated = self._update(name, y, [1, 0, 0], R)
             self.motor.on_fix(s_fix)
             self.profile.on_fix(s_fix, tc)
         self.off_impact = False

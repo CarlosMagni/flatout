@@ -60,6 +60,18 @@ def test_speed_uncertainty_grows_per_second_not_per_step(world):
     assert P[1][0, 0] == pytest.approx(P[0][0, 0], rel=0.02) and P[1][1, 1] == pytest.approx(P[0][1, 1], rel=1e-6)
 
 
+def test_a_crossing_puts_back_a_car_sure_of_a_wrong_s(world):
+    """The crossing is the truth: a car metres off but sure of itself (sigma_s 1 cm) goes back to the line, not by its
+    small Kalman share of the innovation (on real laps it stayed 10 m off after a crossing)."""
+    hub = hub_for(world)
+    hub.crossing(0, 1, 10.0)
+    hub.tick(19.97)
+    car = hub.cars[0]
+    car.x[0], car.P = 0.5 * hub.tm.L, np.diag([0.01 ** 2, 0.1 ** 2, 0.01 ** 2])
+    hub.crossing(0, 1, 20.0)  # captured at 19.97 (fix_delay_s): the car's own time
+    assert abs(hub.tm.wrap(car.x[0])) < 0.01 and car.P[0, 0] ** 0.5 < 0.05
+
+
 def test_off_on_impact_and_silence(world):
     hub = hub_for(world)
     run(hub, world, T=6.0)
