@@ -286,3 +286,23 @@ samples per packet, before going LR with a full grid.
 The hub's power can be changed live for a margin test: host line `T,<0.25 dBm steps, 8..80>`, answered `#tx <n>`,
 until its next restart. Lower the hub, never a node: a node's power is kept in its NVS, and a node set too low inside
 the CU may never be heard again.
+
+### Field notes (2026-12-19/20, the CU node soldered in, four cars)
+
+- **Power the CU node before the CU's track-power gate.** Fed from the rails' side, it dies whenever the CU cuts
+  the rails (short, power-down) and, above all, when the CU's bootloader starts: it drives the track power off
+  first thing, so a CU firmware update over the radio stops at `GB` with "no response" (no data reached the CU,
+  the old application stayed intact; a power cycle brought it back). Take its MP1584 input from the CU's supply
+  input; until then, CU updates go through the Carrera module or SWD.
+- **Load:** the CU polled at its maximum (44 exchanges/s, 0 lost, 22-24 ms) with four cars at 100 samples/s each
+  (~400 packets/s): every car 96-100 received per second, 0-3 % lost. The channel is far from full.
+- **Fades are bodies and hands, and they last seconds:** someone standing between the PC and the CU cut the CU link
+  for ~15-20 s while every car stayed fine (the node's chip antenna sits inside the case, next to the board); a
+  hand around the hub dropped every link at once. Laps are not lost during such a fade (the CU queues its
+  crossings and delivers them when polled again); bots stop by the CU's own `C` expiry (0.75 s). Fixes in order:
+  the hub on a USB extension, raised above the track; boards with an external antenna; the CU node's antenna out of
+  the case; then the transport work in `docs/superpowers/specs/2026-12-20-radio-transport-design.md`.
+- **Car power cuts:** the 100 µF hold-up rides through cuts of ~50 ms; longer ones reboot the node, back with good
+  samples ~0.2-0.3 s later (reset reason and boot count in its hello, `rst=P/<n>`). Without a series resistor the
+  capacitor's inrush can trip the CU's short detection. A sensor wired with SDA on GPIO9 (the C3's boot strap) can
+  leave the node in its ROM loader after a cut: wire SDA to GPIO8 and SCL to GPIO9.
