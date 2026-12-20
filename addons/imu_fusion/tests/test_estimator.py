@@ -44,6 +44,34 @@ def test_gyro_bias_is_learnt_while_standing(world):
     assert n.still and n.bias[2] == pytest.approx(0.05, abs=0.005)
 
 
+def test_speed_uncertainty_grows_per_second_not_per_step(world):
+    """1 s predicted in 100 steps (an IMU at 100 Hz) or in 10 leaves the same uncertainty, accel_sigma^2 on v. The
+    per-step form left it 10x too small at 100 Hz: a car metres off kept sigma_s ~ 1 cm and gated every correction."""
+    from imu_fusion.ekf import Car
+    hub = hub_for(world)
+    P = []
+    for n in (10, 100):
+        car = Car(0, hub.tm, hub.p)
+        car.P = np.zeros((3, 3))
+        for k in range(n):
+            car._predict(1.0 / n, (k + 1) / n)
+        P.append(car.P)
+    assert P[1][1, 1] == pytest.approx(hub.p.accel_sigma ** 2, rel=1e-6)
+    assert P[1][0, 0] == pytest.approx(P[0][0, 0], rel=0.02) and P[1][1, 1] == pytest.approx(P[0][1, 1], rel=1e-6)
+
+
+def test_a_crossing_puts_back_a_car_sure_of_a_wrong_s(world):
+    """The crossing is the truth: a car metres off but sure of itself (sigma_s 1 cm) goes back to the line, not by its
+    small Kalman share of the innovation (on real laps it stayed 10 m off after a crossing)."""
+    hub = hub_for(world)
+    hub.crossing(0, 1, 10.0)
+    hub.tick(19.97)
+    car = hub.cars[0]
+    car.x[0], car.P = 0.5 * hub.tm.L, np.diag([0.01 ** 2, 0.1 ** 2, 0.01 ** 2])
+    hub.crossing(0, 1, 20.0)  # captured at 19.97 (fix_delay_s): the car's own time
+    assert abs(hub.tm.wrap(car.x[0])) < 0.01 and car.P[0, 0] ** 0.5 < 0.05
+
+
 def test_off_on_impact_and_silence(world):
     hub = hub_for(world)
     run(hub, world, T=6.0)
@@ -55,6 +83,11 @@ def test_off_on_impact_and_silence(world):
     t = hub.nodes[1].t_node + 0.01  # the next sample (imu_t is the filtered values' time: a little earlier)
     hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))
     assert car.off(t)
+    t2 = t
+    for i in range(int(hub.p.impact_hold_s / 0.01) + 10):  # the samples keep coming: a knock, not a deslot
+        t2 += 0.01
+        hub.ingest(raw_sample(1, 10000 + i, t2, (0, 0, 9.80665), (0, 0, 0), t2, hub.p))
+    assert not car.off(t2)
     hub.crossing(0, 1, t + 1)  # back on the track: a fix clears it
     assert not car.off_impact
 

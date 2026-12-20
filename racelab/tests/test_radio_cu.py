@@ -1,6 +1,7 @@
 """The CU over the radio (racelab/radio/cu.py, cu/link.py transport "radio"): the CU link through a fake hub that
 relays the `C,` lines to a scripted CU, with losses and delays (firmware/esp32/README.md, "The CU node")."""
 import asyncio
+import queue
 import random
 import threading
 import time
@@ -12,7 +13,8 @@ from carreralib.connection import TimeoutError as CUTimeoutError
 from racelab.config import ConnectionConfig, SafetyConfig
 from racelab.cu import link as link_mod
 from racelab.cu.firmware import parse_hmf
-from racelab.cu.link import CULink
+from racelab.cu.link import CTL_REFUSALS, CULink
+from racelab.cu.unit import RaceControlUnit
 from racelab.events import FirmwareProgress, LinkState, LinkStats, StatusMsg, TimerMsg
 from racelab.radio import Radio
 from racelab.radio.cu import RadioConnection
@@ -77,6 +79,8 @@ class CuHub(FakeHub):
         self.free_at = 0.0
         self.c_lines: list[bytes] = []  # every frame sent to the hub, lost or not
         self.gone = False
+        self.replies: queue.Queue = queue.Queue()  # (when, lines): the replies on their way, in order
+        threading.Thread(target=self._deliver, daemon=True).start()
 
     def read(self, n=1):
         if self.gone:
@@ -98,11 +102,17 @@ class CuHub(FakeHub):
         if reply is None or self.rng.random() < self.loss:
             return  # the CU is silent, or its reply was lost
         parts = [reply[:1], reply[1:]] if len(reply) > 1 else [reply]
-        send = lambda: [self.push("C," + p.hex()) for p in parts]  # noqa: E731
-        # in order, as on the CU's one serial line: a reply never overtakes the one before it
+        # in order, as on the CU's one serial line: a reply never overtakes the one before it (one thread delivers
+        # them all: a Timer each let a delayed one fire after the next, the test of late replies was flaky)
         self.free_at = max(self.free_at + 0.002, time.monotonic() + self.delay(reply))
-        wait = self.free_at - time.monotonic()
-        threading.Timer(wait, send).start() if wait > 0 else send()
+        self.replies.put((self.free_at, ["C," + p.hex() for p in parts]))
+
+    def _deliver(self):
+        while True:
+            when, lines = self.replies.get()
+            time.sleep(max(0.0, when - time.monotonic()))
+            for line in lines:
+                self.push(line)
 
     def answer(self, buf: bytes) -> bytes | None:
         if self.boot is not None and (self.boot.active or buf[:2] == b"GB"):
@@ -237,6 +247,67 @@ def test_a_reply_that_comes_late_is_not_taken_for_the_next_one(rig, version, the
     assert len(polls) > 3  # and the polling goes on, in step
 
 
+def test_a_lone_dollar_is_the_tail_of_a_lost_reply_not_a_refusal(tmp_path):
+    # the CU echoes a parameter command's letter at once and its `$` once executed: two radio packets. With the
+    # first lost, or dropped at a timeout, the `$` came alone, read as a refusal, and turned the bots off (2026-12-20)
+    hub = CuHub(FakeCU(version=b"8400"))
+    radio = make_radio(tmp_path, hub)
+    try:
+        cu = RaceControlUnit(RadioConnection(radio, timeout=0.2), on_message=lambda m: None)
+        hub.push("C," + b"$".hex())
+        assert cu.poll_message() is not None  # the status, after the stray `$`
+        assert cu.count["late"] == 1
+    finally:
+        radio.stop()
+
+
+def test_a_c_reply_whose_echo_was_lost_does_not_turn_the_bots_off(rig):
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu)
+    push, lost = hub.push, []
+
+    def lossy(line):  # the packet of one C reply's echoed letter lost: its `$` comes alone
+        if line == "C," + b"C".hex() and not lost:
+            lost.append(line)
+            return
+        push(line)
+
+    events.clear()
+    hub.push = lossy
+    link.resume_bots()
+    link.set_bot(1, 0)  # a bot held at 0: its table goes every 150 ms
+    assert wait_for(lambda: lost)
+    time.sleep(0.3)
+    assert link.bots_supported and link.bot_transport == "C" and link.bot_applied()[1] == 0
+    assert states(events) == []  # neither "C command rejected" nor a lost link
+
+
+def test_a_refused_c_table_is_sent_again_only_refusals_in_a_row_turn_the_bots_off(rig, monkeypatch):
+    refuse = [1]  # C tables still to refuse: the handshake's, once
+    answer = CuHub.answer
+
+    def refusing(self, buf):  # a late `#` meant for an earlier request reads the same, or a C the track's noise garbled
+        if buf[:1] == b"C" and refuse[0]:
+            refuse[0] -= 1
+            return b"#"
+        return answer(self, buf)
+
+    monkeypatch.setattr(CuHub, "answer", refusing)
+    cu = FakeCU(bots=False, version=b"8400")
+    link, events, hub, _ = rig(cu)
+    assert link.bots_supported and link.bot_transport == "C"  # the handshake's table, refused once, went again
+    events.clear()
+    link.resume_bots()
+    link.set_bot(1, 0)
+    refuse[0] = CTL_REFUSALS - 1  # in the run, as many as it takes short of "this CU refuses C"
+    assert wait_for(lambda: not refuse[0])
+    time.sleep(0.3)
+    assert link.bots_supported and link.bot_applied()[1] == 0 and states(events) == []
+    cu.ctl = False  # a CU that refuses every C table: off
+    assert wait_for(lambda: link.bots_supported is False)
+    assert link.bot_transport is None
+
+
 def test_the_hub_unplugged_then_plugged_back(rig, monkeypatch):
     monkeypatch.setattr("racelab.radio.SCAN_S", 0.05)
     monkeypatch.setattr("racelab.radio.espressif_ports", lambda: [])
@@ -313,7 +384,8 @@ def test_recovery_over_the_radio_catches_the_bootloader(rig):
     assert wait_for(lambda: link.state == "lost", 5)
     link.firmware_update(lines, recovery=True)
     assert wait_for(lambda: link.version == "8401" and link.state == "connected", 30)
-    assert hub.boot.taken == list(range(len(lines)))  # from line 1 again, whole
+    # from line 1 again, whole (a first line whose reply was lost goes again, and the bootloader starts over)
+    assert hub.boot.taken[-len(lines):] == list(range(len(lines)))
 
 
 def test_racelab_connects_by_radio_and_shows_the_cu_node(tmp_path):

@@ -63,7 +63,9 @@ function slot(pts) {
 
 // where a lane changer's slot leaves one lane and joins the other, as fractions of the piece
 function span(p) {
-  return byId.get(p.piece)?.radius_mm ? [0.4, 0.82] : [0.12, 0.88]; // a curve changer switches at the end of its lead
+  // a curve changer (photo of a 30365, 2026-12-20): the crossover leaves its lane ~45 mm into the straight lead,
+  // drifts slowly across it (about halfway over at the joint) and meets the other lane ~45° round the 60° curve
+  return byId.get(p.piece)?.radius_mm ? [0.07, 0.88] : [0.12, 0.88];
 }
 
 // the white centre dashes, broken where the piece has something else there

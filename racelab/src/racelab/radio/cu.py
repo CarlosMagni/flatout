@@ -66,7 +66,10 @@ class RadioConnection(Connection):
             for i, c in enumerate(self._buf):
                 if c in b"$#":
                     msg, self._buf = bytes(self._buf[:i]), self._buf[i + 1:]
-                    return msg
+                    # a `$` alone is the tail of a reply whose head was lost or dropped at a timeout (the echoed letter
+                    # of a parameter command goes in a packet of its own): late, never a refusal. Read as b"", the
+                    # refusal, it turned the bots off (2026-12-20)
+                    return msg if msg or c == ord("#") else b"$"
             if self._radio.ser is None:
                 raise ConnectionError("radio hub lost")
             try:

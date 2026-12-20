@@ -39,7 +39,7 @@ class Car:
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
         self._bot = False
-        self.off_impact = False
+        self.off_impact, self.off_t = False, None  # a jolt was felt (and when)
         self.ax = 0.0  # forward acceleration (IMU, bias-corrected): the mean of the speed prediction
         self.imu_t = self.abs_t = None  # last IMU record; last absolute fix (pos / sector)
         self.seen: dict[str, float] = {}  # source name -> time of its last record
@@ -123,8 +123,11 @@ class Car:
         self.x[0] = (s0 + r * (self.x[1] + self.ax * dt / 2) * dt) % L
         self.x[1] = max(self.x[1] + self.ax * dt, 0.0)
         F = np.array([[1, r * dt, 0], [0, 1, 0], [0, 0, 1.0]])
+        # white acceleration noise (continuous form): the speed's uncertainty grows by accel_sigma per sqrt(second)
+        # whatever the step. The old per-step form (q*dt^2) made it grow sqrt(dt / 1 s) as slowly: 10x too slowly at the
+        # IMU's 100 Hz, so sigma_s stayed at a few cm while the car was metres away and every correction got gated.
         q = p.accel_sigma ** 2
-        Q = np.array([[q * r * r * dt ** 4 / 4, q * r * dt ** 3 / 2, 0], [q * r * dt ** 3 / 2, q * dt * dt, 0],
+        Q = np.array([[q * r * r * dt ** 3 / 3, q * r * dt ** 2 / 2, 0], [q * r * dt ** 2 / 2, q * dt, 0],
                       [0, 0, p.bias_walk ** 2 * dt]])
         Q[0, 0] += p.pos_walk ** 2 * dt
         self.P = F @ self.P @ F.T + Q
@@ -154,7 +157,7 @@ class Car:
         return gated
 
     # ------------------------------------------------------------------ history: late measurements
-    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "imu_t", "abs_t", "_imu_dt", "_g",
+    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "off_t", "imu_t", "abs_t", "_imu_dt", "_g",
              "fixes", "imu_n", "_bot")
 
     def _snapshot(self):
@@ -266,7 +269,7 @@ class Car:
         if k == "sector":
             return self._sector(name, m)
         if k == "off":
-            self.off_impact = bool(m.value)
+            self.off_impact, self.off_t = bool(m.value), m.t
         elif k == "lane":
             self._vote(int(m.value), p.lane_vote_camera)
         elif k == "dspeed":
@@ -311,8 +314,9 @@ class Car:
         self.profile.last = (s, t)
 
     def _sector(self, name: str, m: Measurement) -> bool:
-        """A CU crossing at a known s: the anchor (never gated). Its s is the map's plus the sensor offset learnt for
-        that sector (calib.py). Not advanced to: the car's own clock is the reference."""
+        """A CU crossing at a known s: the anchor (never gated; a car that disagrees beyond the gate is put back on it).
+        Its s is the map's plus the sensor offset learnt for that sector (calib.py). Not advanced to: the car's own
+        clock is the reference."""
         j = int(m.value)
         s_nom = self.tm.fix_s(j)
         if s_nom is None:
@@ -328,7 +332,14 @@ class Car:
             r, v = self.ratio(), self.x[1]
             s_meas = s_fix + r * v * (self.t - tc)  # the car moved on since the crossing
             R = m.sigma ** 2 + (r * v * p.fix_jitter_s) ** 2
-            gated = self._update(name, self.tm.wrap(s_meas - self.x[0]), [1, 0, 0], R)
+            y = self.tm.wrap(s_meas - self.x[0])
+            if y * y > p.gate_sigma ** 2 * (self.P[0, 0] + R):  # the filter was lost, sure of a wrong s: the crossing wins
+                self.innov[name] = (y, y * y / (self.P[0, 0] + R))
+                self.x[0] = s_meas % self.tm.L
+                self.P[0, :] = self.P[:, 0] = 0.0
+                self.P[0, 0] = R
+            else:
+                gated = self._update(name, y, [1, 0, 0], R)
             self.motor.on_fix(s_fix)
             self.profile.on_fix(s_fix, tc)
         self.off_impact = False
@@ -356,7 +367,10 @@ class Car:
 
     def off(self, now: float) -> bool:
         silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t < self.p.imu_lost_s
-        return self.off_impact or silent
+        # a node is powered by the rails: a car really off the track goes silent. A jolt while the samples keep
+        # coming is a hard corner or a knock, not a deslot: it only counts for impact_hold_s.
+        jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
+        return jolt or silent
 
     def stale(self, now: float) -> bool:
         """A human with no IMU and no fix for a few laps: the profile alone has drifted off."""

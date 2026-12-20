@@ -151,7 +151,7 @@ class CuSource(_Base):
 
     def __init__(self, hub: Any) -> None:
         super().__init__(hub)
-        self.clock = ClockMap()
+        self.clock, self.last_ts = ClockMap(), None
 
     def crossing(self, slot: int, cu_sector: int, arrival: float, cu_ts: float | None = None) -> None:
         """`arrival`: when the event reached us (add-on clock); `cu_ts`: the CU's own timestamp in ms, if the event has one.
@@ -160,6 +160,9 @@ class CuSource(_Base):
         if cu_ts is None:
             t = arrival - p.fix_delay_s
         else:
+            if self.last_ts is not None and cu_ts < self.last_ts - 1000:  # the CU's clock restarts with each session
+                self.clock = ClockMap()
+            self.last_ts = cu_ts
             self.clock.observe(cu_ts / 1000.0, arrival, p.cu_clock_window_s)
             t = self.clock.to_local(cu_ts / 1000.0, p.fix_delay_s)
         self.hub.emit(Measurement(slot, t, "sector", cu_sector - 1, p.fix_sigma_m, self.name, arrival))

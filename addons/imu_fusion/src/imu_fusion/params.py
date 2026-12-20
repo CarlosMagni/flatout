@@ -26,7 +26,7 @@ class Params:
     still_min_s: float = 0.5
     bias_tau_s: float = 2.0           # gyro bias learning time constant
     # EKF [s, v, gyro z bias]
-    accel_sigma: float = 1.0          # m/s², process noise on the speed
+    accel_sigma: float = 1.0          # m/s per sqrt(s), process noise on the speed (white acceleration, any step size)
     pos_walk: float = 0.1             # m per sqrt(s), what the model leaves out (lane ratio, map error)
     bias_walk: float = 0.002          # rad/s per sqrt(s)
     ax_gain: float = 1.0              # 0 = pure constant speed; 1 = the forward accel moves the speed between measurements
@@ -77,6 +77,7 @@ class Params:
     # off the track
     impact_ms2: float = 20.0          # a jolt (high-passed |a|, gravity and slow moves removed) above this = off ...
     impact_k: float = 8.0             # ... and above this many times the car's own vibration (a shaky car: higher)
+    impact_hold_s: float = 1.0        # ... for this long only, while the IMU keeps streaming (a real deslot cuts its power)
     off_silence_s: float = 0.3        # no IMU sample for this long = off ...
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there
     imu_active_s: float = 0.3
