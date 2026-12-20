@@ -44,6 +44,22 @@ def test_gyro_bias_is_learnt_while_standing(world):
     assert n.still and n.bias[2] == pytest.approx(0.05, abs=0.005)
 
 
+def test_speed_uncertainty_grows_per_second_not_per_step(world):
+    """1 s predicted in 100 steps (an IMU at 100 Hz) or in 10 leaves the same uncertainty, accel_sigma^2 on v. The
+    per-step form left it 10x too small at 100 Hz: a car metres off kept sigma_s ~ 1 cm and gated every correction."""
+    from imu_fusion.ekf import Car
+    hub = hub_for(world)
+    P = []
+    for n in (10, 100):
+        car = Car(0, hub.tm, hub.p)
+        car.P = np.zeros((3, 3))
+        for k in range(n):
+            car._predict(1.0 / n, (k + 1) / n)
+        P.append(car.P)
+    assert P[1][1, 1] == pytest.approx(hub.p.accel_sigma ** 2, rel=1e-6)
+    assert P[1][0, 0] == pytest.approx(P[0][0, 0], rel=0.02) and P[1][1, 1] == pytest.approx(P[0][1, 1], rel=1e-6)
+
+
 def test_off_on_impact_and_silence(world):
     hub = hub_for(world)
     run(hub, world, T=6.0)

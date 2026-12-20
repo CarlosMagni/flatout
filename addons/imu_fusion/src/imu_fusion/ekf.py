@@ -123,8 +123,11 @@ class Car:
         self.x[0] = (s0 + r * (self.x[1] + self.ax * dt / 2) * dt) % L
         self.x[1] = max(self.x[1] + self.ax * dt, 0.0)
         F = np.array([[1, r * dt, 0], [0, 1, 0], [0, 0, 1.0]])
+        # white acceleration noise (continuous form): the speed's uncertainty grows by accel_sigma per sqrt(second)
+        # whatever the step. The old per-step form (q*dt^2) made it grow sqrt(dt / 1 s) as slowly: 10x too slowly at the
+        # IMU's 100 Hz, so sigma_s stayed at a few cm while the car was metres away and every correction got gated.
         q = p.accel_sigma ** 2
-        Q = np.array([[q * r * r * dt ** 4 / 4, q * r * dt ** 3 / 2, 0], [q * r * dt ** 3 / 2, q * dt * dt, 0],
+        Q = np.array([[q * r * r * dt ** 3 / 3, q * r * dt ** 2 / 2, 0], [q * r * dt ** 2 / 2, q * dt, 0],
                       [0, 0, p.bias_walk ** 2 * dt]])
         Q[0, 0] += p.pos_walk ** 2 * dt
         self.P = F @ self.P @ F.T + Q

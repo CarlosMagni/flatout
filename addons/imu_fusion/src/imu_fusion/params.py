@@ -26,7 +26,7 @@ class Params:
     still_min_s: float = 0.5
     bias_tau_s: float = 2.0           # gyro bias learning time constant
     # EKF [s, v, gyro z bias]
-    accel_sigma: float = 1.0          # m/s², process noise on the speed
+    accel_sigma: float = 1.0          # m/s per sqrt(s), process noise on the speed (white acceleration, any step size)
     pos_walk: float = 0.1             # m per sqrt(s), what the model leaves out (lane ratio, map error)
     bias_walk: float = 0.002          # rad/s per sqrt(s)
     ax_gain: float = 1.0              # 0 = pure constant speed; 1 = the forward accel moves the speed between measurements
