@@ -78,6 +78,8 @@ def test_cu_timestamps_are_mapped_through_the_cu_clock(world):
     t_true = 130.0
     hub.crossing(0, 1, t_true + 0.06, (t_true - 40) * 1000)  # the worst arrival: still placed by the learnt offset
     assert seen[-1] == pytest.approx(t_true, abs=0.035 + 1e-3)
+    hub.crossing(0, 1, 136.0 + 3.0, (136.0 - 40) * 1000)  # queued 3 s by a radio fade: still placed by its cu_ts
+    assert seen[-1] == pytest.approx(136.0, abs=0.035 + 1e-3)
     hub.crossing(0, 1, 140.05, 3000)  # a new session: the CU's clock restarts from 0, the old offset is 1300 s off
     assert seen[-1] == pytest.approx(140.05 - hub.p.fix_delay_s)
 
