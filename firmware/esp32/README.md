@@ -140,14 +140,16 @@ open it, and the `O,` exchanges of the node updates share it).
 - One request = one `C,<hex of "...$>` line = one radio packet; never a second request before the reply or its
   timeout. The reply is the bytes of the `C,` lines that come back, up to `$` (or a lone `#`).
 - Nothing is resent below RaceLab's CU protocol: a lost request or reply is a timeout, and the link asks again
-  (the next poll, the same C table, the same update line). Half a reply left by a timeout is dropped.
+  (the next poll, the same C table, the same update line). Half a reply left by a timeout is dropped, and a `$` that
+  comes alone (the tail of a reply whose echoed letter was lost or dropped) is late, never a refusal (`#`).
 - A reply may come after its timeout. So no letter is asked again while its reply may still come: a silent `?` is
   followed by the C table (or a version request `0` when the CU has none), a silent `C` by the same frame. A late
   status or lap event still reaches the race; anything else late is dropped. Counted as `late`.
 - The wait for a reply follows the measured round trips (2.5 x their 95th centile, 80 ms at least, `[connection]
   radio_timeout` = 0.25 s at most and until 10 are known). The link is lost after 3 s without any reply.
-- Bots: the plain `C` table (no `E`/`F` workaround), refreshed every 150 ms. Link lost: the CU's own expiry
-  (~0.75 s) hands the cars back, as on a cable.
+- Bots: the plain `C` table (no `E`/`F` workaround), refreshed every 150 ms. A refused table goes again: only 3
+  refusals in a row (none acknowledged between them) mean the CU does not take C and turn the bots off. Link lost:
+  the CU's own expiry (~0.75 s) hands the cars back, as on a cable.
 - CU firmware update: `GB` and every `.HMF` line through the same lines, each repeated while unanswered (0.4 s a
   try, 10 s of silence ends the update, the CU then waits in its bootloader: recovery mode). The bootloader takes a
   line once, at its place, so a repeat whose first copy was in is refused and changes nothing.

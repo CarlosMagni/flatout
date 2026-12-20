@@ -81,6 +81,10 @@ RADIO_CTL_HEARTBEAT_S = 0.15
 RADIO_FWU_TIMEOUT_S = 0.4  # one update line: ~90 bytes at 19200 baud, a page write (~50 ms), the radio both ways
 RADIO_FWU_TRIES = 25  # per line: ~10 s of silence ends the update (the CU stays in its bootloader: recovery)
 RADIO_FWU_LAST_TRIES = 5  # the last line restarts the CU: no answer to its repeats is what success looks like too
+# the C table refused this many times in a row, none acknowledged between them: this CU does not take C. One `#`
+# proves nothing: a late refusal meant for an earlier request reads the same, and so does a C letter that noise on
+# the CU's serial line garbled into an unknown one
+CTL_REFUSALS = 3
 
 
 class LinkLost(Exception):
@@ -168,6 +172,7 @@ class CULink:
         self._rtts: deque[float] = deque(maxlen=200)
         self._late_seen = 0
         self._ctl_tried: tuple | None = None  # (values, lanes) of the last C frame sent, answered or not
+        self._ctl_refusals = 0  # C tables refused in a row (CTL_REFUSALS)
 
     # ------------------------------------------------------------ lifecycle
 
@@ -422,8 +427,14 @@ class CULink:
                 self._publish_stats(now - last_stats)
                 last_stats = now
 
-    def _again(self, ask: Callable[[], object], tries: int = RADIO_TRIES) -> object:
-        """`ask()`; on the radio, asked again when no reply came (only for what can be received twice)."""
+    def _again(self, ask: Callable[[], object], tries: int = RADIO_TRIES, refusals: int = 1) -> object:
+        """`ask()`; on the radio, asked again when no reply came (only for what can be received twice).
+        `refusals`: asked again after a refusal too, until that many came in a row (CTL_REFUSALS)."""
+        for n in range(1, refusals):
+            try:
+                return self._again(ask, tries)
+            except CommandRejected:
+                logger.warning("refused (%d in a row): asked again", n)
         for _ in range(tries - 1 if self._radio else 0):
             try:
                 return ask()
@@ -452,6 +463,7 @@ class CULink:
             logger.info("the CU answers but ignores B/A (hardware 8?): no bot module")
         transport = self._choose_transport(self.version, module)
         self._rebooting = False
+        self._ctl_refusals = 0
         with self._lock:
             self.bot_module = module
             self.bot_transport = transport
@@ -464,7 +476,7 @@ class CULink:
             try:
                 if transport == "E":
                     cu.stream_open()
-                self._again(lambda: cu.setctl(list(frame.values), stream=transport == "E"))
+                self._again(lambda: cu.setctl(list(frame.values), stream=transport == "E"), refusals=CTL_REFUSALS)
             except (CommandRejected, CUTimeoutError) as e:
                 # an adapter that filters C: it refuses it ('#'), or drops it silently like the Carrera
                 # BLE module (AppConnect) does, which only relays the stock commands (bench 2026-12-14).
@@ -609,6 +621,11 @@ class CULink:
         try:
             cu.setctl(list(frame.values), frame.lanes, stream=self.bot_transport == "E")
         except CommandRejected:
+            self._ctl_refusals += 1
+            if self._ctl_refusals < CTL_REFUSALS:
+                logger.warning("the CU refused the C table (%d in a row): sent again", self._ctl_refusals)
+                cu.doubt.add(b"C")  # radio: the same table next (_service), its acknowledgement may still come
+                return False
             logger.error("the CU (or its adapter) rejects the C command")
             with self._lock:
                 self.bot_transport = "B" if self.bot_module else None
@@ -616,6 +633,7 @@ class CULink:
                 self._sent = [_UNKNOWN] * 6
             self._set_state("connected", "C command rejected by the CU")
             return False
+        self._ctl_refusals = 0
         if same_as is not None:
             cu.doubt.add(b"C")  # the other copy's acknowledgement may still come
         self._bots.sent(frame, now)
