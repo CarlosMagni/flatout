@@ -419,6 +419,7 @@ const en = {
   "brain.why.error": "planner error, the pilot drives alone",
   "brain.why.reference": "needs a reference lap (drive a clean lap with recording on)",
   "brain.intent.copy": "Copying the reference lap",
+  "pilot.why.stalled_switch": "Stalled on the switch: give it a push",
 
   // ---- Session (setup) screen
   "setup.title": "Set up a session",
@@ -1620,6 +1621,7 @@ const fr = {
   "brain.why.error": "erreur du planificateur, le pilote conduit seul",
   "brain.why.reference": "il faut un tour de référence (roule un tour propre, enregistrement actif)",
   "brain.intent.copy": "Copie le tour de référence",
+  "pilot.why.stalled_switch": "Calée sur l'aiguillage : pousse-la",
 
   // ---- Session (setup) screen
   "setup.title": "Préparer une séance",

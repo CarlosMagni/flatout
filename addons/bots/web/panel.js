@@ -159,6 +159,7 @@ class BotCard {
       }
       // race brain: what it is doing, and why it cannot do more (i18n key + args from the server)
       if (bot.profile?.kind === "brain" && bot.brain) {
+        if (bot.brain.pilot_why === "pilot.why.stalled_switch") note.unshift(h("div.chip.stop", { text: t("pilot.why.stalled_switch"), style: { marginBottom: "4px" } }));
         note.push(h(`div.chip.${bot.brain.intent_args?.why ? "caution" : "info"}`, { text: brainIntent(bot.brain, state), style: { marginTop: "4px" } }));
       }
     }

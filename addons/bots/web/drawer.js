@@ -1,8 +1,9 @@
 // Bots plugin: a bot's profile drawer (Race page card, Setup driver row), saved with bot.profile.
-// The race brain profile gets the AI panel, in four blocks: Localisation (where the positions come
-// from), Pilot (corners / target / mpc / copy), Race intelligence (lane and pit planners) and Learning
-// (reference laps, recording, what the corners pilot learnt). Every block says what it can do right
-// now and, greyed, why not.
+// A bot drives with the race brain and the MPC pilot by default, and the drawer shows only that: the level
+// (prudent / normal / attaque), pit stops, overtaking, the other drivers' data, a live confidence bar and
+// one line on where the position comes from. Everything else sits in one folded "Réglages avancés" section:
+// the profile kind, the pilot and its numbers, the lane and pit planners, the manual tests, the learning.
+// Every advanced block says what it can do right now and, greyed, why not.
 import { dateTime, h, lapTime, setText, toggle } from "/ui/js/dom.js";
 import { t, tOr } from "/ui/js/i18n.js";
 import { onEvent, onState, profileLabel as profileKindLabel, store } from "/ui/js/store.js";
@@ -10,10 +11,15 @@ import { Choice, Segmented, Stepper, Toggle, confirmModal, fillConnectors, openD
 
 export function openProfileDrawer(slot, current) {
   const profiles = store.meta?.profiles || {};
-  let kind = current?.kind || "constant";
+  let kind = current?.kind || "brain";
   const values = {};
   // deep copies: the editors change nested values (map points, brain sections), never meta's defaults
   for (const [k, p] of Object.entries(profiles)) values[k] = structuredClone({ ...p.defaults, ...(current?.kind === k ? current : {}) });
+  // a bot with no brain profile yet starts the brain on the MPC pilot, like a fresh slot does
+  if (current?.kind !== "brain" && values.brain) {
+    const mpc = (store.meta?.pilots || []).find((p) => p.name === "mpc");
+    if (mpc) Object.assign(values.brain, { pilot: "mpc", pilot_params: structuredClone(mpc.defaults || {}) });
+  }
   const form = h("div", { style: { display: "flex", flexDirection: "column", gap: "16px" } });
   const seg = Segmented(Object.entries(profiles).map(([k, p]) => ({ value: k, label: profileKindLabel(k) })), kind, (k) => {
     kind = k;
@@ -51,6 +57,11 @@ export function openProfileDrawer(slot, current) {
     return h("label.field", {}, h("span", { text: label }), input);
   };
 
+  // the folded advanced section: kept across renders, so it stays open while a kind is picked in it
+  const advBody = h("div.panel-body", { style: { display: "flex", flexDirection: "column", gap: "16px" } });
+  const adv = h("details.panel.adv", {},
+    h("summary", {}, h("div.adv-text", {}, h("h2", { text: t("bots.ai.adv.title") }), h("span.faint", { text: t("bots.ai.adv.hint") }))), advBody);
+
   function renderForm() {
     const v = values[kind];
     const fields = [];
@@ -76,8 +87,15 @@ export function openProfileDrawer(slot, current) {
         num(t("profile.start"), "start", { min: 0, max: 15 }), num(t("profile.min"), "min_value", { min: 0, max: 15 }), num(t("profile.max"), "max_value", { min: 0, max: 15 })));
     }
     if (kind === "map") fields.push(mapEditor(v));
-    if (kind === "brain") fields.push(brainPanel(v, slot, current));
-    else {
+    let top;
+    if (kind === "brain") {
+      const brain = brainPanel(v, slot, current);
+      top = brain.simple;
+      fields.push(brain.advanced);
+    } else {
+      top = h("div", { style: { display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-start" } },
+        h("p.dim", { text: t("bots.ai.other_kind", { kind: profileKindLabel(kind) }), style: { margin: 0 } }),
+        h("button.btn.sm", { type: "button", onclick: () => { kind = "brain"; seg.set(kind); renderForm(); } }, t("bots.ai.use_brain")));
       fields.push(h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } },
         num(t("profile.lane_every"), "lane_every", { min: 0, max: 50 }),
         num(t("profile.ramp"), "ramp_s", { min: 0, max: 5 })));
@@ -90,7 +108,8 @@ export function openProfileDrawer(slot, current) {
       corners: t("profile.desc.corners"),
       brain: t("profile.desc.brain"),
     }[kind];
-    form.replaceChildren(seg.el, h("p.dim", { text: desc, style: { margin: 0 } }), ...fields);
+    advBody.replaceChildren(seg.el, h("p.dim", { text: desc, style: { margin: 0 } }), ...fields);
+    form.replaceChildren(top, adv);
   }
   renderForm();
 
@@ -120,6 +139,10 @@ function mapEditor(v) {
 
 const LANE_POLICIES = ["keep", "fastest", "overtake", "alternate"];
 const PIT_POLICIES = ["off", "auto", "now"];
+// the three levels of the simple view: the pilot's `level` (0.5..1, scales every target speed; under 0.9 the bot
+// also gets human slips) and, for the MPC, its `risk` ("auto" = from its confidence and the race, or 0..1)
+const LEVELS = { prudent: { level: 0.8, risk: 0 }, normal: { level: 1, risk: "auto" }, attack: { level: 1, risk: 1 } };
+const LOW_CONF = 0.6; // under it (a corner not met yet sits at 0.5, one clean pass brings 0.7) the bar says where it is not sure
 const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" };
 const STACK = { display: "flex", flexDirection: "column", gap: "12px" };
 
@@ -247,6 +270,41 @@ function brainPanel(v, slot, current) {
     h("p.note", { text: t("bots.ai.learn.record_hint"), style: { margin: 0 } }),
     h("div", {}, h("div.faint", { text: t("bots.ai.learn.refs"), style: { marginBottom: "6px" } }), refList),
     h("div", {}, h("div.faint", { text: t("bots.ai.learn.pilot"), style: { marginBottom: "6px" } }), learned));
+
+  // ------------------------------------------------------------ the simple view
+  const levelNow = () => {
+    const p = v.pilot_params;
+    const mpc = v.pilot === "mpc";
+    return Object.keys(LEVELS).find((k) => Math.abs((p.level ?? 1) - LEVELS[k].level) < 0.02 && (!mpc
+      || (LEVELS[k].risk === "auto" ? (p.risk ?? "auto") === "auto" : typeof p.risk === "number" && Math.abs(p.risk - LEVELS[k].risk) < 0.05))) || "custom";
+  };
+  // a choice that shows nothing selected, and says so, when the saved value is one only the advanced section sets
+  const simpleChoice = (label, options, onChange) => {
+    const choice = Choice(options.map(([value, text, title]) => ({ value, label: text, title })), { label, onChange });
+    const custom = h("span.faint.small", { text: t("bots.ai.custom") });
+    return { choice, custom, el: h("div.field", {}, h("span", { text: label }), choice.el, custom) };
+  };
+  const levelField = simpleChoice(t("bots.ai.level_title"), Object.keys(LEVELS).map((k) => [k, t(`bots.ai.lv.${k}`), t(`bots.ai.lv.${k}_hint`)]), (k) => {
+    v.pilot_params.level = LEVELS[k].level;
+    if (v.pilot === "mpc") v.pilot_params.risk = LEVELS[k].risk;
+    renderPilot();
+  });
+  const pitField = simpleChoice(t("bots.ai.pit_title"), [["off", t("bots.ai.pit.off")], ["auto", t("bots.ai.pit.auto")]], (x) => { v.pit.policy = x; renderRace(); paint(); });
+  const overtakeField = simpleChoice(t("bots.ai.overtake_title"), [["keep", t("bots.ai.no")], ["overtake", t("bots.ai.yes_word")]], (x) => { v.lane.policy = x; renderRace(); paint(); });
+  const carData = Toggle(v.pilot_params.car_data !== false, (on) => { v.pilot_params.car_data = on; }, t("bots.ai.car_data"));
+  const carDataRow = h("label.debug-row", {}, carData.el, h("span", { text: t("bots.ai.car_data"), style: { fontWeight: "400" } }));
+  const stalled = h("p.cx-message", { role: "alert", text: t("pilot.why.stalled_switch"), style: { margin: 0, fontWeight: "600" } });
+  const confFill = h("i", { style: { display: "block", height: "100%", width: "0%", borderRadius: "inherit", transition: "width .3s, background-color .3s" } });
+  const confBar = h("div", { role: "progressbar", "aria-label": t("bots.ai.conf_title"), "aria-valuemin": "0", "aria-valuemax": "100",
+    style: { height: "8px", borderRadius: "4px", background: "var(--raised)", border: "1px solid var(--line-2)", overflow: "hidden" } }, confFill);
+  const confPct = h("span.mono.faint", { style: { minWidth: "3.5ch", textAlign: "right" } });
+  const confText = h("span.small", { "aria-live": "polite" });
+  const confBox = h("div.field", {}, h("span", { text: t("bots.ai.conf_title") }),
+    h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } }, h("div", { style: { flex: "1" } }, confBar), confPct), confText);
+  const locLine = h("p.dim.small", { style: { margin: 0 } });
+  const simple = h("div", { style: { display: "flex", flexDirection: "column", gap: "16px" } },
+    h("p.dim", { text: t("bots.ai.simple_desc"), style: { margin: 0 } }),
+    stalled, levelField.el, confBox, pitField.el, overtakeField.el, carDataRow, locLine);
 
   const root = h("div.ai-panel", { style: STACK },
     panel(t("bots.ai.loc.title"), locBody),
@@ -385,6 +443,31 @@ function brainPanel(v, slot, current) {
       ? t("bots.ai.learn.corners", { n: mine.corners ?? "–", faster: mine.faster, slower: mine.slower, unsure: mine.unsure })
       : t(["corners", "mpc"].includes(v.pilot) ? "bots.ai.learn.idle" : "bots.ai.learn.none"));
     toggle(learned, "faint", !mine);
+
+    // simple view
+    const bot = state?.bots?.find((b) => b.slot === slot);
+    const running = bot?.driver === "profile" && bot.profile?.kind === "brain" && !!bot.brain;
+    const set = (field, value) => { field.choice.value = value ?? "custom"; toggle(field.custom, "hidden", value != null); };
+    set(levelField, levelNow() === "custom" ? null : levelNow());
+    set(pitField, ["off", "auto"].includes(v.pit.policy) ? v.pit.policy : null);
+    set(overtakeField, ["keep", "overtake"].includes(v.lane.policy) ? v.lane.policy : null);
+    toggle(carDataRow, "hidden", !("car_data" in v.pilot_params));
+    carData.input.checked = v.pilot_params.car_data !== false;
+    const stuck = running && bot.brain.pilot_why === "pilot.why.stalled_switch";
+    toggle(stalled, "hidden", !stuck);
+    const c = running ? bot.brain.confidence : null;
+    const known = c ? [c.corner, c.position].filter((x) => x != null) : [];
+    const conf = known.length ? Math.min(...known) : null;
+    toggle(confBox, "ai-grey", conf == null);
+    confFill.style.width = conf == null ? "0%" : `${Math.round(conf * 100)}%`;
+    confFill.style.backgroundColor = conf == null ? "transparent" : conf < LOW_CONF ? "var(--caution)" : "var(--go)";
+    setText(confPct, conf == null ? "–" : `${Math.round(conf * 100)} %`);
+    if (conf == null) confBar.removeAttribute("aria-valuenow"); else confBar.setAttribute("aria-valuenow", String(Math.round(conf * 100)));
+    setText(confText, !running ? t("bots.ai.conf.idle") : conf == null ? t("bots.ai.conf.blind")
+      : conf >= LOW_CONF ? t("bots.ai.conf.ok") : t(c.position != null && c.position <= (c.corner ?? 1) ? "bots.ai.conf.position" : "bots.ai.conf.corner"));
+    toggle(confText, "faint", conf == null || conf >= LOW_CONF);
+    setText(locLine, !inp.source ? t("bots.ai.loc.line_none")
+      : t(inp.stale_s ? "bots.ai.loc.line_stale" : "bots.ai.loc.line", { src: inp.source === "sim" ? t("bots.ai.loc.sim") : inp.source.toUpperCase(), s: inp.stale_s }));
   }
 
   renderPilot();
@@ -395,5 +478,5 @@ function brainPanel(v, slot, current) {
     onState((state) => { if (root.isConnected) paint(state); else off.forEach((f) => f()); }),
     onEvent("log", (entry) => { if (root.isConnected && entry?.key === "reference_saved") load(); }),
   ];
-  return root;
+  return { simple, advanced: root };
 }
