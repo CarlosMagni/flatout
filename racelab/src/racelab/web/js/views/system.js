@@ -9,6 +9,8 @@ import { ConnectChooser } from "./connect.js";
 import { RadioPanel } from "./radio.js";
 import { mountSlot } from "../plugins.js";
 
+const UPDATE_WAIT_MS = 30000;
+
 const TRANSPORT = {
   ble: t("sys.transport.ble"), serial: t("sys.transport.serial"), radio: t("sys.transport.radio"), sim: t("sys.transport.sim"), none: t("sys.transport.none"),
 };
@@ -448,16 +450,19 @@ export class SystemView {
 
   buildUpdate() {
     this.updateText = h("p.dim", { text: t("sys.update_checking") });
+    this.updateSince = Date.now();  // no answer for UPDATE_WAIT_MS: say so instead of "looking…" forever
     this.updateBtn = h("button.btn.primary.hidden", { type: "button", onclick: () => this.applyUpdate() }, t("sys.update_apply"));
     this.checkBtn = h("button.btn.sm", { type: "button", onclick: () => this.checkUpdate() }, t("sys.update_check"));
     this.updatePanel = panel(t("sys.update"), [this.updateText, this.updateBtn], this.checkBtn);
   }
 
-  // the server checks at launch and every 6 h (state.update); the button checks now
+  // the server checks at launch and every 6 h (state.update); the button checks now. A RaceLab that never answers
+  // (an older engine still running behind newer pages, a check stuck on the network) is said after UPDATE_WAIT_MS.
   updateUpdate(info) {
     if (this.updating) return;
     const short = (sha) => (sha ? sha.slice(0, 7) : "?");
-    setText(this.updateText, !info ? t("sys.update_checking")
+    const waited = Date.now() - this.updateSince > UPDATE_WAIT_MS;
+    setText(this.updateText, !info ? (waited ? t("sys.update_cant_check", { error: t("sys.update_no_answer") }) : t("sys.update_checking"))
       : info.error ? t("sys.update_cant_check", { error: info.error })
       : t(info.available ? "sys.update_available" : "sys.update_latest", { current: short(info.current), latest: short(info.latest) }));
     toggle(this.updateBtn, "hidden", !info?.available);

@@ -53,7 +53,7 @@ def check() -> dict[str, Any]:
     """{method: git|zip, current, latest, available}; raises when offline. A download from before
     VERSION existed has no known commit: an update is offered."""
     if (ROOT / ".git").exists():
-        _git("fetch", "-q", "origin", BRANCH)
+        _git("fetch", "-q", "origin", BRANCH, timeout=20)  # under the page's 30 s wait for the Check button
         behind = int(_git("rev-list", "--count", f"HEAD..origin/{BRANCH}"))
         return {"method": "git", "current": _git("rev-parse", "HEAD"),
                 "latest": _git("rev-parse", f"origin/{BRANCH}"), "available": behind > 0}
