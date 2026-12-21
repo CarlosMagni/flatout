@@ -300,6 +300,7 @@ class ImuSource(_Base):
         slot = p.node_slots.get(str(raw.node))
         thr = hub.throttle.get(slot) if slot is not None else None
         t, a, g = node.convert(raw, p, None if thr is None else thr == 0)
+        hub.physics.sample(raw.node, raw, t, a, g, slot, node.up)  # the car's physics (physics.py)
         if slot is None:
             return
         emit, n = hub.emit, self.name

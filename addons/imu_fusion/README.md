@@ -86,6 +86,29 @@ given on the command line, never stored in the repository.
 cd tools && ../../../.venv/bin/python tune.py --fit REC_A --validate REC_B --out best.json
 ```
 
+## Each car's physics, in RaceLab's garage
+
+While the cars drive, `physics.py` measures each one (the car of a slot is RaceLab's drivers config, human or bot
+is its `driven_by`) with the definitions of `tools/car_physics.py` (they share `pass_figures`): curve speed and grip
+held in the passes, by lane, slides, yaw oscillation, offs and the grip just before them, laps, vibration, power cuts
+and sensor dropouts, the accelerometer at rest. Every 3 minutes, at the end of each session and when RaceLab stops the
+add-on, it adds what was measured to the car's section `physics` in RaceLab's garage (`garage.section.set`, written
+with the rev it read: never over somebody else's write). The section holds:
+
+- `data`: the figures, the shape of `car_physics.py`'s output, `schema: 1`: `human` / `bot` (each driver kind apart:
+  `laps`, `lap_best_s`, `lap_median_s`, `drive_min`, `curve_passes`, `curve_speed_ms`, `grip_held_ms2`,
+  `grip_by_radius.{inner,outer}`, `slide_beta_deg`, `yaw_oscillation`, `offs`, `offs_per_lap`, `offs_in_curve`,
+  `a_lat_before_off_ms2`), `vibration`, `reliability`, `calibration` (`scale_ok`: the accel at rest within 15 % of
+  g, else no absolute figure is to be trusted), `accuracy`, `seed`. A figure is `{value (median), ci95 (half-width of
+  its 95 % interval, statistics only), n}` plus `p95` / `max` / `p90` where they mean something;
+- `summary`: the headline figures for the garage list (of the driver kind with the most passes);
+- `state`: per figure a histogram and counters, so that a session adds to what was known (over 5000 passes of a kind
+  it all halves, so that a car that changes is followed).
+
+A car the garage has no section for is seeded once from `~/.racelab/cars/physics/<car>.json` (the tool's output),
+and its notes lose the "Physique mesurée" paragraph that held the profile before. Absolute accelerations and speeds
+are known to about 15 % (sensor scale); a sensor that reads far off g at rest gets `scale_ok` false.
+
 ## Usage
 
 ```bash

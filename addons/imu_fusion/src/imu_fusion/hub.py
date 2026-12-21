@@ -13,6 +13,7 @@ from .ekf import Car
 from .inputs import G, CameraSource, CuSource, ImuSource, Node, SpeedModelSource  # noqa: F401  (G, Node re-exported)
 from .measure import Measurement, Source
 from .params import Params
+from .physics import Physics
 from .sources import RawSample
 from .trackmap import TrackMap
 
@@ -29,6 +30,7 @@ class Hub:
         self.acc: dict[str, float] = {}  # learnt source accuracy, see Car.factor
         self.sector_off: dict[int, float] = {}  # learnt sensor offset per sector, m
         self.calib = Calib(self)
+        self.physics = Physics()  # each car's grip, slides, vibration, reliability, measured as it drives
         self._load: deque[tuple[float, float, bool, int]] = deque()  # (wall time, seconds spent, a measurement?, replays)
         self.sources: dict[str, Source] = {}
         self.stats: dict[str, dict[str, Any]] = {}  # per source: records, outliers gated, last record (add-on clock)
@@ -109,6 +111,7 @@ class Hub:
     def set_state(self, state: dict[str, Any]) -> None:
         """RaceLab's state: what each bot is told (the speed model's input, the lane requests)."""
         now = self.clock()
+        self.physics.set_state(state)
         for b in state.get("bots") or []:
             slot = b["slot"]
             if b.get("active"):

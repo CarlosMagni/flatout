@@ -23,11 +23,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 import zlib
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from imu_fusion.physics import ANGLE_USE, R_SPLIT, W_OFF, W_ON, pass_figures  # noqa: E402  (the add-on's live figures: one definition)
 
 G = 9.80665
 D2_MAD = math.sqrt(6) * math.sqrt(2 / math.pi)
@@ -128,34 +132,20 @@ def node_signals(rows: np.ndarray, signs: list[int]) -> dict:
 def passes(sig: dict) -> list[dict]:
     t, w, ay = sig["t"], sig["wz"], sig["ays"]
     out, n, i = [], len(t), 0
-    big = np.abs(w) > 1.5
+    big = np.abs(w) > W_ON
     while i < n:
         if not big[i]:
             i += 1
             continue
         sg, a, b = np.sign(w[i]), i, i
-        while a > 0 and np.sign(w[a - 1]) == sg and abs(w[a - 1]) > 0.6:
+        while a > 0 and np.sign(w[a - 1]) == sg and abs(w[a - 1]) > W_OFF:
             a -= 1
-        while b < n - 1 and np.sign(w[b + 1]) == sg and abs(w[b + 1]) > 0.6:
+        while b < n - 1 and np.sign(w[b + 1]) == sg and abs(w[b + 1]) > W_OFF:
             b += 1
         i = b + 1
-        tt, ww, aa = t[a:b + 1], w[a:b + 1], ay[a:b + 1]
-        if len(tt) < 10 or np.max(np.diff(tt)) > 0.06:
-            continue
-        dtt = np.gradient(tt)
-        th = np.cumsum(np.abs(ww) * dtt)
-        if th[-1] < math.radians(40):
-            continue
-        m = (th > 0.25 * th[-1]) & (th < 0.75 * th[-1])
-        if m.sum() < 4:
-            continue
-        R = float(np.sum(np.abs(aa[m])) / np.sum(ww[m] ** 2))
-        path = np.sqrt(np.abs(aa) / max(R, 0.05))
-        beta = np.cumsum((np.abs(ww) - path) * dtt)
-        out.append({"t0": float(tt[0]), "t1": float(tt[-1]), "sign": int(sg), "angle": math.degrees(th[-1]), "R": R,
-                    "v": float(np.sum(np.abs(aa[m])) / np.sum(np.abs(ww[m]))), "a_lat": float(np.mean(np.abs(aa[m]))),
-                    "a_peak": float(np.max(np.abs(aa))), "beta_max": math.degrees(float(np.max(beta[: max(1, len(beta) * 2 // 3)]))),
-                    "osc": float(np.std(np.abs(ww[m]) - path[m]) / np.mean(np.abs(ww[m])))})
+        f = pass_figures(t[a:b + 1], w[a:b + 1], ay[a:b + 1])
+        if f is not None:
+            out.append({"t0": float(t[a]), "t1": float(t[b]), "sign": int(sg), **f})
     return out
 
 
@@ -269,7 +259,7 @@ def profile(node: int, d: dict, vibf: list) -> dict:
                            "note": "lateral accel NOT corrected: lateral_scale is the radius clusters' spread / 0.099 m, all cars >1 (method bias)",
                            "lanes_separable": bool(usable)}}
     for who in ("human", "bot"):
-        pl = [p for p in ps[who] if p["angle"] > 80]
+        pl = [p for p in ps[who] if p["angle"] > ANGLE_USE]
         if not pl:
             continue
         a_lat = np.array([p["a_lat"] for p in pl]) / k
@@ -283,7 +273,7 @@ def profile(node: int, d: dict, vibf: list) -> dict:
             "curve_speed_ms": {**boot(v), "p95": q(v, 95), "max": q(v, 99.5)},
             "grip_held_ms2": {**boot(a_lat), "p95": q(a_lat, 95), "max": q(a_lat, 99.5)},
             "grip_by_radius": {f"{lbl}": {**boot(a_lat[sel]), "v_median": q(v[sel], 50)} for lbl, sel in
-                               (("inner", np.array([p["R"] / k < 0.30 for p in pl])), ("outer", np.array([p["R"] / k >= 0.30 for p in pl])))},
+                               (("inner", np.array([p["R"] / k < R_SPLIT for p in pl])), ("outer", np.array([p["R"] / k >= R_SPLIT for p in pl])))},
             "slide_beta_deg": {**boot([p["beta_max"] for p in pl]), "p90": q([p["beta_max"] for p in pl], 90),
                                "share_over_10deg": round(float(np.mean([p["beta_max"] > 10 for p in pl])), 3)},
             "yaw_oscillation": boot([p["osc"] for p in pl]),

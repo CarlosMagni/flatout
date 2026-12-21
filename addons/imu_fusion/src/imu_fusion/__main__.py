@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import signal
 
 from aiohttp import web
 
@@ -39,10 +40,15 @@ async def main(args: argparse.Namespace) -> None:
     if source:
         hub.add(ImuSource(hub, source))  # starts pumping the receiver's samples into the hub
     tasks = [asyncio.create_task(conn.run())] if conn else []
+    with contextlib.suppress(NotImplementedError, RuntimeError):  # RaceLab stops its add-ons with SIGTERM (not on Windows)
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     try:
         await asyncio.Event().wait()
     finally:
         hub.stop()
+        if conn:  # what was measured since the last push: to the garage (RaceLab kills us 3 s after asking)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(conn.flush(), 2.0)
         for t in tasks:
             t.cancel()
         await runner.cleanup()
@@ -61,7 +67,7 @@ def cli() -> None:
     ap.add_argument("--port", type=int, default=8140, help="this add-on's page (127.0.0.1 only)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    with contextlib.suppress(KeyboardInterrupt):
+    with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):  # Ctrl-C, SIGTERM
         asyncio.run(main(args))
 
 
