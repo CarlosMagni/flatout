@@ -47,6 +47,7 @@ CLOSE_M = 1.5  # auto risk: a car this close ahead in our lane makes the bot att
 COMFORT_M = 3.0  # auto risk: leading with nobody this close behind lets it relax
 ROOM_LIMITS = (0.5, 1.3)  # less room outside the slot = less margin: bounds of the factor on the grip ratio
 BRAKE_NOW = 0.7  # a corner needs braking now when the speed it would take on entering is this share of its limit
+START_V = 0.25  # m/s: under this the car is standing; a plan that wants to drive it starts it now
 RATE_STEP = 2  # throttle notches per planning step: the most the output moves, braking for a corner apart
 HOLD_STEPS = 2  # a plan holds each throttle for this many planning steps (0.15 s): a hand on a trigger, not a relay
 SMOOTH_BASE = 0.03  # planning cost (m of progress) per notch of throttle change, on top of the `smooth` parameter ...
@@ -647,9 +648,14 @@ class MPCProfile(CornersProfile):
         self._mu = mu
         # the elites' median: their mean is pulled up by the 0 floor when following, and falls into 1..min_move-1
         # (a throttle that does not exist) when half of them brake and half drive
-        if free:  # the best plan's own first move: the median of plans of different shapes is the move of none of them
-            return float(np.clip(np.rint(best[0]), 0, cap))
-        return float(np.clip(np.rint(np.median(elite[:, 0])), 0, cap))
+        first = best[0] if free else np.median(elite[:, 0])  # free: the best plan's own first move (the median of
+        # plans of different shapes is the move of none of them)
+        if v0 < START_V and first < mm and cap >= mm and best.max() >= mm:
+            # a standing car the plan wants to drive "a bit later" goes now: "wait one step, then go" costs about the
+            # same as "go", so a receding horizon re-picks it at every decision and the car never starts (live
+            # 2026-12-21: parked at 0 after every stop). Stop rules (wreck, off, a car ahead) never reach here.
+            first = mm
+        return float(np.clip(np.rint(first), 0, cap))
 
 
 # the race brain's pilot registry loads this module (brain.load_pilot("mpc")): Pilot is defined
