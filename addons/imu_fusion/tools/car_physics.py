@@ -273,7 +273,7 @@ def profile(node: int, d: dict, vibf: list) -> dict:
         off = offs[who]
         out[who] = {
             "laps": len(laps), "lap_best_s": round(min(laps), 2) if laps else None,
-            "lap_median_s": round(float(np.median([x for x in laps if x < 30])), 2) if laps else None,
+            "lap_median_s": round(float(np.median([x for x in laps if x < 30])), 2) if any(x < 30 for x in laps) else None,
             "drive_min": round(drive_s[who] / 60, 1), "curve_passes": len(pl),
             "curve_speed_ms": {**boot(v), "p95": q(v, 95), "max": q(v, 99.5)},
             "grip_held_ms2": {**boot(a_lat), "p95": q(a_lat, 95), "max": q(a_lat, 99.5)},
