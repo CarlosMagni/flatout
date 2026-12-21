@@ -76,7 +76,7 @@ class GarageSync:
             return False
         seed = None
         path = next((p for p in self.seed_dir.glob("*.json") if p.stem.casefold() == car.casefold()), None)
-        if sec is None and path is not None:
+        if (sec or {}).get("rev") is None and path is not None:  # never written: seeded (once)
             with contextlib.suppress(OSError, ValueError):
                 seed = seed_state(json.loads(path.read_text(encoding="utf-8")))
         self.base[car.casefold()] = (seed or new_state(), (sec or {}).get("rev"))

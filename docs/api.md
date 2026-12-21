@@ -52,9 +52,9 @@ is `hello.client`),
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
 | `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
-| `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}` |
+| `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}`. A section an add-on declares (`garage_sections`) and has not written yet is there with `rev: null`, `summary: null` and its add-on's `source` |
 | `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) and its section heads |
-| `garage.section` | `name`, `section?` (default `physics`), `state?` | a section in full: the head + `data` (the add-on's figures); `state: true` adds the add-on's own running statistics; null = none |
+| `garage.section` | `name`, `section?` (default `physics`), `state?` | a section in full: the head + `data` (the add-on's figures); `state: true` adds the add-on's own running statistics. Not written yet: `rev` and `data` null, with its add-on's `source`; null when no add-on declares such a section |
 | `garage.physics` | `name`, `state?` | `garage.section` of the `physics` section (the IMU add-on's measured profile of the car, see addons/imu_fusion/README.md) |
 | `garage.section.set` | `name`, `section`, `addon` (plugin id), `base_rev` (the rev last read; absent for a new section), `version?`, `ui_url?`, `summary?`, `data?`, `state?` | an add-on writes its section: `data` merged by top-level key (null removes one), `summary` / `state` replaced when given. Refused if another add-on owns the section or `base_rev` is stale ("stale: ..."): read again, never overwrite blindly |
 | `garage.save` | `name` (24 chars max, the key: case aside), `scale: "1:24"\|"1:32"`, `photo?` (JPEG data URL, 900 kB max), `driver?` (24), `notes?` (500), `replaces?` (the old name, when renaming) | add or change a car; returns `{name, garage}`; its sections are kept (through a rename too). Refused with a message for a bad name, scale or photo |
@@ -528,6 +528,7 @@ for example [`addons/bots/plugin.json`](../addons/bots/plugin.json). Fields:
 | `run` | `{"process": {"module", "args"}}` (a separate process) or `{"python": "<module>"}` (imported into RaceLab) |
 | `web` | its front ES module, relative to the folder |
 | `requires` | what it needs (e.g. `bots_cu`: a CU that takes software drivers) |
+| `garage_sections` | the sections it writes on the garage's cars (e.g. `["physics"]`): a car without one still lists it, with the add-on's status (`garage.list`) |
 
 **Python** (`run.python`): the module's `register(api)` is called once at start for an installed plugin, on or
 off. `api` is a `PluginAPI` ([`plugin_api.py`](../racelab/src/racelab/plugin_api.py)): `api.op(name, fn(args, client))`

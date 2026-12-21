@@ -122,7 +122,13 @@ def test_section_ops_report_the_addon_behind_them(tmp_path):
         app, client = await started(make_config(tmp_path))
         try:
             await post(client, "garage.save", **CAR)
-            assert (await post(client, "garage.physics", name="Porsche 917"))["result"] is None
+            # nothing measured yet: who would measure it (the add-on declaring the section) and whether it can
+            none = (await post(client, "garage.physics", name="Porsche 917"))["result"]
+            assert none["rev"] is None and none["data"] is None and none["source"]["addon"] == "imu"
+            row = (await post(client, "garage.list"))["result"][0]
+            assert row["sections"]["physics"]["rev"] is None and row["sections"]["physics"]["source"]["running"] is False
+            assert (await post(client, "garage.section", name="Porsche 917", section="other"))["result"] is None
+            assert "physics" in next(p for p in (await post(client, "meta"))["result"]["plugins"] if p["id"] == "imu")["garage_sections"]
             assert not (await post(client, "garage.section.set", name="Porsche 917", section="physics", addon="nope"))["ok"]
             r = await post(client, "garage.section.set", name="Porsche 917", section="physics", addon="imu", version="0.1.0",
                            ui_url="http://127.0.0.1:8141/", summary={"grip": 6.1}, data={"human": {"laps": 3}}, state={"n": 1})

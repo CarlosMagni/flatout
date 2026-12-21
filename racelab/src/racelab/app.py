@@ -1066,8 +1066,21 @@ class RaceLabApp:
         return {"addon": pid, "name": m.name, "installed": bool(self.plugins.installed.get(pid)), "on": on,
                 "running": bool(running)}
 
+    def _declared(self) -> dict[str, str]:
+        """Section -> the add-on that writes it (its manifest's `garage_sections`; the first one if several)."""
+        out: dict[str, str] = {}
+        for pid, m in self.plugins.manifests.items():
+            for sec in m.garage_sections:
+                out.setdefault(sec, pid)
+        return out
+
+    def _absent(self, pid: str) -> dict[str, Any]:
+        """A section an add-on would write and has not (yet): its add-on's status (installed? running?)."""
+        return {"addon": pid, "rev": None, "updated": None, "summary": None, "source": self._source({"addon": pid})}
+
     def _with_sources(self, sections: dict[str, Any] | None) -> dict[str, Any]:
-        return {k: {**section_head(v), "source": self._source(v)} for k, v in (sections or {}).items()}
+        out = {k: {**self._absent(pid)} for k, pid in self._declared().items()}
+        return {**out, **{k: {**section_head(v), "source": self._source(v)} for k, v in (sections or {}).items()}}
 
     def garage_list(self) -> list[dict[str, Any]]:
         return [{**row, "sections": self._with_sources(row["sections"])} for row in self.garage.list()]
@@ -1084,16 +1097,19 @@ class RaceLabApp:
         running statistics. `section` defaults to "physics"."""
         if self.garage.get(args.get("name")) is None:
             raise OpError("no car by this name in the garage")
-        sec = self.garage.section(args.get("name"), args.get("section", "physics"))
-        if sec is None:
-            return None
+        name = args.get("section", "physics")
+        sec = self.garage.section(args.get("name"), name)
+        if sec is None:  # none yet: who would write it, and whether it can (null: no add-on writes such a section)
+            pid = self._declared().get(name)
+            return {**self._absent(pid), "data": None} if pid else None
         out = {**section_head(sec), "data": sec.get("data") or {}, "source": self._source(sec)}
         if args.get("state"):
             out["state"] = sec.get("state")
         return out
 
     def _op_garage_physics(self, args, client):
-        """A car's measured physics (the "physics" section, see garage.section): `name`, `state?`; null = none yet."""
+        """A car's measured physics (the "physics" section, see garage.section): `name`, `state?`. None measured yet:
+        `rev` null, `data` null, with the add-on that would measure it (`source`)."""
         return self._op_garage_section({**args, "section": "physics"}, client)
 
     def _op_garage_section_set(self, args, client):

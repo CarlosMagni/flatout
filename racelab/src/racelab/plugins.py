@@ -43,6 +43,7 @@ class Manifest:
     python: str | None = None  # module imported into RaceLab
     requires: list[str] = dataclasses.field(default_factory=list)
     web: str | None = None  # its ES module, relative to the folder; served at /plugins/<id>/<web>
+    garage_sections: list[str] = dataclasses.field(default_factory=list)  # what it writes on the garage's cars
 
     @property
     def kind(self) -> str:
@@ -52,6 +53,7 @@ class Manifest:
         """What the UI needs to draw the plugin and its confirmation popup, and its module once installed."""
         return {"id": self.id, "name": self.name, "summary": self.summary, "adds": self.adds,
                 "download_mb": self.download_mb, "kind": self.kind, "requires": self.requires,
+                "garage_sections": self.garage_sections,
                 "web_url": f"/plugins/{self.id}/{self.web}" if installed and self.web else None}
 
     def web_file(self, path: str) -> Path | None:
@@ -87,7 +89,8 @@ def _manifest(path: Path) -> Manifest:
         path=(path.parent / package["path"]).resolve() if package.get("path") else None,
         extras=list(package.get("extras") or []), process=run.get("process"), python=run.get("python"),
         requires=list(data.get("requires") or []),
-        web=data["web"] if isinstance(data.get("web"), str) else None)
+        web=data["web"] if isinstance(data.get("web"), str) else None,
+        garage_sections=[x for x in data.get("garage_sections") or [] if isinstance(x, str)])
 
 
 def discover(repo: Path = REPO) -> dict[str, Manifest]:

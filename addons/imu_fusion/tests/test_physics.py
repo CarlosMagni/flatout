@@ -215,8 +215,8 @@ class FakeGarage:
         car = next((c for c in self.cars if c.casefold() == a["name"].casefold()), None)
         if car is None:
             raise RaceLabError("no car by this name in the garage")
-        if op == "garage.physics":
-            return dict(self.sections[car]) if car in self.sections else None
+        if op == "garage.physics":  # as RaceLab answers for a car it has no section of: who would write it
+            return dict(self.sections[car]) if car in self.sections else {"addon": "imu", "rev": None, "data": None}
         if op == "garage.section.set":
             old = self.sections.get(car)
             if a.get("base_rev") != (old or {}).get("rev"):
