@@ -78,12 +78,21 @@ def test_an_off_at_a_speed_drivers_hold_there_teaches_nothing():
     n, fin = len(p._near), p._geo["finish"]
     u = (((p._spans[0].start + p._spans[0].stop) / 2 / n) - fin) % 1.0  # the middle of corner 0, from the finish line
     p.import_learned({**p.export_learned(), "held_at": [[u, round(0.9 * ref, 3)]]})
-    f0 = p._f.get((0, 0), 1.0)
+    f0, held0 = p._f.get((0, 0), 1.0), p._held_v((0, 0))
+    assert 0.7 * ref <= held0 <= 0.9 * ref + 1e-9  # taken for the wide lane's, scaled for the tight one
     for _ in range(6):
-        p._crashed((0, 0), 0.6 * ref)  # six "crashes" at a crawl: power cuts
-    assert (0, 0) not in p._crash and p._f.get((0, 0), 1.0) == f0
+        p._crashed((0, 0), 0.4 * ref)  # six "crashes" at a crawl: power cuts
+    assert (0, 0) not in p._crash and p._f.get((0, 0), 1.0) == f0 and p._held_v((0, 0)) == held0
     p._crashed((0, 0), 1.3 * ref)  # a real one, well over what holds
-    assert p._crash[(0, 0)] == pytest.approx(1.3 * ref) and p._lim((0, 0)) * ref >= 0.9 * ref - 1e-6
+    assert p._crash[(0, 0)] == pytest.approx(1.3 * ref) and p._lim((0, 0)) * ref >= held0 - 1e-6
+    q2 = MPCProfile(a_lat=10)  # ... but twice off at a real speed under the held one: this car does not hold it here
+    drive(q2, 1)
+    q2.import_learned({"held_at": [[u, round(0.9 * ref, 3)]]})
+    h = q2._held_v((0, 0))
+    q2._crashed((0, 0), 0.95 * h)
+    assert (0, 0) not in q2._crash  # once: a power cut, a push
+    q2._crashed((0, 0), 0.95 * h)
+    assert q2._crash[(0, 0)] == pytest.approx(0.95 * h) and q2._held_v((0, 0)) < 0.9 * h and q2._lim((0, 0)) * ref < 0.9 * h
     held = p.export_learned()["held_at"]
     assert len(held) == 1 and held[0][1] == round(0.9 * ref, 3) and abs(held[0][0] - u) < 0.01
     q = MPCProfile(a_lat=10, car_data=False)  # the option off: the car's other drivers are not listened to

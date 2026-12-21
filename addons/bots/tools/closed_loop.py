@@ -1,0 +1,271 @@
+"""A bot driving a model of a real car on a real layout, closed loop, with what the real track does to it.
+
+The virtual CU's cars are ideal (first-order motor, exact positions). A real one is not, and the pilots met it
+badly. This puts between the pilot and the car what was measured on the track:
+
+- the car (`Car`): a throttle under `min_move` shorts the motor (it brakes hard, b0 + b1 v, to a stop); above, the
+  speed goes to k u + c, fast when accelerating (tau_acc), slowly when the throttle is only eased (tau_coast);
+  curves drag; a standing car needs `breakaway` to start; it leaves the slot over its grip (lane radius), and
+  stalls for good on a switch piece's dead spot when it crawls onto it;
+- the position the pilot gets (`Fusion`): exact in the curves, drifting on the stretches without one (the spread
+  grows with the distance since the last curve, the confidence falls with it), late by a tick, a noisy speed; a
+  car that left or stalled goes silent: its position stands still at speed 0, "off" a second later; a marshal
+  puts it back after `marshal_s`.
+
+    python closed_loop.py GEOMETRY.json [--laps 30] [--profile '{"kind": "brain", "pilot": "mpc"}'] [--learned FILE]
+                          [--car '{"k": 0.21, ...}'] [--seed 1]
+
+Prints per lap and in all: lap time, throttle moves a second, jumps of 4+ notches, stops, offs, stalls.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from racelab.bots.profiles import Context, curvature, lane_curvature, profile_from_dict  # noqa: E402
+
+DT = 0.05  # the manager's tick
+SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point
+
+
+@dataclass
+class Car:
+    """A real car, as measured (the defaults: a Carrera 1:24 on its own bot laps, 2026-12-21)."""
+
+    min_move: float = 5.0  # under this throttle the CU shorts the motor: it brakes
+    breakaway: float = 7.0  # a standing car starts at this throttle, not under
+    k: float = 0.21  # m/s per notch ...
+    c: float = 0.8  # ... plus this: the speed it settles at on a straight
+    tau_acc: float = 0.45  # s, towards a higher speed
+    tau_coast: float = 1.1  # s, towards a lower one with the motor still driven
+    b0: float = 3.3  # m/s², braking on a lift at standstill speed ...
+    b1: float = 1.0  # ... plus this per m/s
+    curve_drag: float = 0.35  # m/s² per (1/m of curvature x m/s): the guide and the tyres scrub in a curve
+    grip: float = 11.0  # m/s², lateral acceleration it holds (humans hold 1.6 m/s on the tight lane of an R1)
+    stall_v: float = 0.35  # m/s: slower than this on a dead spot, it stays there
+    latency_s: float = 0.1  # from the pilot's decision to the rails
+
+    def step(self, v: float, u: float, kappa: float, dt: float) -> float:
+        if v <= 0.02 and u < self.breakaway:
+            return 0.0
+        if u < self.min_move:
+            a = -(self.b0 + self.b1 * v)
+        else:
+            target = self.k * u + self.c
+            a = (target - v) / (self.tau_acc if target > v else self.tau_coast)
+        a -= self.curve_drag * abs(kappa) * v
+        return max(0.0, v + a * dt)
+
+
+@dataclass
+class Fusion:
+    """What the IMU fusion publishes of the car: see the module docstring."""
+
+    sigma0: float = 0.08  # m, in a curve
+    grow: float = 0.12  # m of spread per metre driven since the last curve (measured: 0.1 m -> 0.5 m over 4 m)
+    conf_hi: float = 0.02
+    conf_lo: float = 1.5  # the fusion's conf_sigma_lo_m
+    v_noise: float = 0.08
+    off_after_s: float = 1.0
+    dropout_per_min: float = 0.0  # node power cuts while driving (worn braids): each a 0.3 s hole
+    err_share: float = 0.6  # the real error as a share of the spread the fusion gives (it is a cautious one)
+    err: float = 0.0
+    since_curve: float = 0.0
+    drift: float | None = None
+
+    def conf(self) -> float:
+        sigma = self.sigma0 + self.grow * self.since_curve
+        return max(0.0, min(1.0, (self.conf_lo - sigma) / (self.conf_lo - self.conf_hi)))
+
+
+@dataclass
+class Result:
+    laps: list[float] = field(default_factory=list)
+    sent: list[int] = field(default_factory=list)
+    stops: int = 0
+    offs: int = 0
+    stalls: int = 0
+    off_at: list[float] = field(default_factory=list)
+    stop_at: list[float] = field(default_factory=list)
+    seconds: float = 0.0
+    # per corner, per clean pass: where the pilot lifted for it (m before its entry) and the lowest speed in it
+    lifts: dict[int, list[float]] = field(default_factory=dict)
+    vmins: dict[int, list[float]] = field(default_factory=dict)
+
+    def summary(self) -> dict:
+        moves = [abs(b - a) for a, b in zip(self.sent, self.sent[1:])]
+        n, T = max(1, len(self.laps)), max(1e-9, self.seconds)
+        tail = sorted(self.laps[-max(1, len(self.laps) // 3):])
+        def spread(d: dict[int, list[float]]) -> float | None:
+            """Lap to lap, over the last two thirds of the passes: the median over the corners of the std dev."""
+            sds = []
+            for xs in d.values():
+                xs = xs[len(xs) // 3:]
+                if len(xs) >= 4:
+                    m = sum(xs) / len(xs)
+                    sds.append(math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs)))
+            return round(sorted(sds)[len(sds) // 2], 3) if sds else None
+
+        return {"laps": len(self.laps), "best_s": round(min(self.laps), 2) if self.laps else None,
+                "brake_point_sd_m": spread(self.lifts), "corner_vmin_sd": spread(self.vmins),
+                "late_median_s": round(tail[len(tail) // 2], 2) if tail else None,
+                "moves_per_s": round(sum(m > 0 for m in moves) / T, 2), "jumps_per_s": round(sum(m >= 4 for m in moves) / T, 2),
+                "stops_per_lap": round(self.stops / n, 2), "offs_per_lap": round(self.offs / n, 2),
+                "stalls_per_lap": round(self.stalls / n, 2)}
+
+
+def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | None = None, laps: int = 30, lane: int = 1,
+        seed: int = 1, marshal_s: float = 4.0, max_s: float = 1500.0, slot: int = 0, on_tick=None,
+        settings: dict | None = None, changes: dict | None = None) -> Result:
+    """Drive `profile` (anything with output(ctx) / on_lap) for `laps` laps. -> Result.
+    `settings`: the car's CU settings as RaceLab knows them (None: not known). `changes`: {lap: (car attributes to
+    set, new settings or None)}: the car is reprogrammed in the Garage after that lap (a new brake level...)."""
+    car, fus, rng = car or Car(), fusion or Fusion(), random.Random(seed)
+    geo = curvature(geometry)
+    n, ds, L, fin = geo["n"], geo["ds"], geo["length"], geo["finish"]
+    kc = geo["kappa"]
+    kl = lane_curvature(kc, geo["lane_off"], lane)
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+    pts = [c for c in geometry.get("changers") or [] if num(c)]
+    pts += [m["at"] for m in geometry.get("merges") or [] if isinstance(m, dict) and num(m.get("at"))]
+    pts += [c for c in geometry.get("pit") or [] if num(c)]
+    switch = [False] * n
+    for u in pts:
+        for d in range(-round(SWITCH_HALF_M / ds), round(SWITCH_HALF_M / ds) + 1):
+            switch[(int((u % 1.0) * n) + d) % n] = True
+    idx = lambda s: int(((s / L + fin) % 1.0) * n) % n  # noqa: E731  s: metres from the finish line
+    res = Result()
+    corner, cid = [-1] * n, -1  # per sample: its corner
+    for j in range(n):
+        if abs(kc[j]) > 1.0:
+            cid += 0 if j and abs(kc[j - 1]) > 1.0 else 1
+            corner[j] = cid
+    lift_s: float | None = None  # where the throttle last went to 0 on this straight
+    in_c, vmin_c, clean_c = -1, 0.0, True
+    s, v, t, lap_t0, laps_done = 0.0, 0.0, 0.0, None, 0
+    queue = [0] * max(1, round(car.latency_s / DT))
+    silent_since: float | None = None  # the node is silent since (left the slot, or stalled on a dead spot)
+    hole_until, frozen, coast = 0.0, (0.0, 0.0), 0.0
+    standing = 0.0
+    while len(res.laps) < laps and t < max_s:
+        i = idx(s)
+        # ---- what the pilot sees
+        if silent_since is None and t >= hole_until and fus.dropout_per_min and rng.random() < fus.dropout_per_min / 60 * DT:
+            hole_until = t + 0.3
+        if silent_since is not None or t < hole_until:
+            since = t - (silent_since if silent_since is not None else hole_until - 0.3)
+            coast = max(0.0, coast - 4.0 * DT)  # the fusion lets a silent car roll on, slowing, until it is "off"
+            frozen = ((frozen[0] + coast * DT / L) % 1.0, frozen[1])
+            pos = {"s": frozen[0], "v": round(coast, 2), "lane": lane, "off": since >= fus.off_after_s,
+                   "conf": round(frozen[1], 3), "age_ms": 20}
+        else:
+            if abs(kc[i]) > 1.0:
+                fus.since_curve, fus.err, fus.drift = 0.0, 0.7 * fus.err, None  # the curve tells where the car is
+            else:
+                if fus.drift is None:  # on a straight the speed is what is not known: one error per stretch,
+                    fus.drift = fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
+                fus.since_curve += v * DT
+                fus.err += fus.drift * v * DT
+            conf = fus.conf()
+            s_est = (s + fus.err - v * DT) % L  # one tick late
+            pos = {"s": s_est / L, "v": max(0.0, v + rng.gauss(0, fus.v_noise)), "lane": lane, "off": False,
+                   "conf": round(conf, 3), "age_ms": 20}
+            frozen, coast = (s_est / L, conf), v
+        ctx = Context(now=t, since_cross_s=None if lap_t0 is None else t - lap_t0, laps=laps_done, pos=pos,
+                      geometry=geometry, slot=slot, settings=settings)
+        u = int(profile.output(ctx))
+        res.sent.append(u)
+        if on_tick:
+            on_tick(t, s, v, u, pos)
+        queue.append(u)
+        applied = queue.pop(0)
+        c_now = corner[i]  # predictability: the braking point and the lowest speed of each corner, pass after pass
+        if silent_since is not None:
+            clean_c, lift_s = False, None
+        elif c_now < 0:
+            if in_c >= 0 and clean_c:
+                res.vmins.setdefault(in_c, []).append(vmin_c)
+            in_c, clean_c = -1, True
+            if u == 0 and len(res.sent) > 1 and res.sent[-2] > 0:
+                lift_s = s
+        else:
+            if in_c != c_now:
+                if lift_s is not None and clean_c:
+                    res.lifts.setdefault(c_now, []).append((s - lift_s) % L)
+                in_c, vmin_c, lift_s = c_now, v, None
+            vmin_c = min(vmin_c, v)
+        # ---- the car
+        if silent_since is not None:
+            if t - silent_since >= marshal_s:  # put back / pushed: on the rails, standing, just past the place
+                silent_since, v = None, 0.0
+                s = (s + 0.3) % L
+                fus.err, fus.since_curve = rng.gauss(0, 0.3), 2.0
+        else:
+            v = car.step(v, applied, kl[i], DT)
+            s_new = s + v * DT
+            if v * v * kl[i] > car.grip:  # over the grip: out of the slot
+                res.offs += 1
+                res.off_at.append(round(s, 2))
+                silent_since, v = t, 0.0
+            elif switch[i] and v < car.stall_v and applied < car.breakaway and v > 0.0 or (switch[i] and v == 0.0 and standing > 0.2):
+                res.stalls += 1
+                res.off_at.append(round(s, 2))
+                silent_since, v = t, 0.0
+            if s_new >= L:
+                s_new -= L
+                if lap_t0 is not None:
+                    res.laps.append(t - lap_t0)
+                    laps_done += 1
+                    profile.on_lap(laps_done, round((t - lap_t0) * 1000), False)
+                    if changes and laps_done in changes:
+                        attrs, new = changes[laps_done]
+                        for name, value in attrs.items():
+                            setattr(car, name, value)
+                        settings = new if new is not None else settings
+                lap_t0 = t
+            s = s_new
+            if v < 0.05 and silent_since is None:
+                standing += DT
+                if abs(standing - 1.0) < DT / 2:
+                    res.stops += 1
+                    res.stop_at.append(round(s, 2))
+            else:
+                standing = 0.0
+        t += DT
+    res.seconds = t
+    return res
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("geometry")
+    ap.add_argument("--laps", type=int, default=30)
+    ap.add_argument("--profile", default='{"kind": "brain", "pilot": "mpc"}')
+    ap.add_argument("--learned", help="a learned file of the bots (its `profile` is imported)")
+    ap.add_argument("--car", default="{}")
+    ap.add_argument("--fusion", default="{}")
+    ap.add_argument("--seed", type=int, default=1)
+    a = ap.parse_args()
+    geometry = json.loads(Path(a.geometry).read_text())
+    profile = profile_from_dict(json.loads(a.profile))
+    if a.learned:
+        profile.import_learned(json.loads(Path(a.learned).read_text())["profile"])
+    res = run(geometry, profile, car=Car(**json.loads(a.car)), fusion=Fusion(**json.loads(a.fusion)), laps=a.laps, seed=a.seed)
+    print("laps (s):", " ".join(f"{x:.1f}" for x in res.laps))
+    print(json.dumps(res.summary()))
+    print("left / stalled at (m):", res.off_at, " stopped at (m):", res.stop_at)
+
+
+if __name__ == "__main__":
+    main()

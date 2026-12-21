@@ -347,6 +347,9 @@ class BrainProfile:
             applied[key] = self.pilot_params[key]
         return applied
 
+    def real_car(self, on: bool = True) -> None:
+        getattr(self._model, "real_car", lambda on: None)(on)
+
     def arm_lane(self) -> None:
         """A lane change was requested (any source): the pilot slows for the changer if it can."""
         getattr(self._model, "arm_lane", lambda: None)()

@@ -384,3 +384,24 @@ def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_c
     bots._watch = w
     bots.on_engine_event("lap", {"slot": 2, "lap": 4, "ms": 9000})
     assert bots.store.load("Home", "Audi")["profile"]["held_at"] == sorted(held)
+
+
+def test_a_pilot_is_told_when_its_car_is_a_real_one(tmp_path):
+    """The layouts of the virtual CU are "sim:<name>": anything else is a real track, whose cars do not have the
+    simulator's motor. The pilot is told at each session start and when its profile is set."""
+    from racelab.bots.learned import LearnedStore
+
+    told = []
+
+    class Pilot(ConstantProfile):
+        def real_car(self, on):
+            told.append(on)
+
+    for layout, expected in (("sim:oval", []), ("Home", [True])):
+        told.clear()
+        bots = BotManager(FakeLink(), SafetyConfig(deadman_ms=500, max_throttle=13), clock=Clock())
+        bots.store, bots.layout, bots.car_of = LearnedStore(tmp_path), (lambda name=layout: name), (lambda slot: "Audi")
+        bots.slots[0].profile = Pilot()
+        bots.take(0, "profile")
+        bots.on_engine_event("session", {"state": "grid"})
+        assert told == expected * len(told) and bool(told) == bool(expected)

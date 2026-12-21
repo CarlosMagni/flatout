@@ -87,8 +87,8 @@ def test_cu_t0_is_sector_0(world):
 
 def test_confidence_mapping():
     p = Params()
-    assert p.conf(0.0) == 1 and p.conf(0.02) == 1 and p.conf(0.5) == 0 and p.conf(3.0) == 0
-    assert p.conf(0.26) == pytest.approx(0.5)
+    assert p.conf(0.0) == 1 and p.conf(0.02) == 1 and p.conf(1.5) == 0 and p.conf(3.0) == 0
+    assert p.conf(0.76) == pytest.approx(0.5)  # 1 - sigma / 1.5 m: what the bots read it as (profiles.CONF_SIGMA_M)
     p.update({"conf_sigma_lo_m": 1.02})
     assert p.conf(0.52) == pytest.approx(0.5)
 

@@ -45,12 +45,27 @@ cd addons/bots && ../../.venv/bin/python -m pytest
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.
-- **A hand on a trigger, not a relay** (MPC, alone on its road): each throttle of a plan is held 0.15 s, every move
-  costs (`MOVE_COST`, `SMOOTH_BASE` on top of `smooth`), the candidates always include "hold", "hold then lift" and
-  "lift then go"; the throttle is squeezed on (`RATE_STEP` notches a step) and let go at once, but a rolling car
-  only drops under `min_move` once the plan has wanted it for `LIFT_S` (braking for a corner, a car or a wreck
-  apart). Behind a car the planner reacts as before.
-- **Crashes are learnt at the speed of the moment the car left** (an off is told a second late, at speed 0), an off
-  under what a corner plausibly holds teaches and frightens nothing, a crash of its own cuts the boldness by 0.15
-  for 8 s only, and braking points come earlier when the position is unsure (`POS_AHEAD_M` x (1 - conf)).
-  Learned files from before this (`v` < 2) keep only the held speeds and the motor.
+- **A hand on a trigger, not a relay** (MPC, alone on its road): each throttle of a plan is held 0.15 s, the
+  candidates always include what a driver does ("hold", "hold then lift", "on it, a short hard brake, then the
+  throttle that carries the car through", "lift then go"), the plan in hand is kept unless another one is better
+  by `KEEP_M`, and the throttle is squeezed on (`RATE_STEP` notches a step) and let go at once. Behind a car the
+  planner reacts as before.
+- **A real car's motor is not the virtual CU's** (`mpc.REAL_CAR`, measured on bot laps: sent throttle against the
+  accelerometer and the speed in the curves): a lift shorts the motor and brakes at b0 + b1 v down to a stop, the
+  speed goes to k u + c, an eased throttle only coasts, curves drag, a standing car needs its breakaway throttle.
+  With the first-order motor in its head the pilot lifted and stood, crawled into corners and never used the
+  straights. The manager tells a pilot its car is real (any layout but "sim:..."); the model is kept per CU
+  setting of the car (`cars` in the learned file, key "speed/brake", "?" = not known): a new brake level takes
+  the model learnt at it, or the one in hand scaled; the gain and the lift braking are re-estimated while driving
+  (never from a standing car).
+- **Unsure of its place** (a long straight: `conf` falls) a plan is scored from both ends of the position's spread
+  (`POS_AHEAD` sigmas, `profiles.pos_sigma`: conf = 1 - sigma / 1.5 m) and counts for its worse: it keeps going on
+  the straight, brakes where the corner may begin, goes back on the throttle where it may well be over.
+- **Crashes are learnt at the speed the car had when it went** (an off is told a second late; until then its
+  position coasts), with a real margin under it (`CRASH_CAP`); what other drivers held is a floor for the wide
+  lane, scaled for the tight one, and gives way after two offs there. An off far under what a corner holds
+  teaches and frightens nothing; a crash of its own cuts the boldness by 0.15 for 8 s.
+  Learned files from before (`v` < 2) keep only the held speeds and the motor.
+- `tools/closed_loop.py`: the pilot on that car model, on a real layout, with the fusion's drifting position, node
+  dropouts, a brake level changed mid-session; lap times, offs, stops, throttle moves, and how alike the braking
+  points and corner speeds are from lap to lap. `tests/test_closed_loop.py` keeps it honest.

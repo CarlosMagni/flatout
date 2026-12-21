@@ -93,7 +93,7 @@ timestamp minus `fix_delay_s`), `CameraSource` (`POST /camera` -> `pos`, `speed`
 replay transport -> `yaw`, `ay`, `accel`, `off` on impact), `SpeedModelSource` (motor model / lap profile -> `speed`, `dspeed`).
 
 Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s])`, one function `Params.conf`: 1 at
-<= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (50 cm), linear between. It is published in `track.positions`
+<= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (1.5 m), linear between. It is published in `track.positions`
 (optional field, see docs/api.md) and in `GET /api/status` (`cars[].conf`, plus `sources[]`: name, state ok / stale / idle,
 records, outliers gated, age, extras).
 

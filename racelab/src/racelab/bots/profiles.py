@@ -19,6 +19,14 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MIN_CONF = 0.3  # below this a position (`conf`) is too doubtful to follow or to stop for
+# what a confidence means in metres: conf = 1 - sigma / CONF_SIGMA_M (the IMU fusion's `conf_sigma_lo_m` default), so
+# MIN_CONF is a position known to about +-1 m (one sigma), and a pilot can take its own place as that unsure
+CONF_SIGMA_M = 1.5
+
+
+def pos_sigma(conf: Any) -> float:
+    """Standard deviation (m) of a position published with confidence `conf` (absent = sure)."""
+    return CONF_SIGMA_M * (1.0 - _conf(conf))
 CON_SHARE = 0.25  # a corner pass constrained (by traffic, the stop rule...) this share of the time is not judged
 CON_EXPLAINS = 0.6  # a slow lap whose lost time is this much constrained time blames no corner
 HIT_EXCUSE_S = 1.5  # an off track this soon after another car hit us records no crash speed

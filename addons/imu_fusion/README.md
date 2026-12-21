@@ -24,7 +24,7 @@ Time is one clock: every record carries its capture time, source clocks (IMU nod
 data is replayed or applied with its own sigma inflated, a source's accuracy and a camera's lag / bias are learnt from the CU's
 crossings, nothing to set (SPEC.md §5). `POST /camera` accepts an optional `age_ms` (age of the frame at send time).
 
-Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 50 cm, thresholds
+Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 1.5 m (so the bots' minimum of 0.3 is a place known to about a metre), thresholds
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
 `track.positions` never carries `lane: null`: an unsure lane is published as the most likely one, and

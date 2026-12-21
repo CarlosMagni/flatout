@@ -135,6 +135,7 @@ class BotManager:
         doc = self.store.load(*key) if key and s.driver == "profile" else None
         if doc and hasattr(new, "import_learned"):
             new.import_learned(doc["profile"], saved=doc.get("saved"))
+        self._real_car(new, key)
         self._kept.pop(str(slot), None)
         return s.profile.to_dict()
 
@@ -324,6 +325,14 @@ class BotManager:
         doc = self.store.load(*key) if key and s.driver == "profile" else None
         if doc and hasattr(s.profile, "import_learned"):
             s.profile.import_learned(doc["profile"], saved=doc.get("saved"))
+        self._real_car(s.profile, key)
+
+    @staticmethod
+    def _real_car(profile: Profile, key: tuple[str, str] | None) -> None:
+        """Tell a pilot it drives a real car (a layout that is not the virtual CU's "sim:..."): its motor is not
+        the simulator's first-order one."""
+        if key and not key[0].startswith("sim:"):
+            getattr(profile, "real_car", lambda on: None)(True)
 
     def learned(self, slot: int) -> dict[str, Any]:
         """`bot.learned`: what is stored for the slot's layout and car, and what the profile holds now."""

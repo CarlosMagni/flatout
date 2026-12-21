@@ -134,7 +134,17 @@ class Car:
             if (self.loc is not None and not self.blind) or self.overdue(t):
                 # an IMU car gone silent has no power (the rails feed its node): it stands where it stopped, not
                 # where a speed model would drive it. A car with no IMU whose crossing is overdue: the same.
-                self.x[1], self.t = 0.0, t
+                # Until the silence is an "off" (off_silence_s) it may be a braid bounce: the car rolls on, slowing down
+                # as a car without power does. Published as standing at once, a bot took it for stopped and floored it.
+                silent = t - self.imu_t if self.imu_t is not None else math.inf
+                if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
+                    h = t - self.t
+                    v1 = max(0.0, self.x[1] - self.p.coast_decel * h)
+                    self.x[0] = (self.x[0] + (self.x[1] + v1) / 2 * h) % self.tm.L
+                    self.x[1] = v1
+                else:
+                    self.x[1] = 0.0
+                self.t = t
                 return
         n = math.ceil(dt / 0.1)
         for k in range(n):

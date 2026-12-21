@@ -138,9 +138,9 @@ def test_a_silent_imu_car_stands_where_it_stopped_until_it_is_seen_again(world):
     t, s = car.imu_t, float(car.x[0])
     for k in range(1, 30):  # 3 s with no sample (over a lap of this track): it has no power, it is not lapping on a speed model
         hub.tick(t + 0.1 * k)
-    assert abs(hub.tm.wrap(car.x[0] - s)) < 0.3 and car.off(t + 3.0)
+    assert abs(hub.tm.wrap(car.x[0] - s)) < 0.6 and car.x[1] == 0.0 and car.off(t + 3.0)  # it rolled out, then stands
     pos = car.position(t + 3.0)
-    assert pos["off"] and abs(hub.tm.wrap(pos["s"] * hub.tm.L - s)) < 0.3
+    assert pos["off"] and abs(hub.tm.wrap(pos["s"] * hub.tm.L - s)) < 0.6
     # ... but a car that crosses the line while its node is silent does drive, without its IMU: the speed model takes over
     hub.crossing(0, 1, t + 3.0)
     assert car.blind and car.loc is None
@@ -262,3 +262,18 @@ def test_the_lane_is_told_by_the_radius_of_a_whole_curve_pass_and_a_narrowing_fo
     car._predict(0.1, 100.1)  # ... driven through
     assert car.x[0] > 1.0 and car.lane == 0
     tm.merges = []
+
+
+def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world):
+    """A braid bounce cuts the node for a quarter of a second while the car drives on. Until the silence is an "off"
+    the car coasts (slowing as a car without power does); published at speed 0 at once, a bot took it for stopped."""
+    hub = hub_for(world)
+    run(hub, world, T=6.0)
+    car = hub.cars[0]
+    t, s, v = car.imu_t, float(car.x[0]), float(car.x[1])
+    assert v > 0.8
+    hub.tick(t + 0.35)  # past imu_active_s: no sample, not yet "off"
+    pos = car.position(t + 0.35)
+    assert 0.0 < pos["v"] < v and not pos["off"] and hub.tm.wrap(car.x[0] - s) > 0.1
+    hub.tick(t + hub.p.off_silence_s + 0.2)
+    assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)

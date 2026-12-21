@@ -132,7 +132,7 @@ class Params:
     acc_max: float = 4.0
     # confidence of a car's position: 1 at a position std dev <= conf_sigma_hi_m, 0 at >= conf_sigma_lo_m, linear between
     conf_sigma_hi_m: float = 0.02
-    conf_sigma_lo_m: float = 0.5
+    conf_sigma_lo_m: float = 1.5
 
     def update(self, new: dict[str, Any]) -> None:
         """Validate then apply; raises ValueError on an unknown key or a bad value (nothing applied)."""
