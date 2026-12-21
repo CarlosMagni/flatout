@@ -42,6 +42,13 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   drivers hold there (`held_at` in the learned file, from `racelab.bots.cardata` live and
   `addons/imu_fusion/tools/fit_car_data.py` offline; per bot option `car_data`), and an off slower than that
   teaches nothing.
+- **A car's measured grip seeds its pilot** (`corners.grip_seed`): on a real track the manager hands the pilot what
+  the garage holds of the slot's car; from the IMU add-on's `physics` section the grip prior is 0.85 x the p95 of
+  the grip held in its curve passes, the ceiling of the learning 1.15 x the grip it leaves the track at (never under
+  that p95). Known to 15 %, a measurement only lowers `a_lat` and `a_lat` x `f_max`² (the saved settings stay as
+  they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
+  they are of (`a_lat` in the learned file) and keep their speeds under another one, the ceiling aside; the
+  per-setting motor and `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.

@@ -92,3 +92,64 @@ def test_unsure_of_its_place_it_keeps_going_on_the_straight_and_brakes_where_the
     assert min(far) >= 5  # 1.9 m before the corner, hardly knowing where: it drives on, it does not stop
     sure, unsure = first(1.0, 0.75), first(0.5, 0.75)
     assert sum(unsure) == sum(sure)  # POS_AHEAD 0 (2026-12-21): the most probable position, no earlier brake for doubt
+
+
+def physics(p95: float, crash: float, passes: int = 600, offs: int = 26, scale_ok: bool = True) -> dict:
+    """A garage car's "physics" section, as the IMU add-on writes it (the figures the pilot reads)."""
+    return {"physics": {"addon": "imu", "data": {"schema": 1, "calibration": {"scale_ok": scale_ok}, "human": {
+        "curve_passes": passes, "grip_held_ms2": {"value": 0.5 * p95, "p95": p95},
+        "a_lat_before_off_ms2": {"value": crash, "n": offs}}}}}
+
+
+# measured on the real cars 2026-12-21 (p95 of the grip held in the curve passes, median grip before an off, m/s²)
+FERRARI, AUDI = physics(12.28, 13.28, 945, 26), physics(9.54, 7.12, 577, 29)
+
+
+def test_a_car_seeded_with_its_own_measured_grip_stays_on_the_track():
+    """The garage's measured physics of the car sets the pilot's grip prior (0.85 x the p95 of its curve passes: its
+    accelerations are known to 15 %) and the ceiling of its learning (1.15 x the grip it leaves the track at, never under
+    that p95). The Audi holds less than the Ferrari: on a model of it (the closed loop's car, grip scaled as measured)
+    the seeded pilot starts under its limit instead of learning it by leaving the track."""
+    audi = C.Car(grip=11.0 * 9.54 / 12.28)
+    seeded, plain = pilot(), pilot()
+    seeded.car_sections(AUDI)
+    assert seeded._a == pytest.approx(0.85 * 9.54) and seeded._a * seeded._hi() ** 2 == pytest.approx(1.15 * 9.54, rel=1e-3)
+    a = C.run(GEO, seeded, car=audi, laps=12, seed=1).summary()
+    b = C.run(GEO, plain, car=C.Car(grip=11.0 * 9.54 / 12.28), laps=12, seed=1).summary()
+    print("Audi seeded:", a, "\nAudi with the default grip:", b)
+    assert a["offs_per_lap"] == 0 < b["offs_per_lap"]
+    assert a["late_median_s"] < 1.05 * b["late_median_s"]  # no slower to speak of
+
+
+def test_a_measurement_only_ever_makes_the_pilot_more_careful():
+    """Known to 15 %, a measured grip over the settings' does not raise them: the Ferrari's (0.85 x 12.3 = 10.4 against
+    the default 10) leaves its pilot exactly as it was (raised, it left the track 14 times in 200 closed-loop laps
+    against once). An accelerometer whose scale is off (the accel at rest far from g), or too few passes: no seed."""
+    p = pilot()
+    p.car_sections(FERRARI)
+    assert p._seed == (10.0, 1.2) and p._a == 10.0 and p._hi() == 1.2
+    q = pilot()
+    a, b = C.run(GEO, p, laps=3, seed=4), C.run(GEO, q, laps=3, seed=4)
+    assert a.sent == b.sent
+    for sections in ({}, physics(9.54, 7.12, scale_ok=False), physics(9.54, 7.12, passes=20), {"physics": {"data": {}}}):
+        r = pilot()
+        r.car_sections(sections)
+        assert r._seed is None and r._a == 10
+
+
+def test_what_was_learnt_keeps_its_speeds_under_the_measured_prior():
+    """The learnt corner factors are of the prior they were learnt under (saved with them): under the measured one
+    they give the same speeds, except over the measured ceiling (the grip the car leaves the track at)."""
+    p = pilot()
+    p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
+    p._set_f((0, 0), 1.0)
+    p._set_f((0, 1), 1.2)
+    doc = p.export_learned()
+    assert doc["a_lat"] == 10
+    q = pilot()
+    q.car_sections(AUDI)
+    q.import_learned(doc)
+    q.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
+    grip = lambda r, k: r._a * r._f[k] ** 2  # noqa: E731
+    assert grip(q, (0, 0)) == pytest.approx(10.0, rel=1e-3)  # 10 m/s² learnt: the same, under a prior of 8.1
+    assert grip(q, (0, 1)) == pytest.approx(1.15 * 9.54, rel=1e-3)  # 14.4 learnt: capped at the Audi's ceiling

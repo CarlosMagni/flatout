@@ -13,7 +13,11 @@ badly. This puts between the pilot and the car what was measured on the track:
   puts it back after `marshal_s`.
 
     python closed_loop.py GEOMETRY.json [--laps 30] [--profile '{"kind": "brain", "pilot": "mpc"}'] [--learned FILE]
-                          [--car '{"k": 0.21, ...}'] [--seed 1]
+                          [--car '{"k": 0.21, ...}'] [--physics FILE] [--seed 1]
+
+`--physics`: the car's measured physics, as RaceLab's `garage.physics` returns it (or its `data`): the pilot is seeded
+with it as the bot manager does on a real track (grip prior and ceiling, corners.grip_seed). Give the model car the
+grip it stands for with `--car '{"grip": ...}'`.
 
 Prints per lap and in all: lap time, throttle moves a second, jumps of 4+ notches, stops, offs, stalls.
 """
@@ -255,12 +259,16 @@ def main() -> None:
     ap.add_argument("--learned", help="a learned file of the bots (its `profile` is imported)")
     ap.add_argument("--car", default="{}")
     ap.add_argument("--fusion", default="{}")
+    ap.add_argument("--physics", help="the car's garage.physics (JSON)")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     geometry = json.loads(Path(a.geometry).read_text())
     profile = profile_from_dict(json.loads(a.profile))
     if a.learned:
         profile.import_learned(json.loads(Path(a.learned).read_text())["profile"])
+    if a.physics:
+        doc = json.loads(Path(a.physics).read_text())
+        profile.car_sections({"physics": {"data": doc.get("data", doc)}})
     res = run(geometry, profile, car=Car(**json.loads(a.car)), fusion=Fusion(**json.loads(a.fusion)), laps=a.laps, seed=a.seed)
     print("laps (s):", " ".join(f"{x:.1f}" for x in res.laps))
     print(json.dumps(res.summary()))

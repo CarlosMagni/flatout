@@ -359,11 +359,11 @@ class MPCProfile(CornersProfile):
     def _grip(self, lane: int) -> np.ndarray:
         """Grip (m/s^2) per corner for `lane`: the start value times the learned factor squared."""
         key = (lane, tuple(sorted(self._f.items())), tuple(sorted(self._conf.items())), self._gf,
-               self.a_lat, self.level, id(self._near_np))
+               self._a, self.level, id(self._near_np))
         if key != self._grip_key:
             self._grip_key = key
             ncorner = len(self._spans)
-            self._grip_c = np.array([self.a_lat * (self.level * self._eff((lane, c))) ** 2 for c in range(ncorner)]
+            self._grip_c = np.array([self._a * (self.level * self._eff((lane, c))) ** 2 for c in range(ncorner)]
                                     + [NO_GRIP_LIMIT])  # index -1 = straight
         return self._grip_c
 

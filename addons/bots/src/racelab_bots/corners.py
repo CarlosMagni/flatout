@@ -46,6 +46,35 @@ LEARNED_V = 2  # version of what is learnt and saved (see _apply_pending)
 ARM_S = 10.0  # a lane change request that no changer answers is forgotten after this
 SWITCH_HALF_M = 0.25  # a switch piece (lane changer, narrowing, pit entry / exit) reaches this far around its point
 STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed` is a stall on its dead spot, not a crash
+# the car's measured physics (garage section "physics", the IMU add-on's schema 1), see grip_seed
+SEED_SHARE = 0.85  # its accelerations are known to 15 %: the grip prior is their low end ...
+SEED_SLACK = 1.15  # ... and the ceiling of the learning their high end
+SEED_MIN_PASSES, SEED_MIN_OFFS = 50, 5  # fewer curve passes: no seed; fewer offs in curves: no crash figure
+
+
+def grip_seed(sections: dict[str, Any] | None, a_lat: float = 10.0, f_max: float = F_MAX) -> tuple[float, float] | None:
+    """(a_lat, ceiling of the corner factors) from a garage car's measured physics, or None (none, too few passes,
+    or an accelerometer whose scale is off: `calibration.scale_ok` false).
+
+    The prior is the grip the car holds when pushed: SEED_SHARE x the p95 of the grip held in its curve passes (the
+    median is a typical pass, not a limit: the Ferrari's 6.1 m/s² against the 10 its bots drive well on), of the driver
+    kind with the most passes. The ceiling is where it leaves the track: the median lateral acceleration just before
+    its offs in curves, never under that p95 (held cleanly, so under the limit), times SEED_SLACK. A measurement known
+    to 15 % only ever makes the pilot more careful than its settings (`a_lat`, `a_lat` x `f_max`²): a car measured
+    with more grip starts from them and its learning finds the rest (the Ferrari's 10.4 m/s² raised to the prior gave
+    14 offs in 200 closed-loop laps against 1)."""
+    data = ((sections or {}).get("physics") or {}).get("data") or {}
+    if data.get("schema") != 1 or not (data.get("calibration") or {}).get("scale_ok"):
+        return None
+    d = max((data.get(w) or {} for w in ("human", "bot")), key=lambda x: x.get("curve_passes") or 0)
+    p95 = (d.get("grip_held_ms2") or {}).get("p95")
+    if not isinstance(p95, (int, float)) or p95 <= 0 or (d.get("curve_passes") or 0) < SEED_MIN_PASSES:
+        return None
+    off = d.get("a_lat_before_off_ms2") or {}
+    top = max(p95, off["value"]) if (off.get("n") or 0) >= SEED_MIN_OFFS and isinstance(off.get("value"), (int, float)) else p95
+    a = min(a_lat, SEED_SHARE * p95)
+    ceiling = min(SEED_SLACK * top, a_lat * min(f_max, 1.5) ** 2)
+    return round(a, 3), round(max(1.0, min(1.5, math.sqrt(ceiling / a))), 4)
 
 
 @dataclass
@@ -97,6 +126,7 @@ class CornersProfile(TargetLapProfile):
 
     _src = None  # shape the tables were computed from (a cache: survives reset())
     _geo = None
+    _seed: tuple[float, float] | None = None  # (a_lat, factor ceiling) from the car's measured physics; not a field
     source = None  # "map" (driven from positions + shape) or "pace" (fallback), None before the first tick; not a field
 
     def __post_init__(self) -> None:
@@ -226,6 +256,25 @@ class CornersProfile(TargetLapProfile):
         return {"corner": corner, "position": self._pos_conf if self.source == "map" else None,
                 "risk": round(float(getattr(self, "risk_now", 0.5)), 2)}
 
+    def car_sections(self, sections: dict[str, Any] | None) -> None:
+        """What the garage holds of the car (the manager, at each session start): its measured physics, if any, sets
+        the grip prior and the ceiling of the learning in place of `a_lat` / `f_max` (which stay the saved settings).
+        What was learnt is kept in m/s: its factors are rescaled to the new prior when they are applied."""
+        seed = grip_seed(sections, self.a_lat, self.f_max)
+        if seed != self._seed:
+            old, self._seed, self._key = self._a, seed, None
+            r = math.sqrt(old / self._a)  # limits already learnt this session: the same m/s under the new prior
+            self._f = {k: max(F_MIN, min(1.5, f * r)) for k, f in self._f.items()}
+
+    @property
+    def _a(self) -> float:
+        """The grip prior in use (m/s²)."""
+        return self._seed[0] if self._seed else self.a_lat
+
+    def _hi(self) -> float:
+        """The highest corner factor: the measured ceiling, else `f_max` (1.5 at most)."""
+        return self._seed[1] if self._seed else max(1.0, min(self.f_max, 1.5))
+
     def _lim(self, key: tuple[int, int]) -> float:
         return self._f.get(key, 1.0) * self._gf
 
@@ -252,7 +301,8 @@ class CornersProfile(TargetLapProfile):
         ref = self._ref(key)
         # nobody knows which lane the drivers held it on: taken for the wide one, scaled down for the tight one
         wide = max(self._ref((0, key[1])), self._ref((1, key[1])))
-        return min(held * ref / wide, ref) if ref else None
+        # capped at the corner's speed at factor 1 under the default prior at least: a lower measured one keeps the floor
+        return min(held * ref / wide, ref * math.sqrt(max(1.0, self.a_lat / self._a))) if ref else None
 
     def _touch(self, key: tuple[int, int]) -> None:
         self._upd[key] = time.time()
@@ -260,7 +310,7 @@ class CornersProfile(TargetLapProfile):
         self._cc.clear()
 
     def _set_f(self, key: tuple[int, int], f: float) -> None:
-        hi = max(1.0, min(self.f_max, 1.5))
+        hi = self._hi()
         if key in self._crash:  # never back up to a crash speed (it is only forgiven slowly, see _good)
             ref = self._ref(key)
             if ref:
@@ -365,6 +415,7 @@ class CornersProfile(TargetLapProfile):
         n, fin = len(self._near), self._geo["finish"]
         mid = lambda r: (((r.start + r.stop - 1) / 2 / n) - fin) % 1.0  # noqa: E731  a corner's middle, from the finish line
         return {"v": LEARNED_V, "ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
+                "a_lat": round(self._a, 4),  # the prior the factors are of
                 "held_at": [[round(mid(self._spans[c]), 4), round(v, 3)] for c, v in sorted(self._held.items())],
                 "corners": [{"lane": k[0], "c": k[1], "f": round(self._f.get(k, 1.0), 4),
                              "conf": round(self._conf.get(k, CONF0), 3), "crash": self._crash.get(k),
@@ -386,13 +437,14 @@ class CornersProfile(TargetLapProfile):
         try:
             same = d.get("ncorners", len(self._spans)) == len(self._spans) and d.get("nchangers", len(self._chg)) == len(self._chg)
             f, conf, crash, nc, upd = {}, {}, {}, {}, {}
+            rescale = math.sqrt(float(d.get("a_lat") or self.a_lat) / self._a)  # learnt under another prior: same m/s
             if d.get("v", 1) < LEARNED_V:
                 # learnt when a jolt or a power cut read as a crash, and a real crash taught nothing (its speed read 0):
                 # neither its limits nor its crashes are believed. What other drivers held (and the motor) is kept.
                 d = {**d, "gf": 1.0, "corners": []}
             for e in d.get("corners", []) if same else []:  # another track shape: only what is told by place is reused
                 k = (int(e["lane"]), int(e["c"]))
-                f[k] = max(F_MIN, min(1.5, float(e["f"])))
+                f[k] = max(F_MIN, min(1.5, float(e["f"]) * rescale))
                 conf[k] = max(0.0, min(1.0, float(e["conf"]) * d["decay"]))
                 if e.get("crash"):
                     crash[k] = float(e["crash"])
@@ -421,7 +473,7 @@ class CornersProfile(TargetLapProfile):
     # ------------------------------------------------------------ tables
 
     def _prepare(self, geo: dict[str, Any]) -> None:
-        key = (id(geo), self.a_lat, self.margin_pct, self.cap, self._vm, self._tb)
+        key = (id(geo), self.a_lat, self._seed, self.margin_pct, self.cap, self._vm, self._tb)
         if key == self._key:
             return
         self._key = key
@@ -429,7 +481,8 @@ class CornersProfile(TargetLapProfile):
         self._cc.clear()
         self._refc.clear()
         n, ds, kap = geo["n"], geo["ds"], geo["kappa"]
-        enter = self.a_lat / self._vm ** 2  # where the nominal target is below top speed
+        enter = self.a_lat / self._vm ** 2  # where the nominal target is below top speed (`a_lat`, not the measured
+        # prior: the corners are the track's, the same for every car, and what was learnt is filed under their numbers)
         cid, spans = segment_corners(kap, enter, enter / 2)
         pad = round(PAD_M / ds)
         self._spans = [range(r.start - pad, r.stop + pad) for r in spans]
@@ -443,12 +496,12 @@ class CornersProfile(TargetLapProfile):
         for lane in (0, 1):
             ak = lane_curvature(kap, geo["lane_off"], lane)
             kd = [max(ak[(i + d) % n] for d in range(-pad, pad + 1)) for i in range(n)]
-            self._raw.append([math.sqrt(self.a_lat / max(k, 1e-6)) for k in kd])
+            self._raw.append([math.sqrt(self._a / max(k, 1e-6)) for k in kd])
         # changers: a lane change is an S bend, 2 x lane offset sideways over `change_len` (cosine blend)
         self._chg = [int(c * n) % n for c in geo["changers"]] if geo["lane_off"] > 0 else []
         self._chg_half = round(geo["change_len"] / 2 / ds) + pad + round(0.3 / ds)  # + the car settling
         self._chg_k = 4.93 * 2 * geo["lane_off"] / geo["change_len"] ** 2
-        self._chg_ref = math.sqrt(self.a_lat / max(self._chg_k, 1e-6))
+        self._chg_ref = math.sqrt(self._a / max(self._chg_k, 1e-6))
         if self._pending is not None:
             self._apply_pending()
 
