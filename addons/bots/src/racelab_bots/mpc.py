@@ -48,6 +48,7 @@ COMFORT_M = 3.0  # auto risk: leading with nobody this close behind lets it rela
 ROOM_LIMITS = (0.5, 1.3)  # less room outside the slot = less margin: bounds of the factor on the grip ratio
 BRAKE_NOW = 0.7  # a corner needs braking now when the speed it would take on entering is this share of its limit
 START_V = 0.25  # m/s: under this the car is standing; a plan that wants to drive it starts it now
+KICK_WAIT_S, KICK_STEP_S, KICK_MAX = 0.25, 0.2, 10  # a standing car that does not start: +1 notch every 0.2 s, up to 10
 RATE_STEP = 2  # throttle notches per planning step: the most the output moves, braking for a corner apart
 HOLD_STEPS = 2  # a plan holds each throttle for this many planning steps (0.15 s): a hand on a trigger, not a relay
 SMOOTH_BASE = 0.03  # planning cost (m of progress) per notch of throttle change, on top of the `smooth` parameter ...
@@ -182,6 +183,7 @@ class MPCProfile(CornersProfile):
         # for a corner (and the stop rule or an off track: `_instant`), which stay immediate
         last = self._last_out
         mm = moving(1, self.min_move)  # the lowest throttle that drives
+        value = self._breakaway_kick(ctx, value, mm)
         if value >= mm or self._instant or self._brake_now or not last:
             self._zero_t = None
         elif value < mm <= last:  # the plan lifts off a rolling car: only once it has wanted to for LIFT_S
@@ -199,6 +201,31 @@ class MPCProfile(CornersProfile):
         while len(self._sent) > 2 and self._sent[1][0] < ctx.now - 2.0:
             self._sent.pop(0)
         return value
+
+    def _breakaway_kick(self, ctx: Context, value: int, mm: int) -> int:
+        """A standing car needs more throttle to break away than to keep rolling (static friction): min_move keeps
+        a rolling car going but may not start a standing one (live 2026-12-21: the Ferrari sat at 5 until pushed).
+        While the car wants to drive and does not move, squeeze on like a hand: one notch every KICK_STEP_S after
+        KICK_WAIT_S, up to KICK_MAX. The throttle that got it rolling is remembered (this car's breakaway) and is
+        where the next start begins."""
+        pos = ctx.pos if isinstance(ctx.pos, dict) else None
+        v = pos.get("v") if pos else None
+        brk = getattr(self, "_breakaway", None) or mm
+        if v is None or self._instant or value < mm or pos.get("off"):
+            self._kick_t = None
+            return value
+        if v >= START_V:
+            if getattr(self, "_kick_t", None) is not None and self._last_out and self._last_out > mm:
+                # it moved: the throttle that broke it away (a running mean, never under min_move)
+                self._breakaway = max(mm, round(0.5 * brk + 0.5 * self._last_out))
+            self._kick_t = None
+            return value
+        if getattr(self, "_kick_t", None) is None:
+            self._kick_t = ctx.now
+        waited = ctx.now - self._kick_t
+        extra = 0 if waited < KICK_WAIT_S else 1 + int((waited - KICK_WAIT_S) / KICK_STEP_S)
+        cap = max(mm, min(KICK_MAX, math.floor(self.cap * self.level)))
+        return int(max(value, min(cap, brk + extra)))
 
     def _sent_at(self, t: float) -> float:
         """Throttle that was being sent at time `t` (0 before the history)."""

@@ -187,3 +187,24 @@ def test_what_was_learnt_before_crashes_could_be_told_is_not_believed():
     assert q.export_learned()["held_at"] == [] or q._held  # the held speeds are kept (where they fall in a corner)
     q.import_learned({**doc, "gf": 0.9})  # the current version is believed
     assert q._gf == pytest.approx(0.9)
+
+
+def test_a_standing_car_that_does_not_break_away_gets_more_throttle_and_the_start_is_remembered():
+    """Live 2026-12-21: min_move (5) kept a rolling car going but did not start a standing one."""
+    from racelab.bots.profiles import Context
+    from racelab_bots.mpc import MPCProfile
+    p = MPCProfile()
+    p._instant, p._last_out = False, 5
+    t, v, outs = 0.0, 0.0, []
+    for _ in range(20):  # the car breaks away only at 7
+        t += 0.075
+        out = p._breakaway_kick(Context(now=t, since_cross_s=1, laps=1, pos={"s": 0.1, "lane": 0, "v": v}), 5, 5)
+        outs.append(out)
+        p._last_out = out
+        if out >= 7:
+            v = 0.6
+    assert max(outs) == 7 and outs.index(7) <= 10  # +1 notch every 0.2 s after 0.25 s
+    assert p._breakaway > 5  # the next start begins higher
+    p._kick_t = None
+    first = p._breakaway_kick(Context(now=t + 1, since_cross_s=1, laps=1, pos={"s": 0.1, "lane": 0, "v": 0.0}), 5, 5)
+    assert first == p._breakaway
