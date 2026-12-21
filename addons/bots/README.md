@@ -47,8 +47,9 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   the grip held in its curve passes, the ceiling of the learning 1.15 x the grip it leaves the track at (never under
   that p95). Known to 15 %, a measurement only lowers `a_lat` and `a_lat` x `f_max`² (the saved settings stay as
   they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
-  they are of (`a_lat` in the learned file) and keep their speeds under another one, the ceiling aside; the
-  per-setting motor and `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.
+  they are of (`a_lat` in the learned file) and keep their speeds under another one; the ceiling cuts neither a
+  corner the bot proved (confidence 0.8+, never crashed at) nor the humans' floor; the per-setting motor and
+  `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.
