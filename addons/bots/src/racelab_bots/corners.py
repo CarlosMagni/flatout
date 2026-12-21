@@ -26,7 +26,8 @@ F_MIN, F_MAX = 0.5, 1.2  # per-corner speed factor range; F_MAX is the default o
 # (1.2 = 1.44x the model's grip: raise it once a real car's grip is measured)
 FALLBACK_HOLD_S = 1.0  # positions lost: for this long, never more throttle than the last driven value
 F_UP, F_DOWN = 1.06, 0.92  # clean pass (at confidence CONF0) / off track (1.03 took 20 laps to find a real car's grip)
-DRIVEN = 0.9  # a pass only teaches if the car kept at least this share of the target
+DRIVEN = 0.9  # a pass at this share of the target or more: a clean pass at the limit
+CLEAN_TEACHES = 0.6  # a clean pass over this share of the target teaches too (the corner held at its speed)
 # confidence per corner (0..1): the target is the learned limit minus a margin that shrinks as it grows
 CONF0 = 0.5  # a corner not met yet
 UNSURE = 0.06  # share of the limit taken off at confidence 0
@@ -271,15 +272,16 @@ class CornersProfile(TargetLapProfile):
         self._f[key] = max(F_MIN, min(hi, f))
         self._touch(key)
 
-    def _good(self, key: tuple[int, int]) -> None:
-        """A pass that ran at the target: more confidence, the limit up (less when confident or after crashes)."""
+    def _good(self, key: tuple[int, int], share: float = 1.0) -> None:
+        """A pass that ran at the target: more confidence, the limit up (less when confident or after crashes).
+        `share` < 1: a clean pass under the target, which teaches part of it."""
         c, n = self._conf.get(key, CONF0), self._ncrash.get(key, 0)
         self._since_off[key] = self._since_off.get(key, 0) + 1
         if key in self._crash and self._since_off[key] >= FORGIVE_PASSES:  # long clean: look a little higher
             self._crash[key] *= FORGIVE
             self._since_off[key] = 0
-        step = (F_UP - 1) * (1 - 0.5 * max(0.0, (c - CONF0) / (1 - CONF0))) / (1 + n)
-        self._conf[key] = min(1.0, c + CONF_UP / (1 + n))
+        step = share * (F_UP - 1) * (1 - 0.5 * max(0.0, (c - CONF0) / (1 - CONF0))) / (1 + n)
+        self._conf[key] = min(1.0, c + share * CONF_UP / (1 + n))
         self._set_f(key, self._f.get(key, 1.0) * (1 + step))
 
     def _drift(self, key: tuple[int, int]) -> None:
@@ -689,8 +691,12 @@ class CornersProfile(TargetLapProfile):
         r = vmin / target
         if r >= DRIVEN:
             self._good(key)
-        elif r >= 0.6 and self.level >= HUMAN_BELOW and key in self._conf:  # moving, but not at the limit
-            self._drift(key)
+        elif r >= CLEAN_TEACHES and self._laps_seen >= 2:  # (the first laps calibrate the global factor first)
+            # a clean pass under the target still says the corner held at vmin: confidence up, the limit with it.
+            # Caution is not evidence of low grip. Before (2026-12-21): such a pass only lowered the confidence, the
+            # margins it buys kept every pass under the target, and the bot never learnt (plateau at ~11.7 s laps
+            # in the closed loop and live, humans ~9.5 s). Half a step: it probes the limit without rushing into it.
+            self._good(key, share=0.5)
         if self._laps_seen < 2 and 0.6 <= r <= 1.5 and key[1] >= 0:
             self._ratios.append(r / self.level)
 

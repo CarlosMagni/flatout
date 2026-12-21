@@ -245,13 +245,16 @@ def test_a_confident_corner_nudges_its_limit_less_than_an_unsure_one():
     assert p._f[(0, 1)] / f - 1 < first
 
 
-def test_a_pass_slower_than_predicted_only_lowers_confidence_a_little():
+def test_a_clean_pass_under_the_target_still_teaches_half_a_step():
+    """2026-12-21: a clean pass under the target used to lower the confidence; the margins that bought kept every pass
+    under the target and the bot never learnt. Now it teaches half a step (after the first laps' global calibration)."""
     p = CornersProfile(ramp_s=0)
     use_once(p)
     laps_through(p, 1, 9.0, 1)
+    p._laps_seen = 2
     f, c = p._f[(0, 1)], p._conf[(0, 1)]
     laps_through(p, 1, 0.75 * p._table(GEO_OF(p), 0)[p._spans[1].start + 5], 1)
-    assert p._f[(0, 1)] == f and p._conf[(0, 1)] == pytest.approx(c - 0.03)
+    assert p._f[(0, 1)] > f and p._conf[(0, 1)] > c
 
 
 def GEO_OF(p):
