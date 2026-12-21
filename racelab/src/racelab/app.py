@@ -219,6 +219,7 @@ class RaceLabApp:
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self.trace = SessionTrace(cfg.data_path / "sessions")  # radio, events and state of the session (race/trace.py)
         self._trace_off: Callable[[], None] | None = None
+        self._running = False  # between start() and stop(): a free trace may run outside sessions
         self._recording = False
         self._bot_slots: set[int] = set()  # slots the computer drove during the recorded session
         self.plugins = PluginRunner(discover_plugins(), cfg.data_path / "plugins", cfg.app.port, cfg.api.token or "",
@@ -429,6 +430,8 @@ class RaceLabApp:
         self._ticker = asyncio.create_task(self._tick_loop(), name="racelab-tick")
         self.radio.on_lines = self._radio_lines_ready
         self.radio.start()
+        self._running = True
+        self._trace_free()  # from launch: nothing driven outside a session is lost
         self._log("info", f"RaceLab {__version__} — {self._mode_label()} mode",
                   f"started.{self._mode_label()}", version=__version__)
         for pid in self.cfg.plugins_on:  # switched on last time
@@ -439,10 +442,12 @@ class RaceLabApp:
                     pass  # logged; the switch stays on, its row says why
 
     async def stop(self) -> None:
+        self._running = False
         if self._ticker:
             self._ticker.cancel()
         if self._recording:
             self._end_recording()
+        self._trace_stop()
         await self._stop_interface()  # its release frame first
         await asyncio.get_running_loop().run_in_executor(None, self.link.stop)
         unsafe = self.link.unsafe_slots()
@@ -636,15 +641,29 @@ class RaceLabApp:
         self._recording = True
         self._bot_slots = set(self.bots.computer_slots())
         if self.cfg.record_telemetry and session.get("id"):
-            self.trace.begin(session["id"])
-            self._trace_off = self.subscribe_radio(lambda msg: self.trace.radio(msg["data"]["lines"]))
+            self._trace_start(session["id"])
 
-    def _end_recording(self) -> None:
-        self._recording = False
+    def _trace_start(self, trace_id: str) -> None:
+        """Record radio lines, events and state under `trace_id` (race/trace.py), ending the trace before."""
+        self._trace_stop()
+        self.trace.begin(trace_id)
+        self._trace_off = self.subscribe_radio(lambda msg: self.trace.radio(msg["data"]["lines"]))
+
+    def _trace_stop(self) -> None:
         if self._trace_off is not None:
             self._trace_off()
             self._trace_off = None
         self.trace.end()
+
+    def _trace_free(self) -> None:
+        """Outside sessions too: free driving, people playing between sessions, a bot tried alone. Everything is
+        recorded under `free-<time>` until the next session takes over (record_telemetry)."""
+        if self.cfg.record_telemetry and not self._recording:
+            self._trace_start("free-" + time.strftime("%Y%m%d-%H%M%S"))
+
+    def _end_recording(self) -> None:
+        self._recording = False
+        self._trace_stop()
         try:
             # drivers and layout again: they may have changed between `grid` and the start;
             # the bots' slots let the records keep only the laps people drove
@@ -653,6 +672,8 @@ class RaceLabApp:
                                "layout": self.cfg.layout, "bot_slots": sorted(self._bot_slots)})
         except Exception:
             logger.exception("session recording")
+        if self._running:
+            self._trace_free()
 
     async def _tick_loop(self) -> None:
         # the state goes out on every tick (20 Hz max); each WS client filters at its own rate

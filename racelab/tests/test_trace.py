@@ -88,3 +88,18 @@ def test_a_sim_session_records_and_can_be_turned_off(tmp_path):
     assert read(d / f"{sid}-radio.txt.gz")[0].endswith("[1.0, 'I,3,1,2,3,4,5,6,7,8']")
     d, sid = run(main(False))
     assert (d / f"{sid}.json").is_file() and not list(d.glob("*.gz"))
+
+
+def test_outside_sessions_a_free_trace_records_and_a_session_takes_over(tmp_path):
+    """Charles 2026-12-21: people playing between sessions were not recorded. From launch, a `free-<time>` trace
+    runs; a session's own trace replaces it, and a new free one starts when the session ends."""
+    from racelab.race.trace import SessionTrace
+    t = SessionTrace(tmp_path)
+    t.begin("free-20261221-130000")
+    t.event("crossing", {"slot": 3}, 1.0)
+    t.begin("20261221-130100-practice")  # the session takes over: the free trace is closed first
+    t.event("lap", {"slot": 3}, 2.0)
+    t.end()
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert any(n.startswith("free-20261221-130000-events") for n in names)
+    assert any(n.startswith("20261221-130100-practice-events") for n in names)
