@@ -405,3 +405,25 @@ def test_a_pilot_is_told_when_its_car_is_a_real_one(tmp_path):
         bots.take(0, "profile")
         bots.on_engine_event("session", {"state": "grid"})
         assert told == expected * len(told) and bool(told) == bool(expected)
+
+
+def test_a_pilot_gets_what_the_garage_holds_of_its_car_on_a_real_track_only(tmp_path):
+    """The sections add-ons contributed to the slot's garage car go to the pilot as they are (the manager reads
+    none of them); on the virtual CU's layouts the car is the simulator's: nothing."""
+    from racelab.bots.learned import LearnedStore
+
+    got = []
+
+    class Pilot(ConstantProfile):
+        def car_sections(self, sections):
+            got.append(sections)
+
+    garage = {"Audi": {"physics": {"addon": "imu", "data": {"x": 1}}}}
+    for layout, expected in (("sim:oval", {}), ("Home", garage["Audi"])):
+        got.clear()
+        bots = BotManager(FakeLink(), SafetyConfig(deadman_ms=500, max_throttle=13), clock=Clock())
+        bots.store, bots.layout, bots.car_of = LearnedStore(tmp_path), (lambda name=layout: name), (lambda slot: "Audi")
+        bots.car_sections = garage.get
+        bots.slots[0].profile = Pilot()
+        bots.take(0, "profile")
+        assert got and all(g == expected for g in got)

@@ -88,6 +88,9 @@ class BotManager:
         self.store: LearnedStore | None = None
         self.layout: Callable[[], str] | None = None  # the layout in use
         self.car_of: Callable[[int], str] | None = None  # the car model of a slot
+        # the sections add-ons contributed to a garage car (its measured physics...): handed as is to the pilot,
+        # which reads what it knows (`car_sections`); the manager knows nothing of them
+        self.car_sections: Callable[[str], dict[str, Any] | None] | None = None
 
     # ------------------------------------------------------------ commands
 
@@ -327,12 +330,14 @@ class BotManager:
             s.profile.import_learned(doc["profile"], saved=doc.get("saved"))
         self._real_car(s.profile, key)
 
-    @staticmethod
-    def _real_car(profile: Profile, key: tuple[str, str] | None) -> None:
+    def _real_car(self, profile: Profile, key: tuple[str, str] | None) -> None:
         """Tell a pilot it drives a real car (a layout that is not the virtual CU's "sim:..."): its motor is not
-        the simulator's first-order one."""
-        if key and not key[0].startswith("sim:"):
+        the simulator's first-order one, and what the garage holds of the car is its own ({} on the simulator)."""
+        real = bool(key and not key[0].startswith("sim:"))
+        if real:
             getattr(profile, "real_car", lambda on: None)(True)
+        sections = self.car_sections(key[1]) if real and key[1] and self.car_sections else None
+        getattr(profile, "car_sections", lambda s: None)(sections or {})
 
     def learned(self, slot: int) -> dict[str, Any]:
         """`bot.learned`: what is stored for the slot's layout and car, and what the profile holds now."""

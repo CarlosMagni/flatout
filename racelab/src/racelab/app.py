@@ -61,7 +61,7 @@ from .radio import Radio
 from .radio.ota import OtaError
 from .tts import Tts
 from .assembler import AssemblerError, LayoutStore, build as build_layout, catalog as piece_catalog
-from .garage import GarageStore
+from .garage import GarageStore, section_head
 from .track import TrackError, TrackFeed, normalize_geometry
 
 logger = logging.getLogger(__name__)
@@ -216,6 +216,7 @@ class RaceLabApp:
         self.bots.store = LearnedStore(cfg.data_path / "bots" / "learned")
         self.bots.layout = lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout
         self.bots.car_of = lambda slot: next((d.car for d in self.cfg.drivers if d.slot == slot), "")
+        self.bots.car_sections = lambda car: (self.garage.get(car) or {}).get("sections")  # what add-ons measured of it
         self.recorder = SessionRecorder(cfg.data_path / "sessions")
         self.trace = SessionTrace(cfg.data_path / "sessions")  # radio, events and state of the session (race/trace.py)
         self._trace_off: Callable[[], None] | None = None
@@ -746,9 +747,11 @@ class RaceLabApp:
             snap["bots"] = []
             for car in snap["cars"]:
                 car["controller"] = "human"
+        model = {d.slot: d.car for d in self.cfg.drivers}
         for car in snap["cars"]:  # the CU settings last programmed (0..15), None = never
             saved = self.cfg.car_settings.get(str(car["slot"]), {})
             car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
+            car["car"] = model.get(car["slot"]) or ""  # the garage car on the slot (drivers config)
         snap["connectors"] = self.connectors()
         snap["voice"] = self.tts.status()  # install progress shows here, like the plugins'
         snap["plugins"] = self.plugins_state()
@@ -802,7 +805,7 @@ class RaceLabApp:
             "buttons": list(BUTTONS),
             "drivers": [dataclasses.asdict(d) for d in self.cfg.drivers],
             "roster": self.cfg.roster,
-            "garage": self.garage.list(),  # the cars without their photos (`garage.get` has them)
+            "garage": self.garage_list(),  # the cars without their photos (`garage.get` has them)
             "layout": self.cfg.layout,
             "layout_rule": self.cfg.layout_rules.get(name_key(self.cfg.layout)),
             "safety": dataclasses.asdict(self.cfg.safety),
@@ -1051,22 +1054,66 @@ class RaceLabApp:
         return self.cfg.roster
 
     # garage
+    def _source(self, sec: dict[str, Any]) -> dict[str, Any]:
+        """The add-on behind a car's section, now: its name, whether it is installed, on and running (started by
+        RaceLab, or by hand: the connection that last wrote the section is still there)."""
+        pid = sec.get("addon")
+        m = self.plugins.manifests.get(pid)
+        if m is None:
+            return {"addon": pid, "name": None, "installed": False, "on": False, "running": False}
+        on = self.plugin_on(pid)
+        running = self.plugins.running(pid) or (m.kind == "python" and on) or sec.get("client") in self._connectors
+        return {"addon": pid, "name": m.name, "installed": bool(self.plugins.installed.get(pid)), "on": on,
+                "running": bool(running)}
+
+    def _with_sources(self, sections: dict[str, Any] | None) -> dict[str, Any]:
+        return {k: {**section_head(v), "source": self._source(v)} for k, v in (sections or {}).items()}
+
+    def garage_list(self) -> list[dict[str, Any]]:
+        return [{**row, "sections": self._with_sources(row["sections"])} for row in self.garage.list()]
+
     def _op_garage_get(self, args, client):
-        """A car of the garage with its photo (a JPEG data URL)."""
+        """A car of the garage with its photo (a JPEG data URL) and the heads of its add-on sections."""
         doc = self.garage.get(args.get("name"))
         if doc is None:
             raise OpError("no car by this name in the garage")
-        return doc
+        return {**doc, "sections": self._with_sources(doc.get("sections"))}
+
+    def _op_garage_section(self, args, client):
+        """An add-on's section of a car in full (`data`), with its source; `state: true` adds the add-on's own
+        running statistics. `section` defaults to "physics"."""
+        if self.garage.get(args.get("name")) is None:
+            raise OpError("no car by this name in the garage")
+        sec = self.garage.section(args.get("name"), args.get("section", "physics"))
+        if sec is None:
+            return None
+        out = {**section_head(sec), "data": sec.get("data") or {}, "source": self._source(sec)}
+        if args.get("state"):
+            out["state"] = sec.get("state")
+        return out
+
+    def _op_garage_physics(self, args, client):
+        """A car's measured physics (the "physics" section, see garage.section): `name`, `state?`; null = none yet."""
+        return self._op_garage_section({**args, "section": "physics"}, client)
+
+    def _op_garage_section_set(self, args, client):
+        """An add-on writes its section of a car: `name`, `section`, `addon` (its plugin id), `base_rev` (the rev it
+        last read; none for a new section), `version?`, `ui_url?`, `summary?`, `data?` (merged by top-level key,
+        null removes one), `state?`. A stale `base_rev` is refused."""
+        if args.get("addon") not in self.plugins.manifests:
+            raise OpError(f"addon: one of {', '.join(self.plugins.manifests)}")
+        head = self.garage.set_section(args.get("name"), args.get("section"), args, client)
+        return {**head, "source": self._source({**head, "client": client})}
 
     def _op_garage_save(self, args, client):
-        """Add or change a car: `name` (24 chars max), `scale` ("1:24"|"1:32"), `photo` (JPEG data URL, 900 kB max, optional), `driver`, `notes`; `replaces` = the car's old name when renaming."""
+        """Add or change a car: `name` (24 chars max), `scale` ("1:24"|"1:32"), `photo` (JPEG data URL, 900 kB max, optional), `driver`, `notes`; `replaces` = the car's old name when renaming. What add-ons measured of it is kept."""
         doc = self.garage.save(args)
-        return {"name": doc["name"], "garage": self.garage.list()}
+        return {"name": doc["name"], "garage": self.garage_list()}
 
     def _op_garage_delete(self, args, client):
         """Remove a car from the garage."""
         self.garage.delete(args.get("name"))
-        return {"garage": self.garage.list()}
+        return {"garage": self.garage_list()}
 
     async def _op_layout_set(self, args, client):
         if self.engine.state not in IDLE_STATES:
@@ -1954,8 +2001,11 @@ class RaceLabApp:
         "cu.press": _op_press,
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
-        "garage.list": lambda self, a, c: self.garage.list(),
+        "garage.list": lambda self, a, c: self.garage_list(),
         "garage.get": _op_garage_get,
+        "garage.section": _op_garage_section,
+        "garage.physics": _op_garage_physics,
+        "garage.section.set": _op_garage_section_set,
         "garage.save": _op_garage_save,
         "garage.delete": _op_garage_delete,
         "layout.set": _op_layout_set,

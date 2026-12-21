@@ -52,9 +52,12 @@ is `hello.client`),
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
 | `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
-| `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated}]` (no photos; same as `meta.garage`) |
-| `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) |
-| `garage.save` | `name` (24 chars max, the key: case aside), `scale: "1:24"\|"1:32"`, `photo?` (JPEG data URL, 900 kB max), `driver?` (24), `notes?` (500), `replaces?` (the old name, when renaming) | add or change a car; returns `{name, garage}`. Refused with a message for a bad name, scale or photo |
+| `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}` |
+| `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) and its section heads |
+| `garage.section` | `name`, `section?` (default `physics`), `state?` | a section in full: the head + `data` (the add-on's figures); `state: true` adds the add-on's own running statistics; null = none |
+| `garage.physics` | `name`, `state?` | `garage.section` of the `physics` section (the IMU add-on's measured profile of the car, see addons/imu_fusion/README.md) |
+| `garage.section.set` | `name`, `section`, `addon` (plugin id), `base_rev` (the rev last read; absent for a new section), `version?`, `ui_url?`, `summary?`, `data?`, `state?` | an add-on writes its section: `data` merged by top-level key (null removes one), `summary` / `state` replaced when given. Refused if another add-on owns the section or `base_rev` is stale ("stale: ..."): read again, never overwrite blindly |
+| `garage.save` | `name` (24 chars max, the key: case aside), `scale: "1:24"\|"1:32"`, `photo?` (JPEG data URL, 900 kB max), `driver?` (24), `notes?` (500), `replaces?` (the old name, when renaming) | add or change a car; returns `{name, garage}`; its sections are kept (through a rename too). Refused with a message for a bad name, scale or photo |
 | `garage.delete` | `name` | remove a car; returns `{garage}` |
 | `layout.set` | `name` (40 chars max, `""` = no name) | the track layout in use (`meta.layout`), written in each recorded session; refused (`session`) while a session runs |
 | `bot.claim` | `slot`, `free?` | claim the slot for this agent (turns it into a bot, throttle 0) |
@@ -175,7 +178,7 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
             "lane_pending": false, "profile": {…},
             "drive": null,   // corners profile (or a brain's corners pilot): "map" (from the map) | "pace" (fallback), else null
             "brain": null}], // race brain: {intent_key, intent_args, …}, see below; null for the other profiles
-  "cars": [{"slot": 0, …, "controller": "api"}],   // human | bot | api
+  "cars": [{"slot": 0, …, "controller": "api", "car": "Ferrari"}],   // controller: human | bot | api; car: the garage car on the slot (drivers config, "" = none)
   "connectors": [{"agent": "camera", "name": "Camera", "ui_url": "http://…", "status": "tracking"}],
   "radio": {"hub": null, "devices": [], …},  // the ESP32 radio network: see "Radio devices" below
   "positions": {"source": "sim", "age_ms": 0, "stale": false, "cars": [{"slot": 0, "s": 0.42, …}]},

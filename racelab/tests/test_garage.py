@@ -72,3 +72,83 @@ def test_garage_ops_and_meta(tmp_path):
             await stopped(app, client)
 
     run(main())
+
+
+def test_an_addon_section_is_versioned_merged_by_key_and_kept_by_the_page(tmp_path):
+    g = GarageStore(tmp_path)
+    g.save(CAR)
+    first = g.set_section("porsche 917", "physics", {"addon": "imu", "version": "0.1.0", "summary": {"grip": 6.1},
+                                                     "data": {"human": {"laps": 3}, "bot": {"laps": 1}}, "state": {"n": 1}})
+    assert first["rev"] == 1 and first["addon"] == "imu" and "data" not in first and "state" not in first
+    # the add-on writes with the rev it read: a stale one is refused, never merged blindly
+    with pytest.raises(OpError, match="stale"):
+        g.set_section("Porsche 917", "physics", {"addon": "imu", "base_rev": None, "data": {}})
+    with pytest.raises(OpError, match="belongs to the add-on imu"):
+        g.set_section("Porsche 917", "physics", {"addon": "other", "base_rev": 1})
+    # by top-level key: a bot-only push keeps the human figures; null removes a key; summary / state kept if not sent
+    g.set_section("Porsche 917", "physics", {"addon": "imu", "base_rev": 1, "data": {"bot": {"laps": 9}, "old": None}})
+    sec = g.section("Porsche 917", "physics")
+    assert sec["data"] == {"human": {"laps": 3}, "bot": {"laps": 9}} and sec["rev"] == 2
+    assert sec["summary"] == {"grip": 6.1} and sec["state"] == {"n": 1} and sec["updated"][:4].isdigit()
+    # the lists show the head only
+    row = g.list()[0]
+    assert row["sections"]["physics"]["summary"] == {"grip": 6.1} and set(row["sections"]["physics"]) & {"data", "state"} == set()
+    # the page saves the car without the sections: they stay, through a rename too
+    g.save({**CAR, "notes": "new tyres"})
+    g.save({**CAR, "name": "Porsche 917K", "replaces": "Porsche 917"})
+    assert g.section("Porsche 917K", "physics")["data"]["bot"] == {"laps": 9} and g.get("Porsche 917") is None
+
+
+@pytest.mark.parametrize("bad", [
+    {"section": "Physics"}, {"section": ""}, {"addon": ""}, {"data": [1]}, {"summary": "x"},
+    {"ui_url": "javascript:alert(1)"}, {"state": {"x": "y" * 300_000}},
+])
+def test_section_refusals(tmp_path, bad):
+    g = GarageStore(tmp_path)
+    g.save(CAR)
+    args = {"addon": "imu", **bad}
+    with pytest.raises(OpError):
+        g.set_section("Porsche 917", args.pop("section", "physics"), args)
+    with pytest.raises(OpError, match="no car"):
+        g.set_section("nope", "physics", {"addon": "imu"})
+    assert g.section("Porsche 917", "physics") is None
+
+
+def test_section_ops_report_the_addon_behind_them(tmp_path):
+    from .test_api import make_config, run, started, stopped
+    from .test_records import post
+
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            await post(client, "garage.save", **CAR)
+            assert (await post(client, "garage.physics", name="Porsche 917"))["result"] is None
+            assert not (await post(client, "garage.section.set", name="Porsche 917", section="physics", addon="nope"))["ok"]
+            r = await post(client, "garage.section.set", name="Porsche 917", section="physics", addon="imu", version="0.1.0",
+                           ui_url="http://127.0.0.1:8141/", summary={"grip": 6.1}, data={"human": {"laps": 3}}, state={"n": 1})
+            assert r["ok"] and r["result"]["rev"] == 1
+            src = r["result"]["source"]
+            assert src["addon"] == "imu" and src["name"]["en"] and src["running"] is False and src["on"] is False
+            row = (await post(client, "garage.list"))["result"][0]
+            assert row["sections"]["physics"]["summary"] == {"grip": 6.1}
+            assert set(row["sections"]["physics"]) & {"data", "state", "client"} == set()
+            assert set(row["sections"]["physics"]["source"]) == {"addon", "name", "installed", "on", "running"}
+            full = (await post(client, "garage.physics", name="porsche 917"))["result"]
+            assert full["data"] == {"human": {"laps": 3}} and "state" not in full and full["ui_url"].endswith(":8141/")
+            assert (await post(client, "garage.physics", name="Porsche 917", state=True))["result"]["state"] == {"n": 1}
+            car = (await post(client, "garage.get", name="Porsche 917"))["result"]
+            assert car["photo"] == JPEG and "data" not in car["sections"]["physics"]
+            # started by hand: the add-on's connection still there = running
+            await app.handle("connector.set", {"name": "IMU", "ui_url": "http://127.0.0.1:8141/"}, "test")  # (WebSocket only)
+            await post(client, "garage.section.set", name="Porsche 917", section="physics", addon="imu", base_rev=1,
+                       data={"bot": {"laps": 1}})
+            row = (await post(client, "meta"))["result"]["garage"][0]
+            assert row["sections"]["physics"]["source"]["running"] is True and row["sections"]["physics"]["rev"] == 2
+            # the car of each slot is in the state (the add-ons attribute what they measure to it)
+            await post(client, "drivers.update", drivers=[{"slot": 0, "car": "Porsche 917"}])
+            state = (await post(client, "state"))["result"]
+            assert state["cars"][0]["car"] == "Porsche 917"
+        finally:
+            await stopped(app, client)
+
+    run(main())
