@@ -1,7 +1,7 @@
 """What a car's drivers show about it, kept per (layout, car) with what the bots learn (bots/learned.py).
 
 `CarWatch` follows the published positions of the cars a human drives and keeps, per corner, the speed they hold
-there without leaving the track: the lowest speed of each clean pass, the median of the last passes. A bot on the
+there without leaving the track: the median speed of each clean pass, the median of the last passes. A bot on the
 same car starts from it (`held_at` in the learned file): its corner limits never go under a speed somebody holds
 lap after lap, and an "off" at such a speed (a node that lost its power) is not taken for a crash.
 
@@ -29,8 +29,8 @@ class CarWatch:
         self._src: Any = None
         self._run: list[int] = []  # per track sample: its corner (-1 = straight)
         self._mid: list[float] = []  # per corner: lap fraction of its middle, from the finish line
-        self._cur: dict[int, tuple[int, float, bool]] = {}  # slot -> (corner, lowest speed so far, clean so far)
-        self._passes: dict[int, dict[int, deque]] = {}  # slot -> corner -> lowest speeds of its clean passes
+        self._cur: dict[int, tuple[int, list, bool]] = {}  # slot -> (corner, speeds so far, clean so far)
+        self._passes: dict[int, dict[int, deque]] = {}  # slot -> corner -> median speeds of its clean passes
 
     def _prepare(self, geometry: dict[str, Any]) -> bool:
         src = (geometry.get("points"), geometry.get("length_m"))
@@ -66,12 +66,12 @@ class CarWatch:
         c = self._run[int(((s + self._finish) % 1.0) * self._n) % self._n] if ok else -1
         cur = self._cur.get(slot)
         if cur is not None and c != cur[0]:  # left a corner
-            if cur[2] and ok and cur[1] > 0.2:
-                self._passes.setdefault(slot, {}).setdefault(cur[0], deque(maxlen=KEEP)).append(cur[1])
+            if cur[2] and ok and len(cur[1]) >= 3 and statistics.median(cur[1]) > 0.2:
+                self._passes.setdefault(slot, {}).setdefault(cur[0], deque(maxlen=KEEP)).append(statistics.median(cur[1]))
             cur = None
         if c >= 0:
             clean = ok and not pos.get("off") and _conf(pos.get("conf")) >= max(MIN_CONF, 0.5)
-            cur = (c, min(v, cur[1]) if cur else v, clean and (cur[2] if cur else True))
+            cur = (c, (cur[1] if cur else []) + [v], clean and (cur[2] if cur else True))
         if cur is None:
             self._cur.pop(slot, None)
         else:

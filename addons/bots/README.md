@@ -45,3 +45,12 @@ cd addons/bots && ../../.venv/bin/python -m pytest
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.
+- **A hand on a trigger, not a relay** (MPC, alone on its road): each throttle of a plan is held 0.15 s, every move
+  costs (`MOVE_COST`, `SMOOTH_BASE` on top of `smooth`), the candidates always include "hold", "hold then lift" and
+  "lift then go"; the throttle is squeezed on (`RATE_STEP` notches a step) and let go at once, but a rolling car
+  only drops under `min_move` once the plan has wanted it for `LIFT_S` (braking for a corner, a car or a wreck
+  apart). Behind a car the planner reacts as before.
+- **Crashes are learnt at the speed of the moment the car left** (an off is told a second late, at speed 0), an off
+  under what a corner plausibly holds teaches and frightens nothing, a crash of its own cuts the boldness by 0.15
+  for 8 s only, and braking points come earlier when the position is unsure (`POS_AHEAD_M` x (1 - conf)).
+  Learned files from before this (`v` < 2) keep only the held speeds and the motor.

@@ -65,7 +65,7 @@ def test_it_never_sends_a_throttle_that_does_not_move_the_car():
     p.output = lambda ctx: (sent.append(out(ctx)), sent[-1])[1]
     times, offs, _top = drive(p, 6)
     assert offs == 0 and len(times) == 6
-    assert sent and not any(0 < u < 5 for u in sent) and 0 in sent and max(sent) >= 8
+    assert sent and not any(0 < u < 5 for u in sent) and max(sent) >= 8
     assert p._model_g(1.0, 4, 0.3, 1.0) < 1.0 < p._model_g(1.0, 6, 0.3, 1.0)  # 4 slows a car at 1 m/s, 6 speeds it up
 
 
@@ -126,3 +126,64 @@ def test_a_switch_piece_is_never_crawled_over_and_a_stall_on_it_is_not_a_crash()
     assert p.why == "pilot.why.stalled_switch" and key not in p._crash and p._f.get(key, 1.0) == f0
     p.output(at(on, 0.3, t=9.0))  # pushed: it goes on
     assert p.why is None
+
+
+def test_alone_on_the_road_the_throttle_is_a_hand_on_a_trigger_not_a_relay():
+    """Seen on the real track: 8.6 throttle changes a second, 3.6 of them jumps of 4 notches or more (0 5 0 5 0 9 ...).
+    Alone, a plan holds each throttle a moment and every move costs: a few moves a second, squeezed on, and the
+    throttle only drops under the moving one after the plan has wanted it for LIFT_S (braking for a corner apart)."""
+    p = MPCProfile(a_lat=10, f_max=1.5)
+    sent = []
+    out = p.output
+    p.output = lambda ctx: (sent.append(out(ctx)), sent[-1])[1]
+    times, offs, _top = drive(p, 12)
+    moves = [abs(b - a) for a, b in zip(sent, sent[1:])]
+    seconds = 0.05 * len(sent)
+    print(f"{sum(m > 0 for m in moves) / seconds:.2f} moves/s, {sum(m >= 4 for m in moves) / seconds:.2f} of 4+ notches, laps {times[-3:]}")
+    assert offs == 0 and min(times) < 0.75 * times[0]  # and it still learns the track and goes fast
+    assert sum(m > 0 for m in moves) / seconds < 3.0
+    ups = [b - a for a, b in zip(sent, sent[1:]) if b > a and a >= 5]
+    assert max(ups) <= 3  # squeezed on: never more than the rate limit in one decision once rolling
+
+
+def test_a_crash_is_learnt_at_the_speed_of_the_moment_it_left_and_only_shakes_the_pilot_if_it_was_one():
+    """An off is told a second late (the node went silent), with the position standing still at speed 0: the crash
+    speed is the one it had while still rolling. A stall or a power cut is no crash: no fear from it."""
+    p = MPCProfile(a_lat=10)
+    at = lambda s, v, off=False, t=0.0: Context(now=t, since_cross_s=None, laps=0, geometry=GEO,  # noqa: E731
+                                                 pos={"s": s, "lane": 0, "v": v, "off": off, "age_ms": 0})
+    p.output(at(0.0, 1.0))
+    n, fin = len(p._near), p._geo["finish"]
+    i = next(k for k in range(n) if p._near[k] >= 0 and p._near[(k + 6) % n] >= 0)
+    c, s = p._near[(i + 3) % n], ((i + 3) / n - fin) % 1.0
+    for k in range(4):
+        p.output(at(s, 2.6, t=1.0 + 0.1 * k))  # through the corner at 2.6 m/s ...
+    for k in range(10):
+        p.output(at(s, 0.0, t=1.4 + 0.1 * k))  # ... then nothing: it stands (silent), not yet "off"
+    assert p._crash_t is None
+    p.output(at(s, 0.0, off=True, t=2.5))
+    assert p._crash[(0, c)] == pytest.approx(2.6) and p._crash_t is not None  # that was a crash: careful for a moment
+    q = MPCProfile(a_lat=10)
+    q.output(at(0.0, 1.0))
+    q.output(at(s, 0.2, t=1.0))
+    q.output(at(s, 0.0, off=True, t=1.1))  # gone at a crawl (speed under what any corner holds): no crash
+    assert not q._crash and q._crash_t is None
+
+
+def test_what_was_learnt_before_crashes_could_be_told_is_not_believed():
+    """Files saved when a jolt read as a crash and a real crash read as speed 0: limits, crashes and the global
+    factor are dropped; what the car's other drivers held is kept."""
+    p = MPCProfile(a_lat=10)
+    drive(p, 1)
+    doc = p.export_learned()
+    assert doc["v"] == 2
+    old = {k: v for k, v in doc.items() if k != "v"}
+    old.update(gf=0.75, corners=[{"lane": 0, "c": 0, "f": 0.5, "conf": 0.0, "crash": 1.0, "n": 6, "t": 0}],
+               held_at=[[0.5, 1.2]])
+    q = MPCProfile(a_lat=10)
+    drive(q, 1)
+    q.import_learned(old)
+    assert not q._crash and q._gf == 1.0 and q._f.get((0, 0), 1.0) >= 1.0
+    assert q.export_learned()["held_at"] == [] or q._held  # the held speeds are kept (where they fall in a corner)
+    q.import_learned({**doc, "gf": 0.9})  # the current version is believed
+    assert q._gf == pytest.approx(0.9)

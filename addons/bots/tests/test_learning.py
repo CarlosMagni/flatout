@@ -189,7 +189,7 @@ def test_auto_risk_follows_confidence_and_the_race_situation():
     lead = auto(base, position=1, others=[{"slot": 1, "s": (FRESH["s"] + 0.5) % 1, "lane": 0, "v": 2.0}])
     assert lead < sure  # leading comfortably: calmer
     base._crash_t = 5.0
-    assert auto(base) < sure - 0.2  # right after a crash
+    assert auto(base) < sure - 0.1  # right after a crash of its own (a little, and not for long)
     base._crash_t = -100.0
     assert auto(base) == pytest.approx(sure)  # and it comes back
 
@@ -231,9 +231,9 @@ def test_the_planner_slows_for_the_changer_too():
     use_once(plain)
     use_once(armed)
     pos = before_changer(armed, back=1.5)
-    ctx = Context(now=1.0, since_cross_s=None, laps=0, pos=pos, geometry=GEO)
-    armed.arm_lane()
-    assert armed.output(ctx) < plain.output(ctx)
+    at = lambda k: Context(now=1.0 + 0.05 * k, since_cross_s=None, laps=0, pos=pos, geometry=GEO)  # noqa: E731
+    armed.arm_lane()  # over a few decisions: the throttle is squeezed on, not jumped to
+    assert sum(armed.output(at(k)) for k in range(8)) < sum(plain.output(at(k)) for k in range(8))
 
 
 def test_a_crash_at_a_changer_lowers_that_changers_limit_not_a_corners():

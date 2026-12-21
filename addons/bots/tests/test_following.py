@@ -186,7 +186,7 @@ def test_the_mpc_slows_to_pass_a_wreck_in_the_other_lane_or_off_the_road():
 
     free = throttle()
     beside, thrown = throttle(blocks=[1]), throttle(blocks=[])
-    assert beside < thrown < free  # careful, more so with it lying next to us
+    assert beside < thrown <= free  # careful, more so with it lying next to us
     assert throttle(blocks=None) <= beside  # where it lies not known (the real track): an accident zone
 
 

@@ -39,6 +39,7 @@ HELD_MARGIN = 1.05  # an "off" at under this many times the speed a human holds 
 # doing (a node that lost its power, a car lifted): nothing is learned from it
 FORGIVE_PASSES, FORGIVE = 40, 1.01  # that many clean passes in a row since the last off there: the crash speed x this
 WEEK_S = 7 * 86400.0  # saved confidence halves every week
+LEARNED_V = 2  # version of what is learnt and saved (see _apply_pending)
 ARM_S = 10.0  # a lane change request that no changer answers is forgotten after this
 SWITCH_HALF_M = 0.25  # a switch piece (lane changer, narrowing, pit entry / exit) reaches this far around its point
 STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed` is a stall on its dead spot, not a crash
@@ -160,6 +161,7 @@ class CornersProfile(TargetLapProfile):
         self._vf = 0.0
         self._pt: tuple[float, float] | None = None
         self.why: str | None = None  # the pilot cannot go on by itself: a dictionary key for the UI (snapshot `brain.pilot_why`)
+        self._seen: list[tuple[float, float, int | None]] = []  # (time, speed, last corner) of the last 3 s
         self._at: tuple[int, int] | None = None  # (lane, track sample) of the last position driven on
         self._pos_conf: float | None = None
 
@@ -284,13 +286,13 @@ class CornersProfile(TargetLapProfile):
         held = self._held_v(key)
         if held and (v is None or v < HELD_MARGIN * held):
             return  # slower than what holds there lap after lap: it did not slide off (power cut, lifted, pushed)
+        ref = self._ref(key)
+        if not v or (ref and v < CRASH_PLAUSIBLE * ref):
+            return  # far under what the corner holds, or no speed known: not its grip (a power cut, pushed, stalled)
         self._ncrash[key] = self._ncrash.get(key, 0) + 1
         self._since_off[key] = 0
-        ref = self._ref(key)
-        if v and ref and v < CRASH_PLAUSIBLE * ref:  # far under what the corner holds: not its grip (pushed, stalled)
-            v = None
-        if v is not None and v > 0:
-            self._crash[key] = min(self._crash.get(key, v), v)
+        self._crash_t = self._t_prev  # a crash of its own: the pilot is shaken a moment
+        self._crash[key] = min(self._crash.get(key, v), v)
         f = self._f.get(key, 1.0) * F_DOWN
         if v and ref:
             f = min(f, CRASH_CAP * v / ref / self._gf)
@@ -343,7 +345,7 @@ class CornersProfile(TargetLapProfile):
             return None
         n, fin = len(self._near), self._geo["finish"]
         mid = lambda r: (((r.start + r.stop - 1) / 2 / n) - fin) % 1.0  # noqa: E731  a corner's middle, from the finish line
-        return {"ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
+        return {"v": LEARNED_V, "ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
                 "held_at": [[round(mid(self._spans[c]), 4), round(v, 3)] for c, v in sorted(self._held.items())],
                 "corners": [{"lane": k[0], "c": k[1], "f": round(self._f.get(k, 1.0), 4),
                              "conf": round(self._conf.get(k, CONF0), 3), "crash": self._crash.get(k),
@@ -365,6 +367,10 @@ class CornersProfile(TargetLapProfile):
         try:
             same = d.get("ncorners", len(self._spans)) == len(self._spans) and d.get("nchangers", len(self._chg)) == len(self._chg)
             f, conf, crash, nc, upd = {}, {}, {}, {}, {}
+            if d.get("v", 1) < LEARNED_V:
+                # learnt when a jolt or a power cut read as a crash, and a real crash taught nothing (its speed read 0):
+                # neither its limits nor its crashes are believed. What other drivers held (and the motor) is kept.
+                d = {**d, "gf": 1.0, "corners": []}
             for e in d.get("corners", []) if same else []:  # another track shape: only what is told by place is reused
                 k = (int(e["lane"]), int(e["c"]))
                 f[k] = max(F_MIN, min(1.5, float(e["f"])))
@@ -618,26 +624,32 @@ class CornersProfile(TargetLapProfile):
             self._vmin = min(self._vmin, v)
             self._tmin = min(self._tmin, prof[i])
         edge = off and not self._was_off
-        if edge:
-            self._crash_t = now
         if self._arm_req:
             self._arm_req = False
             if self._chg:
                 n = len(self._near)
                 self._arm = min(range(len(self._chg)), key=lambda k: (self._chg[k] - i + self._chg_half) % n)
                 self._arm_t, self._cin, self._cvmin = now, False, math.inf
-        blamed = self._watch_changer(lane, i, v, edge, now)
         sw = getattr(self, "_sw", None)
-        if edge and not blamed and sw and sw[i] and self.switch_speed > 0 and max(v, self._v_prev) < STALL_SHARE * self.switch_speed:
-            # slow, on a switch, and gone: it stalled on the dead spot (its node lost its power with it). Not a crash:
-            # no crash speed, no grip lost. It needs a push.
-            blamed, self.why = True, "pilot.why.stalled_switch"
+        rolled = max([v, self._v_prev] + [e[1] for e in self._seen[-4:]])  # the speed it had just before
+        if edge and sw and sw[i] and self.switch_speed > 0 and rolled < STALL_SHARE * self.switch_speed:
+            # slow, on a switch, and gone: it stalled on the dead spot (its node lost its power with it). Not a crash,
+            # of a corner or of the lane change in progress: no crash speed, no grip lost. It needs a push.
+            blamed, self.why, self._arm = True, "pilot.why.stalled_switch", None
+        else:
+            blamed = self._watch_changer(lane, i, v, edge, now)
         if not off:
             self.why = None
+            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c)]
         if edge and not blamed:
-            corner = self._last_c if self._last_c is not None else self._nearest(i)
+            # the speed and the corner of the moment it left: an off is told a second late (its node went silent), and
+            # by then the position stands still at speed 0
+            vc, corner = max(v, self._v_prev), self._last_c if self._last_c is not None else self._nearest(i)
+            rolling = [e for e in self._seen if e[1] > 0.3]
+            if vc <= 0.3 and rolling:
+                vc, corner = max(e[1] for e in rolling[-4:]), rolling[-1][2] if rolling[-1][2] is not None else corner
             if corner is not None:
-                self._crashed((lane, corner), max(v, self._v_prev))
+                self._crashed((lane, corner), vc)
         if edge:
             self._off_lap = self._pass_off = True
         elif self._was_off and not off:

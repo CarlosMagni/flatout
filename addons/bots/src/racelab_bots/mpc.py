@@ -47,7 +47,13 @@ CLOSE_M = 1.5  # auto risk: a car this close ahead in our lane makes the bot att
 COMFORT_M = 3.0  # auto risk: leading with nobody this close behind lets it relax
 ROOM_LIMITS = (0.5, 1.3)  # less room outside the slot = less margin: bounds of the factor on the grip ratio
 BRAKE_NOW = 0.7  # a corner needs braking now when the speed it would take on entering is this share of its limit
-RATE_STEP = 3  # throttle notches per planning step: the most the output moves, braking for a corner apart
+RATE_STEP = 2  # throttle notches per planning step: the most the output moves, braking for a corner apart
+HOLD_STEPS = 2  # a plan holds each throttle for this many planning steps (0.15 s): a hand on a trigger, not a relay
+SMOOTH_BASE = 0.03  # planning cost (m of progress) per notch of throttle change, on top of the `smooth` parameter ...
+MOVE_COST = 0.12  # ... and per move of the trigger, whatever its size: one clean move, not eight small ones
+LIFT_S = 0.3  # a rolling car keeps at least the moving throttle until the plan has wanted 0 for this long (or must brake)
+POS_AHEAD_M = 0.6  # the car is taken this far ahead per unit of position uncertainty (1 - conf): braking points come earlier
+CRASH_RISK_CUT, CRASH_RELAX_S = 0.15, 8.0  # auto risk: boldness cut after a crash of its own, regained over this time
 FOLLOW_HELD_M = 2.0  # a leader this close, not slower than us by much: we are held back, not driving freely
 FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, not approached
 CAR_M = 0.2  # a 1:24 car's length: gaps are between centres
@@ -61,7 +67,6 @@ UNSURE_M = 0.4  # more room per unit of position uncertainty (1 - conf) of the l
 FOLLOW_PEN = 100.0  # planning cost (m of progress) per metre inside the safe gap
 REACH_M = 8.0  # auto risk: a changer this close ahead is within reach of an overtake
 CLEAR_M = 0.6  # ... and the other lane is free when no car is this close to it
-CRASH_RELAX_S = 20.0  # auto risk: boldness is cut after an off track, regained over this time
 # passing a car that went off (a marshal reaches in there), as a share of the speed we would take there:
 WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other lane / off the road / not known
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
@@ -133,6 +138,7 @@ class MPCProfile(CornersProfile):
         self._last_t = 0.0
         self._instant = False
         self._brake_now = False  # the plan must brake for a corner now: a decrease is not rate-limited
+        self._zero_t: float | None = None  # since when the plan wants 0 from a rolling car
         self._pace: dict[int, float] = {}  # per other car: its pace ratio against our reference profile
         self._off_t: dict[int, float] = {}  # per other car: when we last saw it off the track
         self._env_cache: tuple | None = None  # cached reference-speed envelope per lane
@@ -174,9 +180,16 @@ class MPCProfile(CornersProfile):
         # steadier throttle: at most RATE_STEP notches per planning step, up or down, except where the plan must brake
         # for a corner (and the stop rule or an off track: `_instant`), which stay immediate
         last = self._last_out
-        if last is not None and not self._instant and not (self._brake_now and value < last):
+        mm = moving(1, self.min_move)  # the lowest throttle that drives
+        if value >= mm or self._instant or self._brake_now or not last:
+            self._zero_t = None
+        elif value < mm <= last:  # the plan lifts off a rolling car: only once it has wanted to for LIFT_S
+            self._zero_t = ctx.now if self._zero_t is None else self._zero_t
+            if ctx.now - self._zero_t < LIFT_S:
+                value = mm
+        if last is not None and not self._instant and value > last:  # a hand squeezes the trigger, and lets go at once
             step = max(1, math.ceil(RATE_STEP * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
-            limited = int(max(last - step, min(last + step, value)))
+            limited = int(min(last + step, value))
             # the rate limit never parks the throttle in 1..min_move-1: on the way up it starts at the lowest
             # throttle that moves the car, on the way down it ends at 0
             value = moving(limited, self.min_move, rising=value > last) if limited != value else value
@@ -326,7 +339,8 @@ class MPCProfile(CornersProfile):
             self._instant = True  # an off-track car is stopped at once, never eased
             return 0.0
         # the measurement is `age_ms` old: plan from where the car is now
-        s_now = fi * ds + v * (ctx.now - t_meas) + self._bo
+        # ... and, as far as that place is not sure, a little further: a corner met early costs time, met late the car
+        s_now = fi * ds + v * (ctx.now - t_meas) + self._bo + POS_AHEAD_M * (1 - _conf(pos.get("conf")))
         self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane))
@@ -496,7 +510,7 @@ class MPCProfile(CornersProfile):
         elif ctx.position == 1 and ctx.others and all(geo["length"] - g > COMFORT_M for g in gaps):
             risk -= 0.15
         if self._crash_t is not None:
-            risk -= 0.3 * max(0.0, 1 - (ctx.now - self._crash_t) / CRASH_RELAX_S)
+            risk -= CRASH_RISK_CUT * max(0.0, 1 - (ctx.now - self._crash_t) / CRASH_RELAX_S)
         return max(0.0, min(1.0, risk))
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float,
@@ -544,11 +558,38 @@ class MPCProfile(CornersProfile):
                 vz0 = max(v0 - BRAKE_REACH * ((z[0] - s0) % length) / self._tb, 0.0)
                 self._brake_now = (vz0 / z[2]) ** 2 > BRAKE_NOW
         sd = np.full(H, 3.5)
+        # alone on its road the plan is a hand on a trigger: each throttle held a moment, every move costs. Behind a
+        # car it reacts as fast as it can (as before): not touching comes before driving nicely.
+        free = lead is None
+        hold = (np.arange(H) // HOLD_STEPS) * HOLD_STEPS if free else np.arange(H)
+        last_u = float(self._last_out or 0)
+        smooth, move = (SMOOTH_BASE + self.smooth, MOVE_COST) if free else (self.smooth, 0.0)
+        shapes = None
+        if free:
+            # what a hand does, always among the candidates next to the random ones: one throttle held all the way, or a
+            # throttle held a while and then a lift (to 0 or to the lowest that drives) held to the end
+            lo = max(mm, 1)
+            rows = [np.full(H, float(x)) for x in [0, *range(lo, cap + 1)]]
+            for x in sorted({lo, min(cap, lo + 2), min(cap, 8), min(cap, 10), min(cap, 12), cap}):
+                for k in (1, 2, 4, 6, 9, 12):
+                    for y in (0.0, float(lo)):
+                        if k < H and y < x:
+                            rows.append(np.where(np.arange(H) < k, float(x), y))
+            for k in (1, 2, 4, 6):  # ... or a lift now, and back on the throttle after
+                for x in sorted({lo, min(cap, 8), cap}):
+                    rows.append(np.where(np.arange(H) < k, 0.0, float(x)))
+            shapes = np.array(rows)
         mu = self._mu
         lead_p, lead_v = self._leader_track(lead, lane, geo, s0, H) if lead is not None else (None, None)
+        if lead is not None or slow:
+            self._brake_now = True  # behind a car, by a wreck: lifting off is never delayed
         for _ in range(self.iters):
             U = np.clip(np.rint(mu + sd * self._rng.standard_normal((S, H))), 0, cap)
             U[0] = np.clip(np.rint(mu), 0, cap)
+            U = U[:, hold]  # each throttle held HOLD_STEPS steps
+            if shapes is not None:
+                U = np.vstack([U, shapes])
+            S = U.shape[0]
             if 1 < mm <= cap:  # only what can be sent: 0, or a throttle that moves the car
                 U = np.where(U < mm / 2, 0.0, np.maximum(U, mm))
             applied = np.where(from_plan, U[:, np.clip(plan_idx, 0, H - 1)], sent)
@@ -598,12 +639,16 @@ class MPCProfile(CornersProfile):
                 vz = np.maximum(v - BRAKE_REACH * dz / self._tb, 0.0)
                 cost += _risk(pen, np.maximum(segz[k], (vz / z[2]) ** 2), self.sigma)
             cost += FOLLOW_PEN * np.maximum(viol, 0.0) + WRECK_PEN * over
-            cost += -(s - s0) + self.smooth * np.abs(np.diff(U, axis=1)).sum(axis=1)
+            dU = np.abs(np.concatenate([(U[:, :1] - last_u), np.diff(U, axis=1)], axis=1))
+            cost += -(s - s0) + smooth * dU[:, 0 if free else 1:].sum(axis=1) + move * (dU > 0).sum(axis=1)
             elite = U[np.argpartition(cost, E)[:E]]
+            best = U[int(np.argmin(cost))]
             mu, sd = elite.mean(axis=0), elite.std(axis=0) + 0.7
         self._mu = mu
         # the elites' median: their mean is pulled up by the 0 floor when following, and falls into 1..min_move-1
         # (a throttle that does not exist) when half of them brake and half drive
+        if free:  # the best plan's own first move: the median of plans of different shapes is the move of none of them
+            return float(np.clip(np.rint(best[0]), 0, cap))
         return float(np.clip(np.rint(np.median(elite[:, 0])), 0, cap))
 
 
