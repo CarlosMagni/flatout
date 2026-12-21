@@ -386,7 +386,7 @@ export function Choice(options, { label, onChange } = {}) {
 // (new tab, never an iframe). Text comes from the connector: set as text only (escaped).
 // The server only accepts http(s) links; checked again here before making a link.
 // the connector page can follow the UI language: lang=en|fr is added to its query (kept as is otherwise)
-function withLang(href) {
+export function withLang(href) {
   try {
     const url = new URL(href);
     url.searchParams.set("lang", lang);

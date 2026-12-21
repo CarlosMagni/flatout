@@ -39,6 +39,8 @@ export default function register(ui) {
       "tag.none": "none",
       "more": "for the signal and the updates of the sensors.",
       "open": "See the radio devices",
+      "garage": "See the cars' profiles",
+      "garage_more": "grip and speed in corners, measured from these sensors.",
     },
     fr: {
       "src.title": "Sources de position",
@@ -61,6 +63,8 @@ export default function register(ui) {
       "tag.none": "aucune",
       "more": "pour le signal et les mises à jour des capteurs.",
       "open": "Voir les appareils radio",
+      "garage": "Voir les profils des voitures",
+      "garage_more": "adhérence et vitesse en virage, mesurées avec ces capteurs.",
     },
   });
 
@@ -85,7 +89,9 @@ export default function register(ui) {
       h("h3", { text: t("imu.src.title") }),
       h("ul.imu-sources", { "aria-label": t("imu.src.title") }, cu.li, imu.li, cam.li),
       h("p.imu-more", {}, h("button", { type: "button", onclick: () => components.openRadioDrawer() }, t("imu.open")),
-        " ", t("imu.more")));
+        " ", t("imu.more")),
+      h("p.imu-more", {}, h("button", { type: "button", onclick: () => { location.hash = "#/garage"; } }, t("imu.garage")),
+        " ", t("imu.garage_more")));
     let sig = "";
     return {
       el,

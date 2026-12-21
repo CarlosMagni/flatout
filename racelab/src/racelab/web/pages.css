@@ -720,7 +720,7 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 /* garage: the cars with their photo; the thumbnail also shows in a driver's row and in the records */
 .car-thumb { display: inline-grid; place-items: center; flex: none; width: 44px; height: 32px; overflow: hidden; border-radius: 5px; background: var(--raised); border: 1px solid var(--line-2); }
 .car-thumb img { width: 100%; height: 100%; object-fit: contain; }
-.car-thumb.empty { border-style: dashed; }
+.car-thumb.empty { border-style: dashed; padding: 0; }
 .car-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .car-cell .input { flex: 1; min-width: 0; }
 .car-slot:empty { display: none; }
@@ -734,6 +734,71 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .crop-canvas { max-width: 100%; border-radius: var(--r); cursor: crosshair; touch-action: none; background: var(--raised); align-self: flex-start; }
 .crop-slider input { width: 100%; }
 .rec-link .car-thumb { width: 36px; height: 26px; }
+
+/* garage tab: a card per car (source line, headline figures), the detail drawer and the comparison (views/garage-physics.js) */
+.gcars { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--gap); margin-top: 8px; align-items: start; }
+.gcar { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; }
+.gcar.unmeasured { background: transparent; border-style: dashed; border-color: var(--line-2); }
+.gcar-head { display: flex; align-items: center; gap: 6px; }
+.gcar-head .garage-card { flex: 1; min-width: 0; min-height: 48px; text-align: left; }
+.gcar-head .car-thumb { width: 64px; height: 46px; }
+.gcar-id { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.gcar-id .roster-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gadd { margin-top: 12px; min-height: 40px; }
+.gsrc { display: grid; grid-template-columns: 8px 1fr; align-items: baseline; gap: 8px; margin: 0; font-size: 12.5px; color: var(--text-2); }
+.gsrc a { color: var(--info); text-decoration: none; white-space: nowrap; }
+.gsrc a:hover { text-decoration: underline; }
+.gsrc-dot { align-self: start; margin-top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.gsrc.live .gsrc-dot { background: var(--go); }
+.gsrc.frozen .gsrc-dot { background: var(--caution); }
+.gsrc.waiting .gsrc-dot { background: var(--info); }
+.gbasis { margin: 0; font-size: 12px; }
+.gstats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.gstat { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; background: var(--raised); border-radius: var(--r); min-width: 0; }
+.gstat-l { font-size: 12px; color: var(--text-2); }
+.gstat-v { font-size: 13px; color: var(--text-2); }
+.gstat-v b { font-size: 18px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.gstat.grey .gstat-v b { color: var(--text-3); }
+.gstat-w { font-size: 11.5px; color: var(--caution); }
+.gcar-more { align-self: flex-start; min-height: 36px; }
+.ginvite { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; margin-top: 8px;
+  background: var(--panel); border: 1px solid var(--line-2); border-left: 3px solid var(--info); border-radius: var(--r-lg); }
+.ginvite p { margin: 2px 0 0; }
+.ginvite .btn { text-decoration: none; display: inline-flex; align-items: center; min-height: 40px; }
+/* the detail of a car (drawer) */
+.phy h4 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.phy .gsrc { margin-bottom: 10px; }
+.phy-warn { margin: 0 0 8px; padding: 8px 10px; font-size: 12.5px; color: var(--caution); background: rgba(255, 179, 64, .1); border-radius: var(--r); }
+.phy-seg { margin: 4px 0 0; }
+.phy-seg .seg button { min-height: 40px; }
+.phy-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.phy-name { display: flex; flex-direction: column; min-width: 0; }
+.phy-name small { font-size: 12px; }
+.phy-val { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.phy-val b { color: var(--text); font-weight: 600; font-size: 15px; }
+.phy-n { display: block; font-size: 11.5px; }
+.phy-few { display: block; font-size: 11.5px; color: var(--caution); }
+.phy-row.grey .phy-val b { color: var(--text-3); }
+.phy-row.grey { opacity: .7; }
+.phy-foot { margin-top: 16px; }
+/* comparison: bars from zero, ci95 whisker, garage order */
+.cmp { margin-top: var(--gap); }
+.cmp-group { margin: 16px 0 22px; }
+.cmp-group h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.cmp-group p { margin: 2px 0 8px; }
+.cmp-row { display: grid; grid-template-columns: minmax(70px, 120px) 1fr minmax(96px, auto); align-items: center; gap: 12px; min-height: 34px; }
+.cmp-car { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-track { position: relative; height: 14px; background: var(--raised); border-radius: 3px; }
+.cmp-bar { position: absolute; inset: 0 auto 0 0; background: var(--info); opacity: .55; border-radius: 3px; }
+.cmp-ci { position: absolute; top: 50%; height: 2px; min-width: 2px; background: var(--text); transform: translateY(-50%); }
+.cmp-ci::before, .cmp-ci::after { content: ""; position: absolute; top: -4px; width: 2px; height: 10px; background: var(--text); }
+.cmp-ci::before { left: 0; } .cmp-ci::after { right: 0; }
+.cmp-val { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text-2); }
+.cmp-row.grey .cmp-track { background: repeating-linear-gradient(135deg, var(--raised) 0 6px, transparent 6px 12px); border: 1px dashed var(--line-2); }
+.cmp-row.grey .cmp-car, .cmp-row.grey .cmp-val { color: var(--text-3); }
+.cmp-row.grey .cmp-val { color: var(--caution); font-size: 12px; }
+.cmp-same { margin: 6px 0 0; font-size: 12.5px; color: var(--caution); }
+@media (max-width: 560px) { .cmp-row { grid-template-columns: 80px 1fr; } .cmp-val { grid-column: 2; text-align: left; } }
 
 /* system: sub-blocks of the connection panels */
 .sys-sub { margin: 18px 0 10px; }

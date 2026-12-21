@@ -1,9 +1,10 @@
 // The garage: the cars one owns, with a photo cropped to the car (trackloc, the camera add-on, learns
 // each car's look from it). Used by the Session screen (panel + driver rows) and the records.
 import { h } from "../dom.js";
-import { t } from "../i18n.js";
+import { lang, t } from "../i18n.js";
 import { refreshMeta, request, store } from "../store.js";
 import { Segmented, confirmModal, openDrawer, run, toast } from "../ui/components.js";
+import { Compare, headline, openPhysics, physicsOf, sourceLine, stateOf } from "./garage-physics.js";
 
 const NAME_MAX = 24;
 const NOTES_MAX = 500;
@@ -107,22 +108,70 @@ export class GaragePanel {
 
 // ------------------------------------------------------------ the Garage tab
 
-// The cars one owns, in their own tab (asked for on the forum: easier to find than inside Session)
+const REFRESH_MS = 15_000; // an add-on writes a car's section without any event: the list is read again now and then
+
+// The cars one owns, in their own tab (asked for on the forum: easier to find than inside Session): one card per
+// car with what the measuring add-on knows of it, then the cars compared.
 export class GarageView {
   constructor(root) {
-    this.panel = new GaragePanel();
-    this.panel.el.open = true;
-    this.panel.el.querySelector("summary").hidden = true;  // the page title already says Garage
+    this.panel = new GaragePanel(() => this.show(garageCars()));  // edit / delete / save; its own list stays unmounted
+    this.sig = "";
     this.metaRef = store.meta;
+    this.invite = h("div");
+    this.box = h("div.gcars");
+    this.compare = Compare();
     root.append(h("div.screen.garage-page", {},
       h("h1.page", { text: t("nav.garage") }),
       h("p.dim", { text: t("garage.page_hint") }),
-      h("section.panel", {}, this.panel.el)));
+      this.invite, this.box,
+      h("button.btn.gadd", { type: "button", text: t("garage.add"), onclick: () => this.panel.edit(null) }),
+      this.compare.el));
+    this.show(garageCars());
+    this.timer = setInterval(() => this.poll(), REFRESH_MS);
+  }
+
+  async poll() {
+    if (document.hidden) return;
+    try { this.show(await request("garage.list")); } catch { /* offline: the banner says so */ }
+  }
+
+  show(cars) {
+    const sig = JSON.stringify([cars, Math.floor(Date.now() / 60_000)]);  // the "updated 5 min ago" moves by the minute
+    if (sig === this.sig) return;
+    this.sig = sig;
+    const none = cars.map(physicsOf).find((sec) => sec && stateOf(sec) === "missing");
+    this.invite.replaceChildren(...(none ? [this.inviteBanner(none)] : []));
+    this.box.replaceChildren(...cars.map((c) => this.card(c)),
+      ...(cars.length ? [] : [h("p.dim.small", { text: t("garage.empty") })]));
+    this.compare.update(cars);
+  }
+
+  // nothing measures the cars yet: say what it would give and where to get it (Settings > Extensions)
+  inviteBanner(sec) {
+    const name = sec.source?.name?.[lang] || sec.source?.name?.en || t("gphys.addon");
+    return h("div.ginvite", {}, h("div", {}, h("b", { text: t("gphys.invite_title", { name }) }),
+      h("p.dim.small", { text: t("gphys.invite_text") })),
+      h("a.btn", { href: "#/settings" }, t("gphys.add")));
+  }
+
+  card(c) {
+    const sec = physicsOf(c), measured = sec?.rev != null;
+    const edit = h("button.garage-card", { type: "button", title: t("garage.edit", { name: c.name }), onclick: () => this.panel.edit(c) },
+      carThumb(c.name) || h("span.car-thumb.empty", { "aria-hidden": "true" }),
+      h("span.gcar-id", {}, h("span.roster-name", { text: c.name }), h("span.faint", { text: [c.scale, c.driver].filter(Boolean).join(" · ") })));
+    const del = h("button.icon-btn", { type: "button", title: t("garage.delete", { name: c.name }),
+      "aria-label": t("garage.delete", { name: c.name }), onclick: () => this.panel.remove(c), text: "×" });
+    return h(`article.gcar${measured ? "" : ".unmeasured"}`, {}, h("div.gcar-head", {}, edit, del),
+      sec ? sourceLine(sec) : null,
+      measured ? headline(sec) : null,
+      measured ? h("button.btn.sm.gcar-more", { type: "button", onclick: () => openPhysics(c) }, t("gphys.more")) : null);
   }
 
   update() {
-    if (this.metaRef !== store.meta) { this.metaRef = store.meta; this.panel.render(); }  // a car changed elsewhere
+    if (this.metaRef !== store.meta) { this.metaRef = store.meta; this.show(garageCars()); }  // a car changed elsewhere
   }
+
+  destroy() { clearInterval(this.timer); }
 }
 
 // ------------------------------------------------------------ the form: fields + photo crop
