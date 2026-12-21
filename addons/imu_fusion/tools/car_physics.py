@@ -124,6 +124,11 @@ def node_signals(rows: np.ndarray, signs: list[int]) -> dict:
     shake = ma(d2, 20)
     gq = np.linalg.norm(g - np.median(g, axis=0), axis=1) < 0.1
     still = (shake < 0.15) & gq
+    if still.sum() > 100:  # a chip far off 1 g at rest on z alone (inputs.Node.zoff): its z offset taken out
+        r = np.median(a[still], axis=0)
+        h2 = r[0] ** 2 + r[1] ** 2
+        if h2 < G * G and abs(np.linalg.norm(r) - G) > 1.5:
+            a[:, 2] -= r[2] - math.sqrt(G * G - h2)
     return {"rx": rows[:, 0], "t": t, "a": a, "g": g, "shake": shake, "still": still, "dt": np.append(dt, 0.01),
             "drx": np.append(np.diff(rows[:, 0]), 0.0), "dropout": np.append(dropout, False), "reboot": np.append(reboot, False),
             "radio_lost": int(np.sum((dseq[consistent] - 1).clip(0, 1000)))}

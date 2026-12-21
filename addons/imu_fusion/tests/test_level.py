@@ -37,3 +37,22 @@ def test_a_flat_mount_is_untouched():
     for seq in range(1, 120):
         _, a, _ = node.convert(_sample(seq, (0, 0, p.accel_lsb), (0, 0, 0)), p, None)
     assert abs(a[0]) < 1e-9 and abs(a[1]) < 1e-9 and abs(a[2] - G) < 0.01
+
+
+def test_a_chip_far_off_1g_on_z_alone_is_seen_standing_and_corrected():
+    """The BMW's chip reads 14.5 m/s² at rest on z (its curve radii match the other cars': x / y are right). Its z
+    offset is learnt while it is quiet, then it stands, learns its gyro bias, and reads 1 g."""
+    p, node = Params(), Node(1)
+    bias = (40, -30, 25)
+    raw_z = 14.5 / G * p.accel_lsb
+    for seq in range(1, 400):  # 4 s standing
+        _, a, g = node.convert(_sample(seq, (0, 0, raw_z), bias), p, None)
+    assert node.still and abs(a[2] - G) < 0.05 and abs(node.zoff - (14.5 - G)) < 0.05
+    assert max(abs(x) for x in g) < 0.01  # the gyro bias was learnt
+
+
+def test_a_chip_near_1g_learns_no_offset():
+    p, node = Params(), Node(1)
+    for seq in range(1, 300):
+        node.convert(_sample(seq, (0, 0, 1.1 * p.accel_lsb), (0, 0, 0)), p, None)
+    assert node.zoff == 0.0 and node.still

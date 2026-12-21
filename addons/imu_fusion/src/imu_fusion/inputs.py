@@ -54,6 +54,10 @@ class Node:
         self.wraps, self.t_prev, self.clock = 0, 0, ClockMap()
         self.still_t = 0.0
         self.still = False
+        # the chip's z offset (m/s²): some chips read far off 1 g at rest on z alone (the BMW's: 14.5 m/s², its
+        # curve radii match the other cars', so x / y are right). Learnt while the car is quiet, else it is never seen
+        # standing (|a| off 1 g) and learns no gyro bias nor level.
+        self.zoff, self.quiet_t = 0.0, 0.0
         self.gyro = [0.0, 0.0, 0.0]
         self.last_rx: float | None = None
         self.t_node = 0.0
@@ -105,6 +109,15 @@ class Node:
         a = tuple(sg[i] * s.a[i] / p.accel_lsb * G for i in range(3))
         graw = [sg[3 + i] * s.g[i] / p.gyro_lsb * math.pi / 180 for i in range(3)]
         self.gyro = graw
+        quiet = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
+                 and self.shake < p.still_vib_ms2)
+        self.quiet_t = self.quiet_t + dt if quiet else 0.0
+        h2 = a[0] ** 2 + a[1] ** 2
+        if self.quiet_t >= p.still_min_s and h2 < G * G and (
+                self.zoff or abs(math.sqrt(h2 + (a[2] - self.zoff) ** 2) - G) > p.still_accel_ms2):
+            target = a[2] - math.sqrt(G * G - h2)  # only learnt when 1 g is out of reach: a chip near 1 g keeps 0
+            self.zoff += (target - self.zoff) * (1.0 if not self.zoff else min(1.0, dt / p.bias_tau_s))
+        a = (a[0], a[1], a[2] - self.zoff)
         still = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
                  and abs(math.sqrt(sum(x * x for x in a)) - G) < p.still_accel_ms2)
         self.still_t = self.still_t + dt if still else 0.0
