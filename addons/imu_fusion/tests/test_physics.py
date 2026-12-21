@@ -155,7 +155,7 @@ def test_a_car_is_seeded_from_the_tools_file_then_improves_with_driving():
     for key, tol in (("curve_speed_ms", 0.02), ("grip_held_ms2", 0.06)):
         for k, slack in (("value", 1), ("p95", 3), ("max", 3)):  # the tail's pseudo-values are sparse
             assert f[key][k] == pytest.approx(SEED["human"][key][k], abs=slack * tol)
-        assert f[key]["n"] == 577
+        assert f[key]["n"] == 577 and f[key]["ci95"] == pytest.approx(SEED["human"][key]["ci95"], abs=0.03)
     assert f["grip_by_radius"]["inner"]["value"] == pytest.approx(5.339, abs=0.06) and f["grip_by_radius"]["outer"]["n"] == 283
     assert f["slide_beta_deg"]["p90"] == pytest.approx(3.379, abs=0.15) and f["slide_beta_deg"]["share_over_10deg"] == pytest.approx(0.023, abs=0.005)
     assert f["a_lat_before_off_ms2"]["value"] == pytest.approx(7.123, abs=0.06)

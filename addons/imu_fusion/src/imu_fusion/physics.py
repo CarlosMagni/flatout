@@ -260,9 +260,14 @@ def _points(pts: list[tuple[float, float]], shift: float = 0.0, floor: float | N
 
 
 def _spread(f: dict) -> list[tuple[float, float]]:
-    """A figure's median / p95 / max as quantiles; below the median taken symmetric (unknown)."""
+    """A figure's median / p95 / max as quantiles, its 95 % interval around the median (ranks n/2 -/+ 0.98 sqrt(n));
+    below the median taken symmetric (unknown)."""
     v, p95, mx = f["value"], f.get("p95") or f["value"], f.get("max") or f.get("p95") or f["value"]
-    return [(0.0, 2 * v - mx), (0.05, 2 * v - p95), (0.5, v), (0.95, p95), (0.995, mx), (1.0, mx)]
+    pts = [(0.0, 2 * v - mx), (0.05, 2 * v - p95), (0.5, v), (0.95, p95), (0.995, mx), (1.0, mx)]
+    if f.get("ci95") and (f.get("n") or 0) >= 3:
+        d = 0.98 / math.sqrt(f["n"])
+        pts += [(0.5 - d, v - f["ci95"]), (0.5 + d, v + f["ci95"])]
+    return pts
 
 
 def _normal(f: dict):
