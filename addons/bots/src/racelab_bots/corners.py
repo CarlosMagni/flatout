@@ -36,6 +36,7 @@ CONF_DRIFT = 0.03  # a pass slower than predicted
 CRASH_CAP = 0.87  # the limit stays under this share of the lowest recorded crash speed (an off costs a marshal, and
 # the speed it is known by is a noisy one: at 0.97 the bot came back to the edge and left again every few laps)
 CRASH_PLAUSIBLE = 0.6  # a crash speed under this share of the corner's speed at factor 1 is not recorded
+FLOOR_CUT_AFTER = 4  # offs at a plausible speed under the humans' speed, in one corner and lane, before the floor yields
 HELD_MARGIN = 1.05  # an "off" at under this many times the speed a human holds there lap after lap is not the corner's
 # doing (a node that lost its power, a car lifted): nothing is learned from it
 FORGIVE_PASSES, FORGIVE = 40, 1.01  # that many clean passes in a row since the last off there: the crash speed x this
@@ -117,6 +118,7 @@ class CornersProfile(TargetLapProfile):
         # the limit never goes under it, whatever an off track seemed to say. Either lane (humans' lane is not tracked).
         self._held: dict[int, float] = {}
         self._doubt: dict[tuple[int, int], int] = {}  # offs under the held speed, per corner and lane
+        self._floor_cut: dict[tuple[int, int], float] = {}  # this session's cut of the humans' floor (never saved)
         self._since_off: dict[tuple[int, int], int] = {}  # clean passes in a row since the last off there
         self._upd: dict[tuple[int, int], float] = {}  # epoch of the last change
         self._gf = 1.0  # global factor of the first laps
@@ -263,7 +265,8 @@ class CornersProfile(TargetLapProfile):
             if ref:
                 f = min(f, CRASH_CAP * self._crash[key] / ref / self._gf)
         held = self._held_v(key)
-        if held:  # ... nor under what a human holds there
+        if held:  # ... nor under what a human holds there (unless this bot really crashed under it, see _crashed)
+            held *= self._floor_cut.get(key, 1.0)
             f = max(f, min(hi, held / self._ref(key) / self._gf))
         self._f[key] = max(F_MIN, min(hi, f))
         self._touch(key)
@@ -291,12 +294,15 @@ class CornersProfile(TargetLapProfile):
             return
         held = self._held_v(key)
         if held and (v is None or v < HELD_MARGIN * held):
-            # slower than what holds there lap after lap: a power cut, a lift, a push... once. Twice at a real speed
-            # in the same corner: this car, on this lane, does not hold what the others did
+            # slower than what humans hold there lap after lap: a power cut, a lift, a push, a car put back... The
+            # humans' speed is never rewritten from it (live 2026-12-21: two such offs per corner had brought every
+            # limit to half the humans' speed, and the bot crawled at throttle 5 through every corner). Only after
+            # FLOOR_CUT_AFTER offs at a plausible speed in the same corner and lane is the floor lowered under it,
+            # for this session only (not saved): this car, on this lane, may not hold what the others did.
             self._doubt[key] = self._doubt.get(key, 0) + 1
-            if v is None or self._doubt[key] < 2 or v < CRASH_PLAUSIBLE * (self._ref(key) or 0.0):
+            if v is None or self._doubt[key] < FLOOR_CUT_AFTER or v < CRASH_PLAUSIBLE * (self._ref(key) or 0.0):
                 return
-            self._held[key[1]] = 0.9 * v * max(self._ref((0, key[1])), self._ref((1, key[1]))) / self._ref(key)
+            self._floor_cut[key] = min(self._floor_cut.get(key, 1.0), 0.9 * v / held)
         ref = self._ref(key)
         if not v or (ref and v < CRASH_PLAUSIBLE * ref):
             return  # far under what the corner holds, or no speed known: not its grip (a power cut, pushed, stalled)

@@ -85,14 +85,17 @@ def test_an_off_at_a_speed_drivers_hold_there_teaches_nothing():
     assert (0, 0) not in p._crash and p._f.get((0, 0), 1.0) == f0 and p._held_v((0, 0)) == held0
     p._crashed((0, 0), 1.3 * ref)  # a real one, well over what holds
     assert p._crash[(0, 0)] == pytest.approx(1.3 * ref) and p._lim((0, 0)) * ref >= held0 - 1e-6
-    q2 = MPCProfile(a_lat=10)  # ... but twice off at a real speed under the held one: this car does not hold it here
+    q2 = MPCProfile(a_lat=10)  # ... off again and again at a real speed under the held one: this car may not hold it
     drive(q2, 1)
     q2.import_learned({"held_at": [[u, round(0.9 * ref, 3)]]})
     h = q2._held_v((0, 0))
-    q2._crashed((0, 0), 0.95 * h)
-    assert (0, 0) not in q2._crash  # once: a power cut, a push
-    q2._crashed((0, 0), 0.95 * h)
-    assert q2._crash[(0, 0)] == pytest.approx(0.95 * h) and q2._held_v((0, 0)) < 0.9 * h and q2._lim((0, 0)) * ref < 0.9 * h
+    for _ in range(3):
+        q2._crashed((0, 0), 0.95 * h)
+    assert (0, 0) not in q2._crash  # a few: power cuts, pushes, a car put back (live 2026-12-21)
+    q2._crashed((0, 0), 0.95 * h)  # the 4th: the floor yields for this session only
+    assert q2._crash[(0, 0)] == pytest.approx(0.95 * h) and q2._lim((0, 0)) * ref < 0.9 * h
+    assert q2._held_v((0, 0)) == h  # the humans' speed itself is never rewritten
+    assert q2.export_learned()["held_at"][0][1] == round(0.9 * ref, 3)  # nor saved lower
     held = p.export_learned()["held_at"]
     assert len(held) == 1 and held[0][1] == round(0.9 * ref, 3) and abs(held[0][0] - u) < 0.01
     q = MPCProfile(a_lat=10, car_data=False)  # the option off: the car's other drivers are not listened to
