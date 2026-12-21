@@ -139,11 +139,15 @@ def test_a_measurement_only_ever_makes_the_pilot_more_careful():
 
 def test_what_was_learnt_keeps_its_speeds_under_the_measured_prior():
     """The learnt corner factors are of the prior they were learnt under (saved with them): under the measured one
-    they give the same speeds, except over the measured ceiling (the grip the car leaves the track at)."""
+    they give the same speeds, except over the measured ceiling (the grip the car leaves the track at). A corner the
+    bot has proven (sure, never crashed at) keeps its limit over it: the car's figure is an aggregate of every corner,
+    weaker evidence than clean passes in this one."""
     p = pilot()
     p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
     p._set_f((0, 0), 1.0)
     p._set_f((0, 1), 1.2)
+    p._set_f((1, 1), 1.2)
+    p._conf[(1, 1)] = 0.97
     doc = p.export_learned()
     assert doc["a_lat"] == 10
     q = pilot()
@@ -153,3 +157,8 @@ def test_what_was_learnt_keeps_its_speeds_under_the_measured_prior():
     grip = lambda r, k: r._a * r._f[k] ** 2  # noqa: E731
     assert grip(q, (0, 0)) == pytest.approx(10.0, rel=1e-3)  # 10 m/s² learnt: the same, under a prior of 8.1
     assert grip(q, (0, 1)) == pytest.approx(1.15 * 9.54, rel=1e-3)  # 14.4 learnt: capped at the Audi's ceiling
+    assert grip(q, (1, 1)) == pytest.approx(14.4, rel=1e-3)  # 14.4 learnt and proven: kept
+    for _ in range(5):
+        q._good((1, 1))  # ... and no higher than what it proved
+        q._good((0, 1))
+    assert grip(q, (1, 1)) == pytest.approx(14.4, rel=1e-3) and grip(q, (0, 1)) == pytest.approx(1.15 * 9.54, rel=1e-3)

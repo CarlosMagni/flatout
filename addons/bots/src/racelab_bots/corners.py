@@ -50,6 +50,7 @@ STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed
 SEED_SHARE = 0.85  # its accelerations are known to 15 %: the grip prior is their low end ...
 SEED_SLACK = 1.15  # ... and the ceiling of the learning their high end
 SEED_MIN_PASSES, SEED_MIN_OFFS = 50, 5  # fewer curve passes: no seed; fewer offs in curves: no crash figure
+PROVEN_CONF = 0.8  # a reloaded corner this sure, never crashed at, keeps its limit over the measured ceiling
 
 
 def grip_seed(sections: dict[str, Any] | None, a_lat: float = 10.0, f_max: float = F_MAX) -> tuple[float, float] | None:
@@ -150,6 +151,9 @@ class CornersProfile(TargetLapProfile):
         self._held: dict[int, float] = {}
         self._doubt: dict[tuple[int, int], int] = {}  # offs under the held speed, per corner and lane
         self._floor_cut: dict[tuple[int, int], float] = {}  # this session's cut of the humans' floor (never saved)
+        # reloaded corners the bot has proven (sure, never crashed at): their factor, which the measured ceiling of
+        # the car does not cut (its aggregate of every corner is weaker evidence than clean passes in this one)
+        self._proven: dict[tuple[int, int], float] = {}
         self._since_off: dict[tuple[int, int], int] = {}  # clean passes in a row since the last off there
         self._upd: dict[tuple[int, int], float] = {}  # epoch of the last change
         self._gf = 1.0  # global factor of the first laps
@@ -265,6 +269,7 @@ class CornersProfile(TargetLapProfile):
             old, self._seed, self._key = self._a, seed, None
             r = math.sqrt(old / self._a)  # limits already learnt this session: the same m/s under the new prior
             self._f = {k: max(F_MIN, min(1.5, f * r)) for k, f in self._f.items()}
+            self._proven = {k: min(1.5, f * r) for k, f in self._proven.items()}
 
     @property
     def _a(self) -> float:
@@ -274,6 +279,10 @@ class CornersProfile(TargetLapProfile):
     def _hi(self) -> float:
         """The highest corner factor: the measured ceiling, else `f_max` (1.5 at most)."""
         return self._seed[1] if self._seed else max(1.0, min(self.f_max, 1.5))
+
+    def _hi_settings(self) -> float:
+        """`f_max`'s ceiling (the settings') as a factor of the prior in use: what the humans' floor is capped at."""
+        return min(1.5, max(1.0, min(self.f_max, 1.5)) * math.sqrt(self.a_lat / self._a))
 
     def _lim(self, key: tuple[int, int]) -> float:
         return self._f.get(key, 1.0) * self._gf
@@ -310,7 +319,8 @@ class CornersProfile(TargetLapProfile):
         self._cc.clear()
 
     def _set_f(self, key: tuple[int, int], f: float) -> None:
-        hi = self._hi()
+        # the ceiling: the measured one (or f_max's), over it only what the bot proved in this corner
+        hi = max(self._hi(), self._proven.get(key, 0.0) if self._seed and key not in self._crash else 0.0)
         if key in self._crash:  # never back up to a crash speed (it is only forgiven slowly, see _good)
             ref = self._ref(key)
             if ref:
@@ -318,7 +328,8 @@ class CornersProfile(TargetLapProfile):
         held = self._held_v(key)
         if held:  # ... nor under what a human holds there (unless this bot really crashed under it, see _crashed)
             held *= self._floor_cut.get(key, 1.0)
-            f = max(f, min(hi, held / self._ref(key) / self._gf))
+            floor = min(self._hi_settings(), held / self._ref(key) / self._gf)  # (not cut by a measured ceiling)
+            f, hi = max(f, floor), max(hi, floor)
         self._f[key] = max(F_MIN, min(hi, f))
         self._touch(key)
 
@@ -450,6 +461,7 @@ class CornersProfile(TargetLapProfile):
                     crash[k] = float(e["crash"])
                 nc[k], upd[k] = int(e.get("n", 0)), float(e.get("t", 0))
             self._f, self._conf, self._crash, self._ncrash, self._upd = f, conf, crash, nc, upd
+            self._proven = {k: x for k, x in f.items() if conf[k] >= PROVEN_CONF and k not in crash}
             self._held = {}
             n, fin = len(self._near), self._geo["finish"]
             for u, v in (d.get("held_at") or []) if self.car_data else []:  # by place: any pilot's corners
