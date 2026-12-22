@@ -17,7 +17,7 @@ It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, 
 | a human car (no throttle known) | speed between fixes: its own lap-time profile along s, rescaled at each fix (and refined by the IMU when there is one) |
 | IMU samples | where the car is, from the curves it takes: a particle filter on (s, v) per car (`locator.py`), each hypothesis moved by the forward accel and weighted by the yaw rate against v·κ(s) (κ from `racelab.bots.profiles.curvature`). It finds a car with no crossing at all, and again after a crash; two possible places = a low `conf` |
 | camera (`POST /camera`) | absolute fix (+ speed, lane) |
-| lane | log-odds votes: the radius of each whole pass of a curve (Σ|a_y| / Σω² over the pass, against the two lanes' radii there, less the car's own offset learnt from a left and a right curve), a narrowing of the map (`merges`: every car ends on one lane), camera lane, a bot's lane request at a changer; the published lane flips only past a hysteresis |
+| lane | each particle of the locator has its lane: in a curve the sideways acceleration over the turn rate squared is the radius driven, and the lane whose radius it is wins; a narrowing of the map (`merges`: every car ends on one lane), camera lane, a bot's lane request at a changer; told only when the odds are clear (`lane_llr_hyst`), else not known |
 | `off` | no IMU sample for `off_silence_s` (a jolt alone is not an off: 5 in 6 are no crash; `impact_hold_s` > 0 brings it back): the node is powered by the rails, so a silent IMU car has no power. It stands where it stopped (it is not driven on by a speed model) until its samples are back; then it is looked for around there, and anywhere |
 
 Time is one clock: every record carries its capture time, source clocks (IMU node, CU `cu_ts`) are learnt automatically, late
@@ -27,8 +27,8 @@ crossings, nothing to set (SPEC.md §5). `POST /camera` accepts an optional `age
 Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 1.5 m (so the bots' minimum of 0.3 is a place known to about a metre), thresholds
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
-`track.positions` never carries `lane: null`: an unsure lane is published as the most likely one, and
-the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
+A car whose lane is not known is published without `lane`: RaceLab then draws it between the lanes and a bot drives the
+tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
 `overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample
 and no fix for `lost_laps` laps is dropped from the positions. A car seen crossing the line while its node was
 silent (worn braids: the node keeps restarting while the car drives) is driven on the speed model through its

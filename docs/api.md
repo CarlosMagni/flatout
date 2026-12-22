@@ -408,11 +408,15 @@ for the simulator therefore reads the same fields on the real track.
 | op | arguments | effect |
 |---|---|---|
 | `track.set` | `geometry: {points, y_axis?, finish?, pit?, changers?, lane_offset?, name?, length_m?}` | declare the shape; returns the normalised shape |
-| `track.positions` | `cars: [{slot, s, lane?, v?, off?, conf?}]` | current positions, at the connector's rate (20-60 Hz) |
+| `track.positions` | `cars: [{slot, s, lane?, v?, off?, conf?, why?}]` | current positions, at the connector's rate (20-60 Hz) |
 | `track.clear` | | remove the shape and the positions |
 
 Conventions:
 
+- `lane` left out: not known. The state then carries `lane_known: false` (and `lane: 0`): the map draws the car between the
+  lanes, the bots drive the tighter of the two.
+- `why`, with `off: true`, when the connector can tell: `"crash"` (it tumbled out of its slot), `"stall"` (it stopped on a
+  dead spot) or `"cut"` (it lost its power or its radio while driving). Any other value is ignored.
 - `points`: closed centre line, in the driving direction, in the connector's
   units (pixels of a top-down image, centimetres…), 8 to 4000 points.
   `y_axis: "down"` for image coordinates. RaceLab maps everything into [0, 1]²,
