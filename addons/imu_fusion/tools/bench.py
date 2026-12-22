@@ -2,7 +2,6 @@
 of violated invariants. Exit code 1 if there is any (2: a figure got worse than in --baseline).
 
     python bench.py ~/.racelab/sessions --track geometry.json --params ~/.racelab/addons/imu_fusion.json
-    python bench.py DIR --track T.json --params P.json --params '{"mounts": {}}'        # no known vertical
     python bench.py DIR --track T.json --params P.json --sheets sheets.json             # {car: calibration sheet}
 
 Each session (or window of it, WINDOWS) goes through a FRESH Hub: nothing learnt before, that is the point. What is
@@ -509,8 +508,6 @@ def main() -> int:
     print("the lanes really driven, from the radii: " + "; ".join(
         f"{names.get(n, n)} radius offset {100 * f['r_off']:+.1f} cm, sideways {100 * f['y_off']:+.1f} cm, {100 * f['clear']:.0f}% of {f['n']} "
         f"passes clear, neighbours agree {a}/{c}" for n, (f, a, c) in lanes.items()), "\n")
-    if getattr(p, "mounts", None):
-        print("the parameters give the vertical of nodes", ", ".join(sorted(p.mounts)), "\n")
     fig, bad = report(res, names, turns)
     obj = {d: E.objective([{r["node"]: r["score"]} for r in res if r["score"] and day(r["rec"]) == d]) for d in sorted({day(r["rec"]) for r in res})}
     print("replay_eval's objective, m: " + ", ".join(f"{d} {o:.3f}" for d, o in obj.items()))

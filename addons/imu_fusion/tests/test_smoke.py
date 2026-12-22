@@ -19,8 +19,10 @@ import urllib.request
 
 import pytest
 
+from imu_fusion import calibrate
 from imu_fusion.hub import Hub
 from imu_fusion.params import Params
+from racelab.garage import GarageStore
 
 from .synth import World, run
 
@@ -87,6 +89,11 @@ def test_racelab_and_the_add_on_follow_a_car_from_its_samples(tmp_path):
     rec = Recorder()
     assert rec.set_map(world.meta) is None
     run(rec, world, T=60.0, fixes=False)  # (the car it builds has a chip that is level, node 1, slot 0)
+    # its calibration sheet is in the garage, as python -m imu_fusion.calibrate --write leaves it. Without one, a car that
+    # never stood still would not be believed (its chip may be tilted)
+    GarageStore(tmp_path / "garage").save({"name": "Smoke", "scale": "1:32"})
+    calibrate.write("Smoke", {"schema": 1, "sensor": {"node": 1, "signs": [1] * 6, "up": [0.0, 0.0, 1.0], "z_offset": 0.0,
+                                                      "date": "2026-12-22"}}, tmp_path / "garage")
     hub_side, port = pty.openpty()
     stop, feeding = threading.Event(), threading.Event()
 
@@ -137,7 +144,7 @@ def test_racelab_and_the_add_on_follow_a_car_from_its_samples(tmp_path):
             cars = call(status)["cars"]
             return cars and cars[0]["locked"] and cars[0]["lane_known"] and cars[0]
         car = wait("the car is found and its lane known", followed, 15.0)
-        assert car["slot"] == 0 and car["inputs"]["imu"]
+        assert car["slot"] == 0 and car["inputs"]["imu"] and call(status)["nodes"][0]["sheet"]
 
         def shown():
             pos = call(f"{base}/api/state")["positions"]

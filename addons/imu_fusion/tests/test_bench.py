@@ -46,11 +46,12 @@ def test_a_session_is_measured_from_a_fresh_start(tmp_path, monkeypatch):
     Path(base + "-events.jsonl").write_text("\n".join(json.dumps(e) for e in rec.events) + "\n")
     level = {1: {"up": np.array([0.0, 0.0, 1.0]), "z": 0.0, "rest": [0.0, 0.0, B.G]}}
     ov = [{"node_slots": {"1": 0}}]
-    (r,) = B.session((base, ov, None, world.meta, level, None))
+    sheets = {"car": {"schema": 1, "sensor": {"node": 1, "signs": [1] * 6, "up": [0.0, 0.0, 1.0], "z_offset": 0.0, "radius_offset": 0.0}}}
+    (r,) = B.session((base, ov, None, world.meta, level, sheets))
     f = B.pool([{**r, "passes": []}])
     assert not r["bad_status"] and f["tilt_off"][0] == 0 and f["used"][0] > 0.8 and f["wrong05"][0] < 0.05
     assert f["entry_med"][1] >= 5 and abs(f["entry_med"][0]) < 0.2
-    # the same chip glued 20 degrees off, which the add-on is not told: seen
+    # the same chip said to be glued 20 degrees off the sheet's vertical: seen
     a = np.array([np.sin(np.radians(20)), 0.0, np.cos(np.radians(20))])
-    (r,) = B.session((base, ov, None, world.meta, {1: {"up": a, "z": 0.0, "rest": list(a * B.G)}}, None))
+    (r,) = B.session((base, ov, None, world.meta, {1: {"up": a, "z": 0.0, "rest": list(a * B.G)}}, sheets))
     assert B.pool([{**r, "passes": []}])["tilt_bad"][0] == 1.0

@@ -47,6 +47,8 @@ class Node:
 
     def __init__(self, node: int) -> None:
         self.node = node
+        self.sheet: dict[str, Any] | None = None  # the car's calibration sheet (its `sensor` part), see use_sheet
+        self.seen_up, self.seen_n = (0.0, 0.0, 0.0), 0  # the vertical seen at rest: checked against the sheet, never used
         self.bias = [0.0, 0.0, 0.0]
         self.up = (0.0, 0.0, 1.0)  # gravity direction in the chip's axes, learnt while the car stands still
         self.rot = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))  # chip -> level car axes
@@ -73,6 +75,31 @@ class Node:
         self.shake, self._shake, self._shake_s, self._a1, self._a2 = 9.9, 0.0, 0.0, None, None
         self._f: dict[str, AdaptiveLowPass] = {}
         self._f_key: tuple | None = None
+
+    def use_sheet(self, sheet: dict[str, Any] | None) -> None:
+        """What was measured of this chip once for all: its vertical and z offset (None: learnt as it stands)."""
+        if sheet == self.sheet:
+            return
+        self.sheet, self.seen_up, self.seen_n = sheet, (0.0, 0.0, 0.0), 0
+        self.up, self.zoff = (0.0, 0.0, 1.0), 0.0
+        if sheet:
+            self.zoff = float(sheet.get("z_offset") or 0.0)
+            self.up = tuple(sheet["up"])
+        self.rot = _rotation_to_z(self.up)
+
+    @property
+    def level_known(self) -> bool:
+        """Its vertical is known: by the sheet, or learnt since it stood once. Before that a tilted chip reads a part
+        of gravity as acceleration."""
+        return self.sheet is not None or self.up != (0.0, 0.0, 1.0)
+
+    @property
+    def off_sheet_deg(self) -> float | None:
+        """How far the vertical seen at rest is from the sheet's (degrees), once the car stood 3 s in all."""
+        if not self.sheet or self.seen_n < 300:
+            return None
+        n = math.sqrt(sum(x * x for x in self.seen_up)) or 1.0
+        return math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(self.seen_up, self.up)) / n))))
 
     def filters(self, p: Params) -> dict[str, AdaptiveLowPass]:
         """This car's low-passes (yaw rate, accel x / y / z), rebuilt when their parameters change."""
@@ -118,7 +145,7 @@ class Node:
         self.rx.append(s.rx)
         while self.rx and s.rx - self.rx[0] > 1.0:
             self.rx.popleft()
-        sg = p.signs(s.node)
+        sg = self.sheet["signs"] if self.sheet else p.signs(s.node)
         a = tuple(sg[i] * s.a[i] / p.accel_lsb * G for i in range(3))
         graw = [sg[3 + i] * s.g[i] / p.gyro_lsb * math.pi / 180 for i in range(3)]
         self.gyro = graw
@@ -126,7 +153,7 @@ class Node:
                  and self.shake < p.still_vib_ms2)
         self.quiet_t = self.quiet_t + dt if quiet and dt < 0.1 else 0.0  # (a hole is not time spent standing)
         h2 = a[0] ** 2 + a[1] ** 2
-        if self.quiet_t >= p.still_min_s and h2 < G * G and (
+        if not self.sheet and self.quiet_t >= p.still_min_s and h2 < G * G and (
                 self.zoff or abs(math.sqrt(h2 + (a[2] - self.zoff) ** 2) - G) > p.still_accel_ms2):
             target = a[2] - math.sqrt(G * G - h2)  # only learnt when 1 g is out of reach: a chip near 1 g keeps 0
             self.zoff += (target - self.zoff) * (1.0 if not self.zoff else min(1.0, dt / p.bias_tau_s))
@@ -141,6 +168,11 @@ class Node:
         if self.still:
             k = min(1.0, dt / p.bias_tau_s)
             self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
+            if self.sheet:  # known: only looked at (a chip that came unstuck shows)
+                self.seen_n += 1
+                w = 1.0 / min(self.seen_n, 3000)
+                self.seen_up = tuple(u + (x - u) * w for u, x in zip(self.seen_up, a))
+        if self.still and not self.sheet:
             first = self.up == (0.0, 0.0, 1.0)
             tilt = math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, self.up)) / math.sqrt(sum(x * x for x in a))))))
             if first or tilt < LEVEL_JUMP_DEG or self.still_t > LEVEL_JUMP_S:  # (else: held, or lying, after an off)
@@ -172,7 +204,8 @@ class Node:
                 "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
                 "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias],
                 "tilt_deg": round(math.degrees(math.acos(max(-1.0, min(1.0, self.up[2])))), 1),
-                "still": self.still, **self._vib()}
+                "still": self.still, "sheet": bool(self.sheet), "off_sheet_deg": None if self.off_sheet_deg is None else round(self.off_sheet_deg, 1),
+                **self._vib()}
 
     def _vib(self) -> dict:
         """How much this car shakes (RMS of the fast noise in its yaw rate and accelerations) and the cut-offs it got."""
@@ -331,19 +364,20 @@ class ImuSource(_Base):
         node = self.nodes.get(raw.node)
         if node is None:
             node = self.nodes[raw.node] = Node(raw.node)
-            if str(raw.node) in p.mounts:
-                node.level(tuple(p.mounts[str(raw.node)]), 1.0)
-        slot = p.node_slots.get(str(raw.node))
+            node.use_sheet(hub.sheet_of(raw.node))
+        slot = hub.slot_of(raw.node)
         thr = hub.throttle.get(slot) if slot is not None else None
         t, a, g = node.convert(raw, p, None if thr is None else thr == 0)
         hub.physics.sample(raw.node, raw, t, a, g, slot, node.up)  # the car's physics (physics.py)
         if slot is None or node.straddle:
             return
         emit, n = hub.emit, self.name
+        if (car := hub.car(slot)) is not None:
+            car.level_known = node.level_known
         f, dt = node.filters(p), node.dt
         if node.gap > 0.1:
             emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))
-        yaw, ax, ay, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
+        yaw, ax, _, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
         # a crash is a jolt: the high-passed acceleration (gravity and the car's own moves removed) far above
         # both a floor and this car's usual vibration
         jolt = math.sqrt(sum(f[k].r ** 2 for k in ("ax", "ay", "az")))
@@ -352,8 +386,7 @@ class ImuSource(_Base):
         # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
         emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx, (t, a[0])))
         emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx,
-                         (t, math.hypot(g[0], g[1]))))
-        emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
+                         (t, math.hypot(g[0], g[1]), a[1])))
 
     def health(self) -> dict[str, Any]:
         now = time.monotonic()

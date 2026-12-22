@@ -59,7 +59,8 @@ def test_a_recording_is_replayed_and_scored_against_the_crossings_and_the_gyro_h
     assert R.load(base, str(tmp_path / "cache"))["ev"] == rec["ev"]  # the cache gives the same
     assert rec["track"] and sum(1 for e in rec["ev"] if e[2] == "cross") == len(rec_hub.events)
     params = {"fix_jitter_s": 0.003, "fix_sigma_m": 0.02}
-    sc = R.evaluate([rec], None, params)
+    level = {"node": 1, "signs": [1] * 6, "up": [0.0, 0.0, 1.0]}  # it never stands: its sheet says how its chip sits
+    sc = R.evaluate([rec], None, params, sheets={"car": {"schema": 1, "sensor": level}})
     tru = next(iter(rec["_truth"].values()))[0]
     kinds = [k for _, k in tru["cross"]]
     assert kinds.count("good") >= 8 and "odd" in kinds  # the lap with the hole is not a trusted one

@@ -514,7 +514,8 @@ def table(summ: dict, names: dict[int, str] | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- run
-def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None) -> list[dict]:
+def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None,
+             sheets: dict | None = None) -> list[dict]:
     """Replay and score each recording with the code's defaults + `base_params` + `overrides`."""
     out = []
     for rec in recs:
@@ -524,7 +525,7 @@ def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_pa
         tru = rec.setdefault("_truth", {}).get(json.dumps(p.node_slots, sort_keys=True))
         if tru is None:
             tru = rec["_truth"][json.dumps(p.node_slots, sort_keys=True)] = truth(rec, tm, p.node_slots)
-        out.append(score(replay(rec, p, rec["track"] or geo), tru, tm.L))
+        out.append(score(replay(rec, p, rec["track"] or geo, (lambda hub: hub.use_sheets(sheets)) if sheets else None), tru, tm.L))
     return out
 
 

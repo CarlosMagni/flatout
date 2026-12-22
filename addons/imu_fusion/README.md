@@ -99,8 +99,8 @@ cd tools && python bench.py ~/.racelab/sessions --track TRACK.json --params ~/.r
 python bench.py ~/.racelab/sessions --track TRACK.json --params ... --baseline before.json     # after the change
 ```
 
-`--sheets FILE` gives each car its calibration sheet, `--params '{"mounts": {}}'` takes the known verticals away, `--only
-20261222` keeps one day, `IMU_FUSION_SRC=DIR` tests another copy of the sources. The limits are what the bots need, not what the
+`--sheets FILE` gives each car its calibration sheet (without it: what a car nobody calibrated gets), `--only 20261222` keeps
+one day, `IMU_FUSION_SRC=DIR` tests another copy of the sources. The limits are what the bots need, not what the
 code reaches: those it misses are listed with their cause (`KNOWN` in the file), never loosened; until they are fixed, judge a
 change with `--baseline`.
 

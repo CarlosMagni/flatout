@@ -25,9 +25,9 @@ import replay_eval as R
 
 # name: (low, high); a value moves by a log-normal factor, clipped to its bounds
 SPACE = {
-    "pf_accel_sigma": (0.3, 6.0), "ax_gain": (0.05, 1.5), "pf_model_tau_s": (0.1, 20.0),
+    "pf_accel_sigma": (0.1, 2.0), "ax_gain": (0.5, 1.5), "tow_m": (0.06, 0.16),
     "pf_yaw_sigma": (0.03, 0.6), "pf_yaw_rel": (0.05, 0.6), "pf_outlier": (0.001, 0.3), "pf_tau_s": (0.02, 0.4),
-    "kappa_smooth_m": (0.05, 0.6), "putback_sigma_m": (0.3, 6.0), "putback_any": (0.02, 0.95),
+    "pf_ay_sigma": (0.5, 5.0), "pf_ay_rel": (0.05, 0.6), "putback_sigma_m": (0.3, 6.0), "putback_any": (0.02, 0.95),
     "pf_lost_fit": (0.005, 0.5), "pf_lost_share": (0.005, 1.0), "pf_lost_s": (0.04, 1.0), "coast_decel": (1.0, 12.0),
     "conf_sigma_lo_m": (0.2, 3.0), "yaw_fc_max": (6.0, 30.0), "acc_fc_max": (3.0, 30.0), "v_max": (3.5, 7.0),
     "off_silence_s": (0.3, 2.5), "profile_imu_alpha": (0.002, 0.2), "profile_alpha": (0.1, 1.0),

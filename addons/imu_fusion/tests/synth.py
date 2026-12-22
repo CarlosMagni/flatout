@@ -15,6 +15,7 @@ from racelab.track import normalize_geometry
 from imu_fusion.hub import G, Hub
 from imu_fusion.params import Params
 from imu_fusion.sources import RawSample
+from imu_fusion.trackmap import towed
 
 DT = 0.01
 
@@ -34,6 +35,11 @@ class World:
         head = np.unwrap(np.arctan2(np.roll(ys, -w) - np.roll(ys, w), np.roll(xs, -w) - np.roll(xs, w)))
         k = np.gradient(head, ds)
         self.kappa = np.convolve(np.r_[k[-40:], k, k[:40]], np.ones(81) / 81, mode="valid")[: n]
+
+        self.body = []  # what the sensor of a car on each slot reads, per sample: (yaw rate / v, sideways acceleration / v²)
+        for lane in (0, 1):
+            k1 = np.array([self.kap(lane, (i + 0.5) / n) for i in range(n)])
+            self.body.append(towed(k1, ds * (1 - (1 if lane == 0 else -1) * self.track.lane_offset * self.kappa), Params().tow_m))
 
     def kap(self, lane: int, u: float) -> float:
         k = float(self.kappa[int(u * self.track.n) % self.track.n])
@@ -84,11 +90,11 @@ def run(hub: Hub, world: World, slot: int = 0, lane: int = 0, T: float = 40.0, s
         crossed = car.step(DT, thr)
         t = round(t + DT, 6)
         u = track.fraction(car.lane, car.s)
-        k = world.kap(car.lane, u - 0.10 / L)  # the body, and its sensor, are towed: they turn after the guide (at u)
+        yk, ak = (float(b[int(u * track.n) % track.n]) for b in world.body[car.lane])  # the body, and its sensor, are towed
         v = car.v
         if imu(t):
-            a = (nrng.normal(0, 0.2) + (v - v_prev) / DT, v * v * k + nrng.normal(0, 0.3), G + nrng.normal(0, 0.2))
-            g = (nrng.normal(0, 0.01), nrng.normal(0, 0.01), v * k + bias + nrng.normal(0, 0.02))
+            a = (nrng.normal(0, 0.2) + (v - v_prev) / DT, v * v * ak + nrng.normal(0, 0.3), G + nrng.normal(0, 0.2))
+            g = (nrng.normal(0, 0.01), nrng.normal(0, 0.01), v * yk + bias + nrng.normal(0, 0.02))
             hub.ingest(raw_sample(slot + 1, seq, t, a, g, t + rng.uniform(0, 0.004), p))
         seq += 1  # the node numbers every sample it takes, heard or not (a counter that restarts = a node that rebooted)
         v_prev = v

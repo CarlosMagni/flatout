@@ -37,14 +37,13 @@ class Car:
         self.P = np.diag([tm.L ** 2, 1.0, 0.05 ** 2])
         self.t: float | None = None
         self.locked = False  # a first fix tells where the car is
+        self.level_known = True  # False: its chip's vertical is not known yet, its speed not to be believed (inputs.Node)
         # what the speed gained since the start, from the accelerometer's own samples: [(t, m/s)], ~0.6 s. The filtered
         # acceleration is 0.02 to 0.11 s late: the speed made of it was too, and a bot braked late, then too long
         self._dv: deque[tuple[float, float]] = deque(maxlen=64)
-        self._roll: deque[tuple[float, float]] = deque(maxlen=64)  # (t, roll / pitch rate): did it tumble? (see why_off)
+        self._roll: deque[tuple[float, float, float]] = deque(maxlen=64)  # (t, roll / pitch rate, a_y): see why_off, _ay
         self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
-        self.cost: list[float] | None = None
-        self.curve_t = 0.0
         self.throttle: int | None = None  # bot: throttle RaceLab applies; None = a human drives it
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
@@ -54,14 +53,7 @@ class Car:
         self.imu_t = self.abs_t = None  # last IMU record; last absolute fix (pos / sector)
         self.seen: dict[str, float] = {}  # source name -> time of its last record
         self.fixes = self.imu_n = 0
-        self._imu_dt, self._g = 0.0, None
-        # the last yaw rates and lateral accelerations (time, value): the lane vote reads both at the same instant
-        self._gh: deque = deque(maxlen=16)
         self._v_heard = 0.0
-        self._ah: deque = deque(maxlen=16)
-        self._pass = [0.0, 0.0, 0, 0, 0.0]  # the curve being passed: sum |a_y|, sum w², samples, lefts - rights, its curvature
-        self._r_seen: dict[bool, float] = {}  # the last radius measured in a left (True) / right curve
-        self.r_off: float | None = None  # this car's radius offset (m): its sensor is not on the guide
         self.shake = 1.0  # the acceleration's fast noise (m/s²): under still_vib_ms2 the car is not moving
         # in its rhythm: the lap before this one was driven through with no crash, no put-back, the locator never lost.
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
@@ -94,19 +86,27 @@ class Car:
         return 1.0 / (1.0 + math.exp(-z))
 
     def _vote(self, lane: int, llr: float) -> None:
+        """Something else than the car's own sensor says its lane: the camera, the CU, the track (no IMU: a merge, a
+        changer). A car with an IMU has its lane in its locator."""
+        if self.loc is not None and not self.replaying:
+            self.loc.seen_on(lane, llr)
+            llr = abs(self._lane_llr()) if (self._lane_llr() > 0) == (lane == 1) else -abs(self._lane_llr())
         m = self.p.lane_llr_max
         self.llr = max(-m, min(m, llr if lane == 1 else -llr))
 
-    def _kap(self) -> tuple[float, float]:
-        return self.tm.kap(self.lane if self.lane_known else None, self.x[0])
+    def _lane_llr(self) -> float:
+        q = min(0.9999, max(0.0001, self.loc.p_lane1))
+        return math.log(q / (1.0 - q))
 
     def ratio(self) -> float:
         return self.tm.ratio(self.lane if self.lane_known else None, self.x[0])
 
     def _changer_pass(self, i: int, t: float) -> None:
         """The car went by changer i: a pending lane request (a bot) flips it as the map allows."""
-        self.cost, self.curve_t = None, 0.0
         armed = self.armed_t is not None and t - self.armed_t < self.p.lane_armed_hold_s
+        if self.loc is not None:  # its particles change lane themselves, the last ones a little later than the car
+            self.armed_t = t + 0.5 - self.p.lane_armed_hold_s if armed else None
+            return
         self.armed_t = None
         if not armed:
             return
@@ -184,7 +184,7 @@ class Car:
         for i, (c, _) in enumerate(self.tm.changers):
             if (c - s0) % L <= (self.x[0] - s0) % L < L / 2 and (c - s0) % L > 0:
                 self._changer_pass(i, t)
-        for c, _a, b in self.tm.merges:  # a narrowing: whatever lane it was on, it is on that one now
+        for c, _a, b in self.tm.merges if self.loc is None else ():  # a narrowing: whatever lane it was on, it is on that one now
             if (c - s0) % L <= (self.x[0] - s0) % L < L / 2 and (c - s0) % L > 0:
                 self._vote(b, p.lane_vote_merge)
 
@@ -210,17 +210,17 @@ class Car:
         return gated
 
     # ------------------------------------------------------------------ history: late measurements
-    _SNAP = ("t", "locked", "llr", "lane_pub", "curve_t", "armed_t", "ax", "off_impact", "off_t", "imu_t", "abs_t", "_imu_dt", "_g",
-             "fixes", "imu_n", "_bot", "lap_s", "blind", "silent_t", "rhythm", "_jumps", "r_off")
+    _SNAP = ("t", "locked", "llr", "lane_pub", "armed_t", "ax", "off_impact", "off_t", "imu_t", "abs_t", 
+             "fixes", "imu_n", "_bot", "lap_s", "blind", "silent_t", "rhythm", "_jumps")
 
     def _snapshot(self):
         mo, pr = self.motor, self.profile
-        return (self.x.copy(), self.P.copy(), None if self.cost is None else list(self.cost),
+        return (self.x.copy(), self.P.copy(),
                 {a: getattr(self, a) for a in self._SNAP}, (mo.g, mo.v, mo.d, mo.last), (list(pr.v), pr.last))
 
     def _restore(self, s) -> None:
-        x, P, cost, attrs, mo, pr = s
-        self.x, self.P, self.cost = x.copy(), P.copy(), None if cost is None else list(cost)
+        x, P, attrs, mo, pr = s
+        self.x, self.P = x.copy(), P.copy()
         for a, v in attrs.items():
             setattr(self, a, v)
         self.motor.g, self.motor.v, self.motor.d, self.motor.last = mo
@@ -260,10 +260,10 @@ class Car:
             return self._do(m.t, ("m", m))
         t_now, hist = self.t, list(self.hist)
         i = next((k for k, h in enumerate(hist) if h[0] > m.t), None)
-        if i is not None and m.t >= hist[0][1][3]["t"] - 1e-6:  # inside the history: exact replay
+        if i is not None and m.t >= hist[0][1][2]["t"] - 1e-6:  # inside the history: exact replay
             m2, saved, base = m, hist[i:], i
-        elif hist and m.t < hist[0][1][3]["t"]:  # older than the oldest kept state
-            m2, saved, base = self._inflate(m, hist[0][1][3]["t"] - m.t, hist[0][1]), hist, 0
+        elif hist and m.t < hist[0][1][2]["t"]:  # older than the oldest kept state
+            m2, saved, base = self._inflate(m, hist[0][1][2]["t"] - m.t, hist[0][1]), hist, 0
         else:  # nothing newer than it was recorded: apply at the current state, a little late
             m2, saved, base = self._inflate(m, t_now - m.t, self._snapshot()), [], None
         self.replays += 1
@@ -298,9 +298,9 @@ class Car:
         return dataclasses.replace(m, t=m.t + age, sigma=m.sigma * (1 + age / self.p.late_tau_s))
 
     # ------------------------------------------------------------------ measurements
-    LOCATOR = {"accel", "yaw", "ay", "restart"}  # the IMU's records, once the car has a locator
-    GATED = {"pos", "yaw", "ay"}  # outliers of these are down-weighted (see _update)
-    LEARNED = {"pos", "speed", "yaw", "ay"}  # kinds whose source accuracy is learnt (the CU's crossings are the reference)
+    LOCATOR = {"accel", "yaw", "restart"}  # the IMU's records, once the car has a locator
+    GATED = {"pos"}  # outliers of these are down-weighted (see _update)
+    LEARNED = {"pos", "speed"}  # kinds whose source accuracy is learnt (the CU's crossings are the reference)
 
     def factor(self, source: str, kind: str) -> float:
         p = self.p
@@ -331,7 +331,7 @@ class Car:
         elif k == "dspeed":
             self.x[1] = max(self.x[1] + m.value, 0.0)
         elif k == "accel":
-            prev, self.imu_t, self._coast = self.imu_t, m.t, None
+            self.imu_t, self._coast = m.t, None
             self.imu_n += 1
             self.shake = m.sigma if m.source != "model" else 1.0
             if m.raw is not None and not self.replaying:
@@ -339,7 +339,6 @@ class Car:
                 if m.raw[0] > t0 or not self._dv:
                     a = max(-RAW_MAX, min(RAW_MAX, m.raw[1])) * p.ax_gain
                     self._dv.append((m.raw[0], v0 + a * min(m.raw[0] - t0, 0.05)))
-            self._imu_dt = min(0.1, m.t - prev) if prev is not None and m.t > prev else 0.0
             if self.loc is None and not self.replaying:
                 seed = self.slot + 1000 * int(p.pf_seed)
                 self.loc = (Locator(self.tm, p, seed, float(self.x[0]), math.sqrt(self.P[0, 0]), float(self.x[1]))
@@ -354,23 +353,19 @@ class Car:
                 self.loc.gap(m.value, m.sigma > 0, self._v_ref())
                 self._located(m.t)
         elif k == "yaw" and self.loc is not None:
-            self._g = m.value
             if m.raw is not None and not self.replaying:
                 self._roll.append(m.raw)
-            if not self.replaying:
-                self._gh.append((m.t, m.value))
-            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t), self._v_ref(),
-                                                        still=self.shake < p.still_vib_ms2):
+            if self.throttle is not None:
+                self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
+            else:
+                self.loc.asked = None
+            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t),
+                                                        still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
                     self._lock(self.loc.mean_s, self.loc.sigma_s, m.t)  # found from the curves alone, before any crossing
                     self.t = m.t
             self._located(m.t)
-        elif k == "ay" and self.loc is not None:
-            if not self.replaying:
-                self._ah.append((m.t, m.value))
-            if self.located and self._gh:
-                t = min(m.t, self._gh[-1][0])  # the two filters have different delays: the older of the two times
-                self._pass_vote(self._at(self._gh, t) - self.x[2], self._at(self._ah, t))
+            if self.located:
                 self.profile.learn(self.x[0], self.x[1])
         elif not self.locked and k != "pos":
             pass
@@ -388,19 +383,6 @@ class Car:
         elif k == "speed":
             self.advance(m.t)
             self._update(name, m.value - self.x[1], [0, 1, 0], m.sigma ** 2)
-        elif k == "yaw":
-            kap, dk = self._kap()
-            v, rel = self.x[1], p.kappa_rel_err
-            self._g = m.value
-            return self._update(name, m.value - (v * kap + self.x[2]), [v * dk, kap, 1.0], m.sigma ** 2 + (rel * m.value) ** 2, gate)
-        elif k == "ay":
-            kap, dk = self._kap()
-            v, rel = self.x[1], p.kappa_rel_err
-            gated = self._update(name, m.value - v * v * kap, [v * v * dk, 2 * v * kap, 0.0], m.sigma ** 2 + (rel * m.value) ** 2, gate)
-            if self._g is not None:
-                self._radius_vote(self._imu_dt, self._g - self.x[2], m.value)
-            self.profile.learn(self.x[0], self.x[1])
-            return gated
         return False
 
     def _gained(self, t0: float, t1: float) -> float:
@@ -416,25 +398,15 @@ class Car:
             return 0.0
         return self._gained(t0, t1) / (t1 - t0) / (self.p.ax_gain or 1.0)  # (the locator applies ax_gain itself)
 
-    @staticmethod
-    def _at(h: deque, t: float) -> float:
-        """The value of a short (time, value) history at time t. The yaw rate and the lateral acceleration go through
-        filters of different delays, and a_y / w² only is a radius when both are of the same instant (a curve lasts
-        half a second)."""
-        prev = None
-        for cur in reversed(h):
-            if cur[0] <= t:
-                if prev is None or prev[0] <= cur[0]:
-                    return cur[1]
-                return cur[1] + (prev[1] - cur[1]) * (t - cur[0]) / (prev[0] - cur[0])
-            prev = cur
-        return h[0][1]
+    def _ay(self, t: float) -> float | None:
+        """The sideways acceleration around `t`, from the samples themselves: a low-pass would be late, and a_y / w²
+        only is a radius when both are of the same instant."""
+        v = [x[2] for x in self._roll if abs(x[0] - t) <= 0.031]
+        return sum(v) / len(v) if v else None
 
-    def _v_ref(self):
-        """The speed model's speed for the locator: the motor model's for a bot, the lap profile (per bin) for a human."""
-        if self.throttle is not None:
-            return (self.motor.v if self._bot else None) if self.p.pf_bot_model else None
-        return np.asarray(self.profile.v) if self.rhythm else None
+    def _v_ref(self) -> np.ndarray | None:
+        """For the locator, over a hole in the samples: how fast this driver goes there (a bot's laps are not his)."""
+        return np.asarray(self.profile.v) if self.rhythm and self.throttle is None else None
 
     @property
     def located(self) -> bool:
@@ -450,7 +422,8 @@ class Car:
             return
         ahead = max(0.0, min(0.1, (self.t or t) - lo.t)) if lo.t is not None else 0.0  # the car's clock may be a few ms on
         v = max(0.0, lo.mean_v + (self._gained(lo.t, lo.t + ahead) if lo.t is not None else 0.0))
-        self.x[0], self.x[1] = (lo.mean_s + (lo.mean_v + v) / 2 * ahead) % self.tm.L, v
+        self.x[0], self.x[1] = (lo.mean_s + lo.mean_vs * ahead) % self.tm.L, v
+        self.llr = max(-self.p.lane_llr_max, min(self.p.lane_llr_max, self._lane_llr()))
         b = self.P[2, 2]
         self.P = np.diag([max(lo.sigma_s, 1e-3) ** 2, max(lo.sigma_v, 1e-2) ** 2, b])
 
@@ -458,7 +431,7 @@ class Car:
         """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand went
         through the turns that tell one place from another (Locator.turns_left)."""
         c = self.p.conf(math.sqrt(self.P[0, 0]))
-        return min(c, PUT_BACK_CONF) if self.loc is not None and self.loc.turns_left else c
+        return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
 
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not
@@ -522,47 +495,6 @@ class Car:
         self.abs_t, self.fixes = tc, self.fixes + 1
         return gated
 
-    def _pass_vote(self, w: float, ay: float) -> None:
-        """The lane from one whole pass of a curve: sum |a_y| / sum w² is the radius driven (sample by sample the
-        ratio is far too noisy for the 5 cm between the lanes' lines). Voted when the pass ends."""
-        p, a = self.p, self._pass
-        if abs(w) >= p.lane_pass_omega:
-            k = self.tm.kap(None, self.x[0])[0]  # the tightest the map shows along the pass: its curve, not its edges
-            a[0], a[1], a[2], a[3] = a[0] + abs(ay), a[1] + w * w, a[2] + 1, a[3] + (1 if w > 0 else -1)
-            a[4] = k if abs(k) > abs(a[4]) else a[4]
-            return
-        self._pass = [0.0, 0.0, 0, 0, 0.0]
-        if a[2] < p.lane_pass_min or abs(a[3]) < 0.9 * a[2]:
-            return
-        left, r, kap = a[3] > 0, a[0] / a[1], a[4]
-        if abs(kap) < 1.0 or (kap > 0) != left or self.tm.off <= 0:
-            return  # the map has no such curve where the car is believed to be: not the moment to judge a lane
-        rc = 1.0 / abs(kap)
-        self._r_seen[left] = r - rc
-        if len(self._r_seen) == 2:  # inner + outer average to the centre line: what is left is the car's own offset
-            off = (self._r_seen[True] + self._r_seen[False]) / 2
-            # by small steps: the two passes may have been on different lanes (a changer between them)
-            self.r_off = max(-0.06, min(0.06, (self.r_off or 0.0) + 0.2 * (off - (self.r_off or 0.0))))
-        d = (r - rc - (self.r_off or 0.0)) / self.tm.off  # +1 = the outer lane's line, -1 = the inner one's
-        ev = max(-1.5, min(1.5, d)) * (1 if left else -1)  # outer on a left curve = the right lane = lane 1
-        m = p.lane_llr_max
-        self.llr = max(-m, min(m, p.lane_pass_keep * self.llr + p.lane_vote_pass * ev))
-
-    def _radius_vote(self, dt: float, w: float, ay: float) -> None:
-        """a_y / w^2 = the radius of the line the car is on: compare with each lane's radius."""
-        p, s = self.p, self.x[0]
-        if dt <= 0 or abs(self.tm.kap(None, s)[0]) < p.lane_min_kappa or abs(w) < p.lane_min_omega:
-            return
-        ks = [self.tm.kap(l, s)[0] for l in (0, 1)]
-        c = [((ay - w * w / k) / (abs(ay) + 1.0)) ** 2 for k in ks]
-        a = min(1.0, dt / p.lane_tau_s)
-        self.cost = c if self.cost is None else [(1 - a) * o + a * n for o, n in zip(self.cost, c)]
-        self.curve_t += dt
-        if self.curve_t >= p.lane_min_curve_s:
-            ev = max(-2.0, min(2.0, math.log((self.cost[0] + 1e-3) / (self.cost[1] + 1e-3)))) / 2.0
-            m = p.lane_llr_max
-            self.llr = max(-m, min(m, self.llr + ev * p.lane_vote_rate * dt))  # > 0: lane 1 fits better
-
     # ------------------------------------------------------------------ output
     def imu_active(self, now: float) -> bool:
         return self.imu_t is not None and now - self.imu_t < self.p.imu_active_s
@@ -581,7 +513,7 @@ class Car:
         "stall": it stood, or crawled, dead calm (0.7 m/s, 6 times in 10 on a switch piece's dead spot);
         "cut": it drove normally: its power, or its node's, went (a braid, a joint, a node stuck at its start)."""
         t1 = self.imu_t if self.imu_t is not None else 0.0
-        roll = max((r for t, r in self._roll if t1 - 0.5 <= t), default=0.0)
+        roll = max((x[1] for x in self._roll if t1 - 0.5 <= x[0]), default=0.0)
         if roll > CRASH_ROLL:
             return "crash"
         return "stall" if roll < STALL_ROLL and self._v_heard < STALL_V else "cut"
