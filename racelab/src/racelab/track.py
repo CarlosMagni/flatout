@@ -124,6 +124,9 @@ def normalize_geometry(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+OFF_WHY = ("crash", "stall", "cut")  # why a car is off, when its connector can tell
+
+
 def normalize_positions(cars: Any) -> list[dict[str, Any]]:
     if not isinstance(cars, list) or len(cars) > 8:
         raise TrackError("cars: list of at most 8 cars")
@@ -151,6 +154,8 @@ def normalize_positions(cars: Any) -> list[dict[str, Any]]:
             if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
                 raise TrackError("conf: confidence between 0 and 1")
             car["conf"] = round(float(conf), 3)
+        if c.get("why") in OFF_WHY:
+            car["why"] = c["why"]
         out.append(car)
     return out
 

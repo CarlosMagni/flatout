@@ -798,7 +798,7 @@ class MPCProfile(CornersProfile):
                     seg = np.where(new, r, np.maximum(seg, r))
                     overc += np.maximum(r - 1.0, 0.0)
                     if sw is not None:
-                        under += np.where(sw[j], np.maximum(self.switch_speed - v, 0.0), 0.0)
+                        under += np.where(sw[j], np.maximum(self.switch_speed + self._sw_more - v, 0.0), 0.0)
                     prev = c
                     for k, z in enumerate(zones):
                         inz = ((s % length) - z[0]) % length <= z[1]

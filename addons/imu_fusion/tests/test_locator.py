@@ -354,3 +354,21 @@ def test_the_speed_published_is_the_speed_now_not_the_filters(world):
     for i in range(1, 13):  # it brakes at 5 m/s² for 0.12 s
         hub.ingest(raw_sample(1, 600 + i, t + i * 0.01, (-5.0, 0.0, 9.81), (0, 0, yaw), t + i * 0.01, p))
     assert v - car.position(t + 0.12)["v"] > 0.5  # 0.6 m/s, seen as it happens (0.38 when the filter's delay was left in)
+
+
+def test_a_car_that_went_silent_says_why(world):
+    """Out of its slot, standing on a dead spot or its power gone: a silence alone does not tell, its last half second
+    does (live 2026-12-22: a stall taught the bot a corner's limit, and crashes read slow taught nothing)."""
+    def last(roll, v, seed=3):
+        hub = hub_for(world)
+        run(hub, world, T=6.0, seed=seed)
+        car, p = hub.cars[0], hub.p
+        t = car.imu_t + hub.nodes[1].filters(p)["ax"].delay
+        for i in range(1, 6):
+            hub.ingest(raw_sample(1, 600 + i, t + i * 0.01, (0, 0, 9.81), (roll, 0, 0), t + i * 0.01, p))
+        car._v_heard = v
+        pos = car.position(t + p.off_silence_s + 0.2)
+        assert pos["off"] and "why" not in car.position(t + 0.1)
+        return pos["why"]
+
+    assert last(4.0, 2.2) == "crash" and last(0.0, 0.2) == "stall" and last(0.9, 2.5) == "cut"

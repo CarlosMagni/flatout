@@ -45,6 +45,7 @@ ARM_S = 10.0  # a lane change request that no changer answers is forgotten after
 SWITCH_HALF_M = 0.25  # a switch piece (narrowing, pit entry / exit) reaches this far around its point ...
 CHANGER_M = 0.75  # ... and a lane changer this far after it: its point is the sensor, at the start of a piece of 0.69 m,
 # the rails cross behind it. A car that stops there has no power, or shorts the track (live 2026-12-22)
+SWITCH_MORE = 0.5  # m/s: the most that stalls on switches add to `switch_speed`
 STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed` is a stall on its dead spot, not a crash
 # the car's measured physics (garage section "physics", the IMU add-on's schema 1), see grip_seed
 SEED_SHARE = 0.85  # its accelerations are known to 15 %: the grip prior is their low end ...
@@ -204,7 +205,8 @@ class CornersProfile(TargetLapProfile):
         self._pt: tuple[float, float] | None = None
         self.why: str | None = None  # the pilot cannot go on by itself: a dictionary key for the UI (snapshot `brain.pilot_why`)
         self._seen: list[tuple[float, float, int | None, bool]] = []  # (time, speed, last corner, lost) of the last 3 s
-        self._place_lost = False
+        self._place_lost, self._off_why = False, None
+        self._sw_more = 0.0  # m/s over `switch_speed`, learnt from the switches it stalled on
         self._at: tuple[int, int] | None = None  # (lane, track sample) of the last position driven on
         self._pos_conf: float | None = None
 
@@ -355,13 +357,16 @@ class CornersProfile(TargetLapProfile):
         self._conf[key] = max(0.0, self._conf.get(key, CONF0) - CONF_DRIFT)
         self._touch(key)
 
-    def _crashed(self, key: tuple[int, int], v: float | None) -> None:
+    def _crashed(self, key: tuple[int, int], v: float | None, sure: bool = False) -> None:
         """Off track at `v` m/s: record it, limit under it, confidence down a lot (it regrows pass after pass).
-        Not when another car had just hit us: that was not the corner's doing."""
+        Not when another car had just hit us: that was not the corner's doing. `sure`: the car's sensor felt it leave
+        its slot. It then counts whatever its speed was read at: at a doubtful one, for about the limit it drove at."""
         if self._hit_flag:
             return
+        if sure and self._ref(key):
+            v = max(v or 0.0, 0.95 * self._lim(key) * self._ref(key))
         held = self._held_v(key)
-        if held and (v is None or v < held):
+        if held and not sure and (v is None or v < held):
             # slower than what humans hold there lap after lap: a power cut, a lift, a push, a car put back... The
             # humans' speed is never rewritten from it (live 2026-12-21: two such offs per corner had brought every
             # limit to half the humans' speed, and the bot crawled at throttle 5 through every corner). Only after
@@ -430,6 +435,7 @@ class CornersProfile(TargetLapProfile):
         n, fin = len(self._near), self._geo["finish"]
         mid = lambda r: (((r.start + r.stop - 1) / 2 / n) - fin) % 1.0  # noqa: E731  a corner's middle, from the finish line
         return {"v": LEARNED_V, "ncorners": len(self._spans), "nchangers": len(self._chg), "gf": round(self._gf, 4),
+                "switch_more": round(self._sw_more, 2),
                 "a_lat": round(self._a, 4),  # the prior the factors are of
                 "held_at": [[round(mid(self._spans[c]), 4), round(v, 3)] for c, v in sorted(self._held.items())],
                 "corners": [{"lane": k[0], "c": k[1], "f": round(self._f.get(k, 1.0), 4),
@@ -476,6 +482,7 @@ class CornersProfile(TargetLapProfile):
                 if self._crash[k] < (self._held_v(k) or 0.0):
                     del self._crash[k]
                     self._ncrash[k] = 0
+            self._sw_more = max(0.0, min(SWITCH_MORE, float(d.get("switch_more") or 0.0)))
             self._gf, self._gdone = max(0.7, min(1.3, float(d.get("gf", 1.0)))) if same else 1.0, True
             for k in {(lane, c) for lane in (0, 1) for c in self._held} | set(self._f):
                 self._set_f(k, self._f.get(k, 1.0))  # the limits back above the held speeds
@@ -672,6 +679,7 @@ class CornersProfile(TargetLapProfile):
 
     def _is_lost(self, pos: dict[str, Any]) -> bool:
         """Does the car not know where it is? (A position without a confidence is a sure one.)"""
+        self._off_why = pos.get("why")  # why it is off, when the position's source can tell: "crash", "stall" or "cut"
         self._place_lost = _conf(pos.get("conf")) < (FOUND_CONF if self._place_lost else MIN_CONF)
         return self._place_lost
 
@@ -682,7 +690,7 @@ class CornersProfile(TargetLapProfile):
         the speed is read lower it stops the car, on a switch piece's dead spot now and then."""
         keys = [(lane, c) for lane in (0, 1) for c in range(len(self._spans))]
         safe = min((self._ref(k) * self._eff(k) for k in keys if self._ref(k)), default=V_MAX)
-        safe = max(1.2 * self.switch_speed, LOST_SHARE * self.level * safe)
+        safe = max(1.2 * (self.switch_speed + self._sw_more), LOST_SHARE * self.level * safe)
         return float(moving(1, self.min_move, rising=True)) if v < safe or not last else 0.0
 
     def _model(self, v: float, u: float, h: float) -> float:
@@ -744,7 +752,13 @@ class CornersProfile(TargetLapProfile):
         rolled = max(v, self._v_prev)  # told at once (the virtual CU, a camera): the speed it has
         if edge and rolled <= 0.3 and before:
             rolled = max(e[1] for e in before)
-        if edge and sw and sw[i] and self.switch_speed > 0 and rolled < STALL_SHARE * self.switch_speed:
+        told = self._off_why if edge else None  # what the car's own sensor felt, better than the guess below
+        if told == "stall" and sw and sw[i]:
+            self._sw_more = min(SWITCH_MORE, self._sw_more + 0.1)  # over them faster from now on
+        if told in ("stall", "cut"):  # it stood, or its power went: no corner's doing
+            blamed, self._arm = True, None
+            self.why = "pilot.why.stalled_switch" if told == "stall" else None
+        elif edge and told is None and sw and sw[i] and self.switch_speed > 0 and rolled < STALL_SHARE * self.switch_speed:
             # slow, on a switch, and gone: it stalled on the dead spot (its node lost its power with it). Not a crash,
             # of a corner or of the lane change in progress: no crash speed, no grip lost. It needs a push.
             blamed, self.why, self._arm = True, "pilot.why.stalled_switch", None
@@ -763,7 +777,7 @@ class CornersProfile(TargetLapProfile):
             if max(v, self._v_prev) <= 0.3 and before and before[-1][2] is not None:
                 corner = before[-1][2]
             if corner is not None:
-                self._crashed((lane, corner), vc)
+                self._crashed((lane, corner), vc, sure=told == "crash")
         if edge:
             self._off_lap = self._pass_off = True
         elif self._was_off and not off:

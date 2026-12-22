@@ -30,7 +30,7 @@ class Measurement:
     sigma: float    # standard deviation of `value`, in its own unit
     source: str     # the emitting Source's name
     rx: float | None = None  # when it reached the add-on (its clock; default: now), for the per-source delay
-    raw: tuple[float, float] | None = None  # "accel": (time, value) of the sample itself, before the low-pass and its delay
+    raw: tuple[float, float] | None = None  # the sample itself: "accel": (time, m/s²) before the low-pass and its delay, "yaw": (time, roll / pitch rate rad/s)
 
 
 class Source(Protocol):

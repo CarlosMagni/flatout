@@ -516,3 +516,40 @@ def test_the_default_factor_ceiling_is_the_cautious_real_car_one():
     for _ in range(40):
         q._set_f((0, 0), q._f.get((0, 0), 1.0) * 1.10)
     assert q._f[(0, 0)] == pytest.approx(1.5)
+
+
+def test_a_felt_crash_always_teaches_and_a_stall_or_a_power_cut_never_does():
+    """`why` in the position: what the car's own sensor felt when it went off."""
+    def off(why, v):
+        p = CornersProfile(a_lat=10)
+        drive(p, 2)
+        c = 0
+        n, fin = len(p._near), p._geo["finish"]
+        s = (((p._spans[c].start + p._spans[c].stop) / 2 / n) - fin) % 1.0
+        f0 = p._f.get((0, c), 1.0)
+        for k in range(60):
+            gone = k >= 30
+            p.output(Context(now=500 + 0.05 * k, since_cross_s=None, laps=3, geometry=GEO, pos={
+                "s": s, "lane": 0, "v": 0.0 if gone else v, "off": gone, "age_ms": 0, "conf": 0.9, **({"why": why} if gone and why else {})}))
+        return p, p._crash.get((0, c)), p._f.get((0, c), 1.0) / f0
+
+    slow = 0.3  # m/s: a speed read far too low
+    _p, crash, f = off("crash", slow)
+    assert crash and 0.75 < f < 0.95  # a crash, at about the limit it drove at: neither ignored nor a fright
+    for why in ("stall", "cut"):
+        _p, crash, f = off(why, 2.0)
+        assert crash is None and f >= 1.0
+
+
+def test_a_stall_on_a_switch_makes_the_next_passes_faster():
+    p = CornersProfile(a_lat=10)
+    drive(p, 1)
+    i = next(k for k, on in enumerate(p._sw) if on) if any(p._sw) else None
+    if i is None:
+        p._sw, i = [True] * len(p._near), 0
+    for k in range(8):
+        for off in (False, True):
+            p._off_why = "stall" if off else None
+            p._observe(p._geo, 0, i, 0.1, off, 900.0 + 5 * k + 2 * off)
+    assert p._sw_more == pytest.approx(0.5) and p.export_learned()["switch_more"] == 0.5  # at most
+

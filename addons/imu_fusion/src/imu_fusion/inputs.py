@@ -347,7 +347,8 @@ class ImuSource(_Base):
             emit(Measurement(slot, t, "off", 1.0, 0.0, n, raw.rx))
         # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
         emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx, (t, a[0])))
-        emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx))
+        emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx,
+                         (t, math.hypot(g[0], g[1]))))
         emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
 
     def health(self) -> dict[str, Any]:

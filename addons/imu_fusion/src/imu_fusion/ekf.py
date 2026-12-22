@@ -19,6 +19,7 @@ from .speed import Motor, Profile
 from .trackmap import TrackMap
 
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
+CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
 PUT_BACK_CONF = 0.25  # the most a car put back by hand is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -39,6 +40,7 @@ class Car:
         # what the speed gained since the start, from the accelerometer's own samples: [(t, m/s)], ~0.6 s. The filtered
         # acceleration is 0.02 to 0.11 s late: the speed made of it was too, and a bot braked late, then too long
         self._dv: deque[tuple[float, float]] = deque(maxlen=64)
+        self._roll: deque[tuple[float, float]] = deque(maxlen=64)  # (t, roll / pitch rate): did it tumble? (see why_off)
         self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
         self.cost: list[float] | None = None
@@ -55,6 +57,7 @@ class Car:
         self._imu_dt, self._g = 0.0, None
         # the last yaw rates and lateral accelerations (time, value): the lane vote reads both at the same instant
         self._gh: deque = deque(maxlen=16)
+        self._v_heard = 0.0
         self._ah: deque = deque(maxlen=16)
         self._pass = [0.0, 0.0, 0, 0, 0.0]  # the curve being passed: sum |a_y|, sum w², samples, lefts - rights, its curvature
         self._r_seen: dict[bool, float] = {}  # the last radius measured in a left (True) / right curve
@@ -74,7 +77,7 @@ class Car:
     # ------------------------------------------------------------------ lane
     @property
     def lane_known(self) -> bool:
-        return abs(self.llr) > self.p.lane_llr_hyst
+        return bool(abs(self.llr) > self.p.lane_llr_hyst)  # (a numpy bool: the page's JSON refused it, error 500)
 
     @property
     def lane(self) -> int:
@@ -352,6 +355,8 @@ class Car:
                 self._located(m.t)
         elif k == "yaw" and self.loc is not None:
             self._g = m.value
+            if m.raw is not None and not self.replaying:
+                self._roll.append(m.raw)
             if not self.replaying:
                 self._gh.append((m.t, m.value))
             if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t), self._v_ref(),
@@ -439,6 +444,8 @@ class Car:
     def _located(self, t: float) -> None:
         """The locator's estimate is the car's: s, v and their spread."""
         lo = self.loc
+        if lo is not None:
+            self._v_heard = lo.mean_v  # the last speed its own sensor gave
         if not self.located:
             return
         ahead = max(0.0, min(0.1, (self.t or t) - lo.t)) if lo.t is not None else 0.0  # the car's clock may be a few ms on
@@ -568,6 +575,17 @@ class Car:
         jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
         return jolt or silent
 
+    def why_off(self) -> str:
+        """Why an IMU car is off, from its last half second before the silence. 1594 silences of 2026-12-21 and 22:
+        "crash": it tumbled out of its slot (roll or pitch over 2 rad/s; 2.3 m/s in the median, turning hard);
+        "stall": it stood, or crawled, dead calm (0.7 m/s, 6 times in 10 on a switch piece's dead spot);
+        "cut": it drove normally: its power, or its node's, went (a braid, a joint, a node stuck at its start)."""
+        t1 = self.imu_t if self.imu_t is not None else 0.0
+        roll = max((r for t, r in self._roll if t1 - 0.5 <= t), default=0.0)
+        if roll > CRASH_ROLL:
+            return "crash"
+        return "stall" if roll < STALL_ROLL and self._v_heard < STALL_V else "cut"
+
     def _silent_trust(self, now: float) -> float:
         """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s."""
         if self.loc is None or self.blind or self.imu_t is None or self.p.silent_forget_s <= 0:
@@ -592,6 +610,8 @@ class Car:
         s = (self.x[0] + self.ratio() * (v0 + v) / 2 * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(v, 3), "off": self.off(now),
                "conf": 0.0 if self.overdue(now) else round(self._conf() * self._silent_trust(now), 3)}
+        if out["off"] and self.loc is not None:
+            out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
         return out
