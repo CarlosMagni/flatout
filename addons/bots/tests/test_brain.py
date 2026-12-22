@@ -287,6 +287,12 @@ def test_overtake_asks_behind_a_slower_car_only_when_the_other_lane_is_free(env)
     link.lanes.clear()
     bots.tick(engine(), positions(ME, (2, 0.33, 0, 1.0), (4, 0.305, 1, 3.0)), g)
     assert link.lanes == [] and bots.snapshot()[0]["brain"]["intent_args"]["why"] == "brain.why.occupied"
+    # ... nor beside one whose lane is not known (told as 0: it may be the one we would go to)
+    drive(bots, brain_profile({"policy": "overtake"}))
+    feed = positions(ME, (2, 0.33, 0, 1.0), (4, 0.305, 0, 3.0))
+    feed["cars"][-1]["lane_known"] = False
+    bots.tick(engine(), feed, g)
+    assert link.lanes == [] and bots.snapshot()[0]["brain"]["intent_args"]["why"] == "brain.why.occupied"
     # a car that is not slower, or too far, or in the other lane, is not a reason to change
     for other in ((2, 0.33, 0, 3.0), (2, 0.40, 0, 1.0), (2, 0.33, 1, 1.0)):
         drive(bots, brain_profile({"policy": "overtake"}))

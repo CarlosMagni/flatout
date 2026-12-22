@@ -35,8 +35,8 @@ from typing import Any
 import numpy as np
 
 from racelab.calibration import motor
-from racelab.bots.profiles import (MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, moving,
-                                   pos_sigma)
+from racelab.bots.profiles import (OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, maybe_same_lane,
+                                   moving, pos_sigma)
 
 from .corners import CONF0, CornersProfile
 
@@ -582,7 +582,7 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
-            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < MIN_CONF:
+            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF:
                 continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")
             kind = "unknown" if not isinstance(blocks, list) else "beside" if blocks else "out"
@@ -630,9 +630,9 @@ class MPCProfile(CornersProfile):
         for o in ctx.others:
             if o.get("off") or not isinstance(o.get("s"), (int, float)):
                 continue
-            if o.get("lane", 0) != lane and not (single and _in_zones(zones, o["s"])):
+            if not maybe_same_lane(ctx.pos, o) and not (single and _in_zones(zones, o["s"])):
                 continue  # our own lane only; in or before a single-file zone, a car in the zone in either lane
-            if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < MIN_CONF:
+            if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < OTHER_CONF:
                 continue  # a stale or doubtful position must not create a phantom car ahead
             gap = ((o["s"] - s) % 1.0) * geo["length"]  # strictly ahead along the track: never symmetric
             if gap == 0.0 and o.get("slot", 0) < ctx.slot:
