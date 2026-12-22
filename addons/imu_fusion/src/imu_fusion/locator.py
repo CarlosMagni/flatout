@@ -23,7 +23,7 @@ import math
 import numpy as np
 
 from .params import Params
-from .trackmap import TrackMap
+from .trackmap import TrackMap, towed
 
 BLIND_SIGMA = 2.0  # m/s per sqrt(s): how far the speed may wander while no sample says anything (a hole)
 TURN_RAD, TURNS = 0.7, 2  # after it was put back a car is not sure of its place before it went through this many turns (of
@@ -39,13 +39,14 @@ class Locator:
         self.tm, self.p, self.L = tm, p, tm.L
         self.rng = np.random.default_rng(seed)
         n = self.n = max(50, int(p.pf_n))
-        self.kap, *slots = (self._smooth(k, p.kappa_smooth_m) for k in tm._k)
-        self.k2 = np.array(slots)  # the curvature of each slot, as the body follows it
-        # the chip is towed behind the guide, on a tighter circle: sqrt(R² - tow²). a_y / w² reads 0.215 and 0.325 m on the
-        # slots of an R1 (0.248 and 0.347), alike on the four cars, left and right (5400 passes, 2026-12-21 and 22)
-        self.a2 = self.k2 * np.sqrt(np.maximum(0.0, 1.0 - (p.chip_tow_m * self.k2) ** 2))
         c0 = np.asarray(tm._k[0], dtype=float)
         self.r2 = np.array([1.0 / (1.0 - np.asarray(o) * c0) for o in tm._offs])  # centre-line metres per metre of slot
+        slots = [towed(k, tm.ds / r, p.tow_m, p.chip_m) for k, r in zip(tm._k[1:], self.r2)]
+        self.kap = towed(c0, np.full(tm.n, tm.ds), p.tow_m, p.chip_m)[0]
+        self.k2 = np.array([k for k, _ in slots])  # per slot: yaw rate over speed
+        # ... and a_y / w²: the radius driven, whatever the speed. 0.215 and 0.325 m settled on the slots of an R1 (0.248
+        # and 0.347), alike on the four cars, left and right (5400 passes, 2026-12-21 and 22). None on a straight
+        self.rad2 = np.array([np.where(np.abs(k) > 1.0, np.abs(a) / np.maximum(k * k, 1.0), 1.0) for k, a in slots]).clip(0.0, 1.0)
         # where the lane may change, in track order: (sample, share of the cars on lane 0 that go to 1, of 1 that go to 0)
         at = lambda s: int(((tm.finish + s / tm.L) % 1.0) * tm.n) % tm.n  # noqa: E731
         ev = [(at(s), "to_left" not in m, "to_right" not in m, False) for s, m in ((s, (m,)) for s, m in tm.changers)]
@@ -70,15 +71,6 @@ class Locator:
         self.turns_left, self._turn = 0, 0.0  # turns to go through before the place is believed, the angle of this one
         self.jumps = 0  # times hypotheses were moved by hand: put back after a crash, lost and looked for again
         self._est()
-
-    def _smooth(self, k: np.ndarray, width_m: float) -> np.ndarray:
-        """A line's curvature per map sample, averaged over `width_m`: a car's yaw rate sets in over its own length, the
-        map's curvature in one step."""
-        k = np.roll(np.asarray(k, dtype=float), round(self.p.yaw_lag_m / self.tm.ds))  # the body follows the guide
-        m = int(round(width_m / self.tm.ds)) | 1
-        if m <= 1:
-            return k
-        return np.convolve(np.concatenate([k[-(m // 2):], k, k[: m // 2]]), np.ones(m) / m, mode="valid")
 
     def _i(self, s: np.ndarray) -> np.ndarray:
         return ((self.tm.finish + s / self.L) % 1.0 * self.tm.n).astype(int) % self.tm.n
@@ -139,8 +131,8 @@ class Locator:
         k = self.k2[self.lane, i]
         r = yaw - v * k
         q = r * r / (p.pf_yaw_sigma ** 2 + (p.pf_yaw_rel * yaw) ** 2)
-        if ay is not None and abs(yaw) > p.pf_turn_rad_s:  # the radius: which slot, and so how fast
-            r = ay - v * v * self.a2[self.lane, i]
+        if ay is not None and abs(yaw) > p.pf_turn_rad_s:  # the radius driven, whatever the speed: which slot
+            r = ay - yaw * abs(yaw) * self.rad2[self.lane, i]
             q = q + r * r / (p.pf_ay_sigma ** 2 + (p.pf_ay_rel * ay) ** 2)
         lik = np.exp(-0.5 * q) + p.pf_outlier
         mean_lik = float(self.w @ lik)

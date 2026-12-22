@@ -377,7 +377,7 @@ class ImuSource(_Base):
         f, dt = node.filters(p), node.dt
         if node.gap > 0.1:
             emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))
-        yaw, ax, ay, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
+        yaw, ax, _, _ = f["gz"](g[2], dt), f["ax"](a[0], dt), f["ay"](a[1], dt), f["az"](a[2], dt)
         # a crash is a jolt: the high-passed acceleration (gravity and the car's own moves removed) far above
         # both a floor and this car's usual vibration
         jolt = math.sqrt(sum(f[k].r ** 2 for k in ("ax", "ay", "az")))
@@ -386,8 +386,7 @@ class ImuSource(_Base):
         # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
         emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx, (t, a[0])))
         emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx,
-                         (t, math.hypot(g[0], g[1]))))
-        emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
+                         (t, math.hypot(g[0], g[1]), a[1])))
 
     def health(self) -> dict[str, Any]:
         now = time.monotonic()

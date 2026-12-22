@@ -2,10 +2,27 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
 from racelab.bots.profiles import curvature
+
+
+def towed(k: np.ndarray, ds: np.ndarray, tow: float, chip: float) -> tuple[np.ndarray, np.ndarray]:
+    """What a car's sensor reads along a slot of curvature `k` (per sample, `ds` metres of slot each), per m/s of speed:
+    (yaw rate / v, sideways acceleration / v²). The guide follows the slot, the body is towed behind it like a trailer:
+    its rear axle `tow` metres back, the sensor `chip` metres back. So the body turns later than the guide, along a
+    tighter circle (sqrt(R² - tow²)), and a 60 degree curve ends before it has settled. Geometry alone: any speed."""
+    n, a = len(k), 0.0  # a: the angle between the slot and the body
+    yaw, side = np.empty(n), np.empty(n)
+    for i in range(-n, n):  # a lap to settle, then the lap kept
+        w = math.sin(a) / tow
+        turn = float(k[i % n]) - w  # how fast that angle opens, per metre
+        if i >= 0:
+            yaw[i], side[i] = w, math.cos(a) * (w + (1.0 - chip / tow) * turn)
+        a += turn * float(ds[i % n])
+    return yaw, side
 
 
 class TrackMap:

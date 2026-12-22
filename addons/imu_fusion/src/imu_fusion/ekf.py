@@ -41,7 +41,7 @@ class Car:
         # what the speed gained since the start, from the accelerometer's own samples: [(t, m/s)], ~0.6 s. The filtered
         # acceleration is 0.02 to 0.11 s late: the speed made of it was too, and a bot braked late, then too long
         self._dv: deque[tuple[float, float]] = deque(maxlen=64)
-        self._roll: deque[tuple[float, float]] = deque(maxlen=64)  # (t, roll / pitch rate): did it tumble? (see why_off)
+        self._roll: deque[tuple[float, float, float]] = deque(maxlen=64)  # (t, roll / pitch rate, a_y): see why_off, _ay
         self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
         self.throttle: int | None = None  # bot: throttle RaceLab applies; None = a human drives it
@@ -53,9 +53,7 @@ class Car:
         self.imu_t = self.abs_t = None  # last IMU record; last absolute fix (pos / sector)
         self.seen: dict[str, float] = {}  # source name -> time of its last record
         self.fixes = self.imu_n = 0
-        # the last yaw rates and lateral accelerations (time, value): the lane vote reads both at the same instant
         self._v_heard = 0.0
-        self._ah: deque = deque(maxlen=16)
         self.shake = 1.0  # the acceleration's fast noise (m/s²): under still_vib_ms2 the car is not moving
         # in its rhythm: the lap before this one was driven through with no crash, no put-back, the locator never lost.
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
@@ -362,14 +360,11 @@ class Car:
             else:
                 self.loc.asked = None
             if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t), self._v_ref(),
-                                                        still=self.shake < p.still_vib_ms2, ay=self._at(self._ah, m.t) if self._ah else None):
+                                                        still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
                     self._lock(self.loc.mean_s, self.loc.sigma_s, m.t)  # found from the curves alone, before any crossing
                     self.t = m.t
             self._located(m.t)
-        elif k == "ay" and self.loc is not None:
-            if not self.replaying:
-                self._ah.append((m.t, m.value))
             if self.located:
                 self.profile.learn(self.x[0], self.x[1])
         elif not self.locked and k != "pos":
@@ -403,19 +398,11 @@ class Car:
             return 0.0
         return self._gained(t0, t1) / (t1 - t0) / (self.p.ax_gain or 1.0)  # (the locator applies ax_gain itself)
 
-    @staticmethod
-    def _at(h: deque, t: float) -> float:
-        """The value of a short (time, value) history at time t. The yaw rate and the lateral acceleration go through
-        filters of different delays, and a_y / w² only is a radius when both are of the same instant (a curve lasts
-        half a second)."""
-        prev = None
-        for cur in reversed(h):
-            if cur[0] <= t:
-                if prev is None or prev[0] <= cur[0]:
-                    return cur[1]
-                return cur[1] + (prev[1] - cur[1]) * (t - cur[0]) / (prev[0] - cur[0])
-            prev = cur
-        return h[0][1]
+    def _ay(self, t: float) -> float | None:
+        """The sideways acceleration around `t`, from the samples themselves: a low-pass would be late, and a_y / w²
+        only is a radius when both are of the same instant."""
+        v = [x[2] for x in self._roll if abs(x[0] - t) <= 0.031]
+        return sum(v) / len(v) if v else None
 
     def _v_ref(self):
         """The speed model's speed for the locator: the motor model's for a bot, the lap profile (per bin) for a human."""
@@ -528,7 +515,7 @@ class Car:
         "stall": it stood, or crawled, dead calm (0.7 m/s, 6 times in 10 on a switch piece's dead spot);
         "cut": it drove normally: its power, or its node's, went (a braid, a joint, a node stuck at its start)."""
         t1 = self.imu_t if self.imu_t is not None else 0.0
-        roll = max((r for t, r in self._roll if t1 - 0.5 <= t), default=0.0)
+        roll = max((x[1] for x in self._roll if t1 - 0.5 <= x[0]), default=0.0)
         if roll > CRASH_ROLL:
             return "crash"
         return "stall" if roll < STALL_ROLL and self._v_heard < STALL_V else "cut"
