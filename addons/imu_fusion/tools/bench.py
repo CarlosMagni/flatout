@@ -24,6 +24,7 @@ import argparse
 import json
 import math
 import os
+import re
 import tempfile
 import time
 from collections import defaultdict
@@ -384,6 +385,12 @@ def lag_sums(x: dict, sig: dict) -> np.ndarray | None:
 
 
 # ---------------------------------------------------------------------------------------------- the report
+def day(rec: str) -> str:
+    """20261222 of `20261222-133745-practice` and of `free-20261222-135235` (what RaceLab records between sessions)."""
+    m = re.search(r"\d{8}", rec)
+    return m.group() if m else rec[:8]
+
+
 def pool(rs: list[dict]) -> dict:
     """One car's figures over some sessions: {key: (value, amount of data)}."""
     cat = lambda k: np.concatenate([np.asarray(r[k]) for r in rs])  # noqa: E731
@@ -392,8 +399,8 @@ def pool(rs: list[dict]) -> dict:
     e = cat("entry")
     e = e[(e[:, 2] >= E.CONF_MIN) & ~np.isnan(e[:, 1])]
     d = e[:, 1]
-    f = lambda v: (float(v) if len(d) else math.nan, len(d))  # noqa: E731
-    out["entry_med"], out["entry_late"], out["entry_early"] = f(np.median(d) if len(d) else 0), f(np.mean(d < -0.3)), f(np.mean(d > 0.3))
+    for key, f in (("entry_med", np.median), ("entry_late", lambda x: np.mean(x < -0.3)), ("entry_early", lambda x: np.mean(x > 0.3))):
+        out[key] = (float(f(d)) if len(d) else math.nan, len(d))
     lag = [r["lag"] for r in rs if r["lag"] is not None]
     if lag:
         n, a, b, aa, bb, ab = np.sum(lag, axis=0).T
@@ -427,7 +434,7 @@ def report(res: list[dict], names: dict[int, str], turns: list[dict]) -> tuple[d
     """Prints the table; -> (figures, violations)."""
     groups = defaultdict(list)
     for r in res:
-        groups[(r["rec"][:8], r["node"])].append(r)
+        groups[(day(r["rec"]), r["node"])].append(r)
     keys = sorted(groups)
     fig = {k: pool(groups[k]) for k in keys}
     head = [("", *(f"{names.get(n, f'node {n}')} {d[4:]}" for d, n in keys))]
@@ -504,7 +511,7 @@ def main() -> int:
     if getattr(p, "mounts", None):
         print("the parameters give the vertical of nodes", ", ".join(sorted(p.mounts)), "\n")
     fig, bad = report(res, names, turns)
-    obj = {d: E.objective([{r["node"]: r["score"]} for r in res if r["score"] and r["rec"].startswith(d)]) for d in sorted({r["rec"][:8] for r in res})}
+    obj = {d: E.objective([{r["node"]: r["score"]} for r in res if r["score"] and day(r["rec"]) == d]) for d in sorted({day(r["rec"]) for r in res})}
     print("replay_eval's objective, m: " + ", ".join(f"{d} {o:.3f}" for d, o in obj.items()))
     print(f"{len(bs)} sessions, {time.time() - t0:.0f} s\n")
     print(f"{len(bad)} violated:" if bad else "all invariants hold")
@@ -524,7 +531,7 @@ def main() -> int:
             print(" -", b)
     if a.json:
         Path(a.json).write_text(json.dumps({"figures": fig, "objective": obj, "violated": bad,
-                                            "vertical": {names.get(n, n): [round(float(x), 4) for x in v["up"]] for n, v in vert.items()},
+                                            "vertical": {names.get(n, n): {**v, "up": [round(float(x), 4) for x in v["up"]]} for n, v in vert.items()},
                                             "lanes": {names.get(n, n): f for n, (f, *_) in lanes.items()}}, indent=1))
     return 2 if worse else 1 if bad else 0
 
