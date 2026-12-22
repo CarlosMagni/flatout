@@ -409,6 +409,20 @@ def test_pit_zone_override_without_a_pit_on_the_map():
     assert not r.visits and r.brain["pit_why"] == "brain.why.pit_zone"
 
 
+def test_a_car_put_back_on_the_track_with_the_pit_flag_still_up_races_on():
+    """The CU lowers its pit flag at the pit exit only: a car lifted out of the pit lane by hand kept the pit throttle."""
+    from racelab.bots.profiles import Context, profile_from_dict
+
+    r = Race(brain_profile(), fuel=9.0)
+    p = profile_from_dict({"kind": "brain", "pilot": "corners", "pit": {"policy": "auto", "throttle": 4}})
+    at = lambda k, s: Context(now=1.0 + 0.05 * k, since_cross_s=None, laps=3, in_pit=True, geometry=r.geo,  # noqa: E731
+                              pos={"s": s, "lane": 0, "v": 1.0, "off": False, "age_ms": 0, "conf": 0.9})
+    away = (PIT_OUT + 0.25) % 1.0
+    assert max(p.output(at(k, (PIT_IN + 0.01) % 1.0)) for k in range(40)) <= 5  # in the pits: the pit throttle (4, or the least that moves)
+    out = [p.output(at(k, away)) for k in range(40, 120)]
+    assert max(out[:25]) <= 5 and max(out[35:]) > 5  # out of them for 1.5 s: it races
+
+
 # ------------------------------------------------------------------ without positions
 
 

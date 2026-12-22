@@ -41,7 +41,8 @@ for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
 from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa: E402
 
 DT = 0.05  # the manager's tick
-SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point
+SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
+CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
 
 
 @dataclass
@@ -166,7 +167,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
     pts += [c for c in geometry.get("pit") or [] if num(c)]
     switch = [False] * n
     for u in pts:
-        for d in range(-round(SWITCH_HALF_M / ds), round(SWITCH_HALF_M / ds) + 1):
+        for d in range(-round(SWITCH_HALF_M / ds), round((CHANGER_M if u in (geometry.get("changers") or []) else SWITCH_HALF_M) / ds) + 1):
             switch[(int((u % 1.0) * n) + d) % n] = True
     idx = lambda s: int(((s / L + fin) % 1.0) * n) % n  # noqa: E731  s: metres from the finish line
     res = Result()

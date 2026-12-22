@@ -42,7 +42,9 @@ FORGIVE_PASSES, FORGIVE = 40, 1.01  # that many clean passes in a row since the 
 WEEK_S = 7 * 86400.0  # saved confidence halves every week
 LEARNED_V = 2  # version of what is learnt and saved (see _apply_pending)
 ARM_S = 10.0  # a lane change request that no changer answers is forgotten after this
-SWITCH_HALF_M = 0.25  # a switch piece (lane changer, narrowing, pit entry / exit) reaches this far around its point
+SWITCH_HALF_M = 0.25  # a switch piece (narrowing, pit entry / exit) reaches this far around its point ...
+CHANGER_M = 0.75  # ... and a lane changer this far after it: its point is the sensor, at the start of a piece of 0.69 m,
+# the rails cross behind it. A car that stops there has no power, or shorts the track (live 2026-12-22)
 STALL_SHARE = 1.5  # an "off" on a switch at under this many times `switch_speed` is a stall on its dead spot, not a crash
 # the car's measured physics (garage section "physics", the IMU add-on's schema 1), see grip_seed
 SEED_SHARE = 0.85  # its accelerations are known to 15 %: the grip prior is their low end ...
@@ -221,8 +223,9 @@ class CornersProfile(TargetLapProfile):
         pts += [m["at"] for m in geometry.get("merges") or [] if isinstance(m, dict) and num(m.get("at"))]
         pts += [c for c in geometry.get("pit") or [] if num(c)]
         half = round(SWITCH_HALF_M / self._geo["ds"])
+        after = {c: round(CHANGER_M / self._geo["ds"]) for c in geometry.get("changers") or [] if num(c)}
         for u in pts:
-            for d in range(-half, half + 1):
+            for d in range(-half, after.get(u, half) + 1):
                 self._sw[(int((u % 1.0) * n) + d) % n] = True
 
     def _settings(self, ctx: Context) -> None:

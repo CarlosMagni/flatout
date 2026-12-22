@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, moving
+from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, moving
 
 from .corners import CornersProfile
 
@@ -40,6 +40,7 @@ SWITCH_M = 1.0  # road a lane change takes (sim lane_switch_m)
 STRETCH_SAMPLES = 2  # clean timings per lane before a stretch is judged by the clock instead of the map
 PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close pit entry
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
+PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone for this long has left the pits
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
 WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car, a slow tick)
 PIT_NOW_LAPS = 2  # a "pit now" that could not be honoured (entry missed) is dropped after this many laps
@@ -264,6 +265,8 @@ class BrainProfile:
         self._best_ms: int | None = None  # the best lap so far (a lap far slower had a stop: no fuel figure from it)
         self._last_pit_lap: int | None = None
         self._pit_phase: list[Any] | None = None  # in the pit lane: ["in" | "stop" | "out", since]
+        self._seen_out: float | None = None  # seen out of the pits since (the CU's flag may stay up, see _gone_from_pits)
+        self._gone = False
         self._warned = False
         self._said: tuple[str, dict[str, Any], str | None, str | None, str | None] = (
             "brain.intent.pace", {}, None, None, None)  # intent, args, next, lane_why, pit_why
@@ -365,6 +368,7 @@ class BrainProfile:
 
     def output(self, ctx: Context) -> int:
         self._ask, self._now = None, ctx.now
+        ctx.in_pit = ctx.in_pit and not self._gone_from_pits(ctx)
         value = self._model.output(ctx)  # a pilot failure goes up to the manager's guard: throttle 0
         try:  # the brain's own caps (pit lane, easing for a pit entry) never leave a throttle that does not move the car
             return moving(self._arbiter(ctx, value), getattr(self._model, "min_move", 0.0), rising=True)
@@ -375,6 +379,26 @@ class BrainProfile:
             self._ask = None
             self._said = (self._pilot_intent(), {"why": "brain.why.error"}, None, None, None)
             return min(value, self.pit["throttle"]) if ctx.in_pit else value
+
+    def _gone_from_pits(self, ctx: Context) -> bool:
+        """The CU lowers its pit flag when the car drives out over the pit exit. Taken off in there and put back on the
+        track, a car kept it for the rest of the session, and its bot the pit throttle (live 2026-12-22). A car seen out
+        of the pits for PIT_GONE_S is out, until the flag comes up again."""
+        if not ctx.in_pit:
+            self._seen_out, self._gone = None, False
+            return False
+        pos, geo = ctx.pos or {}, ctx.geometry or {}
+        zone, pit, finish = self.pit["zone"], geo.get("pit"), geo.get("finish") if _fraction(geo.get("finish")) else 0.0
+        if zone is None and isinstance(pit, (list, tuple)) and len(pit) == 2 and all(map(_fraction, pit)):
+            zone = [(pit[0] - finish) % 1.0, (pit[1] - finish) % 1.0]
+        length = _lane_length(geo.get("length_m"), 1 if pos.get("lane") == 1 else 0)
+        if self._gone or not zone or not length or not _fraction(pos.get("s")) or pos.get("off") or _conf(pos.get("conf")) < 0.5:
+            return self._gone
+        m = PIT_MARGIN_M / length
+        out = (pos["s"] - zone[0] + m) % 1.0 > (zone[1] - zone[0]) % 1.0 + 2 * m
+        self._seen_out = (self._seen_out if self._seen_out is not None else ctx.now) if out else None
+        self._gone = out and ctx.now - self._seen_out >= PIT_GONE_S
+        return self._gone
 
     # ------------------------------------------------------------ arbiter
 
