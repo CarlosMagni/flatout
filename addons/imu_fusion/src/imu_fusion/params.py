@@ -116,7 +116,11 @@ class Params:
     impact_hold_s: float = 0.0        # ... for this long while the IMU keeps streaming. 0 = a jolt alone is never "off":
                                       # of 300 jolts recorded on real cars 249 were no crash (a hard launch, a knock, a joint),
                                       # and a bot stops for an off car. A real deslot cuts the node's power: the silence tells
-    off_silence_s: float = 1.0        # no IMU sample for this long = off (a shorter cut: a braid bounce, the car coasts on) ...
+    # no IMU sample for this long = off (a shorter cut: a braid bounce, the car coasts on). Over the 1.00 to 1.08 s a node
+    # with a firmware older than 2026-12-22 takes to start its silent sensor again (58 times in 7 sessions of that day, 3
+    # reboots in that range): at 1.0 a car that drove on was told off for an instant, and its bot started carefully again.
+    # With every node updated (that hole is then 20 ms) it can go back to 1.0 ...
+    off_silence_s: float = 1.1
     silent_forget_s: float = 10.0     # the confidence of a silent car's place falls to 0 over this long: after that it
                                       # was most likely picked up or moved, and nobody should wait behind it
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there

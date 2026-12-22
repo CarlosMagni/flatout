@@ -335,6 +335,16 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)
 
 
+def test_a_sensor_that_starts_again_is_not_a_car_off_the_track(world):
+    """An older node takes 1.00 to 1.08 s to start its silent sensor again: 42 of the 79 offs told on the evening of
+    2026-12-22, replayed, were that, for an instant."""
+    hub = hub_for(world)
+    run(hub, world, T=6.0)
+    car = hub.cars[0]
+    hub.tick(car.imu_t + 1.08)
+    assert not car.position(car.imu_t + 1.08)["off"] and car.position(car.imu_t + 1.2)["off"]
+
+
 def test_a_car_put_back_by_hand_is_not_sure_of_its_place_before_two_turns_or_the_line():
     """One turn and a straight look the same in several places: put back at the end of a U a bot took the straight after
     it for the start straight and accelerated into the next U (live 2026-12-22)."""
