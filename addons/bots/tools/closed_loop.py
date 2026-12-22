@@ -44,10 +44,10 @@ DT = 0.05  # the manager's tick
 LINK_S = 0.075  # the CU takes one order per cycle
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
-# chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 39 offs in 916 turns
-# of the Audi and the BMW, 2026-12-22. No sharp limit: a few in a hundred leave at any speed, one in three at 25.
-# (Over 25 nothing was measured: the last point is a guess.)
-LEAVE = ((0.0, 0.022), (6.5, 0.022), (9.5, 0.048), (13.0, 0.067), (17.5, 0.26), (25.0, 0.36), (40.0, 1.0))
+# chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 31 crashes in 927 turns
+# of the Audi and the BMW, 2026-12-22 (a crash = the car rolled at over 2 rad/s before its silence: 45 of 45 labelled ones
+# told from a cut or a stall). No sharp limit. Over 22 nothing was measured: the last point is a guess.
+LEAVE = ((0.0, 0.006), (2.6, 0.006), (6.4, 0.021), (9.1, 0.031), (12.9, 0.062), (17.2, 0.24), (21.5, 0.41), (40.0, 1.0))
 
 
 def leave_chance(a: float) -> float:
@@ -118,6 +118,7 @@ class Fusion:
     drift: float | None = None
     # as measured on a recorded session: the speed's error lasts (0.3 s), the lane told after a turn may be the wrong one
     # or not known, the car loses its power for good now and then (`cut_per_min`; it stands until somebody touches it)
+    late: float = 0.0  # m per metre since the turn: the place told falls behind (negative) or runs ahead
     v_err: float = 0.0  # m/s, standard deviation of that lasting error
     lane_wrong: float = 0.0
     lane_unknown: float = 0.0
@@ -251,7 +252,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 fus.since_curve, fus.err, fus.drift = 0.0, 0.7 * fus.err, None  # the curve tells where the car is
             elif not fus.state:
                 if fus.drift is None:  # on a straight the speed is what is not known: one error per stretch,
-                    fus.drift = fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
+                    fus.drift = fus.late + fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
                 fus.since_curve += v * DT
                 fus.err += fus.drift * v * DT
             conf = fus.conf()

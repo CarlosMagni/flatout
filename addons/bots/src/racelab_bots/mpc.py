@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from racelab.calibration import motor
 from racelab.bots.profiles import (MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, moving,
                                    pos_sigma)
 
@@ -105,17 +106,6 @@ OVER_PEN = 20.0
 # - a curve drags (the guide and the tyres scrub): drag x curvature x v.
 # `breakaway`: the throttle a standing car needs to start (learnt by the kick, see _breakaway_kick).
 REAL_CAR = {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35}
-
-
-def motor(sections: dict[str, Any] | None) -> dict[str, float] | None:
-    """The `motor` part of the car's calibration sheet (docs/calibration.md), or None: no sheet, or not a whole one.
-    ponytail: racelab.calibration.motor does this once it is merged; replace this function by its import."""
-    m = (((sections or {}).get("calibration") or {}).get("data") or {}).get("motor")
-    if not isinstance(m, dict) or any(isinstance(m.get(k), bool) or not isinstance(m.get(k), (int, float)) or not math.isfinite(m[k])
-                                      for k in (*REAL_CAR, "min_move", "breakaway", "latency_s")):
-        return None
-    ok = m["k"] > 0 and m["tau_acc"] > 0 and m["tau_coast"] > 0 and m["b1"] >= 0 and 0 <= m["min_move"] <= 15 and 0 <= m["latency_s"] <= 1
-    return m if ok else None
 
 
 def _risk(pen: float, ratio: np.ndarray, sigma: float) -> np.ndarray:
@@ -208,7 +198,7 @@ class MPCProfile(CornersProfile):
             self._min_move_set = self.min_move  # the saved setting, for a car without a sheet
         self._car, self._cars, self._motor = {k: float(m[k]) for k in REAL_CAR}, {}, None
         self.gain, self._lat, self.latency_est = 1.0, float(m["latency_s"]), float(m["latency_s"])
-        self.min_move, self._breakaway, self._env_cache = float(m["min_move"]), int(m["breakaway"]), None
+        self.min_move, self._breakaway, self._env_cache = float(m["min_move"]), int(m.get("breakaway") or math.ceil(m["min_move"])), None
 
     @property
     def motor_drift(self) -> float | None:
