@@ -51,7 +51,7 @@ class Params:
     init_speed: float = 1.5           # m/s before anything is known
     still_vib_ms2: float = 0.2        # a car whose acceleration shakes less than this (fast noise, ~0.1 s) is not moving:
                                       # measured 0.02-0.03 m/s² standing, over 0.6 as soon as the motor turns
-    v_max: float = 4.5                # m/s, no car goes faster on this kind of track (speeds are capped here)
+    v_max: float = 6.0                # m/s, no car goes faster on this kind of track (speeds are capped here; 4.84 seen)
     # a car with an IMU: the particle filter on (s, v) of locator.py says where it is
     pf_n: int = 2000                  # particles per car (0.1 ms a step: 0.5 % of a core per car)
     pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
@@ -62,6 +62,9 @@ class Params:
                                       # 9 cm short without it, 1 cm with it)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
+    chip_tow_m: float = 0.12          # the chip rides this far behind the guide (see Locator)
+    pf_ay_sigma: float = 1.5          # m/s², sideways acceleration against v² * kappa of the slot: a floor ...
+    pf_ay_rel: float = 0.25           # ... plus this share of it (slides, a body that leans)
     pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
     pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
     pf_accel_sigma: float = 0.6       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
@@ -98,19 +101,11 @@ class Params:
     profile_imu_alpha: float = 0.02   # per IMU sample, the EKF speed refines the profile
     lost_laps: float = 3.0            # a human with no fix and no IMU for this many laps is dropped
     # lane
-    lane_min_kappa: float = 1.0       # 1/m, only curves tighter than this tell the lane
-    lane_min_omega: float = 1.0       # rad/s
-    lane_tau_s: float = 0.3
-    lane_min_curve_s: float = 0.2
-    lane_vote_rate: float = 3.0       # IMU radius vote: log-odds per second of curve at full evidence
-    # ... for a car with a locator, per pass of a curve instead (the per-sample ratio is too noisy to tell 5 cm):
-    # sum |a_y| / sum w² over the pass = the radius driven, against the two lanes' radii there, less the car's own
-    # offset (its sensor is not on the guide: learnt from a left and a right curve, whose mean is the centre's)
-    lane_pass_omega: float = 2.6      # rad/s (150 deg/s): the pass is the stretch turning faster than this ...
-    lane_pass_min: int = 25           # ... of at least this many samples
-    lane_vote_pass: float = 5.0       # log-odds per pass at one lane offset of evidence ...
-    lane_pass_keep: float = 0.3       # ... added to this share of what was believed before (a car may have changed lane
-                                      # at the changer before the curve: one clear pass must be able to say so)
+    # a car with an IMU: its lane is part of its locator's particles; how many of them change lane at a changer
+    lane_change_human: float = 0.15   # a driver's hand is not known: 10 to 14 % do at the doubles
+    lane_change_asked: float = 0.9    # a bot that asked for it
+    lane_change_unasked: float = 0.02  # a bot that did not
+    # any other car: log-odds, set by what is known of it
     lane_vote_merge: float = 6.0      # log-odds set by a merge (a narrowing puts every car on one lane)
     lane_vote_changer: float = 4.0    # log-odds set by a bot's lane change at a changer
     lane_vote_camera: float = 6.0     # log-odds set by a camera lane
