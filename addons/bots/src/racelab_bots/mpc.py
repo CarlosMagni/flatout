@@ -40,6 +40,8 @@ from racelab.bots.profiles import (OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _
 
 from .corners import CONF0, CornersProfile
 
+ORDER_S = 0.09  # s from a decision here to its order on the rails, where the latency of a car's sheet starts (2 cars, 2026-12-22).
+# Left out, the plan braked that much late: in the closed loop, 105 offs in 100 laps against 41 (Ferrari), 55 / 38 (Audi), 29 / 20 (BMW)
 PLAN_DT = 0.075  # s, one planning step = one CU rail cycle
 LATENCIES = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3)  # s, actuation delays the estimator chooses from
 FORGET = 0.97  # forgetting factor of the estimators
@@ -131,6 +133,7 @@ class MPCProfile(CornersProfile):
     sampling budget."""
 
     kind = "mpc"
+    rate_step = RATE_STEP
     risk: float | str = "auto"  # "auto", or 0 (cautious) .. 1 (attack)
     horizon_s: float = 1.2
     samples: int = 48
@@ -203,7 +206,8 @@ class MPCProfile(CornersProfile):
         if not hasattr(self, "_min_move_set"):
             self._min_move_set = self.min_move  # the saved setting, for a car without a sheet
         self._car, self._cars, self._motor = {k: float(m[k]) for k in REAL_CAR}, {}, None
-        self.gain, self._lat, self.latency_est = 1.0, float(m["latency_s"]), float(m["latency_s"])
+        self.gain, self._lat = 1.0, float(m["latency_s"]) + ORDER_S
+        self.latency_est = self._lat
         self.min_move, self._breakaway, self._env_cache = float(m["min_move"]), int(m.get("breakaway") or math.ceil(m["min_move"])), None
 
     @property
@@ -333,7 +337,7 @@ class MPCProfile(CornersProfile):
         mm = moving(1, self.min_move, rising=True)  # the lowest throttle that drives
         value = self._breakaway_kick(ctx, value, mm)
         if last is not None and not self._instant and value > last:  # a hand squeezes the trigger, and lets go at once
-            step = max(1, math.ceil(RATE_STEP * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
+            step = max(1, math.ceil(self.rate_step * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
             limited = int(min(last + step, value))
             # the rate limit never parks the throttle in 1..min_move-1: on the way up it starts at the lowest
             # throttle that moves the car, on the way down it ends at 0

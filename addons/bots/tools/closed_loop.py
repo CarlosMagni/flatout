@@ -39,16 +39,22 @@ for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
         sys.path.insert(0, str(p))
 
 from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa: E402
+from racelab_bots.mpc import ORDER_S  # noqa: E402
 
 DT = 0.05  # the manager's tick
 LINK_S = 0.075  # the CU takes one order per cycle
-ORDER_S = 0.09  # from the pilot's decision to its order on the rails, where a sheet's latency starts (2 cars, 2026-12-22)
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
 # chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 31 crashes in 927 turns
 # of the Audi and the BMW, 2026-12-22 (a crash = the car rolled at over 2 rad/s before its silence: 45 of 45 labelled ones
 # told from a cut or a stall). No sharp limit. Over 22 nothing was measured: the last point is a guess.
 LEAVE = ((0.0, 0.006), (2.6, 0.006), (6.4, 0.021), (9.1, 0.031), (12.9, 0.062), (17.2, 0.24), (21.5, 0.41), (40.0, 1.0))
+
+
+# ... and once in the turn, the most it holds: drawn at each turn, mean and spread (m/s²). Without it a pilot could enter slowly and
+# go flat out inside for free: a network trained here did (2026-12-22). 13.8 before the Ferrari's offs, 11.1 held by its bot laps (p95).
+HOLD = (13.8, 1.3)
+HOLD_AFTER_M = 0.15  # ... from this far into the turn: at its entry the car still brakes, LEAVE speaks
 
 
 def leave_chance(a: float) -> float:
@@ -232,6 +238,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             corner[j] = cid
     lift_s: float | None = None  # where the throttle last went to 0 on this straight
     in_c, vmin_c, clean_c = -1, 0.0, True
+    hold, s_in = math.inf, 0.0  # what this turn holds, and where it began
     s, v, t, lap_t0, laps_done = 0.0, 0.0, 0.0, None, 0
     queue = [0] * max(1, round(car.latency_s / DT))
     silent_since: float | None = None  # the node is silent since (left the slot, or stalled on a dead spot)
@@ -300,10 +307,13 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 res.entries.append(v)
                 if car.leave:
                     leaves = t + 0.15 if luck.random() < leave_chance(v * v * max(k for k, c in zip(kl, corner) if c == c_now)) else None
+                    hold, s_in = luck.gauss(*HOLD), s
                 if lift_s is not None and clean_c:
                     res.lifts.setdefault(c_now, []).append((s - lift_s) % L)
                 in_c, vmin_c, lift_s = c_now, v, None
             vmin_c = min(vmin_c, v)
+            if car.leave and leaves is None and (s - s_in) % L > HOLD_AFTER_M and v * v * kl[i] > hold:
+                leaves = t + 0.05
         # ---- the car
         if silent_since is not None:
             if t - silent_since >= wait:  # put back / pushed: on the rails, standing, just past the place

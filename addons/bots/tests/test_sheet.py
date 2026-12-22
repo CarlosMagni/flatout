@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from racelab_bots.brain import BrainProfile
-from racelab_bots.mpc import REAL_CAR, MPCProfile
+from racelab_bots.mpc import MPCProfile, ORDER_S, REAL_CAR
 from racelab.bots.profiles import Context
 
 from test_corners import GEO
@@ -38,7 +38,7 @@ def facts(p: MPCProfile) -> tuple:
 
 
 def test_the_sheets_motor_is_used_and_nothing_driven_or_saved_changes_it():
-    want = ({k: AUDI[k] for k in REAL_CAR}, 1.0, 0.05, 5, 3)
+    want = ({k: AUDI[k] for k in REAL_CAR}, 1.0, 0.05 + ORDER_S, 5, 3)  # (from the decision, not from the order)
     p = pilot(SHEET, min_move=5)
     assert facts(p) == want  # not the learnt one, nor the saved min_move
     res = C.run(GEO, p, car=C.Car.of_sheet({**AUDI, "b0": 1.0, "k": 0.3}), laps=4, seed=1)  # a car that is not its sheet's
@@ -93,9 +93,10 @@ def test_an_unknown_lane_is_driven_as_the_tighter_one_and_only_an_off_teaches_it
         n, fin = 0, 0.0
         p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.0, "lane": lane, "lane_known": known, "v": 1.0, "off": False, "age_ms": 0}))
         n, fin, L = len(p._near), p._geo["finish"], p._geo["length"]
-        for span in p._spans:  # 2.6 m/s, 0.5 m before each corner: the throttles it sends
-            s = ((span.start / n - fin) - 0.5 / L) % 1.0
+        for span in p._spans:  # 2.6 m/s at throttle 6, 0.75 m before each corner: the throttles it sends
+            s = ((span.start / n - fin) - 0.75 / L) % 1.0
             p._drop()
+            p._sent = [(9.0 + 5 * span.start, 6.0)]
             out.append(sum(p.output(Context(now=10.0 + 5 * span.start + 0.05 * k, since_cross_s=None, laps=0, geometry=GEO,
                                             pos={"s": s, "lane": lane, "lane_known": known, "v": 2.6, "off": False, "age_ms": 0}))
                            for k in range(4)))
