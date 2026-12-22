@@ -76,3 +76,23 @@ def test_the_motor_and_the_sensor_are_written_apart_and_neither_erases_the_other
     assert sec["data"]["sensor"]["node"] == 4 and sec["data"]["motor"]["k"] == 0.381
     assert sec["summary"] == {"sensor": "2026-12-21", "motor": "2026-12-22"}
     assert GarageStore(tmp_path).section("Audi", "physics")["data"] == {"a": 1}
+
+
+def test_what_the_forward_acceleration_misses_is_measured_from_the_long_turns():
+    """A car lapping two half turns at changing speeds; its sensor reads 0.2 m/s² low, and 0.03 w² high."""
+    from imu_fusion.calibrate import forward
+
+    v, s, rows, dt = 1.0, 0.0, [], 0.01
+    slot, half, straight = 0.2475, 0.2475 * math.pi, 2.0
+    for i in range(60000):
+        turning = s % (half + straight) < half
+        lap = int(s // (half + straight))
+        goal = 1.0 + 0.4 * math.sin(lap) if turning or s % (half + straight) > half + straight - 0.6 else 2.4
+        acc = float(np.clip((goal - v) / 0.1, -4, 3))
+        w = v / slot if turning else 0.0
+        a = np.array([acc - 0.2 + 0.03 * w * w, w * w * 0.215, G]) + RNG.normal(0, 0.3, 3)
+        rows.append((i * dt, i, i * dt * 1e6, *(a / G * ACC), 0, 0, math.degrees(w) * GYR))
+        v, s = v + acc * dt, s + v * dt
+    x = forward({"up": [0, 0, 1], "signs": [1] * 6, "z_offset": 0.0}, [np.array(rows)])
+    assert x["ax_bias"] == pytest.approx(0.2, abs=0.05) and x["ax_turn"] == pytest.approx(0.03, abs=0.01) and x["ax_n"] > 80
+    assert forward({"up": [0, 0, 1], "signs": [1] * 6, "z_offset": 0.0}, [np.array(rows[:3000])])["ax_bias"] == 0.0  # too little to tell

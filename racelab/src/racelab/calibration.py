@@ -11,7 +11,7 @@ SECTION, SCHEMA = "calibration", 1
 # worse than one that is told "to calibrate"
 MOTOR = {"k": (0.02, 1.5), "c": (-3.0, 6.0), "tau_acc": (0.05, 5.0), "tau_coast": (0.05, 20.0), "b0": (0.1, 15.0),
          "b1": (0.0, 10.0), "drag": (0.0, 3.0), "min_move": (1, 10), "latency_s": (0.0, 0.5)}
-SENSOR = {"z_offset": (-10.0, 10.0), "radius_offset": (-0.15, 0.15)}
+SENSOR = {"z_offset": (-10.0, 10.0), "radius_offset": (-0.15, 0.15), "ax_bias": (-1.0, 1.0), "ax_turn": (-0.15, 0.15)}
 
 
 def _num(x: Any, lo: float, hi: float) -> bool:

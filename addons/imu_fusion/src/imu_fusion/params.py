@@ -61,9 +61,10 @@ class Params:
     pf_ay_rel: float = 0.25           # ... plus this share of it (slides, a body that leans)
     pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
     pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
-    pf_accel_sigma: float = 0.25      # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
-                                      # (at 2.0 the place stood still before each curve, the hypotheses that reached it
-                                      # without a turn being dropped: 25 cm late at the entry in the median, now 6)
+    pf_accel_sigma: float = 0.20      # m/s per sqrt(s): how far the speed may wander from the integrated acceleration. Doubt costs
+    # place: at the end of a straight the particles ahead of the car die in the turn it has not reached yet, those behind
+    # stay (Audi, 2026-12-22, start of the U after the pits: told 47 cm late with 0.6, 19 with 0.25, 14 with 0.15). Too
+    # little, and a car put back is told in a wrong place more often (0.15; bench.py, 2 days, 2 seeds: 0.20 is not worse)
     pf_lost_fit: float = 0.1          # the gyro fits no hypothesis any more (mean likelihood under this ...
     pf_lost_s: float = 0.15           # ... averaged over this long): ...
     pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)
