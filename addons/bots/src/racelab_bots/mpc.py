@@ -564,9 +564,12 @@ class MPCProfile(CornersProfile):
         if lost:
             self._mu = self._keep = None
             return self._creep(v, self._last_out or 0)
-        # the measurement is `age_ms` old: plan from where the car is now
+        # the measurement is `age_ms` old: plan from where the car is now, at the speed it has now. Braking at 5 m/s² it lost
+        # 0.2 m/s since: planned from the speed told, it went back on the throttle late and fell to 0.7 m/s in every turn
         # ... and, as far as that place is not sure, a little further: a corner met early costs time, met late the car
-        s_now = fi * ds + v * (ctx.now - t_meas) + self._bo
+        dt, v_then = ctx.now - t_meas, v
+        v = float(self._dyn(np.float64(v), self._sent_at(ctx.now - dt / 2 - self._lat), float(self._kd[lane][int(fi) % n]), dt))
+        s_now = fi * ds + (v_then + v) / 2 * dt + self._bo
         self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),

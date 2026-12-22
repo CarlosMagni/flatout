@@ -51,6 +51,18 @@ def test_the_sheets_motor_is_used_and_nothing_driven_or_saved_changes_it():
     assert facts(p) == want
 
 
+def test_it_plans_from_the_speed_the_car_has_now_not_from_the_one_it_was_told():
+    """Told 40 ms late, a braking car is slower than told: planned from the old speed, it went back on the throttle late."""
+    p, planned = pilot(SHEET), []
+    p._plan, plan = lambda *a, **kw: (planned.append(a[3]), plan(*a, **kw))[1], p._plan
+    at = lambda t, age: Context(now=t, since_cross_s=None, laps=3, geometry=GEO,  # noqa: E731
+                                pos={"s": 0.3, "lane": 0, "v": 2.0, "off": False, "age_ms": age})
+    p.output(at(0.0, 0))
+    p._sent = [(0.0, 0.0)]  # braking since a second
+    p.output(at(1.0, 40))
+    assert planned[0] == 2.0 and planned[1] < 2.0 - 0.04 * (AUDI["b0"] + AUDI["b1"] * 1.8)
+
+
 def test_without_a_sheet_or_with_half_of_one_the_pilot_is_as_before():
     p = pilot(SHEET)
     p.car_sections({})  # another car, without a sheet: the setting and the default motor are back
