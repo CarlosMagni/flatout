@@ -41,6 +41,7 @@ for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
 from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa: E402
 
 DT = 0.05  # the manager's tick
+LINK_S = 0.075  # the CU takes one order per cycle
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
 # chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 39 offs in 916 turns
@@ -268,9 +269,10 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
         if not pos["off"]:
             res.driven_s += DT
             res.zero_s += DT * (u == 0)
-            res.flips += (u == 0) != (prev_u == 0)
+            if int(t / LINK_S) != int((t - DT) / LINK_S):  # (counted on what the radio link sends: one order per CU cycle)
+                res.flips += (u == 0) != (prev_u == 0)
+                prev_u = u
             res.lost_s += DT * (pos["conf"] < 0.3)
-        prev_u = u
         if on_tick:
             on_tick(t, s, v, u, pos)
         queue.append(u)

@@ -1,0 +1,99 @@
+"""The car's calibration sheet (docs/calibration.md) in the predictive pilot: its motor is a fact, used and never relearnt;
+and a lane nobody knows is driven as the tighter one."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from racelab_bots.brain import BrainProfile
+from racelab_bots.mpc import REAL_CAR, MPCProfile
+from racelab.bots.profiles import Context
+
+from test_corners import GEO
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import closed_loop as C  # noqa: E402
+
+# the Audi's, measured on nine sessions of 2026-12-22
+AUDI = {"k": 0.381, "c": 0.253, "tau_acc": 0.423, "tau_coast": 0.381, "b0": 2.388, "b1": 1.679, "drag": 0.357, "min_move": 3,
+        "breakaway": 5, "latency_s": 0.05, "samples": 21442, "error_ms": 0.294, "date": "2026-12-22"}
+SHEET = {"calibration": {"addon": "imu", "rev": 1, "data": {"schema": 1, "motor": AUDI}}}
+LEARNT = {"motor": {"vmax": 3.1, "lat": 0.3, "sxy": 2.3, "sxx": 3.2}, "car_key": "?/?",
+          "cars": {"?/?": {**REAL_CAR, "b0": 0.3, "gain": 0.74, "breakaway": 8}}}
+
+
+def pilot(sections=None, **kw) -> MPCProfile:
+    p = MPCProfile(a_lat=10, cap=15, **kw)
+    p.real_car(True)
+    p.import_learned({"held_at": [], **LEARNT})  # (the manager's order: what was learnt, then the garage's sections)
+    p.car_sections(sections or {})
+    return p
+
+
+def facts(p: MPCProfile) -> tuple:
+    return ({k: p._car[k] for k in REAL_CAR}, p.gain, p._lat, p._breakaway, p.min_move)
+
+
+def test_the_sheets_motor_is_used_and_nothing_driven_or_saved_changes_it():
+    want = ({k: AUDI[k] for k in REAL_CAR}, 1.0, 0.05, 5, 3)
+    p = pilot(SHEET, min_move=5)
+    assert facts(p) == want  # not the learnt one, nor the saved min_move
+    res = C.run(GEO, p, car=C.Car.of_sheet({**AUDI, "b0": 1.0, "k": 0.3}), laps=4, seed=1)  # a car that is not its sheet's
+    assert facts(p) == want and 3 in res.sent and not {1, 2} & set(res.sent)
+    assert not {"motor", "cars", "car_key"} & set(p.export_learned())
+    p.reset()
+    assert facts(p) == want
+    p.import_learned(LEARNT)
+    p._settings(Context(now=0, since_cross_s=None, laps=0, settings={"speed": 3, "brake": 2}))
+    assert facts(p) == want
+
+
+def test_without_a_sheet_or_with_half_of_one_the_pilot_is_as_before():
+    p = pilot(SHEET)
+    p.car_sections({})  # another car, without a sheet: the setting and the default motor are back
+    assert p.min_move == 5 and p._car == REAL_CAR and p.motor_drift is None
+    half = {"calibration": {"data": {"motor": {k: v for k, v in AUDI.items() if k != "b1"}}}}
+    q = pilot(half)
+    assert q._sheet is None and q._car["b0"] == 0.3 and "cars" in q.export_learned()
+
+
+def test_the_saved_settings_keep_the_owners_min_move():
+    b = BrainProfile(pilot="mpc", pilot_params={"min_move": 5})
+    b.real_car(True)
+    b.car_sections(SHEET)
+    assert b._model.min_move == 3 and b.to_dict()["pilot_params"]["min_move"] == 5
+
+
+@pytest.mark.parametrize("share", [1.0, 0.6])
+def test_the_running_check_tells_a_car_that_does_not_get_its_drive(share):
+    p = pilot(SHEET)
+    C.run(GEO, p, car=C.Car.of_sheet(AUDI, share=share), laps=5, seed=2, fusion=C.Fusion(v_noise=0.03))
+    assert p.motor_drift == pytest.approx(share, abs=0.12) and p.learned["motor_drift"] == p.motor_drift
+
+
+def test_an_unknown_lane_is_driven_as_the_tighter_one_and_teaches_nothing():
+    """`lane_known: false` came with lane 0, and was driven as lane 0: too fast where lane 1 is the inner one."""
+    def speeds(lane: int, known: bool) -> list[float]:
+        p, out = pilot(SHEET), []
+        n, fin = 0, 0.0
+        p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.0, "lane": lane, "lane_known": known, "v": 1.0, "off": False, "age_ms": 0}))
+        n, fin, L = len(p._near), p._geo["finish"], p._geo["length"]
+        for span in p._spans:  # 2.6 m/s, 0.5 m before each corner: the throttles it sends
+            s = ((span.start / n - fin) - 0.5 / L) % 1.0
+            p._drop()
+            out.append(sum(p.output(Context(now=10.0 + 5 * span.start + 0.05 * k, since_cross_s=None, laps=0, geometry=GEO,
+                                            pos={"s": s, "lane": lane, "lane_known": known, "v": 2.6, "off": False, "age_ms": 0}))
+                           for k in range(4)))
+        return out
+    a, b, unknown = speeds(0, True), speeds(1, True), speeds(0, False)
+    assert all(u <= min(x, y) + 5 for x, y, u in zip(a, b, unknown)) and sum(unknown) < sum(a) and sum(unknown) <= sum(b)
+    p = pilot(SHEET)
+    at = lambda t, s, known, off=False: Context(now=t, since_cross_s=None, laps=5, geometry=GEO,  # noqa: E731
+                                                pos={"s": s % 1.0, "lane": 0, "lane_known": known, "v": 1.6, "off": off, "age_ms": 0, "why": "crash" if off else None})
+    for k in range(200):
+        p.output(at(0.05 * k, 0.004 * k, False))
+    p.output(at(10.05, 0.8, False, off=True))
+    assert not p._f and not p._crash
