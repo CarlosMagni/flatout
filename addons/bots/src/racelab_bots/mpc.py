@@ -565,6 +565,8 @@ class MPCProfile(CornersProfile):
             return 0.0
         if lost:
             self._mu = self._keep = None
+            if lead is not None and v > lead[1] and lead[0] < CAR_M + lead[3] + FOLLOW_S * (v - lead[1]) and _conf(pos.get("conf")) >= OTHER_CONF:
+                return 0.0  # closing on a car, from a place that is doubtful but told
             return self._creep(v, self._last_out or 0)
         # the measurement is `age_ms` old: plan from where the car is now, at the speed it has now. Braking at 5 m/s² it lost
         # 0.2 m/s since: planned from the speed told, it went back on the throttle late and fell to 0.7 m/s in every turn

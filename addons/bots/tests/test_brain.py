@@ -310,6 +310,52 @@ def test_overtake_asks_when_held_back_at_the_speed_of_the_car_ahead(env):
         assert link.lanes == asked
 
 
+def requests(env, *others, me=None, **own):
+    """What the overtaking bot asks for in one tick, 1.5 m before a changer."""
+    bots, link, _ = env
+    drive(bots, brain_profile({"policy": "overtake"}, pilot="mpc"))
+    link.lanes.clear()
+    feed = positions(me or ME, *others)
+    feed["cars"][0].update(own)
+    bots.tick(engine(), feed, geo())
+    return link.lanes[:]
+
+
+def test_no_lane_change_from_a_lane_or_a_place_not_known(env):
+    """Live 2026-12-22: 62 of 119 requests went out with the lane not known (told as 0), 35 with the place lost."""
+    ahead = (2, 0.33, 0, 1.0)
+    assert requests(env, ahead) == [0]
+    assert requests(env, ahead, lane_known=False) == [] and requests(env, ahead, conf=0.25) == []
+
+
+def test_overtake_needs_more_road_on_the_other_lane(env):
+    v, m = ME[3], 1 / geo()["length_m"][0]
+    held = (2, ME[1] + 1.0 * m, 0, v)
+    assert requests(env, held, (3, ME[1] + 1.1 * m, 1, v)) == []  # a car on each lane: it changed at every changer
+    assert requests(env, held, (3, ME[1] + 1.8 * m, 1, v)) == [0]
+
+
+def test_a_bot_that_passes_does_not_go_back_behind_the_car_on_the_quicker_lane(env, monkeypatch):
+    monkeypatch.setattr(BrainProfile, "_stretch_best", lambda self, ctx, view: 0)  # lane 0 is the quicker one here
+    me, m = (0, ME[1], 1, ME[3]), 1 / geo()["length_m"][1]
+    assert requests(env, me=me) == [0]
+    for v in (ME[3], ME[3] + 1):  # it leaves every corner before us, so it is often quicker for a moment
+        assert requests(env, (2, ME[1] + 1.2 * m, 0, v), me=me) == []
+
+
+def test_no_lane_change_beside_a_car_whose_place_is_doubtful(env):
+    ahead, m = (2, 0.33, 0, 1.0), 1 / geo()["length_m"][0]
+    beside = positions(ME, ahead, (3, ME[1] - 0.7 * m, 1, ME[3]))["cars"][-1]
+    for conf, asked in ((0.9, [0]), (0.25, [])):
+        bots, link, _ = env
+        drive(bots, brain_profile({"policy": "overtake"}, pilot="mpc"))
+        link.lanes.clear()
+        feed = positions(ME, ahead)
+        feed["cars"].append({**beside, "conf": conf})
+        bots.tick(engine(), feed, geo())
+        assert link.lanes == asked
+
+
 def test_one_request_per_changer_with_old_positions(env):
     """A connector feed 300 ms old: the window uses where the car is now, and the same changer is
     never asked for twice while the car closes in on it."""
@@ -425,18 +471,25 @@ def test_pit_zone_override_without_a_pit_on_the_map():
     assert not r.visits and r.brain["pit_why"] == "brain.why.pit_zone"
 
 
-def test_a_car_put_back_on_the_track_with_the_pit_flag_still_up_races_on():
-    """The CU lowers its pit flag at the pit exit only: a car lifted out of the pit lane by hand kept the pit throttle."""
-    from racelab.bots.profiles import Context, profile_from_dict
+def test_a_car_put_back_on_the_track_with_the_pit_flag_still_up_races_on(env):
+    """The CU lowers its pit flag at the pit exit only: a car lifted out of the pit lane by hand kept the pit throttle, and
+    it and the cars on the track did not see each other."""
+    bots, link, clock = env
+    drive(bots, brain_profile(None, {"policy": "auto", "throttle": 4}, pilot="corners"))
+    g, away = geo(), (PIT_OUT + 0.25) % 1.0
 
-    r = Race(brain_profile(), fuel=9.0)
-    p = profile_from_dict({"kind": "brain", "pilot": "corners", "pit": {"policy": "auto", "throttle": 4}})
-    at = lambda k, s: Context(now=1.0 + 0.05 * k, since_cross_s=None, laps=3, in_pit=True, geometry=r.geo,  # noqa: E731
-                              pos={"s": s, "lane": 0, "v": 1.0, "off": False, "age_ms": 0, "conf": 0.9})
-    away = (PIT_OUT + 0.25) % 1.0
-    assert max(p.output(at(k, (PIT_IN + 0.01) % 1.0)) for k in range(40)) <= 5  # in the pits: the pit throttle (4, or the least that moves)
-    out = [p.output(at(k, away)) for k in range(40, 120)]
+    def seen(n, s, *others):
+        out = []
+        for _ in range(n):
+            clock.t += 0.05
+            bots.tick(engine(pit=True), positions((0, s, 0, 1.0), *others), g)
+            out.append(bots.slots[0].output)
+        return out
+
+    assert max(seen(40, (PIT_IN + 0.01) % 1.0)) <= 5  # in the pits: the pit throttle (4, or the least that moves)
+    out = seen(80, away)
     assert max(out[:25]) <= 5 and max(out[35:]) > 5  # out of them for 1.5 s: it races
+    assert seen(1, away, (2, away + 0.03, 0, 0.0)) == [0]  # ... and stops for a car standing on the track
 
 
 # ------------------------------------------------------------------ without positions

@@ -12,6 +12,7 @@ The requested throttle goes through the safety gates before reaching the link
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from ..config import SafetyConfig
 from ..events import BOT_SLOTS, LinkState
 from .cardata import CarWatch, merge_held
 from .learned import LearnedStore
-from .profiles import POS_MAX_AGE_MS, Context, Profile, default_profile, profile_from_dict
+from .profiles import POS_MAX_AGE_MS, Context, Profile, _conf, _in_zones, _unit_length, default_profile, profile_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ DRIVERS = ("manual", "profile", "api")
 RUNNING_STATES = ("running", "finishing")
 LIGHT_PHASES = (1, 2, 3, 4, 5, 6, 8, 9)  # lights on / false start: throttle 0
 SHORT_PHASES = (10, 11)  # the CU's short-circuit protection (track power cut a few seconds): throttle 0
+PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone for this long has left the pits
 MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (keys every 500 ms): silent longer -> throttle 0
 
 
@@ -83,6 +85,7 @@ class BotManager:
         self._geometry: dict[str, Any] | None = None
         self._positions_at = 0.0
         self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
+        self._out_since: dict[int, float] = {}  # slot -> seen out of the pits since, its pit flag still up (-inf: it is out)
         self._watch = CarWatch()  # what the human drivers show of their cars (bots/cardata.py)
         # what bots learn per (layout, car), kept between sessions; all three set = persistence on
         self.store: LearnedStore | None = None
@@ -274,6 +277,7 @@ class BotManager:
             self._link.resume_bots()
             self._on_event("bots_reset", {"reason": "reconnection"})
         fresh = {c["slot"]: c for c in self._fresh_positions(now)} if positions and geometry else {}
+        self._see_pits(fresh, now)
         for s in self.slots:
             if s.driver is None:
                 if fresh or s.slot in self._watch._cur:
@@ -378,14 +382,14 @@ class BotManager:
         ctx = Context(now=now, since_cross_s=None if since is None else since / 1000,
                       laps=car.get("laps", 0), rival_lap_ms=rival_ms,
                       pos=next((c for c in fresh if c["slot"] == s.slot), None), geometry=self._geometry,
-                      fuel=car.get("fuel"), in_pit=bool(car.get("pit")),
+                      fuel=car.get("fuel"), in_pit=self._in_pit(s.slot),
                       fuel_mode=self._fuel_mode, pit_lane=bool(self._cu.get("pit_lane")),
                       slot=s.slot, position=car.get("position"), settings=car.get("settings"),
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
                       # the pit lane is another road: a car refuelling there is nobody's obstacle on the track,
                       # and in the pit lane only the cars in it count (the CU's pit flag)
                       others=[c for c in fresh if c["slot"] != s.slot and (not self._cars or c["slot"] in self._cars)
-                              and bool(self._cars.get(c["slot"], {}).get("pit")) == bool(car.get("pit"))],
+                              and self._in_pit(c["slot"]) == self._in_pit(s.slot)],
                       refs=self.references)
         try:
             return s.profile.output(ctx)
@@ -393,6 +397,29 @@ class BotManager:
             # a profile bug must not leave the previous throttle applied: stop the car
             logger.exception("profile of slot %d failed: throttle 0", s.slot)
             return 0
+
+    def _see_pits(self, seen: dict[int, dict[str, Any]], now: float) -> None:
+        """The CU lowers its pit flag when the car drives out over the pit exit. Taken off in there and put back on the
+        track, a car kept it for the rest of the session: its bot drove at the pit throttle (live 2026-12-22), and the cars
+        on the track and it did not see each other. A car seen out of the pits for PIT_GONE_S is out, until the flag comes
+        up again. Only where the map knows its pit lane."""
+        geo = self._geometry or {}
+        pit, fin, length = geo.get("pit"), geo.get("finish") or 0.0, _unit_length(geo)
+        for slot, car in self._cars.items():
+            if not car.get("pit"):
+                self._out_since.pop(slot, None)
+                continue
+            p = seen.get(slot)
+            if not (pit and length and p) or not isinstance(p.get("s"), (int, float)) or p["off"] or _conf(p.get("conf")) < 0.5 or self._in_pit(slot) is False:
+                continue
+            m = PIT_MARGIN_M / length
+            if _in_zones([((pit[0] - fin - m) % 1.0, (pit[1] - fin + m) % 1.0)], p["s"]):
+                self._out_since.pop(slot, None)
+            elif now - self._out_since.setdefault(slot, now) >= PIT_GONE_S:
+                self._out_since[slot] = -math.inf  # out for good
+
+    def _in_pit(self, slot: int) -> bool:
+        return bool(self._cars.get(slot, {}).get("pit")) and self._out_since.get(slot) != -math.inf
 
     def _fresh_positions(self, now: float) -> list[dict[str, Any]]:
         """The published positions, [] when missing or stale (profiles then fall back)."""

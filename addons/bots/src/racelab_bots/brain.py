@@ -29,7 +29,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, maybe_same_lane, moving
+from racelab.bots.profiles import (MIN_CONF, PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, maybe_same_lane, moving,
+                                   pos_sigma)
 
 from .corners import CornersProfile
 
@@ -40,7 +41,6 @@ SWITCH_M = 1.0  # road a lane change takes (sim lane_switch_m)
 STRETCH_SAMPLES = 2  # clean timings per lane before a stretch is judged by the clock instead of the map
 PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close pit entry
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
-PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone for this long has left the pits
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
 WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car, a slow tick)
 PIT_NOW_LAPS = 2  # a "pit now" that could not be honoured (entry missed) is dropped after this many laps
@@ -267,8 +267,6 @@ class BrainProfile:
         self._best_ms: int | None = None  # the best lap so far (a lap far slower had a stop: no fuel figure from it)
         self._last_pit_lap: int | None = None
         self._pit_phase: list[Any] | None = None  # in the pit lane: ["in" | "stop" | "out", since]
-        self._seen_out: float | None = None  # seen out of the pits since (the CU's flag may stay up, see _gone_from_pits)
-        self._gone = False
         self._warned = False
         self._said: tuple[str, dict[str, Any], str | None, str | None, str | None] = (
             "brain.intent.pace", {}, None, None, None)  # intent, args, next, lane_why, pit_why
@@ -370,7 +368,6 @@ class BrainProfile:
 
     def output(self, ctx: Context) -> int:
         self._ask, self._now = None, ctx.now
-        ctx.in_pit = ctx.in_pit and not self._gone_from_pits(ctx)
         value = self._model.output(ctx)  # a pilot failure goes up to the manager's guard: throttle 0
         try:  # the brain's own caps (pit lane, easing for a pit entry) never leave a throttle that does not move the car
             return moving(self._arbiter(ctx, value), getattr(self._model, "min_move", 0.0), rising=True)
@@ -381,26 +378,6 @@ class BrainProfile:
             self._ask = None
             self._said = (self._pilot_intent(), {"why": "brain.why.error"}, None, None, None)
             return min(value, self.pit["throttle"]) if ctx.in_pit else value
-
-    def _gone_from_pits(self, ctx: Context) -> bool:
-        """The CU lowers its pit flag when the car drives out over the pit exit. Taken off in there and put back on the
-        track, a car kept it for the rest of the session, and its bot the pit throttle (live 2026-12-22). A car seen out
-        of the pits for PIT_GONE_S is out, until the flag comes up again."""
-        if not ctx.in_pit:
-            self._seen_out, self._gone = None, False
-            return False
-        pos, geo = ctx.pos or {}, ctx.geometry or {}
-        zone, pit, finish = self.pit["zone"], geo.get("pit"), geo.get("finish") if _fraction(geo.get("finish")) else 0.0
-        if zone is None and isinstance(pit, (list, tuple)) and len(pit) == 2 and all(map(_fraction, pit)):
-            zone = [(pit[0] - finish) % 1.0, (pit[1] - finish) % 1.0]
-        length = _lane_length(geo.get("length_m"), 1 if pos.get("lane") == 1 else 0)
-        if self._gone or not zone or not length or not _fraction(pos.get("s")) or pos.get("off") or _conf(pos.get("conf")) < 0.5:
-            return self._gone
-        m = PIT_MARGIN_M / length
-        out = (pos["s"] - zone[0] + m) % 1.0 > (zone[1] - zone[0]) % 1.0 + 2 * m
-        self._seen_out = (self._seen_out if self._seen_out is not None else ctx.now) if out else None
-        self._gone = out and ctx.now - self._seen_out >= PIT_GONE_S
-        return self._gone
 
     # ------------------------------------------------------------ arbiter
 
@@ -419,7 +396,7 @@ class BrainProfile:
         else:
             self._lane = view["lane"]
             self._time_stretches(ctx, view)
-            self._ticks[view["lane"]] += 1
+            self._ticks[view["lane"]] += view["lane_known"]
             self._dirty = self._dirty or bool(ctx.pos.get("off"))
         lane_why = why or (None if view["changers"] else "brain.why.changers")
         pit_why = ("brain.why.fuel_mode" if not ctx.fuel_mode else "brain.why.pit_lane" if not ctx.pit_lane
@@ -427,7 +404,10 @@ class BrainProfile:
         if self._pit_now and (self._pit_now_lap or 0) > PIT_NOW_LAPS:
             self._pit_now = False  # two whole laps since it was asked and still not in: given up, not wanted at every lap
         pit_want = self.pit["policy"] != "off" and (self._pit_now or (self.pit["policy"] == "auto" and self._pit_due(ctx)))
-        target, intent = self._lane_target(ctx, view) if view else (None, None)
+        # which way a changer sends the car depends on the lane it is on: no wish from a lane or a place not known (live
+        # 2026-12-22: half of the requests went out like that, any of them could take the car to the lane it wanted to leave)
+        placed = view is not None and view["lane_known"] and _conf(ctx.pos.get("conf")) >= MIN_CONF
+        target, intent = self._lane_target(ctx, view) if placed else (None, None)
         if hasattr(self._model, "lane_wish"):  # the pilot's auto risk: an overtake is wanted (or asked for)
             self._model.lane_wish = bool(view) and target is not None and target != view["lane"]
         side = self.pit["lane"]
@@ -454,7 +434,8 @@ class BrainProfile:
                     want = False  # a one-way changer (the narrowing's exit) that does not take this lane
                 if want and i not in view["exits"] and self._ends_single_file(view, points[i][0]):
                     want, occupied = False, True  # the switch would end inside a single-file zone
-                if want and not self._free(ctx, view, target, d):
+                if want and not (self._free(ctx, view, target, d) and (intent is None or intent[0] != "brain.intent.overtake"
+                                                                       or self._gains(ctx, view, target))):
                     want, occupied = False, True
             lo = self.lane["d_min_m"] + view["v"] * self.lane["latency_s"]
             if kind == "pit" and since + d < lo + PIT_AFTER_M + REARM_M:
@@ -535,7 +516,7 @@ class BrainProfile:
                     forced.append(((sp["at"] - finish) % 1.0, moved))
         exits = {i for i, c in enumerate(changers)
                  if any(_in_zone(z, c) and any(_in_zone(z, m) and (c - m) % 1.0 < 0.5 for m in merges) for z in zones)}
-        return {"s": float(pos["s"]), "lane": lane, "v": float(pos["v"]), "length": length,
+        return {"s": float(pos["s"]), "lane": lane, "lane_known": pos.get("lane_known") is not False, "v": float(pos["v"]), "length": length,
                 "changers": changers, "zone": zone, "single_file": zones, "exits": exits, "forced": forced,
                 "moves": [m for _, m in pairs]}, None
 
@@ -600,9 +581,9 @@ class BrainProfile:
             self._manual = None  # done
         policy = self.lane["policy"]
         if policy == "overtake":
-            slot = self._blocker(ctx, view, lane)
-            if slot is not None:
-                return 1 - lane, ("brain.intent.overtake", {"slot": slot})
+            ahead = self._blocker(ctx, view, lane)
+            if ahead is not None:
+                return 1 - lane, ("brain.intent.overtake", {"slot": ahead[1]})
         if policy in ("fastest", "overtake"):
             best = self._stretch_best(ctx, view)
             if policy == "overtake" and best not in (None, lane) and self._blocker(ctx, view, best) is not None:
@@ -660,7 +641,8 @@ class BrainProfile:
             seg = None
         if seg is None:
             seg = self._seg = {"k": k, "at": stops[k], "t0": ctx.now, "lanes": set(), "dirty": self._seg is None}
-        seg["lanes"].add(view["lane"])
+        if view["lane_known"]:
+            seg["lanes"].add(view["lane"])
         seg["dirty"] = seg["dirty"] or bool(ctx.pos.get("off")) or ctx.in_pit
 
     def _fastest(self, lane: int) -> int | None:
@@ -673,19 +655,30 @@ class BrainProfile:
             return 1 - lane  # time the other lane
         return 1 - lane if min(here) > min(there) * (1 + self.lane["hysteresis_pct"] / 100) else lane
 
-    def _blocker(self, ctx: Context, view: dict[str, Any], lane: int) -> int | None:
-        """The closest car ahead on `lane`: within `gap_m` and slower than us, or holding us back (HELD_M; on the other
-        lane it would); None if there is none."""
-        best, held = None, lane != view["lane"] or getattr(self._model, "_following", False)
+    def _blocker(self, ctx: Context, view: dict[str, Any], lane: int) -> tuple[float, int] | None:
+        """(metres to it, slot) of the closest car ahead on `lane`, None if there is none. On our own lane: one within
+        `gap_m` and slower than us, or holding us back (HELD_M). On the other one: any within HELD_M, whatever its speed
+        at this moment (it leaves each corner before us), and one whose lane is not known, which may be there."""
+        best, own = None, lane == view["lane"]
+        held = getattr(self._model, "_following", False)
         for o in ctx.others:
             v = o.get("v")
-            if o.get("lane", 0) != lane or o.get("off") or not _fraction(o.get("s")) or not _speed(v):
+            if o.get("off") or not _fraction(o.get("s")) or not _speed(v):
                 continue
             ahead = ((o["s"] - view["s"]) % 1.0) * view["length"]
-            slower = ahead <= self.lane["gap_m"] and v < view["v"] - SLOWER_MPS
-            if ahead > 0 and (slower or held and ahead <= HELD_M and v <= view["v"] + HELD_MPS) and (best is None or ahead < best[0]):
+            if own:
+                hit = o.get("lane_known") is not False and o.get("lane", 0) == lane and (
+                    ahead <= self.lane["gap_m"] and v < view["v"] - SLOWER_MPS or held and ahead <= HELD_M and v <= view["v"] + HELD_MPS)
+            else:
+                hit = maybe_same_lane({"lane": lane}, o) and ahead <= HELD_M
+            if hit and ahead > 0 and (best is None or ahead < best[0]):
                 best = (ahead, o["slot"])
-        return None if best is None else best[1]
+        return best
+
+    def _gains(self, ctx: Context, view: dict[str, Any], lane: int) -> bool:
+        """Is there more road ahead on `lane`? With a car ahead on each lane the bot changed at every changer."""
+        here, there = self._blocker(ctx, view, view["lane"]), self._blocker(ctx, view, lane)
+        return here is None or there is None or there[0] > here[0] + self.lane["clear_m"]
 
     def _free(self, ctx: Context, view: dict[str, Any], lane: int, d: float) -> bool:
         """No car on `lane` (nor one that may be there: a lane not known) within `clear_m` of us now, nor when we reach the
@@ -696,7 +689,8 @@ class BrainProfile:
                 continue
             rel = ((o["s"] - view["s"] + 0.5) % 1.0 - 0.5) * view["length"]  # + = ahead of us
             v = o["v"] if _speed(o.get("v")) else view["v"]
-            if min(abs(rel), abs(rel + (v - view["v"]) * t)) < self.lane["clear_m"]:
+            clear = self.lane["clear_m"] + (pos_sigma(o.get("conf")) if _conf(o.get("conf")) < MIN_CONF else 0.0)
+            if min(abs(rel), abs(rel + (v - view["v"]) * t)) < clear:
                 return False
         return True
 

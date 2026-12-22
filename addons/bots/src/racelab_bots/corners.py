@@ -362,10 +362,12 @@ class CornersProfile(TargetLapProfile):
         """Off track at `v` m/s: record it, limit under it, confidence down a lot (it regrows pass after pass).
         Not when another car had just hit us: that was not the corner's doing. `sure`: the car's sensor felt it leave
         its slot. It then counts whatever its speed was read at: at a doubtful one, for about the limit it drove at."""
-        if self._hit_flag or (v or 0.0) > 1.5 * self._vm:  # (no car goes that fast: its place had jumped)
+        if self._hit_flag:
             return
         if sure and self._ref(key):
             v = max(v or 0.0, 0.95 * self._lim(key) * self._ref(key))
+        if (v or 0.0) > 1.5 * self._vm:
+            return  # no car goes that fast: its place had jumped, or the "corner" is nearly straight and holds more than any car does
         held = self._held_v(key)
         if held and not sure and (v is None or v < held):
             # slower than what humans hold there lap after lap: a power cut, a lift, a push, a car put back... The

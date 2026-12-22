@@ -84,6 +84,10 @@ def test_off_on_impact_and_silence(world):
     late = car.imu_t + hub.p.off_silence_s + hub.p.silent_forget_s
     assert car._silent_trust(car.imu_t + 0.5) == 1.0 and 0 < car._silent_trust(late - 1.0) < 0.2  # and trusted less and less
     assert car._silent_trust(late + 1.0) == 0.0  # by then it was picked up or moved: nobody waits behind it
+    car.throttle = 0  # (a bot's car: told for as long as the session lasts)
+    turns, car.loc.turns_left = car.loc.turns_left, 1  # its place was doubtful when it went off: a wreck all the same, told
+    assert car.position(car.imu_t + 5.0)["conf"] == 0.25  # above what the others ask (0.2) as long as another (it was 2 s)
+    car.loc.turns_left, car.throttle = turns, None
     from .synth import raw_sample
     t = hub.nodes[1].t_node + 0.01  # the next sample (imu_t is the filtered values' time: a little earlier)
     hub.ingest(raw_sample(1, 9999, t, (0, 0, 39.0), (0, 0, 0), t, hub.p))

@@ -132,6 +132,10 @@ def test_an_off_at_a_speed_no_car_reaches_teaches_nothing():
     p = pilot(SHEET)
     p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.0, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
     p._crashed((0, 0), 12.5, sure=True)
+    ref = p._ref
+    p._ref = lambda key: 11.3  # a "corner" nearly straight on this lane: the 12.5 came from its limit, for a car told at 2.5
+    p._crashed((0, 0), 2.5, sure=True)
+    p._ref = ref
     assert not p._crash and not p._f
     p._crashed((0, 0), 1.6, sure=True)
     assert p._f[0, 0] < 1

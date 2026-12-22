@@ -127,6 +127,20 @@ def test_a_car_just_put_back_or_whose_lane_is_not_known_is_followed_and_stopped_
     assert seen(lane=0, lane_known=False) == (True, True) and seen({"lane": 0, "lane_known": False}) == (True, True)
 
 
+def test_a_car_that_does_not_know_its_place_does_not_run_into_the_one_ahead():
+    p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)
+
+    def drive(gap_m, v, conf):
+        p.output(Context(now=1.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
+        p._last_out = 5
+        return p.output(Context(now=1.05, since_cross_s=None, laps=0, geometry=GEO, others=[{"slot": 1, "s": 0.3 + gap_m / GEO["length_m"][0], "lane": 0, "v": v, "off": False}],
+                                pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0, "conf": conf}))
+
+    assert drive(0.5, 0.5, 0.25) == 0
+    assert drive(3.0, 0.5, 0.25) > 0 and drive(0.5, 1.2, 0.25) > 0  # far, or running away: it goes on looking for its place
+    assert drive(0.5, 0.5, 0.05) > 0  # it could be anywhere: no reason to stop for a car that may be elsewhere
+
+
 def test_a_bot_stops_behind_a_stopped_car_and_restarts_when_it_goes():
     sim, cu = start()
     a, b = sim.cars[0], sim.cars[1]

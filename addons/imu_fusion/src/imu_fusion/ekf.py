@@ -544,7 +544,7 @@ class Car:
         v = max(0.0, v0 + self._gained(self.t, now)) if ahead and self.located else v0  # (no sample after self.t: + 0)
         s = (self.x[0] + self.ratio() * (v0 + v) / 2 * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(v, 3), "off": self.off(now),
-               "conf": 0.0 if self.overdue(now) else round(self._conf() * self._silent_trust(now), 3)}
+               "conf": 0.0 if self.overdue(now) else round(min(self._conf(), self._silent_trust(now)), 3)}
         if out["off"] and self.loc is not None:
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
