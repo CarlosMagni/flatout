@@ -25,7 +25,7 @@ Garage section `calibration` of a car (`garage.section`), owned by the add-on `i
 ```json
 {"schema": 1,
  "sensor": {"node": 4, "signs": [1, 1, 1, 1, 1, 1], "up": [-0.18, -0.02, 0.98], "z_offset": 0.0, "radius_offset": 0.0,
-            "ax_bias": 0.19, "ax_turn": 0.031, "ax_n": 507, "stands": 112, "spread_deg": 1.1, "date": "2026-12-22"},
+            "stands": 112, "spread_deg": 1.1, "date": "2026-12-22"},
  "motor": {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35,
            "min_move": 3, "breakaway": 8, "latency_s": 0.1,
            "samples": 1900, "error_ms": 0.2, "date": "2026-12-22"}}
@@ -33,9 +33,6 @@ Garage section `calibration` of a car (`garage.section`), owned by the add-on `i
 
 - `up`: gravity at rest on the track, unit vector, chip axes after `signs`. `z_offset` (m/s²) is taken off the z reading
   first. `radius_offset` (m): the sensor is not on the guide, a curve's radius reads this much larger.
-  `ax_bias` (m/s²) and `ax_turn` (m): what the forward acceleration misses on a driving car, true = read + `ax_bias` -
-  `ax_turn` x (yaw rate)²: it does not sit on the track as it stands (1 degree of pitch is 0.17 m/s², and that is 20 cm at the
-  end of a 4 m straight), and its sensor is not on its axle. From `ax_n` drives between two long turns.
 - `k u + c` is the speed (m/s) a throttle `u` goes to on a straight, reached in `tau_acc` (s) when that is faster,
   `tau_coast` when slower. Under `min_move` the car brakes: `b0 + b1 v` (m/s²). A curve slows it by `drag` x curvature x v.
   `breakaway`: the throttle a standing car needs. `latency_s`: from the order to the acceleration.

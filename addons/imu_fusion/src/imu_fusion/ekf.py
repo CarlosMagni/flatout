@@ -482,9 +482,9 @@ class Car:
             if j == 0 and lo is not None:
                 self.rhythm, self._jumps = clean and self.fixes > 0, lo.jumps
             self.profile.on_fix(s_fix, tc, learn=clean, straights=lo is not None and self.located)
-        if j == 0 and self.abs_t is not None and tc > self.abs_t:
-            self.lap_s = tc - self.abs_t if self.seen.get("cu0") is not None else None
         if j == 0:
+            if (last := self.seen.get("cu0")) is not None and tc > last:  # (not since abs_t: a Check Lane or a camera moves it)
+                self.lap_s = tc - last
             self.seen["cu0"] = tc
         if not self.replaying and j == 0:
             if self.imu_t is not None and self.t - self.imu_t > p.off_silence_s:

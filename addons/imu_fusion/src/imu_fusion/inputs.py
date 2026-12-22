@@ -62,7 +62,6 @@ class Node:
         # curve radii match the other cars', so x / y are right). Learnt while the car is quiet, else it is never seen
         # standing (|a| off 1 g) and learns no gyro bias nor level.
         self.zoff, self.quiet_t = 0.0, 0.0
-        self.ax_bias = self.ax_turn = 0.0  # what the forward acceleration misses on a driving car (the sheet's)
         self.gyro = [0.0, 0.0, 0.0]
         self.last_rx: float | None = None
         self.t_node = 0.0
@@ -82,9 +81,9 @@ class Node:
         if sheet == self.sheet:
             return
         self.sheet, self.seen_up, self.seen_n = sheet, (0.0, 0.0, 0.0), 0
-        self.up, self.zoff, self.ax_bias, self.ax_turn = (0.0, 0.0, 1.0), 0.0, 0.0, 0.0
+        self.up, self.zoff = (0.0, 0.0, 1.0), 0.0
         if sheet:
-            self.zoff, self.ax_bias, self.ax_turn = (float(sheet.get(k) or 0.0) for k in ("z_offset", "ax_bias", "ax_turn"))
+            self.zoff = float(sheet.get("z_offset") or 0.0)
             self.up = tuple(sheet["up"])
         self.rot = _rotation_to_z(self.up)
 
@@ -372,8 +371,6 @@ class ImuSource(_Base):
         hub.physics.sample(raw.node, raw, t, a, g, slot, node.up)  # the car's physics (physics.py)
         if slot is None or node.straddle:
             return
-        if not node.still:  # (at rest it reads right: that is where its vertical comes from)
-            a = (a[0] + node.ax_bias - node.ax_turn * g[2] ** 2, a[1], a[2])
         emit, n = hub.emit, self.name
         if (car := hub.car(slot)) is not None:
             car.level_known = node.level_known

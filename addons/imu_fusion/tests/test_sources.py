@@ -115,3 +115,13 @@ def test_cu_sensor_mapping_set_by_hand(world):
     assert h.set_map(world.meta) is None
     h.cu_lane(2, 1)
     assert h.cu_sensor_a == 0 and h.car(2).lane == 1
+
+
+def test_a_check_lane_does_not_shorten_the_lap(world):
+    """The lap time was counted from the last fix of any kind: with a Check Lane, a car without a sensor was soon `overdue`."""
+    hub = hub_for(world)
+    for t, sector in ((10.0, 1), (12.0, 2), (18.0, 1), (20.0, 2), (26.0, 1)):
+        hub.crossing(3, sector, t)
+    car = hub.cars[3]
+    assert car.lap_s == pytest.approx(8.0, abs=0.1)
+    assert not car.overdue(30.0) and car.overdue(26.0 + 8.0 * (hub.p.overdue_laps + 0.5))
