@@ -41,8 +41,8 @@ class Locator:
         n = self.n = max(50, int(p.pf_n))
         c0 = np.asarray(tm._k[0], dtype=float)
         self.r2 = np.array([1.0 / (1.0 - np.asarray(o) * c0) for o in tm._offs])  # centre-line metres per metre of slot
-        slots = [towed(k, tm.ds / r, p.tow_m, p.chip_m) for k, r in zip(tm._k[1:], self.r2)]
-        self.kap = towed(c0, np.full(tm.n, tm.ds), p.tow_m, p.chip_m)[0]
+        slots = [towed(k, tm.ds / r, p.tow_m) for k, r in zip(tm._k[1:], self.r2)]
+        self.kap = towed(c0, np.full(tm.n, tm.ds), p.tow_m)[0]
         self.k2 = np.array([k for k, _ in slots])  # per slot: yaw rate over speed
         # ... and a_y / w²: the radius driven, whatever the speed. 0.215 and 0.325 m settled on the slots of an R1 (0.248
         # and 0.347), alike on the four cars, left and right (5400 passes, 2026-12-21 and 22). None on a straight
@@ -91,10 +91,8 @@ class Locator:
             self.lane[j] = np.where(self.rng.random(len(j)) < share * self.ev[e, lane], 1 - lane, lane)
 
     # ------------------------------------------------------------------ time
-    def step(self, t: float, yaw: float, ax: float, v_ref: np.ndarray | float | None = None, still: bool = False,
-             ay: float | None = None) -> bool:
-        """One IMU sample (yaw rate rad/s, forward and sideways acceleration m/s²) at time t; `v_ref`: the speed model's speed
-        (per profile bin, or one value), a weak pull; `still`: the car does not shake, it stands (every speed is 0,
+    def step(self, t: float, yaw: float, ax: float, still: bool = False, ay: float | None = None) -> bool:
+        """One IMU sample (yaw rate rad/s, forward and sideways acceleration m/s²) at time t; `still`: the car does not shake, it stands (every speed is 0,
         nothing moves, the gyro tells nothing). Returns False when it came too soon after the last one."""
         p = self.p
         if self.t is None:
@@ -114,11 +112,8 @@ class Locator:
             elif abs(yaw) < 0.5 * p.pf_turn_rad_s or yaw * self._turn < 0:
                 self.turns_left -= abs(self._turn) > TURN_RAD
                 self._turn = 0.0
-        n, s, v = self.n, self.s, self.v
-        v = v + p.ax_gain * ax * dt + p.pf_accel_sigma * math.sqrt(dt) * self.rng.standard_normal(n)
-        if v_ref is not None and p.pf_model_tau_s > 0:
-            ref = v_ref[np.minimum((s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)] if isinstance(v_ref, np.ndarray) else v_ref
-            v += (ref - v) * min(1.0, dt / p.pf_model_tau_s)
+        n = self.n
+        v = self.v + p.ax_gain * ax * dt + p.pf_accel_sigma * math.sqrt(dt) * self.rng.standard_normal(n)
         v = np.clip(v, 0.0, p.v_max)
         d, self.v = (self.v + v) / 2 * dt, v
         self._roll(d)
@@ -200,11 +195,11 @@ class Locator:
         self.sigma_v = math.sqrt(max(0.0, float(self.w @ (self.v - self.mean_v) ** 2)))
 
     # ------------------------------------------------------------------ events
-    def gap(self, dt: float, rebooted: bool, v_ref: np.ndarray | float | None = None) -> None:
+    def gap(self, dt: float, rebooted: bool, v_ref: np.ndarray | None = None) -> None:
         """The samples are back after `dt` s without any. The node is powered by the rails: if it `rebooted` the car
         had no power. A short cut (a braid bounce) = it coasted on; a long one = it left the rails (crash, lifted)
         and was put back: near where it stopped, or anywhere. A node that kept its clock was only out of radio
-        range: the car drove on for dt, at the speed model's speed `v_ref` if there is one."""
+        range: the car drove on for dt, at the lap profile's speed (`v_ref`, per bin) if there is one."""
         p, n, rng = self.p, self.n, self.rng
         drove = dt
         if rebooted:  # without power, then on again while the node started
@@ -221,8 +216,7 @@ class Locator:
             for _ in range(k):
                 self.v = self.v + BLIND_SIGMA * math.sqrt(h) * rng.standard_normal(n)
                 if v_ref is not None:
-                    ref = (v_ref[np.minimum((self.s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)]
-                           if isinstance(v_ref, np.ndarray) else v_ref)
+                    ref = v_ref[np.minimum((self.s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)]
                     self.v += (ref - self.v) * min(1.0, h / 0.2)
                 self.v = np.clip(self.v, 0, p.v_max)
                 self._roll(self.v * h)

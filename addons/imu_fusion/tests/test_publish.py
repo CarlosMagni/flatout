@@ -123,8 +123,8 @@ def test_params_roundtrip_through_the_file(tmp_path):
     from imu_fusion import params as pm
     path = tmp_path / "imu_fusion.json"
     p = Params()
-    p.update({"ay_sigma": 3.5, "axis_signs": {"1": [1, -1, 1, 1, 1, -1]}})
+    p.update({"gyro_sigma": 0.05, "axis_signs": {"1": [1, -1, 1, 1, 1, -1]}})
     pm.save(p, path)
     q = pm.load(path)
-    assert q.ay_sigma == 3.5 and q.signs(1) == [1, -1, 1, 1, 1, -1] and q.signs(2) == [1] * 6
+    assert q.gyro_sigma == 0.05 and q.signs(1) == [1, -1, 1, 1, 1, -1] and q.signs(2) == [1] * 6
     assert pm.load(tmp_path / "missing.json") == Params()

@@ -11,6 +11,7 @@ from imu_fusion.locator import Locator
 from imu_fusion.params import Params
 from imu_fusion.sources import RawSample
 from imu_fusion.speed import Profile
+from imu_fusion.trackmap import towed
 
 from .synth import World, raw_sample, run
 from .test_estimator import hub_for
@@ -32,6 +33,8 @@ class Map:
         self.n, self.L, self.finish, self.off = len(k), len(k) * self.ds, 0.0, 0.0495
         self._k = [k, k / (1 - self.off * k), k / (1 + self.off * k)]  # the centre line, the left slot, the right one
         self._offs, self.changers, self.merges = [np.full(self.n, self.off), np.full(self.n, -self.off)], [], []
+        # what the sensor of a car on each slot reads there (per m/s, per (m/s)²)
+        self.body = [towed(self._k[j + 1], self.ds * (1 - o * k), params().tow_m) for j, o in enumerate(self._offs)]
 
 
 class Drive:
@@ -51,9 +54,9 @@ class Drive:
         off = self.tm.off if self.lane == 0 else -self.tm.off
         self.s = (self.s + self.v * dt / (1 - off * self.kap(self.s, 0))) % self.tm.L  # the inside slot is the shorter one
         self.t += dt
-        k = self.kap(self.s - 0.10)  # the body is towed by the guide, which is at s
-        yaw = self.v * k
-        self.ay = yaw * self.v * math.sqrt(1 - (0.12 * k) ** 2) + self.rng.normal(0, 1.0)
+        i = int(self.s % self.tm.L / self.tm.ds) % self.tm.n
+        yaw, side = self.v * self.tm.body[self.lane][0][i], self.v ** 2 * self.tm.body[self.lane][1][i]
+        self.ay = side + self.rng.normal(0, 1.0)
         return self.t, yaw + self.rng.normal(0, 0.03), a + self.rng.normal(0, 0.5)
 
 
@@ -367,3 +370,12 @@ def test_a_car_that_went_silent_says_why(world):
         return pos["why"]
 
     assert last(4.0, 2.2) == "crash" and last(0.0, 0.2) == "stall" and last(0.9, 2.5) == "cut"
+
+
+def test_a_towed_body_turns_late_and_on_a_tighter_circle():
+    k = np.r_[np.zeros(100), np.full(400, 1 / 0.2475), np.zeros(300)]  # 2 m of an R1's inner slot, 5 mm samples
+    yaw, side = towed(k, np.full(800, 0.005), 0.12)
+    assert yaw[100] < 0.1 and yaw[100 + 24] == pytest.approx((1 - math.exp(-1)) / 0.2475, rel=0.06)  # 0.12 m later: 63 %
+    assert yaw[480] == pytest.approx(1 / 0.2475, rel=1e-3)
+    assert side[480] / yaw[480] ** 2 == pytest.approx(math.sqrt(0.2475 ** 2 - 0.12 ** 2), rel=1e-3)  # 0.216 m, as read
+    assert 0 < yaw[520] < yaw[480] and side[520] == 0.0 and abs(yaw[700]) < 1e-3  # out of the curve it straightens

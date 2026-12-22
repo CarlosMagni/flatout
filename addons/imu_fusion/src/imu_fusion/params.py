@@ -35,8 +35,6 @@ class Params:
     bias_walk: float = 0.002          # rad/s per sqrt(s)
     ax_gain: float = 1.0              # 0 = pure constant speed; 1 = the forward accel moves the speed between measurements
     gyro_sigma: float = 0.03          # rad/s
-    ay_sigma: float = 2.0             # m/s², lower weight than the gyro
-    kappa_rel_err: float = 0.05       # map curvature error (share): inflates both noises in curves
     gate_sigma: float = 6.0           # IMU innovations beyond this many sigmas are skipped
     # per-car IMU filtering (vibration.py): a low-pass whose cut-off, between min and max, follows each car's
     # vibration so that about this much noise is left; that noise also lowers the IMU's weight for that car
@@ -56,8 +54,7 @@ class Params:
     pf_n: int = 2000                  # particles per car (0.1 ms a step: 0.5 % of a core per car)
     pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
     pf_hz: float = 50.0               # at most this many steps per second (the samples in between are skipped)
-    tow_m: float = 0.12               # the guide tows the body: rear axle this far behind it ...
-    chip_m: float = 0.06              # ... and the sensor this far (trackmap.towed)
+    tow_m: float = 0.12               # the guide tows the body, whose rear axle is this far behind it (trackmap.towed)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
     pf_ay_sigma: float = 1.5          # m/s², sideways acceleration against v² * kappa of the slot: a floor ...
@@ -67,9 +64,6 @@ class Params:
     pf_accel_sigma: float = 0.25      # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
                                       # (at 2.0 the place stood still before each curve, the hypotheses that reached it
                                       # without a turn being dropped: 25 cm late at the entry in the median, now 6)
-    pf_model_tau_s: float = 0.3       # the speed is pulled to the speed model's (lap profile / motor) with this time constant; 0 = no pull
-    pf_bot_model: int = 0             # 1 = a bot's speed is pulled to the motor model's (its throttle is known). Off: on
-                                      # the real cars it put the bots half a metre off at the line (a linear motor they are not)
     pf_lost_fit: float = 0.1          # the gyro fits no hypothesis any more (mean likelihood under this ...
     pf_lost_s: float = 0.15           # ... averaged over this long): ...
     pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)

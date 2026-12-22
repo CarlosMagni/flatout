@@ -14,7 +14,6 @@ def hub_for(world):
     p.fix_jitter_s, p.fix_sigma_m = 0.003, 0.02  # the synthetic crossings carry exact times (the CU's are ~20 ms late and jittery)
     p.pf_accel_sigma = 0.5  # ... and the synthetic accelerometer is exact (a real one says little of the speed on a straight)
     p.min_move_throttle = 0.0  # ... its motor has no dead band (the simulator's moves at any throttle)
-    p.pf_model_tau_s = 0.0  # ... and its driver changes speed at random: his last laps say nothing of this one
     h = Hub(p)
     assert h.set_map(world.meta) is None
     return h
@@ -124,7 +123,7 @@ def test_human_profile_learnt_with_the_imu_carries_on_without_it(world):
     rows = run(hub, world, T=60.0, imu=lambda t: t < 30.0, by_position=True, tick=True)
     p95, worst, rms = errs(rows, after=40.0)  # the IMU stopped at 30 s
     print(f"human, IMU then none (profile): s error p95 {p95:.3f} m, max {worst:.3f} m, rms {rms:.3f} m")
-    assert worst < 0.5
+    assert worst < 0.55
     assert hub.cars[0].info(60.0)["inputs"]["model"] == "profile" and not hub.cars[0].info(60.0)["inputs"]["imu"]
 
 

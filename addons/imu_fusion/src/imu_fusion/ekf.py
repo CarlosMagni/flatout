@@ -298,9 +298,9 @@ class Car:
         return dataclasses.replace(m, t=m.t + age, sigma=m.sigma * (1 + age / self.p.late_tau_s))
 
     # ------------------------------------------------------------------ measurements
-    LOCATOR = {"accel", "yaw", "ay", "restart"}  # the IMU's records, once the car has a locator
-    GATED = {"pos", "yaw", "ay"}  # outliers of these are down-weighted (see _update)
-    LEARNED = {"pos", "speed", "yaw", "ay"}  # kinds whose source accuracy is learnt (the CU's crossings are the reference)
+    LOCATOR = {"accel", "yaw", "restart"}  # the IMU's records, once the car has a locator
+    GATED = {"pos"}  # outliers of these are down-weighted (see _update)
+    LEARNED = {"pos", "speed"}  # kinds whose source accuracy is learnt (the CU's crossings are the reference)
 
     def factor(self, source: str, kind: str) -> float:
         p = self.p
@@ -359,7 +359,7 @@ class Car:
                 self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
             else:
                 self.loc.asked = None
-            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t), self._v_ref(),
+            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t),
                                                         still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
                     self._lock(self.loc.mean_s, self.loc.sigma_s, m.t)  # found from the curves alone, before any crossing
@@ -404,11 +404,9 @@ class Car:
         v = [x[2] for x in self._roll if abs(x[0] - t) <= 0.031]
         return sum(v) / len(v) if v else None
 
-    def _v_ref(self):
-        """The speed model's speed for the locator: the motor model's for a bot, the lap profile (per bin) for a human."""
-        if self.throttle is not None:
-            return (self.motor.v if self._bot else None) if self.p.pf_bot_model else None
-        return np.asarray(self.profile.v) if self.rhythm else None
+    def _v_ref(self) -> np.ndarray | None:
+        """For the locator, over a hole in the samples: how fast this driver goes there (a bot's laps are not his)."""
+        return np.asarray(self.profile.v) if self.rhythm and self.throttle is None else None
 
     @property
     def located(self) -> bool:
