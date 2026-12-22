@@ -93,7 +93,8 @@ class Params:
     lost_laps: float = 3.0            # a human with no fix and no IMU for this many laps is dropped
     # lane
     # a car with an IMU: its lane is part of its locator's particles; how many of them change lane at a changer
-    lane_change_human: float = 0.15   # a driver's hand is not known: 10 to 14 % do at the doubles
+    lane_change_human: float = 0.08   # a driver's hand is not known: 17 % do at the 4.5 m changer, 6 to 8 % at the others
+    # (0.15 left the lane "not known" after every changer: 9 to 14 points fewer lanes told right, 3 seeds, 2026-12-21)
     lane_change_asked: float = 0.9    # a bot that asked for it
     lane_change_unasked: float = 0.02  # a bot that did not
     # any other car: log-odds, set by what is known of it
