@@ -23,9 +23,10 @@ DT = 0.01
 class World:
     """CU section, a Check Lane, a half turn (R1 60 deg x3), a lane changer, another half turn."""
 
-    def __init__(self, changer: str = "changer-double") -> None:
+    def __init__(self, changer: str = "changer-double", pieces: list[dict] | None = None) -> None:
+        """`pieces`: another closed layout instead."""
         half = [{"piece": "curve-r1-60", "turn": "left"}] * 3
-        plan = build([{"piece": "cu-connecting-section"}, {"piece": "check-lane"}, *half, {"piece": changer}, *half])["geometry"]
+        plan = build(pieces or [{"piece": "cu-connecting-section"}, {"piece": "check-lane"}, *half, {"piece": changer}, *half])["geometry"]
         self.track = Track(plan=plan)
         self.meta = normalize_geometry(plan)  # what RaceLab's meta.track holds
         xs, ys, n = np.array(self.track._xs), np.array(self.track._ys), self.track.n
