@@ -66,9 +66,13 @@ def test_the_motor_and_the_sensor_are_written_apart_and_neither_erases_the_other
     g = GarageStore(tmp_path)
     g.save({"name": "Audi", "scale": "1:24"})
     g.set_section("Audi", "physics", {"addon": "imu", "base_rev": None, "data": {"a": 1}, "summary": {}})
-    write("Audi", {"schema": calibration.SCHEMA, "sensor": {"node": 4, "date": "2026-12-21"}}, tmp_path)
-    write("Audi", {"schema": calibration.SCHEMA, "motor": {"k": 0.4, "date": "2026-12-22"}}, tmp_path)
+    write("Audi", {"schema": calibration.SCHEMA, "sensor": {
+        "node": 4, "signs": [1] * 6, "up": [-0.1945, -0.014, 0.9808], "z_offset": 1.16, "radius_offset": 0.0, "stands": 65,
+        "spread_deg": 0.6, "date": "2026-12-21"}}, tmp_path)
+    write("Audi", {"schema": calibration.SCHEMA, "motor": {
+        "k": 0.381, "c": 0.253, "tau_acc": 0.423, "tau_coast": 0.381, "b0": 2.388, "b1": 1.679, "drag": 0.357, "min_move": 3,
+        "breakaway": 5, "latency_s": 0.05, "samples": 21442, "error_ms": 0.294, "date": "2026-12-22"}}, tmp_path)
     sec = GarageStore(tmp_path).section("Audi", calibration.SECTION)
-    assert sec["data"]["sensor"]["node"] == 4 and sec["data"]["motor"]["k"] == 0.4
+    assert sec["data"]["sensor"]["node"] == 4 and sec["data"]["motor"]["k"] == 0.381
     assert sec["summary"] == {"sensor": "2026-12-21", "motor": "2026-12-22"}
     assert GarageStore(tmp_path).section("Audi", "physics")["data"] == {"a": 1}
