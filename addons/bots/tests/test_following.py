@@ -108,6 +108,25 @@ def test_the_safe_gap_grows_with_position_uncertainty():
     assert pilot._leader(ctx, pilot._geo, 0, 0.3) is None              # too doubtful: no phantom car ahead
 
 
+def test_a_car_just_put_back_or_whose_lane_is_not_known_is_followed_and_stopped_for():
+    """Live 2026-12-22, 13 contacts of 18: the car ahead was told at 0.25 (the fusion's most for a car just put back, its
+    place right) or less, under the 0.3 the pilot asks of its own place, so it did not exist. And a lane not known reads 0."""
+    from racelab.bots.profiles import blocked_by_stopped_car
+
+    p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)
+    me = {"s": 0.3, "lane": 1, "v": 3.0, "off": False, "age_ms": 0}
+    p.output(Context(now=1.0, since_cross_s=None, laps=0, geometry=GEO, pos=me))
+
+    def seen(own=None, **other):
+        o = {"slot": 1, "s": 0.3 + 0.8 / GEO["length_m"][0], "lane": 1, "v": 0.0, "off": False, **other}
+        ctx = Context(now=1.0, since_cross_s=None, laps=0, geometry=GEO, pos={**me, **(own or {})}, others=[o])
+        return p._leader(ctx, p._geo, 1, 0.3) is not None, blocked_by_stopped_car(ctx)
+
+    assert seen(conf=0.25) == (True, True) and seen(conf=0.1) == (False, False)  # (0.1: nobody knows where it is)
+    assert seen(lane=0) == (False, False)  # the other lane, known
+    assert seen(lane=0, lane_known=False) == (True, True) and seen({"lane": 0, "lane_known": False}) == (True, True)
+
+
 def test_a_bot_stops_behind_a_stopped_car_and_restarts_when_it_goes():
     sim, cu = start()
     a, b = sim.cars[0], sim.cars[1]

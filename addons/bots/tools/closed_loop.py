@@ -42,6 +42,7 @@ from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa:
 
 DT = 0.05  # the manager's tick
 LINK_S = 0.075  # the CU takes one order per cycle
+ORDER_S = 0.09  # from the pilot's decision to its order on the rails, where a sheet's latency starts (2 cars, 2026-12-22)
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
 # chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 31 crashes in 927 turns
@@ -83,7 +84,7 @@ class Car:
         """The car of a calibration sheet's `motor` part (docs/calibration.md)."""
         names = {"drag": "curve_drag"}
         return cls(**{names.get(k, k): motor[k] for k in ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag", "min_move",
-                                                          "breakaway", "latency_s")}, **kw)
+                                                          "breakaway")}, latency_s=motor["latency_s"] + ORDER_S, **kw)
 
     def step(self, v: float, u: float, kappa: float, dt: float) -> float:
         if v <= 0.02 and u < self.breakaway:
@@ -206,7 +207,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
     set, new settings or None)}: the car is reprogrammed in the Garage after that lap (a new brake level...)."""
     car, fus, rng = car or Car(), fusion or Fusion(), random.Random(seed)
     luck = random.Random(1000 + seed)  # of what was measured on the track: apart, so that without it nothing changes
-    v_off, told, known, prev_u = 0.0, lane, True, 0
+    v_off, v_old, told, known, prev_u = 0.0, 0.0, lane, True, 0
     wait = marshal_s if not isinstance(marshal_s, list) else luck.choice(marshal_s)
     if car.shares:
         car.share = luck.choice(car.shares)
@@ -246,7 +247,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             coast = max(0.0, coast - 4.0 * DT)  # the fusion lets a silent car roll on, slowing, until it is "off"
             frozen = ((frozen[0] + coast * DT / L) % 1.0, frozen[1])
             pos = {"s": frozen[0], "v": round(coast, 2), "lane": told, "lane_known": known, "off": since >= fus.off_after_s,
-                   "conf": round(frozen[1], 3), "age_ms": 20}
+                   "conf": round(frozen[1], 3), "age_ms": 1000 * DT}
         else:
             if abs(kc[i]) > 1.0 and not fus.state:
                 fus.since_curve, fus.err, fus.drift = 0.0, 0.7 * fus.err, None  # the curve tells where the car is
@@ -260,9 +261,10 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             if fus.v_err:
                 e = math.exp(-DT / 0.3)
                 v_off = e * v_off + math.sqrt(1 - e * e) * luck.gauss(0, fus.v_err)
-            pos = {"s": s_est / L, "v": max(0.0, v + v_off + rng.gauss(0, fus.v_noise)), "lane": told, "lane_known": known, "off": False,
-                   "conf": round(conf, 3), "age_ms": 20}
+            pos = {"s": s_est / L, "v": max(0.0, v_old + v_off + rng.gauss(0, fus.v_noise)), "lane": told, "lane_known": known, "off": False,
+                   "conf": round(conf, 3), "age_ms": 1000 * DT}  # (the speed is as old as the place)
             frozen, coast = (s_est / L, conf), v
+        v_old = v
         ctx = Context(now=t, since_cross_s=None if lap_t0 is None else t - lap_t0, laps=laps_done, pos=pos,
                       geometry=geometry, slot=slot, settings=settings)
         u = int(profile.output(ctx))

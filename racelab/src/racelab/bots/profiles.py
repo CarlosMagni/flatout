@@ -18,7 +18,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-MIN_CONF = 0.3  # below this a position (`conf`) is too doubtful to follow or to stop for
+MIN_CONF = 0.3  # below this a car's own position (`conf`) is too doubtful to drive on
+# ... and another car's, to follow it or stop for it. Lower: the IMU fusion tells a car just put back at 0.25 at most until
+# it has done its turns, right to 0.06-0.2 m. Ignored, it was run into: 13 of the 18 contacts of 2026-12-22 (evening)
+OTHER_CONF = 0.2
 # what a confidence means in metres: conf = 1 - sigma / CONF_SIGMA_M (the IMU fusion's `conf_sigma_lo_m` default), so
 # MIN_CONF is a position known to about +-1 m (one sigma), and a pilot can take its own place as that unsure
 CONF_SIGMA_M = 1.5
@@ -299,6 +302,13 @@ def _conf(value: Any) -> float:
     return max(0.0, min(1.0, float(value))) if ok else 1.0
 
 
+def maybe_same_lane(pos: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Is `other` in the lane of `pos`, as far as is known? A lane not known (`lane_known` false) reads 0, and may be either."""
+    if pos.get("lane_known") is False or other.get("lane_known") is False:
+        return True
+    return other.get("lane", 0) == (1 if pos.get("lane") == 1 else 0)
+
+
 def blocked_by_stopped_car(ctx: "Context") -> bool:
     """Top-priority safety rule of the map pilots: a car stopped (slower than STOP_V) or off the track
     (marshalled; lying where its `blocks` lanes say when known, else in its own lane), strictly ahead within
@@ -320,7 +330,7 @@ def blocked_by_stopped_car(ctx: "Context") -> bool:
         os_, v = o.get("s"), o.get("v")
         if isinstance(os_, bool) or not isinstance(os_, (int, float)):
             continue
-        if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < MIN_CONF:
+        if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < OTHER_CONF:
             continue
         if not (o.get("off") or (isinstance(v, (int, float)) and v == v and v < STOP_V)):
             continue  # moving, or its speed is unknown
@@ -333,7 +343,7 @@ def blocked_by_stopped_car(ctx: "Context") -> bool:
         if isinstance(blocks, list) and not blocks:
             continue  # thrown off the road: in nobody's way
         mine = 1 if pos.get("lane") == 1 else 0
-        if (mine in blocks if isinstance(blocks, list) else o.get("lane", 0) == mine) and gap <= STOP_GAP_M:
+        if (mine in blocks if isinstance(blocks, list) else maybe_same_lane(pos, o)) and gap <= STOP_GAP_M:
             return True
         if entering and _in_zones(zones, os_) and gap <= STOP_ZONE_RANGE_M:
             return True

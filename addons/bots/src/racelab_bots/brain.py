@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, moving
+from racelab.bots.profiles import PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, maybe_same_lane, moving
 
 from .corners import CornersProfile
 
@@ -682,10 +682,11 @@ class BrainProfile:
         return None if best is None else best[1]
 
     def _free(self, ctx: Context, view: dict[str, Any], lane: int, d: float) -> bool:
-        """No car on `lane` within `clear_m` of us now, nor when we reach the changer `d` metres ahead."""
+        """No car on `lane` (nor one that may be there: a lane not known) within `clear_m` of us now, nor when we reach the
+        changer `d` metres ahead."""
         t = d / max(view["v"], 0.3)
         for o in ctx.others:
-            if o.get("lane", 0) != lane or o.get("off") or not _fraction(o.get("s")):
+            if not maybe_same_lane({**ctx.pos, "lane": lane}, o) or o.get("off") or not _fraction(o.get("s")):
                 continue
             rel = ((o["s"] - view["s"] + 0.5) % 1.0 - 0.5) * view["length"]  # + = ahead of us
             v = o["v"] if _speed(o.get("v")) else view["v"]

@@ -35,8 +35,8 @@ from typing import Any
 import numpy as np
 
 from racelab.calibration import motor
-from racelab.bots.profiles import (MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, moving,
-                                   pos_sigma)
+from racelab.bots.profiles import (OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, maybe_same_lane,
+                                   moving, pos_sigma)
 
 from .corners import CONF0, CornersProfile
 
@@ -83,6 +83,9 @@ WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other 
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
+# ... of which a corner on a switch piece is asked no more than this share of what it holds. Live 2026-12-22 stalls elsewhere
+# had raised the speed asked to 1.3 m/s, the limit of T1: every way through cost, so the plan braked and stood before it.
+SWITCH_SHARE = 0.6
 # a (nearly) standing car's plan that ends (nearly) standing on a free road costs this much (m of progress), from nothing
 # at CRAWL_V. Standing was free: after an off in the hairpin its limit came under the speed of the lowest throttle that
 # drives, every way through cost more than not going, and the bot parked before it. Not for a faster car: it made the
@@ -561,9 +564,12 @@ class MPCProfile(CornersProfile):
         if lost:
             self._mu = self._keep = None
             return self._creep(v, self._last_out or 0)
-        # the measurement is `age_ms` old: plan from where the car is now
+        # the measurement is `age_ms` old: plan from where the car is now, at the speed it has now. Braking at 5 m/s² it lost
+        # 0.2 m/s since: planned from the speed told, it went back on the throttle late and fell to 0.7 m/s in every turn
         # ... and, as far as that place is not sure, a little further: a corner met early costs time, met late the car
-        s_now = fi * ds + v * (ctx.now - t_meas) + self._bo
+        dt, v_then = ctx.now - t_meas, v
+        v = float(self._dyn(np.float64(v), self._sent_at(ctx.now - dt / 2 - self._lat), float(self._kd[lane][int(fi) % n]), dt))
+        s_now = fi * ds + (v_then + v) / 2 * dt + self._bo
         self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
@@ -576,7 +582,7 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
-            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < MIN_CONF:
+            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF:
                 continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")
             kind = "unknown" if not isinstance(blocks, list) else "beside" if blocks else "out"
@@ -624,9 +630,9 @@ class MPCProfile(CornersProfile):
         for o in ctx.others:
             if o.get("off") or not isinstance(o.get("s"), (int, float)):
                 continue
-            if o.get("lane", 0) != lane and not (single and _in_zones(zones, o["s"])):
+            if not maybe_same_lane(ctx.pos, o) and not (single and _in_zones(zones, o["s"])):
                 continue  # our own lane only; in or before a single-file zone, a car in the zone in either lane
-            if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < MIN_CONF:
+            if o.get("age_ms", 0) > POS_MAX_AGE_MS or _conf(o.get("conf")) < OTHER_CONF:
                 continue  # a stale or doubtful position must not create a phantom car ahead
             gap = ((o["s"] - s) % 1.0) * geo["length"]  # strictly ahead along the track: never symmetric
             if gap == 0.0 and o.get("slot", 0) < ctx.slot:
@@ -846,6 +852,8 @@ class MPCProfile(CornersProfile):
             for ln, s_h in ((ln, s_h) for ln in lanes for s_h in starts):  # where the car may be: a plan is worth its worst case
                 kd, grip_c, rf = self._kd[ln], self._grip(ln), self._rf[ln]
                 dn, nid, kn = self._dn[ln], self._nid[ln], self._kn[ln]
+                if sw is not None:
+                    carry = sw * np.minimum(self.switch_speed + self._sw_more, SWITCH_SHARE * np.sqrt(grip_c[near] * rf / np.maximum(kd, 1e-9)))
                 s = np.full(S, s_h)
                 v = np.full(S, max(0.0, v0))
                 seg, prev, cost = np.zeros(S), np.full(S, -2), np.zeros(S)
@@ -867,7 +875,7 @@ class MPCProfile(CornersProfile):
                     seg = np.where(new, r, np.maximum(seg, r))
                     overc += np.maximum(r - 1.0, 0.0)
                     if sw is not None:
-                        under += np.where(sw[j], np.maximum(self.switch_speed + self._sw_more - v, 0.0), 0.0)
+                        under += np.maximum(carry[j] - v, 0.0)
                     prev = c
                     for k, z in enumerate(zones):
                         inz = ((s % length) - z[0]) % length <= z[1]
