@@ -80,9 +80,10 @@ KNOWN = {  # check -> why the code of 2026-12-22 does not pass it
     "lane_wrong": "a human's lane change is only seen in the next turn",
     "lane_after": "the car's sideways offset is not known, its radius offset learnt from passes on different lanes",
 }
-# --baseline: a figure is worse when it moved by more than this (in the unit of the table)
-NOISE = {"tilt_off": 5, "tilt_bad": 0.5, "stand_used": 1, "stand_fast": 5, "turn_still": 1, "wrong05": 3, "wrong15": 2,
-         "entry_late": 8, "entry_early": 4, "delay_ms": 20, "lane_wrong": 5, "lane_after": 5, "cost": 0.03}
+# --baseline: a figure is worse when it moved by more than this (in the unit of the table): more than another draw of the
+# particles alone (`pf_seed` 1 for 0) moved it on 2026-12-21 and 22
+NOISE = {"tilt_off": 5, "tilt_bad": 0.5, "stand_used": 1, "stand_fast": 5, "turn_still": 1, "wrong05": 5, "wrong15": 5,
+         "entry_late": 8, "entry_early": 4, "delay_ms": 20, "lane_wrong": 5, "lane_after": 5, "cost": 0.04}
 
 
 # ---------------------------------------------------------------------------------------------- the raw samples
