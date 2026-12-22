@@ -13,7 +13,8 @@ Score of a sequence (lower is better), in metres of progress:
     + the same penalty if even full braking from the end of the horizon cannot make the next corner
     + 0.01 x throttle changes
 
-It estimates the car while driving, from the published positions only:
+A car with a calibration sheet (docs/calibration.md) has its motor and its delay from there, never relearnt. Without one
+it estimates them while driving, from the published positions only:
 - the actuation delay (`latency_s` is only the starting guess): among a few candidates, the one
   that best predicts the measured speed;
 - a gain on top speed (heating, a weaker car): least squares with forgetting.
@@ -203,8 +204,10 @@ class MPCProfile(CornersProfile):
     @property
     def motor_drift(self) -> float | None:
         """Measured / expected over the last ~20 s of driving: what the throttle really gave the car, as a share of what
-        its sheet says (1 = the sheet's car; under 0.8: braids badly seated, or a changed CU speed). None: no sheet, or
-        not enough driving yet. Told, never used to drive."""
+        its sheet says (1 = the sheet's car). None: no sheet, or not enough driving yet. Told, never used to drive.
+        It is only as good as the speed the car is told at: on the sessions of 2026-12-22 (old locator) it read 0.57 to
+        0.76 for stints that really got 0.3 to 0.75, but also 0.7 to 0.86 for some that got all of it. No alarm on it
+        before it has been compared again with the new locator's speeds."""
         return round(self._dxy / self._dxx, 2) if self._sheet is not None and self._dxx > DRIFT_MIN else None
 
     @property
