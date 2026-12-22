@@ -80,9 +80,10 @@ WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other 
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
-# a plan that ends (nearly) standing on a free road costs this much (m of progress), from nothing at CRAWL_V. Standing
-# was free: after an off in the hairpin its limit came under the speed of the lowest throttle that drives, every way
-# through cost more than not going, and the bot parked before it lap after lap (live and in the closed loop).
+# a (nearly) standing car's plan that ends (nearly) standing on a free road costs this much (m of progress), from nothing
+# at CRAWL_V. Standing was free: after an off in the hairpin its limit came under the speed of the lowest throttle that
+# drives, every way through cost more than not going, and the bot parked before it. Not for a faster car: it made the
+# bots brake less than they should, 0.4 s a lap.
 STAND_PEN, CRAWL_V = 40.0, 0.8
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
 
@@ -285,7 +286,7 @@ class MPCProfile(CornersProfile):
         pos = ctx.pos if isinstance(ctx.pos, dict) else None
         v = pos.get("v") if pos else None
         brk = getattr(self, "_breakaway", None) or mm
-        if v is None or self._instant or pos.get("off") or (value < mm and self._following):
+        if v is None or self._instant or value < mm or pos.get("off"):  # (0 is an order: a wreck ahead, a cap of 0)
             self._kick_t = None
             return value
         if v >= START_V:
@@ -297,8 +298,6 @@ class MPCProfile(CornersProfile):
         if getattr(self, "_kick_t", None) is None:
             self._kick_t = ctx.now
         waited = ctx.now - self._kick_t
-        if value < mm and waited < KICK_WAIT_S:  # the plan brakes: only a car that stays standing is started again
-            return value
         extra = 0 if waited < KICK_WAIT_S else 1 + int((waited - KICK_WAIT_S) / KICK_STEP_S)
         cap = max(mm, min(KICK_MAX, math.floor(self.cap * self.level)))
         return int(max(value, min(cap, brk + extra)))
@@ -821,7 +820,7 @@ class MPCProfile(CornersProfile):
                     vz = self._braked(v, dz)
                     cost += _risk(pen, np.maximum(segz[k], (vz / z[2]) ** 2), sig)
                 cost += FOLLOW_PEN * np.maximum(viol, 0.0) + WRECK_PEN * over
-                if free and not slow:  # stopping short of a corner does not avoid it: it has to be driven anyway
+                if v0 < CRAWL_V and free and not slow:  # stopping short of a corner does not avoid it: drive on
                     cost += STAND_PEN * np.maximum(1.0 - v / CRAWL_V, 0.0)
                 cost += -(s - s_h)
                 worst = cost if worst is None else np.maximum(worst, cost)

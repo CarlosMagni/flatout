@@ -198,3 +198,15 @@ def test_a_car_never_parks_before_a_corner_it_believes_too_slow_to_drive():
             if 0 in u[1:]:
                 parked.append((c, d))
     assert not parked  # (10 of these 28 places without the cost of standing)
+
+
+def test_a_car_told_to_stand_is_never_kicked():
+    """The kick starts a car that should drive and does not. With "moving(1, 5)" = 0 it also kicked one whose order was
+    0: held before a car that went off, where a marshal's hand may be."""
+    p = pilot()
+    p._breakaway = 8
+    pos = {"s": 0.3, "v": 0.0, "lane": 1, "conf": 0.95, "age_ms": 0, "off": False}
+    for k in range(40):  # 2 s
+        ctx = Context(now=1 + k * 0.05, since_cross_s=None, laps=3, pos=pos, geometry=GEO)
+        assert p._breakaway_kick(ctx, 0, 5) == 0
+    assert p._breakaway_kick(ctx, 5, 5) >= 8  # told to drive: started at the throttle it needs
