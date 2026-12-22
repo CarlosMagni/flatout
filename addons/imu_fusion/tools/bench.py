@@ -75,12 +75,13 @@ KNOWN = {  # check -> why the code of 2026-12-22 (sheets, the lane in the locato
     "stand_fast": "a `blind` car is told at its lap profile's speed though its own sensor says it stands (conf 0.25)",
     "turn_still": "the 0.5 s after a hole in the samples: the locator starts again from a standstill",
     "entry_late": "the place falls behind along the straights, most before the turn at 10.7 m",
-    "lane_wrong": "a human's lane change is only seen in the next turn",
+    "lane_wrong": "a lane change is only seen in the next turn (a human's; for a bot the cause was not looked for)",
 }
-# --baseline: a figure is worse when it moved by more than this (in the unit of the table): more than another draw of the
-# particles alone (`pf_seed` 1 for 0) moved it on 2026-12-21 and 22
-NOISE = {"tilt_off": 5, "tilt_bad": 0.5, "stand_used": 1, "stand_fast": 5, "turn_still": 1, "wrong05": 5, "wrong15": 5,
-         "entry_late": 8, "entry_early": 4, "delay_ms": 20, "lane_wrong": 5, "lane_after": 5, "cost": 0.04}
+# --baseline: a figure is worse when it moved by more than this (in the unit of the table): more than three draws of the
+# particles (`pf_seed` 0 to 2) moved it on 2026-12-21 and 22. One run of each side misses a smaller loss: the Audi's place
+# wrong by 1.5 m went from 0.7 to 3 % unseen. For such a figure, compare several seeds
+NOISE = {"tilt_off": 5, "tilt_bad": 0.5, "stand_used": 1, "stand_fast": 5, "turn_still": 1, "wrong05": 3, "wrong15": 3,
+         "entry_late": 8, "entry_early": 4, "delay_ms": 20, "lane_wrong": 5, "lane_after": 5, "cost": 0.06}
 
 
 # ---------------------------------------------------------------------------------------------- the raw samples
