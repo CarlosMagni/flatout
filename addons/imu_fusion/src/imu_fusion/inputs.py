@@ -38,6 +38,8 @@ def _rotation_to_z(u: tuple) -> tuple:
 def _apply(r: tuple, x) -> tuple:
     return tuple(sum(r[i][j] * x[j] for j in range(3)) for i in range(3))
 
+LEVEL_JUMP_DEG, LEVEL_JUMP_S = 8.0, 5.0  # a chip does not move on its car: another vertical is believed after this long only
+
 
 class Node:
     """One IMU node: raw -> SI with its axis signs, gyro bias learnt while the car stands still,
@@ -122,21 +124,27 @@ class Node:
         self.gyro = graw
         quiet = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
                  and self.shake < p.still_vib_ms2)
-        self.quiet_t = self.quiet_t + dt if quiet else 0.0
+        self.quiet_t = self.quiet_t + dt if quiet and dt < 0.1 else 0.0  # (a hole is not time spent standing)
         h2 = a[0] ** 2 + a[1] ** 2
         if self.quiet_t >= p.still_min_s and h2 < G * G and (
                 self.zoff or abs(math.sqrt(h2 + (a[2] - self.zoff) ** 2) - G) > p.still_accel_ms2):
             target = a[2] - math.sqrt(G * G - h2)  # only learnt when 1 g is out of reach: a chip near 1 g keeps 0
             self.zoff += (target - self.zoff) * (1.0 if not self.zoff else min(1.0, dt / p.bias_tau_s))
         a = (a[0], a[1], a[2] - self.zoff)
+        # dead quiet too: a car that brakes on a straight does not turn either, and |a| of 1 g and a braking of 5 m/s² is
+        # 11. Taken for standing (until 2026-12-22), its braking became its vertical: 29 degrees for a chip at 10, a
+        # third of gravity read as acceleration, and a car that stood was told at 4.6 m/s
         still = (throttle_zero is not False and math.sqrt(sum(x * x for x in graw)) < p.still_gyro_rad_s
-                 and abs(math.sqrt(sum(x * x for x in a)) - G) < p.still_accel_ms2)
-        self.still_t = self.still_t + dt if still else 0.0
+                 and abs(math.sqrt(sum(x * x for x in a)) - G) < p.still_accel_ms2 and self.shake < p.still_vib_ms2)
+        self.still_t = self.still_t + dt if still and dt < 0.1 else 0.0  # ... nor its first sample a vertical to learn at once
         self.still = self.still_t >= p.still_min_s
         if self.still:
             k = min(1.0, dt / p.bias_tau_s)
             self.bias = [b + (g - b) * k for b, g in zip(self.bias, graw)]
-            self.level(a, 1.0 if self.still_t - dt < p.still_min_s and self.up == (0.0, 0.0, 1.0) else k)
+            first = self.up == (0.0, 0.0, 1.0)
+            tilt = math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, self.up)) / math.sqrt(sum(x * x for x in a))))))
+            if first or tilt < LEVEL_JUMP_DEG or self.still_t > LEVEL_JUMP_S:  # (else: held, or lying, after an off)
+                self.level(a, 1.0 if self.still_t - dt < p.still_min_s and first else k)
         # the fast noise of the raw acceleration over the last ~0.1 s (second difference, as vibration.py): a standing
         # car is dead quiet, a moving one never is (motor, wheels, rail joints)
         if self._a2 is not None and 0 < dt < 0.05:

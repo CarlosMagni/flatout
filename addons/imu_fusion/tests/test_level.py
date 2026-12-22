@@ -1,9 +1,14 @@
 """A tilted IMU mount (here 20 degrees) is levelled by the car standing still: gravity becomes the vertical."""
 import math
 
+import numpy as np
+import pytest
+
 from imu_fusion.inputs import G, Node
 from imu_fusion.params import Params
 from imu_fusion.sources import RawSample
+
+from .synth import raw_sample
 
 
 def _sample(seq, a, g):
@@ -56,3 +61,28 @@ def test_a_chip_near_1g_learns_no_offset():
     for seq in range(1, 300):
         node.convert(_sample(seq, (0, 0, 1.1 * p.accel_lsb), (0, 0, 0)), p, None)
     assert node.zoff == 0.0 and node.still
+
+
+def test_neither_braking_nor_the_first_sample_after_a_hole_becomes_the_vertical():
+    """Live 2026-12-22: a bot's throttle at 0 on a straight, or a silence counted as time spent standing, and the car's
+    braking was learnt as its vertical (29 degrees for a chip at 10). A standing car was then told at 4.6 m/s."""
+    p, node, rng = Params(), Node(1), np.random.default_rng(1)
+    rest = np.array([-0.17, -0.03, 0.985]) * G
+    seq, t = 0, 0.0
+
+    def feed(seconds, extra=0.0, noise=0.02, hole=0.0):
+        nonlocal seq, t
+        t += hole
+        seq = 0 if hole else seq  # the node restarted
+        for _ in range(round(seconds * 100)):
+            seq, t = seq + 1, t + 0.01
+            a = rest + [extra, 0, 0] + rng.normal(0, noise, 3)
+            node.convert(raw_sample(1, seq, t + (1000.0 if hole else 0.0), tuple(a), (0, 0, 0), t, p), p, True)
+
+    tilt = lambda: math.degrees(math.acos(node.up[2]))  # noqa: E731
+    feed(4.0)
+    assert tilt() == pytest.approx(10.0, abs=0.7)
+    feed(1.0, extra=-4.0, noise=1.0)  # brakes, throttle 0, no turn
+    assert tilt() == pytest.approx(10.0, abs=0.7)
+    feed(0.02, extra=-4.0, noise=1.0, hole=3.0)  # back after a power cut, braking
+    assert tilt() == pytest.approx(10.0, abs=0.7)
