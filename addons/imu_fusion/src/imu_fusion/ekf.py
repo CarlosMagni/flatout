@@ -160,6 +160,9 @@ class Car:
                     self.x[1], self._coast = 0.0, None
                 self.t = t
                 return
+        if imu and self.shake < self.p.still_vib_ms2:  # its sensor is heard and dead quiet: it stands, whatever the speed
+            self.x[1], self.t = 0.0, t  # model says (a car that drives without its sensor, `blind`, is on that model)
+            return
         n = math.ceil(dt / 0.1)
         for k in range(n):
             self._predict(dt / n, self.t + dt * (k + 1) / n)
