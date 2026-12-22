@@ -57,10 +57,11 @@ MOVE_COST = 0.03  # ... and per move of the trigger, whatever its size: one clea
 KEEP_M = 0.15  # the plan in hand is kept unless another one is better by this much (m of progress)
 B0_RATE = 0.08  # share of each measured lift taken into the braking model (a lift gives 3 to 6 measures)
 REAL_SIGMA = 0.12  # uncertainty on the grip ratio with a real car (see _plan)
-POS_AHEAD = 0.0  # sigmas of its own position spread at which plans are also scored (worse end kept). 0: the most probable
-# position only. Live 2026-12-21 the fusion was right nearly all the time, and scoring the worse end (0.5 sigma)
-# made the bot brake early wherever the spread had grown (Charles: "the mini fear of the localisation").
-# The margin kept for the OTHER cars (UNSURE_M) is untouched.
+POS_AHEAD = 0.5  # sigmas of its own position spread at which plans are also scored (worse end kept). It was 0 since
+# 2026-12-21: the spread grew far too fast on the straights and the bot braked early everywhere. The fusion's spread is
+# right since 2026-12-22, and ignoring it cost offs: live, 0.8 m late after 3.5 m without a turn (confidence 0.65), it
+# never braked for the U. Closed loop, 0 -> 0.5: Audi 0.47 -> 0.15 offs a lap, Ferrari 0.70 -> 0.50, laps no slower;
+# 1.0 gains nothing more and 1.5 crawls. The margin kept for the OTHER cars (UNSURE_M) is separate.
 CRASH_RISK_CUT, CRASH_RELAX_S = 0.15, 8.0  # auto risk: boldness cut after a crash of its own, regained over this time
 FOLLOW_HELD_M = 2.0  # a leader this close, not slower than us by much: we are held back, not driving freely
 FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, not approached

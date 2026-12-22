@@ -78,8 +78,8 @@ def test_a_standing_car_does_not_teach_that_the_throttle_gives_no_speed():
 
 
 def test_unsure_of_its_place_it_keeps_going_on_the_straight_and_brakes_where_the_corner_may_begin():
-    """No stop on a long straight because the position is doubtful; and since 2026-12-21 (POS_AHEAD 0) plans use the
-    most probable position: a doubtful place brakes no earlier than a sure one (the fusion was right nearly always)."""
+    """No stop on a long straight because the position is doubtful; closer to a corner a doubtful place brakes earlier
+    than a sure one (POS_AHEAD 0.5: with 0, live 2026-12-22, a bot 0.8 m late in its head never braked for the U)."""
     def first(conf, back_m):
         p = pilot()
         p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.0, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
@@ -93,7 +93,7 @@ def test_unsure_of_its_place_it_keeps_going_on_the_straight_and_brakes_where_the
     far = first(0.5, 1.9)
     assert min(far) >= 5  # 1.9 m before the corner, hardly knowing where: it drives on, it does not stop
     sure, unsure = first(1.0, 0.75), first(0.5, 0.75)
-    assert sum(unsure) == sum(sure)  # POS_AHEAD 0 (2026-12-21): the most probable position, no earlier brake for doubt
+    assert sum(unsure) < sum(sure)
 
 
 def physics(p95: float, crash: float, passes: int = 600, offs: int = 26, scale_ok: bool = True) -> dict:
