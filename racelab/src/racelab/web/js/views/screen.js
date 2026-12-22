@@ -275,7 +275,6 @@ export class ScreenView {
     setText(r.last, lapTime(car.last_ms));
     const lastSb = car.last_sb && fastest && car.last_ms === sess.best.ms; // purple only while it is still the fastest
     toggle(r.last, "sb", lastSb);
-    toggle(r.last, "ten", car.last_ms >= 10000);
     toggle(r.last, "pb", car.last_pb && !lastSb);
     // the leader shows its best lap, the others their gap to it (best-lap sessions: the server
     // already compares best laps) or their own best lap

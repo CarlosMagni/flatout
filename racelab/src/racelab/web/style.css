@@ -860,7 +860,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-board {
   --rows-h: 71vh;
   --rowh: calc((var(--rows-h) - (var(--n) - 1) * 1.2vh) / var(--n));
-  --bs-cols: 6vw min(calc(var(--rowh) * .8), 7vw) minmax(0, 1fr) 7vw 13vw 15vw 10vw; /* the gap column fits "+0.330" at full size */
+  --bs-cols: 6vw min(calc(var(--rowh) * .8), 7vw) minmax(0, 1fr) 7vw 16vw 15vw 10vw; /* the time columns fit "12.345" and "+0.330" at full size */
   display: flex;
   flex-direction: column;
   gap: 1vh;
@@ -931,7 +931,6 @@ body.bigscreen { background: #000; overflow: hidden; }
 .long-times .bs-cols, .long-times .bs-row { column-gap: 1.4vw; }
 .long-times .bs-last.sb, .long-times .bs-gap.sb { margin-right: -.1em; padding: 0 .1em; } /* two blocks side by side */
 .long-times .bs-last, .long-times .bs-gap:not(.laps) { font-size: min(calc(var(--rowh) * .46), 3.7vw); }
-.bs-board:not(.long-times) .bs-last.ten { font-size: min(calc(var(--rowh) * .46), 3.6vw); } /* "12.345", a crash or a pit stop */
 .bs-last.pb { color: #3ddc84; }
 /* the session's fastest lap: a purple block (dark text: white on --sb is only 3.5:1), the text stays aligned */
 .bs-last.sb, .bs-gap.sb { justify-self: end; margin-right: -.2em; padding: 0 .2em; border-radius: .15em; background: var(--sb); color: #0b0c0e; }
