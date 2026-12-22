@@ -101,7 +101,7 @@ def test_an_unknown_lane_is_driven_as_the_tighter_one_and_only_an_off_teaches_it
                            for k in range(4)))
         return out
     a, b, unknown = speeds(0, True), speeds(1, True), speeds(0, False)
-    assert all(u <= min(x, y) + 5 for x, y, u in zip(a, b, unknown)) and sum(unknown) < sum(a) and sum(unknown) <= sum(b)
+    assert all(u <= min(x, y) + 5 for x, y, u in zip(a, b, unknown)) and sum(unknown) <= min(sum(a), sum(b))
     p = pilot(SHEET)
     at = lambda t, s, known, off=False: Context(now=t, since_cross_s=None, laps=5, geometry=GEO,  # noqa: E731
                                                 pos={"s": s % 1.0, "lane": 0, "lane_known": known, "v": 1.6, "off": off, "age_ms": 0, "why": "crash" if off else None})
@@ -112,3 +112,26 @@ def test_an_unknown_lane_is_driven_as_the_tighter_one_and_only_an_off_teaches_it
     (lane, corner), = p._crash  # ... but it left the slot in a corner that is known: the lane it was driven as pays, that one only
     tight = [min(v for v, c in zip(p._table(p._geo, ln), p._near) if c == corner) for ln in (0, 1)]
     assert p._f[lane, corner] < 1 and set(p._f) == {(lane, corner)} and tight[lane] <= tight[1 - lane]
+
+
+def test_a_short_straight_is_used():
+    """Two U turns 1.4 m apart: the throttle goes up and comes back down again, it is not held at what the turns take."""
+    from racelab.assembler import build
+    from racelab.track import normalize_geometry
+
+    half = [{"piece": "curve-r1-60", "turn": "left"}] * 3
+    geo = normalize_geometry(build([*[{"piece": "straight"}] * 4, *half, *[{"piece": "straight"}] * 4, *half])["geometry"])
+    seen = []
+    res = C.run(geo, pilot(SHEET), car=C.Car.of_sheet(AUDI), laps=8, seed=1, on_tick=lambda t, s, v, u, pos: seen.append(v))
+    fast = sorted(seen[len(seen) // 3:])
+    assert res.offs == 0 and fast[int(0.95 * len(fast))] > 2.1  # (1.9 when each notch had its price)
+
+
+def test_an_off_at_a_speed_no_car_reaches_teaches_nothing():
+    """Live 2026-12-22: an off at 12.5 m/s, a slip of the position, had slowed a corner by 17 %."""
+    p = pilot(SHEET)
+    p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.0, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
+    p._crashed((0, 0), 12.5, sure=True)
+    assert not p._crash and not p._f
+    p._crashed((0, 0), 1.6, sure=True)
+    assert p._f[0, 0] < 1

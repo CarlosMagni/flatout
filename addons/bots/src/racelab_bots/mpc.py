@@ -54,8 +54,10 @@ START_V = 0.25  # m/s: under this the car is standing; a plan that wants to driv
 KICK_WAIT_S, KICK_STEP_S, KICK_MAX = 0.25, 0.2, 10  # a standing car that does not start: +1 notch every 0.2 s, up to 10
 RATE_STEP = 2  # throttle notches per planning step: the most the output moves, braking for a corner apart
 HOLD_STEPS = 2  # a plan holds each throttle for this many planning steps (0.15 s): a hand on a trigger, not a relay
-SMOOTH_BASE = 0.0  # planning cost (m of progress) per notch of throttle change, on top of the `smooth` parameter ...
-MOVE_COST = 0.03  # ... and per move of the trigger, whatever its size: one clean move, not eight small ones
+MOVE_COST = 0.03  # planning cost (m of progress) per move of the trigger, whatever its size: one clean move, not eight small ones
+SHEET_MOVE_COST = 0.06  # ... of a car whose motor is measured (its sheet). The size is then free: at `smooth` a notch, up and
+# down again on a 1.4 m straight cost more than it brought, and the bots held throttle 5 there (live 2026-12-22: 1.7 to 1.9 m/s
+# between the two U turns, quick drivers 2.6). Not for a motor only guessed: bolder, it left the track three times as often
 KEEP_M = 0.15  # the plan in hand is kept unless another one is better by this much (m of progress)
 B0_RATE = 0.08  # share of each measured lift taken into the braking model (a lift gives 3 to 6 measures)
 REAL_SIGMA = 0.12  # uncertainty on the grip ratio with a real car (see _plan)
@@ -807,7 +809,7 @@ class MPCProfile(CornersProfile):
         starts = (s0 - unsure, s0 + unsure) if unsure > 0.1 and lead is None else (s0,)
         hold = (np.arange(H) // HOLD_STEPS) * HOLD_STEPS if free else np.arange(H)
         last_u = float(self._last_out or 0)
-        smooth, move = (SMOOTH_BASE + self.smooth, MOVE_COST) if free else (self.smooth, 0.0)
+        smooth, move = (0.0, SHEET_MOVE_COST) if free and self._sheet is not None else (self.smooth, MOVE_COST if free else 0.0)
         shapes = None
         if free:
             # what a hand does, always among the candidates next to the random ones: one throttle held all the way, or a
