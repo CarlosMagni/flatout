@@ -13,5 +13,5 @@
   "package": {"dist": "imu-fusion", "path": "."},
   "run": {"process": {"module": "imu_fusion", "args": ["--racelab", "{http}", "--port", "8141"]}},
   "web": "web/plugin.js",
-  "garage_sections": ["physics"]
+  "garage_sections": ["physics", "calibration"]
 }

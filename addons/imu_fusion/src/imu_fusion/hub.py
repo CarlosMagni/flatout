@@ -8,6 +8,8 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
+from racelab import calibration
+
 from .calib import Calib
 from .ekf import Car
 from .inputs import G, CameraSource, CuSource, ImuSource, Node, SpeedModelSource  # noqa: F401  (G, Node re-exported)
@@ -30,6 +32,7 @@ class Hub:
         self.acc: dict[str, float] = {}  # learnt source accuracy, see Car.factor
         self.sector_off: dict[int, float] = {}  # learnt sensor offset per sector, m
         self.calib = Calib(self)
+        self.sheets: dict[str, dict[str, Any]] = {}  # garage car (case aside) -> the sensor part of its calibration sheet
         self.physics = Physics()  # each car's grip, slides, vibration, reliability, measured as it drives
         self._load: deque[tuple[float, float, bool, int]] = deque()  # (wall time, seconds spent, a measurement?, replays)
         self.sources: dict[str, Source] = {}
@@ -87,6 +90,25 @@ class Hub:
     @property
     def nodes(self) -> dict[int, Any]:
         return self.sources["imu"].nodes
+
+    def use_sheets(self, sheets: dict[str, dict[str, Any]]) -> None:
+        """The garage cars' calibration sheets ({car: {"sensor": {...}, ...}}), also to the nodes already heard."""
+        read = {str(car).strip().casefold(): calibration.sensor({calibration.SECTION: {"data": d}}) for car, d in sheets.items()}
+        self.sheets = {car: s for car, s in read.items() if s}
+        for i, node in self.nodes.items():
+            node.use_sheet(self.sheet_of(i))
+
+    def sheet_of(self, node: int) -> dict[str, Any] | None:
+        return next((s for s in self.sheets.values() if s["node"] == node), None)
+
+    def slot_of(self, node: int) -> int | None:
+        """The slot of a node: its car's (the sheet says which car it is glued in, RaceLab who drives it), else the setting's."""
+        car = next((c for c, s in self.sheets.items() if s["node"] == node), None)
+        if car is not None:
+            slot = next((i for i, c in sorted(self.physics.car_of.items()) if c.casefold() == car), None)
+            if slot is not None:
+                return slot
+        return self.p.node_slots.get(str(node))
 
     def set_map(self, geometry: dict[str, Any] | None) -> str | None:
         """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text."""
@@ -196,5 +218,5 @@ class Hub:
         return {"map": None if self.tm is None else {"length_m": round(self.tm.L, 3), "sectors": len(self.tm.sectors),
                                                       "changers": len(self.tm.changers)},
                 "sources": self.source_info(now), "load": self.load(),
-                "nodes": [n.info(now, self.p.node_slots.get(str(i))) for i, n in sorted(self.nodes.items())],
+                "nodes": [n.info(now, self.slot_of(i)) for i, n in sorted(self.nodes.items())],
                 "cars": [c.info(now) for _, c in sorted(self.cars.items())], "receiver": self.health}

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 from dataclasses import MISSING, asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 # the data folder of the RaceLab that started this program (RACELAB_DATA_DIR), else ~/.racelab
 PATH = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expanduser() / "addons" / "imu_fusion.json"
@@ -15,13 +18,10 @@ PATH = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expa
 
 @dataclass
 class Params:
-    # node id -> RaceLab slot (0..5); axis signs per node: [ax, ay, az, gx, gy, gz], each +1 or -1
+    # for a node whose car has no calibration sheet (docs/calibration.md): its RaceLab slot (0..5), its axis signs
+    # ([ax, ay, az, gx, gy, gz], each +1 or -1)
     node_slots: dict[str, int] = field(default_factory=lambda: {str(i): i - 1 for i in range(1, 7)})
     axis_signs: dict[str, list[int]] = field(default_factory=dict)
-    # node -> its chip's vertical (gravity at rest on the track, any length, after axis_signs). A chip is glued: it reads
-    # the same within 1 degree at every stop, so a car that starts again without standing first knows it. Not given:
-    # learnt the first time the car stands (until then a tilted chip reads a part of gravity as acceleration)
-    mounts: dict[str, list[float]] = field(default_factory=dict)
     # conversion (MPU-6050 at +-4 g / +-500 deg/s)
     accel_lsb: float = 8192.0
     gyro_lsb: float = 65.5
@@ -158,10 +158,6 @@ class Params:
                     raise ValueError(f"{k}: an object is expected")
                 if k == "node_slots":
                     v = {str(a): int(b) for a, b in v.items()}
-                elif k == "mounts":
-                    v = {str(a): [float(x) for x in b] for a, b in v.items()}
-                    if any(len(b) != 3 or not all(map(math.isfinite, b)) or b[2] <= 0 for b in v.values()):
-                        raise ValueError("mounts: [x, y, z] per node, z up")
                 else:
                     v = {str(a): [1 if int(x) >= 0 else -1 for x in b] for a, b in v.items()}
                     if any(len(b) != 6 for b in v.values()):
@@ -186,14 +182,22 @@ class Params:
 
 
 def load(path: Path = PATH) -> Params:
+    """The saved settings over the defaults. A setting of an older version that is gone is skipped, not the others."""
     p = Params()
     try:
-        p.update(json.loads(path.read_text()))
-    except (OSError, ValueError, TypeError):
-        pass
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return p
+    for k, v in saved.items() if isinstance(saved, dict) else ():
+        try:
+            p.update({k: v})
+        except (ValueError, TypeError) as e:
+            log.warning("setting %s ignored: %s", k, e)
     return p
 
 
 def save(p: Params, path: Path = PATH) -> None:
+    """Only what was changed: a file with every value froze the defaults of the day it was written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(p), indent=1))
+    d = asdict(Params())
+    path.write_text(json.dumps({k: v for k, v in asdict(p).items() if v != d[k]}, indent=1))

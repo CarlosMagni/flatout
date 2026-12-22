@@ -88,15 +88,35 @@ def test_neither_braking_nor_the_first_sample_after_a_hole_becomes_the_vertical(
     assert tilt() == pytest.approx(10.0, abs=0.7)
 
 
-def test_a_known_mount_is_levelled_from_the_first_sample():
-    """Live 2026-12-22: RaceLab restarted, the car was put down and driven off at once. Its chip, tilted 10 degrees, read
-    2 m/s2 of braking all the time: told at 0, its bot kept the throttle open into turn 1."""
+SHEET = {"schema": 1, "sensor": {"node": 1, "signs": [1] * 6, "up": [-0.1836, -0.0166, 0.9829], "z_offset": 1.16,
+                                 "radius_offset": 0.0, "stands": 46, "spread_deg": 1.2, "date": "2026-12-22"}}
+
+
+def test_a_car_with_a_sheet_is_level_from_the_first_sample_and_for_good():
+    """Live 2026-12-22: RaceLab restarted, the car was driven off at once and never stood. Its chip, tilted 10 degrees,
+    read 2 m/s2 of braking all the time: told at 0, its bot kept the throttle open into turn 1."""
     from imu_fusion.hub import Hub
 
-    p = Params()
-    p.update({"mounts": {"1": [-1.99, -0.18, 10.78]}, "node_slots": {"1": 0}})
+    p, rest = Params(), np.array(SHEET["sensor"]["up"]) * G + [0, 0, 1.16]
     hub = Hub(p)
-    hub.ingest(raw_sample(1, 1, 0.01, (-1.99, -0.18, 10.78), (0, 0, 0), 0.01, p))
-    assert hub.nodes[1].info(0.0, 0)["tilt_deg"] == pytest.approx(10.5, abs=0.2)
-    with pytest.raises(ValueError):
-        p.update({"mounts": {"1": [0, 0, -9.8]}})
+    hub.ingest(raw_sample(1, 1, 0.01, tuple(rest), (0, 0, 0), 0.01, p))  # heard before the garage is read
+    hub.use_sheets({"Audi": SHEET})
+    node = hub.nodes[1]
+    assert node.info(0.0, 0)["tilt_deg"] == pytest.approx(10.6, abs=0.2) and node.off_sheet_deg is None
+    _, a, _ = node.convert(raw_sample(1, 2, 0.02, tuple(rest), (0, 0, 0), 0.02, p), p, True)
+    assert a == pytest.approx((0, 0, G), abs=0.02)
+    for i in range(3, 900):  # it stands askew for 9 s (in a hand, against a kerb): the sheet stays, and says so
+        node.convert(raw_sample(1, i, i * 0.01, (2.0, 0.0, 9.6 + 1.16), (0, 0, 0), i * 0.01, p), p, True)
+    assert node.info(0.0, 0)["tilt_deg"] == pytest.approx(10.6, abs=0.2) and node.off_sheet_deg > 15
+    hub.use_sheets({})  # taken away: learnt as it stands, as without one
+    assert node.sheet is None and node.up == (0.0, 0.0, 1.0)
+
+
+def test_the_sheet_says_which_car_a_node_is_in():
+    from imu_fusion.hub import Hub
+
+    hub = Hub(Params())
+    assert hub.slot_of(1) == 0  # no sheet: the setting
+    hub.use_sheets({"Audi": SHEET, "Broken": {"schema": 1, "sensor": {"node": 2}}})
+    hub.physics.set_state({"cars": [{"slot": 0, "car": "BMW"}, {"slot": 3, "car": "audi"}]})
+    assert hub.slot_of(1) == 3 and hub.slot_of(2) == 1 and hub.sheet_of(2) is None
