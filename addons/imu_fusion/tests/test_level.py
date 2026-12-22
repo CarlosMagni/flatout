@@ -86,3 +86,17 @@ def test_neither_braking_nor_the_first_sample_after_a_hole_becomes_the_vertical(
     assert tilt() == pytest.approx(10.0, abs=0.7)
     feed(0.02, extra=-4.0, noise=1.0, hole=3.0)  # back after a power cut, braking
     assert tilt() == pytest.approx(10.0, abs=0.7)
+
+
+def test_a_known_mount_is_levelled_from_the_first_sample():
+    """Live 2026-12-22: RaceLab restarted, the car was put down and driven off at once. Its chip, tilted 10 degrees, read
+    2 m/s2 of braking all the time: told at 0, its bot kept the throttle open into turn 1."""
+    from imu_fusion.hub import Hub
+
+    p = Params()
+    p.update({"mounts": {"1": [-1.99, -0.18, 10.78]}, "node_slots": {"1": 0}})
+    hub = Hub(p)
+    hub.ingest(raw_sample(1, 1, 0.01, (-1.99, -0.18, 10.78), (0, 0, 0), 0.01, p))
+    assert hub.nodes[1].info(0.0, 0)["tilt_deg"] == pytest.approx(10.5, abs=0.2)
+    with pytest.raises(ValueError):
+        p.update({"mounts": {"1": [0, 0, -9.8]}})

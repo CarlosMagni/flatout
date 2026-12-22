@@ -18,6 +18,10 @@ class Params:
     # node id -> RaceLab slot (0..5); axis signs per node: [ax, ay, az, gx, gy, gz], each +1 or -1
     node_slots: dict[str, int] = field(default_factory=lambda: {str(i): i - 1 for i in range(1, 7)})
     axis_signs: dict[str, list[int]] = field(default_factory=dict)
+    # node -> its chip's vertical (gravity at rest on the track, any length, after axis_signs). A chip is glued: it reads
+    # the same within 1 degree at every stop, so a car that starts again without standing first knows it. Not given:
+    # learnt the first time the car stands (until then a tilted chip reads a part of gravity as acceleration)
+    mounts: dict[str, list[float]] = field(default_factory=dict)
     # conversion (MPU-6050 at +-4 g / +-500 deg/s)
     accel_lsb: float = 8192.0
     gyro_lsb: float = 65.5
@@ -154,6 +158,10 @@ class Params:
                     raise ValueError(f"{k}: an object is expected")
                 if k == "node_slots":
                     v = {str(a): int(b) for a, b in v.items()}
+                elif k == "mounts":
+                    v = {str(a): [float(x) for x in b] for a, b in v.items()}
+                    if any(len(b) != 3 or not all(map(math.isfinite, b)) or b[2] <= 0 for b in v.values()):
+                        raise ValueError("mounts: [x, y, z] per node, z up")
                 else:
                     v = {str(a): [1 if int(x) >= 0 else -1 for x in b] for a, b in v.items()}
                     if any(len(b) != 6 for b in v.values()):

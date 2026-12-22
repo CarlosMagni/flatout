@@ -328,7 +328,11 @@ class ImuSource(_Base):
 
     def ingest(self, raw: RawSample) -> None:
         hub, p = self.hub, self.hub.p
-        node = self.nodes.setdefault(raw.node, Node(raw.node))
+        node = self.nodes.get(raw.node)
+        if node is None:
+            node = self.nodes[raw.node] = Node(raw.node)
+            if str(raw.node) in p.mounts:
+                node.level(tuple(p.mounts[str(raw.node)]), 1.0)
         slot = p.node_slots.get(str(raw.node))
         thr = hub.throttle.get(slot) if slot is not None else None
         t, a, g = node.convert(raw, p, None if thr is None else thr == 0)
