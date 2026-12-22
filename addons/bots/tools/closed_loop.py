@@ -118,6 +118,7 @@ class Fusion:
     drift: float | None = None
     # as measured on a recorded session: the speed's error lasts (0.3 s), the lane told after a turn may be the wrong one
     # or not known, the car loses its power for good now and then (`cut_per_min`; it stands until somebody touches it)
+    late: float = 0.0  # m per metre since the turn: the place told falls behind (negative) or runs ahead
     v_err: float = 0.0  # m/s, standard deviation of that lasting error
     lane_wrong: float = 0.0
     lane_unknown: float = 0.0
@@ -251,7 +252,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 fus.since_curve, fus.err, fus.drift = 0.0, 0.7 * fus.err, None  # the curve tells where the car is
             elif not fus.state:
                 if fus.drift is None:  # on a straight the speed is what is not known: one error per stretch,
-                    fus.drift = fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
+                    fus.drift = fus.late + fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
                 fus.since_curve += v * DT
                 fus.err += fus.drift * v * DT
             conf = fus.conf()
