@@ -165,8 +165,9 @@ before its regulator: 12 cuts by hand and rolling, every one restarted the node,
   (the mean of 5 readings). A `-DBOOT_TRACE` build reports these times over the radio (`main.cpp`);
 - nothing read for 40 ms after the sensor wakes (its first values are wrong): the first packet is a good one;
 - never stuck: the I2C bus is freed before every sensor init (a cut can leave the sensor holding SDA low: up to
-  9 clocks, then a STOP), a missing sensor is tried again every 50 ms, a sensor that stops answering for 0.5 s or
-  lost its settings (it lost its power and the ESP did not) is reset and configured again, a `loop()` stopped for 3 s
+  9 clocks, then a STOP), a missing sensor is tried again every 50 ms, a sensor that stops answering
+  for 10 reads (20 ms) gets its bus freed and its settings again, its own reset every 8th try (before 2026-12-22: after
+  250 reads, a 1 s hole each time), one that lost its settings (it lost its power and the ESP did not) is reset, a `loop()` stopped for 3 s
   restarts the node (watchdog; a `-DTEST_HANG` build shows it), and so do 3 s of packets the radio refuses;
 - each boot is seen from the computer: the node's hello (at boot, then every 2 s) carries why it booted and its
   boot count (`rst=P/12`, `firmware/esp32/README.md`), `tools/espnow_ota.py --list` shows it;

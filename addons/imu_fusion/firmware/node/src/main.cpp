@@ -272,7 +272,7 @@ void loop() {
   // hundreds of counts off): nothing is read before 40 ms. At boot the radio takes longer than that to start.
   if (millis() - mpu_at < 40) { delay(1); return; }
   static uint32_t next = micros() + READ_PERIOD_US;
-  static uint16_t fails = 0;
+  static uint8_t fails = 0, tries = 0;  // reads in a row without an answer; re-inits in a row without a read
   static int32_t sa[3], sg[3];  // sums of the readings of the current packet
   static uint32_t t0 = 0;       // time of its first reading
   static uint8_t n = 0;         // readings summed
@@ -292,10 +292,17 @@ void loop() {
     for (int i = 0; i < 3; i++) { sa[i] += a[i]; sg[i] += g[i]; }
     n++;
     fails = 0;
+    tries = 0;
     TRACE(4);
-  } else if (++fails == 250) {
-    mpuInit(true);  // sensor dropped out for 0.5 s (brown-out / bumped wire): free the bus, re-init
+  } else if (++fails == 10) {
+    // The sensor stopped answering: a knock on a wire, a dip of its supply, the bus stuck in the middle of a byte.
+    // Freeing the bus and writing the settings again is enough most times (5 ms, then the 40 ms wake above), so it is
+    // done after 10 reads; the chip's own reset (100 ms) only every 8th try. It was 250 reads, then the reset: the car
+    // drove blind for 1.03 s each time, 490 times in 105 minutes on the Porsche, 17 % of its driving (2026-12-21).
+    mpuInit(++tries % 8 == 0);
     fails = 0;
+    n = reads = 0;  // the readings from before the hole are not averaged with those from after it
+    return;
   }
   if (++reads < READS_PER_PACKET) return;
   // 2. every 5 read slots: send the mean, stamped at the middle of the readings it averages
