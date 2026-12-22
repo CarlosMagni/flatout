@@ -279,14 +279,14 @@ def test_the_hairpin_widens_the_road_and_brings_the_slots_closer():
                {"piece": "hairpin-exit", "turn": "right"}])
     gap = lambda p, k: math.dist(p["lanes"][0][k], p["lanes"][1][k])  # noqa: E731
     entry, mid, exit_ = b["pieces"]
-    assert gap(entry, 0) == pytest.approx(99, abs=0.5) and gap(mid, 5) == pytest.approx(37, abs=0.5)
+    assert gap(entry, 0) == pytest.approx(99, abs=0.5) and gap(mid, 5) == pytest.approx(51, abs=0.5)
     assert gap(exit_, -1) == pytest.approx(99, abs=0.5)
     n = len(mid["outline"]) // 2
     assert math.dist(mid["outline"][5], mid["outline"][-6]) == pytest.approx(198, abs=1)  # normal width: the wide asphalt is the shoulders
     assert math.dist(entry["outline"][0], entry["outline"][-1]) == pytest.approx(198, abs=0.5)  # joins normal track
     assert exit_["end"][2] == pytest.approx(180, abs=0.1)  # 180 degrees in all
     # right turn: the outer slot (left, lane 0) moves in, far from the outer edge; the inner one barely moves
-    assert math.dist(mid["lanes"][0][5], mid["outline"][5]) == pytest.approx(113, abs=1)
+    assert math.dist(mid["lanes"][0][5], mid["outline"][5]) == pytest.approx(99, abs=1)
     assert math.dist(mid["lanes"][1][5], mid["outline"][-6]) == pytest.approx(48, abs=1)
 
 
@@ -320,7 +320,7 @@ def test_each_slot_has_its_own_curvature_where_the_slots_come_together():
         return round(mm / b["length_mm"] * c["n"])
 
     apex = at(5 * 345 + 86.25 + 1.5 * 297 * 1.0472)
-    assert 1 / abs(c["lanes"][0][apex]) == pytest.approx(0.283, abs=0.01)  # the outer slot, not 0.3465
+    assert 1 / abs(c["lanes"][0][apex]) == pytest.approx(0.297, abs=0.01)  # the outer slot, not 0.3465
     assert 1 / abs(c["lanes"][1][apex]) == pytest.approx(0.246, abs=0.01)
     start = 5 * 345 + 2 * 86.25 + 297 * 3.1416
     kink = [c["lanes"][0][at(start + x)] for x in range(450, 650, 25)]

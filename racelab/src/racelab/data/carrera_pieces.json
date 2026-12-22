@@ -737,7 +737,7 @@
         "s44"
       ],
       "confidence": "low",
-      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves); outer slot 0, i.e. 51 mm apart: the picture gave -14, corrected on 2026-12-22 (its whole drift scaled alike) from the radius four cars' accelerometers and gyros felt on it (368 passes: 0.7 to 1.1 cm wider than an R1's outer slot implies, where -14 gives 0.2). The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
       "cross_section": [
         [
           0,
@@ -749,133 +749,133 @@
         [
           0.026,
           99,
-          49.2,
+          49.3,
           -49.6,
           -99
         ],
         [
           0.041,
           99,
-          49.0,
+          49.1,
           -49.6,
           -99
         ],
         [
           0.103,
           99,
-          47.5,
+          47.9,
           -49.7,
           -99
         ],
         [
           0.106,
           99,
-          47.4,
+          47.9,
           -49.7,
           -99
         ],
         [
           0.141,
           99,
-          46.0,
+          46.8,
           -49.8,
           -99
         ],
         [
           0.179,
           99,
-          42.5,
+          44.0,
           -49.9,
           -99
         ],
         [
           0.217,
           99,
-          39.0,
+          41.3,
           -50.0,
           -99
         ],
         [
           0.282,
           99,
-          32.3,
+          36.1,
           -50.1,
           -99
         ],
         [
           0.295,
           99,
-          31.0,
+          35.1,
           -50.1,
           -99
         ],
         [
           0.374,
           99,
-          23.0,
+          28.8,
           -50.2,
           -99
         ],
         [
           0.452,
           99,
-          16.5,
+          23.8,
           -50.3,
           -99
         ],
         [
           0.478,
           99,
-          14.7,
+          22.4,
           -50.3,
           -99
         ],
         [
           0.53,
           99,
-          11.0,
+          19.5,
           -50.4,
           -99
         ],
         [
           0.609,
           99,
-          6.0,
+          15.6,
           -50.5,
           -99
         ],
         [
           0.674,
           99,
-          1.0,
+          11.7,
           -50.6,
           -99
         ],
         [
           0.765,
           99,
-          -6.0,
+          6.2,
           -50.7,
           -99
         ],
         [
           0.843,
           99,
-          -8.0,
+          4.7,
           -50.8,
           -99
         ],
         [
           0.922,
           99,
-          -11.5,
+          1.9,
           -50.9,
           -99
         ],
         [
           1,
           99,
-          -12.5,
+          1.2,
           -51.0,
           -99
         ]
@@ -899,19 +899,19 @@
         "s44"
       ],
       "confidence": "low",
-      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves); outer slot 0, i.e. 51 mm apart: the picture gave -14, corrected on 2026-12-22 (its whole drift scaled alike) from the radius four cars' accelerometers and gyros felt on it (368 passes: 0.7 to 1.1 cm wider than an R1's outer slot implies, where -14 gives 0.2). The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
       "cross_section": [
         [
           0,
           99,
-          -14,
+          0.0,
           -51,
           -99
         ],
         [
           1,
           99,
-          -14,
+          0.0,
           -51,
           -99
         ]
@@ -935,139 +935,139 @@
         "s44"
       ],
       "confidence": "low",
-      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves), outer slot -14, i.e. 37 mm apart. The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
+      "notes": "Hairpin set 20613: 3 curve sections (R1 centre line, 60 deg each, 180 deg in all) and 2 standard 3/4 straights. The curves are a wider road than normal track, with the two slots closer together near its middle; the change from the normal cross-section is a 1/4 straight moulded onto the first and last curve (freeslotter forum, thread 86179), so a 3/4 straight + that 1/4 keep the 345 mm grid. cross_section = [u, outer edge, outer slot, inner slot, inner edge] in mm from the R1 centre line, + towards the outside of the turn. Measured every 5 deg on Carrera's box render warped to a top view (camera fitted so the slot arcs are concentric circles and the legs straight and parallel; scale from the legs, which then sit on the R1 grid, 297 mm). Middle: inner slot ~-51 (it barely moves); outer slot 0, i.e. 51 mm apart: the picture gave -14, corrected on 2026-12-22 (its whole drift scaled alike) from the radius four cars' accelerometers and gyros felt on it (368 passes: 0.7 to 1.1 cm wider than an R1's outer slot implies, where -14 gives 0.2). The road itself keeps the normal 198 mm: the wide asphalt seen on the box is the set's shoulders, the same 110 mm as any Carrera shoulder (kerb from ~+164 mm), so they are drawn as borders. The outer slot leaves its lane ~45 mm before the arc (in the moulded 1/4 straight) and comes in steadily over the whole 60 deg end curve; both sides measured with a line detector and averaged. ~10 % error.",
       "lead": "after",
       "cross_section": [
         [
           0,
           99,
-          -12.5,
+          1.2,
           -51.0,
           -99
         ],
         [
           0.078,
           99,
-          -11.5,
+          1.9,
           -50.9,
           -99
         ],
         [
           0.157,
           99,
-          -8.0,
+          4.7,
           -50.8,
           -99
         ],
         [
           0.235,
           99,
-          -6.0,
+          6.2,
           -50.7,
           -99
         ],
         [
           0.326,
           99,
-          1.0,
+          11.7,
           -50.6,
           -99
         ],
         [
           0.391,
           99,
-          6.0,
+          15.6,
           -50.5,
           -99
         ],
         [
           0.47,
           99,
-          11.0,
+          19.5,
           -50.4,
           -99
         ],
         [
           0.522,
           99,
-          14.7,
+          22.4,
           -50.3,
           -99
         ],
         [
           0.548,
           99,
-          16.5,
+          23.8,
           -50.3,
           -99
         ],
         [
           0.626,
           99,
-          23.0,
+          28.8,
           -50.2,
           -99
         ],
         [
           0.705,
           99,
-          31.0,
+          35.1,
           -50.1,
           -99
         ],
         [
           0.718,
           99,
-          32.3,
+          36.1,
           -50.1,
           -99
         ],
         [
           0.783,
           99,
-          39.0,
+          41.3,
           -50.0,
           -99
         ],
         [
           0.821,
           99,
-          42.5,
+          44.0,
           -49.9,
           -99
         ],
         [
           0.859,
           99,
-          46.0,
+          46.8,
           -49.8,
           -99
         ],
         [
           0.894,
           99,
-          47.4,
+          47.9,
           -49.7,
           -99
         ],
         [
           0.897,
           99,
-          47.5,
+          47.9,
           -49.7,
           -99
         ],
         [
           0.959,
           99,
-          49.0,
+          49.1,
           -49.6,
           -99
         ],
         [
           0.974,
           99,
-          49.2,
+          49.3,
           -49.6,
           -99
         ],
