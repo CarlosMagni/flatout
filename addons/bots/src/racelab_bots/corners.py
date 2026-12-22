@@ -749,7 +749,6 @@ class CornersProfile(TargetLapProfile):
                 n = len(self._near)
                 self._arm = min(range(len(self._chg)), key=lambda k: (self._chg[k] - i + self._chg_half) % n)
                 self._arm_t, self._cin, self._cvmin = now, False, math.inf
-        doubt = self._place_lost or not self._lane_known  # which corner, or which of its lanes: nobody knows
         sw = getattr(self, "_sw", None)
         # the speed it had when it went: an off is told about a second after the node goes silent, and until then the
         # position rolls on, slowing down (the fusion lets a silent car coast). So: the speed of 0.9 to 1.6 s ago.
@@ -771,9 +770,9 @@ class CornersProfile(TargetLapProfile):
             blamed = self._watch_changer(lane, i, v, edge, now)
         if not off:
             self.why = None
-            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, doubt)]
+            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, self._place_lost)]
         # it did not know where it was when it went (not: since it is silent): no corner is to blame, nor its speed there
-        if edge and (any(e[3] for e in before) if before else doubt):
+        if edge and (any(e[3] for e in before) if before else self._place_lost):
             blamed = True
         if edge and not blamed:
             # the speed and the corner of the moment it left: an off is told a second late (its node went silent), and
@@ -782,6 +781,9 @@ class CornersProfile(TargetLapProfile):
             if max(v, self._v_prev) <= 0.3 and before and before[-1][2] is not None:
                 corner = before[-1][2]
             if corner is not None:
+                if not self._lane_known:  # the corner is known, its lane is not: it was driven as the tighter one
+                    at = [k for k, c in enumerate(self._near) if c == corner]
+                    lane = min((0, 1), key=lambda ln: min((self._table(geo, ln)[k] for k in at), default=0.0))
                 self._crashed((lane, corner), vc, sure=told == "crash")
         if edge:
             self._off_lap = self._pass_off = True
@@ -790,7 +792,7 @@ class CornersProfile(TargetLapProfile):
         self._was_off = off
         if not off:
             self._v_prev = v
-        if doubt:
+        if self._place_lost or not self._lane_known:  # which corner, or which of its lanes, nobody knows
             self._pass_off = True  # the pass is not judged
         elif self._last_c is not None and prof[i] > 0 and not self._following:
             key = (lane, self._last_c)

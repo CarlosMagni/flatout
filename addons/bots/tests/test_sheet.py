@@ -74,7 +74,7 @@ def test_the_running_check_tells_a_car_that_does_not_get_its_drive(share):
     assert p.motor_drift == pytest.approx(share, abs=0.12) and p.learned["motor_drift"] == p.motor_drift
 
 
-def test_an_unknown_lane_is_driven_as_the_tighter_one_and_teaches_nothing():
+def test_an_unknown_lane_is_driven_as_the_tighter_one_and_only_an_off_teaches_it():
     """`lane_known: false` came with lane 0, and was driven as lane 0: too fast where lane 1 is the inner one."""
     def speeds(lane: int, known: bool) -> list[float]:
         p, out = pilot(SHEET), []
@@ -95,5 +95,8 @@ def test_an_unknown_lane_is_driven_as_the_tighter_one_and_teaches_nothing():
                                                 pos={"s": s % 1.0, "lane": 0, "lane_known": known, "v": 1.6, "off": off, "age_ms": 0, "why": "crash" if off else None})
     for k in range(200):
         p.output(at(0.05 * k, 0.004 * k, False))
+    assert not p._f  # which lane's limit it held, nobody knows
     p.output(at(10.05, 0.8, False, off=True))
-    assert not p._f and not p._crash
+    (lane, corner), = p._crash  # ... but it left the slot in a corner that is known: the lane it was driven as pays, that one only
+    tight = [min(v for v, c in zip(p._table(p._geo, ln), p._near) if c == corner) for ln in (0, 1)]
+    assert p._f[lane, corner] < 1 and set(p._f) == {(lane, corner)} and tight[lane] <= tight[1 - lane]
