@@ -1,0 +1,49 @@
+# Calibration: what a car is, measured once
+
+A slot car has facts that do not change while it drives: how its sensor chip is glued, what its motor gives at each
+throttle, how hard it brakes. Until 2026-12-22 RaceLab learnt them again while driving, in five places. One bad moment
+(a car braking, a hole in the samples, a car in somebody's hand) spoilt them, and nobody could see it: a chip tilted 10
+degrees was believed at 29, the car was told at 4.6 m/s while it stood, and its bot drove off the track.
+
+The rule since then:
+
+| | Changes while driving? | Where it lives | Who writes it |
+|---|---|---|---|
+| Sensor: node, axis signs, vertical, z offset, radius offset | no | the car's **sheet** | the calibration tool only |
+| Motor: speed and pull per throttle, braking, lowest throttle, latency | no (a changed CU speed or brake level is a new sheet) | the car's **sheet** | the calibration tool only |
+| Gyro bias | yes (temperature) | memory, learnt at rest | the IMU add-on |
+| Corner limits, switches it stalls on | yes | `bots/learned/<layout>__<car>.json` | the bot |
+| Measured physics (grip, offs) | yes, slowly | garage section `physics` | the IMU add-on |
+
+While driving, the sheet is **checked, never changed**. When the car no longer matches it, RaceLab says so.
+
+## The sheet
+
+Garage section `calibration` of a car (`garage.section`), owned by the add-on `imu`. Read and validated in one place,
+`racelab/src/racelab/calibration.py`. Both parts are optional: a car may have its sensor measured and not its motor.
+
+```json
+{"schema": 1,
+ "sensor": {"node": 4, "signs": [1, 1, 1, 1, 1, 1], "up": [-0.18, -0.02, 0.98], "z_offset": 0.0, "radius_offset": 0.0,
+            "stands": 112, "spread_deg": 1.1, "date": "2026-12-22"},
+ "motor": {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35,
+           "min_move": 3, "breakaway": 8, "latency_s": 0.1,
+           "samples": 1900, "error_ms": 0.2, "date": "2026-12-22"}}
+```
+
+- `up`: gravity at rest on the track, unit vector, chip axes after `signs`. `z_offset` (m/s²) is taken off the z reading
+  first. `radius_offset` (m): the sensor is not on the guide, a curve's radius reads this much larger.
+- `k u + c` is the speed (m/s) a throttle `u` goes to on a straight, reached in `tau_acc` (s) when that is faster,
+  `tau_coast` when slower. Under `min_move` the car brakes: `b0 + b1 v` (m/s²). A curve slows it by `drag` x curvature x v.
+  `breakaway`: the throttle a standing car needs. `latency_s`: from the order to the acceleration.
+- `error_ms`: the root mean square error (m/s) of the speed predicted 0.5 s ahead on recordings it was not fitted on.
+
+## No sheet
+
+A car without a sheet still drives: the add-on learns its vertical the first time it stands (and does not trust the
+speed before), the bot uses the cautious default motor and refines it as before. The Garage says "to calibrate".
+
+## Measuring it
+
+`python -m imu_fusion.calibrate --car Audi SESSION...` measures the sheet from recorded sessions (RaceLab keeps them all)
+and prints it with its spread; `--write` stores it in the Garage. It refuses a part with too little data.
