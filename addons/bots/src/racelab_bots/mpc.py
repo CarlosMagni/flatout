@@ -13,7 +13,8 @@ Score of a sequence (lower is better), in metres of progress:
     + the same penalty if even full braking from the end of the horizon cannot make the next corner
     + 0.01 x throttle changes
 
-It estimates the car while driving, from the published positions only:
+A car with a calibration sheet (docs/calibration.md) has its motor and its delay from there, never relearnt. Without one
+it estimates them while driving, from the published positions only:
 - the actuation delay (`latency_s` is only the starting guess): among a few candidates, the one
   that best predicts the measured speed;
 - a gain on top speed (heating, a weaker car): least squares with forgetting.
@@ -203,10 +204,11 @@ class MPCProfile(CornersProfile):
     @property
     def motor_drift(self) -> float | None:
         """Measured / expected over the last ~20 s of driving: what the throttle really gave the car, as a share of what
-        its sheet says (1 = the sheet's car; under 0.8: braids badly seated, or a changed CU speed). None: no sheet, or
-        not enough driving yet. Told, never used to drive: as the model's gain it was right in the closed loop (a car at 75 %:
-        23 -> 14 s a lap), but replayed on the bot sessions of 2026-12-22 it read 0.83 for BMW stints that had all of their drive,
-        and the bot would have given them too much throttle. Badly seated braids make a slow bot, not a crash."""
+        its sheet says (1 = the sheet's car). None: no sheet, or not enough driving yet. Told, never used to drive, and no
+        alarm on it: it is only as good as the speed the car is told at. Replayed on the bot sessions of 2026-12-22, stints that
+        got all of their drive read 0.83 (BMW) and 0.92 (Audi) with the new locator, and weak ones were not told apart. As the
+        model's gain it was right in the closed loop only (a car at 75 %: 23 -> 14 s a lap); on the track it would have given
+        a good car too much throttle. Badly seated braids make a slow bot, not a crash."""
         return round(self._dxy / self._dxx, 2) if self._sheet is not None and self._dxx > DRIFT_MIN else None
 
     @property
