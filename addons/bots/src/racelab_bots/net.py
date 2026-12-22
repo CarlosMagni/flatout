@@ -50,13 +50,21 @@ class NetProfile(MPCProfile):
         doc = json.loads(WEIGHTS.read_text())
         self._net = [(np.array(w), np.array(b)) for w, b in doc["layers"]]
         self._net_length = float(doc["length_m"])
+        self._net_cap = bool(doc.get("cap"))  # it was taught to drive with its throttle capped, and is told where
         self._mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
-        self._ctx = self._net_t = self._net_key = None
+        self._ctx = self._net_t = self._net_key = self._mem_t = self._seen = None
         self._net_u = 0.0
 
     def output(self, ctx: Any) -> int:
         self._ctx = ctx
-        return super().output(ctx)
+        value = super().output(ctx)
+        if len(self._mem) and ctx.pos and ctx.pos.get("s") is not None and getattr(self, "_geo", None) and self._car is not None and (
+                self._mem_t is None or not 0 <= ctx.now - self._mem_t < REP_S):
+            # what was seen and what was really ordered, whoever drove: the network, the MPC behind a car, the crawl
+            seen = self._seen if self._seen is not None else self.features(self._geo, ctx.now)[:2]
+            self._mem, self._mem_t = np.vstack([[*seen, value / 15], self._mem[:-1]]), ctx.now
+        self._seen = None
+        return value
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
               slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
@@ -71,21 +79,20 @@ class NetProfile(MPCProfile):
         """Its place in doubt, it goes on with its network, which was taught on such places; not where nobody knows."""
         pos, geo = self._ctx.pos, self._geo
         if not LOST or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05 or (pos.get("conf") or 0.0) < LOST:
-            return super()._creep(v, last)
+            return super()._creep(v, last)  # ponytail: no eye for a lead car or a wreck here; give it one before raising LOST
         return self._think(geo, self._ctx.now)
 
     def _think(self, geo: dict[str, Any], now: float) -> float:
         if self._net_t is None or not 0 <= now - self._net_t < REP_S:
             x = self.features(geo, now)
-            seen, x = x[:2], np.concatenate([x, self._mem.ravel()])
+            self._seen = x[:2]
+            x = np.concatenate([x, [self.cap * self.level / 15] if self._net_cap else [], self._mem.ravel()])
             for w, b in self._net[:-1]:
                 x = np.tanh(w @ x + b)
             x = self._net[-1][0] @ x + self._net[-1][1]
             x[1:math.ceil(self.min_move - 1e-9)] = -np.inf  # (throttles that do not drive the car)
             x[max(0, min(15, math.floor(self.cap * self.level))) + 1:] = -np.inf
             self._net_t, self._net_u = now, float(np.argmax(x))
-            if len(self._mem):
-                self._mem = np.vstack([[*seen, self._net_u / 15], self._mem[:-1]])
         return self._net_u
 
     def _roads(self, geo: dict[str, Any]) -> None:

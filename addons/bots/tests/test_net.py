@@ -106,3 +106,19 @@ def test_the_training_runs():
     torch.manual_seed(1)
     doc = json.loads(T.dump(T.train(T.Track(GEO), {"a": {"motor": AUDI}}, iterations=1, lessons=2, cars=32), 5.0))
     assert np.isfinite(np.array(doc["layers"][0][0])).all()
+
+
+def test_its_memory_goes_on_whoever_drives(monkeypatch, tmp_path):
+    """Kept from before a crawl or a lead car, it told the network of a car that was braking a while ago as if it did now."""
+    doc = json.loads(net.WEIGHTS.read_text())
+    w, b = doc["layers"][0]
+    doc["layers"][0] = [[[*row, *([0.0] * 9)] for row in w], b]  # the shipped one, with a memory of 3 it does not listen to
+    doc["memory"] = 3
+    (tmp_path / "net.json").write_text(json.dumps(doc))
+    monkeypatch.setattr(net, "WEIGHTS", tmp_path / "net.json")
+    p = pilot()
+    for k in range(8):
+        drive(p, 1 + 0.05 * k, 0.3, v=1.5)
+    for k in range(8):  # its place in doubt: it crawls, slower and slower
+        out = drive(p, 2 + 0.05 * k, 0.3, v=1.0 - 0.1 * k, conf=0.1)
+    assert p._net_mem.shape == (3, 3) and np.allclose(p._net_mem[:, 0] * 3, [0.4, 0.6, 0.8], atol=0.11) and p._net_mem[0, 2] in (out / 15, p._sent[-2][1] / 15)

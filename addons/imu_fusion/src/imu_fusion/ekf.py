@@ -440,7 +440,7 @@ class Car:
         went through the turns that tell one place from another (Locator.turns_left)."""
         if self.p.doubt_net and self.loc is not None and self.level_known and not self.blind:
             wrong, spread = self.doubt()
-            return DOUBT.conf(wrong, self.p.conf(spread))
+            return DOUBT.conf(wrong, self.p.conf(spread), bool(self.loc.turns_left))
         c = self.p.conf(math.sqrt(self.P[0, 0]))
         return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
 
