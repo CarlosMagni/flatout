@@ -6,6 +6,8 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
   arbiter ([api.md](../../docs/api.md#race-brain-profile-brain));
 - `corners.py`: corner speed from the positions and the track shape (kind `corners`, the default pilot),
   with what each bot learns per corner (limits, confidences, crash speeds, fair learning);
+- `net.py`: the MPC pilot with a small neural network on the throttle of a free road (beta). Trained by `tools/train_net.py` for one
+  track and cars with a motor sheet; anywhere else it is the MPC pilot;
 - `mpc.py`: the predictive pilot (needs numpy: `pip install -e "addons/bots[mpc]"`);
 - `copy_pilot.py`: follows a reference lap recorded from a person;
 - `train.py`: headless races as fast as the CPU goes, learning kept like the app does:
