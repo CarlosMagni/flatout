@@ -18,6 +18,7 @@ from .params import Params
 from .speed import Motor, Profile
 from .trackmap import TrackMap
 
+RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 PUT_BACK_CONF = 0.25  # the most a car put back by hand is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -35,7 +36,10 @@ class Car:
         self.P = np.diag([tm.L ** 2, 1.0, 0.05 ** 2])
         self.t: float | None = None
         self.locked = False  # a first fix tells where the car is
-        self._acc = 0.0  # the last forward acceleration, whether the car is found or not (m/s²)
+        # what the speed gained since the start, from the accelerometer's own samples: [(t, m/s)], ~0.6 s. The filtered
+        # acceleration is 0.02 to 0.11 s late: the speed made of it was too, and a bot braked late, then too long
+        self._dv: deque[tuple[float, float]] = deque(maxlen=64)
+        self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
         self.cost: list[float] | None = None
         self.curve_t = 0.0
@@ -137,16 +141,20 @@ class Car:
             if (self.loc is not None and not self.blind) or self.overdue(t):
                 # an IMU car gone silent has no power (the rails feed its node): it stands where it stopped, not
                 # where a speed model would drive it. A car with no IMU whose crossing is overdue: the same.
-                # Until the silence is an "off" (off_silence_s) it may be a braid bounce: the car rolls on, slowing down
-                # as a car without power does. Published as standing at once, a bot took it for stopped and floored it.
+                # Until the silence is an "off" (off_silence_s) it may be a braid bounce, or its node starting again while
+                # the car drives: it is told to go on at its last speed, the most it may be doing. Published as standing,
+                # or as slowing down (until 2026-12-22), a bot gave it throttle and met the next corner at full speed.
                 silent = t - self.imu_t if self.imu_t is not None else math.inf
+                h = t - self.t if self.t is not None else 0.0
                 if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
-                    h = t - self.t
-                    v1 = max(0.0, self.x[1] - self.p.coast_decel * h) if silent > self.p.boot_s else self.x[1]
-                    self.x[0] = (self.x[0] + (self.x[1] + v1) / 2 * h) % self.tm.L
-                    self.x[1] = v1
+                    s, v = self._coast or (self.x[0], self.x[1])
+                    v1 = max(0.0, v - self.p.coast_decel * h) if silent > self.p.boot_s else v
+                    self._coast = ((s + (v + v1) / 2 * h) % self.tm.L, v1)  # where it is if it had no power: told if it is off
+                    self.x[0] = (self.x[0] + self.x[1] * h) % self.tm.L
                 else:
-                    self.x[1] = 0.0
+                    if self._coast:
+                        self.x[0] = self._coast[0]
+                    self.x[1], self._coast = 0.0, None
                 self.t = t
                 return
         n = math.ceil(dt / 0.1)
@@ -320,10 +328,14 @@ class Car:
         elif k == "dspeed":
             self.x[1] = max(self.x[1] + m.value, 0.0)
         elif k == "accel":
-            prev, self.imu_t = self.imu_t, m.t
+            prev, self.imu_t, self._coast = self.imu_t, m.t, None
             self.imu_n += 1
             self.shake = m.sigma if m.source != "model" else 1.0
-            self._acc = m.value  # for the locator, which needs it most while the car is not found (self.ax is 0 then)
+            if m.raw is not None and not self.replaying:
+                t0, v0 = self._dv[-1] if self._dv else (m.raw[0], 0.0)
+                if m.raw[0] > t0 or not self._dv:
+                    a = max(-RAW_MAX, min(RAW_MAX, m.raw[1])) * p.ax_gain
+                    self._dv.append((m.raw[0], v0 + a * min(m.raw[0] - t0, 0.05)))
             self._imu_dt = min(0.1, m.t - prev) if prev is not None and m.t > prev else 0.0
             if self.loc is None and not self.replaying:
                 seed = self.slot + 1000 * int(p.pf_seed)
@@ -342,7 +354,7 @@ class Car:
             self._g = m.value
             if not self.replaying:
                 self._gh.append((m.t, m.value))
-            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._acc, self._v_ref(),
+            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t), self._v_ref(),
                                                         still=self.shake < p.still_vib_ms2):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
                     self._lock(self.loc.mean_s, self.loc.sigma_s, m.t)  # found from the curves alone, before any crossing
@@ -386,6 +398,19 @@ class Car:
             return gated
         return False
 
+    def _gained(self, t0: float, t1: float) -> float:
+        """The speed gained between two times (m/s), by the accelerometer's own samples."""
+        if len(self._dv) < 2:
+            return 0.0
+        t, v = zip(*self._dv)
+        a, b = np.interp((t0, t1), t, v)
+        return float(b - a)
+
+    def _mean_ax(self, t0: float | None, t1: float) -> float:
+        if t0 is None or t1 - t0 < 1e-3 or len(self._dv) < 2:
+            return 0.0
+        return self._gained(t0, t1) / (t1 - t0) / (self.p.ax_gain or 1.0)  # (the locator applies ax_gain itself)
+
     @staticmethod
     def _at(h: deque, t: float) -> float:
         """The value of a short (time, value) history at time t. The yaw rate and the lateral acceleration go through
@@ -417,7 +442,8 @@ class Car:
         if not self.located:
             return
         ahead = max(0.0, min(0.1, (self.t or t) - lo.t)) if lo.t is not None else 0.0  # the car's clock may be a few ms on
-        self.x[0], self.x[1] = (lo.mean_s + lo.mean_v * ahead) % self.tm.L, lo.mean_v
+        v = max(0.0, lo.mean_v + (self._gained(lo.t, lo.t + ahead) if lo.t is not None else 0.0))
+        self.x[0], self.x[1] = (lo.mean_s + (lo.mean_v + v) / 2 * ahead) % self.tm.L, v
         b = self.P[2, 2]
         self.P = np.diag([max(lo.sigma_s, 1e-3) ** 2, max(lo.sigma_v, 1e-2) ** 2, b])
 
@@ -561,8 +587,10 @@ class Car:
         if self.stale(now):
             return None
         ahead = min(max(now - self.t, 0.0), 0.2) if self.t is not None else 0.0
-        s = (self.x[0] + self.ratio() * self.x[1] * ahead) % self.tm.L
-        out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(float(self.x[1]), 3), "off": self.off(now),
+        v0 = float(self.x[1])
+        v = max(0.0, v0 + self._gained(self.t, now)) if ahead and self.located else v0  # (no sample after self.t: + 0)
+        s = (self.x[0] + self.ratio() * (v0 + v) / 2 * ahead) % self.tm.L
+        out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(v, 3), "off": self.off(now),
                "conf": 0.0 if self.overdue(now) else round(self._conf() * self._silent_trust(now), 3)}
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane

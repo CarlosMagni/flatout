@@ -338,7 +338,7 @@ class ImuSource(_Base):
         if jolt > max(p.impact_ms2, p.impact_k * max(f[k].noise for k in ("ax", "ay", "az"))):
             emit(Measurement(slot, t, "off", 1.0, 0.0, n, raw.rx))
         # filtered values, placed back in time by the filter's delay; the noise it leaves lowers their weight
-        emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx))
+        emit(Measurement(slot, t - f["ax"].delay, "accel", ax, node.shake, n, raw.rx, (t, a[0])))
         emit(Measurement(slot, t - f["gz"].delay, "yaw", yaw, math.hypot(p.gyro_sigma, f["gz"].out_noise), n, raw.rx))
         emit(Measurement(slot, t - f["ay"].delay, "ay", ay, math.hypot(p.ay_sigma, f["ay"].out_noise), n, raw.rx))
 

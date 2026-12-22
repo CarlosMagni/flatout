@@ -149,7 +149,7 @@ def replay(rec: dict, p: Params, geo: dict) -> dict:
                 if c.locked:
                     q = pub.get(slot)
                     rows.setdefault(slot, []).append(
-                        (nxt, q["s"] * hub.tm.L if q else math.nan, float(c.x[1]), q["conf"] if q else 0.0,
+                        (nxt, q["s"] * hub.tm.L if q else math.nan, q["v"] if q else float(c.x[1]), q["conf"] if q else 0.0,
                          math.sqrt(c.P[0, 0]), bool(q and q["off"]), c.imu_active(nxt),
                          q.get("lane", -1) if q else -1))
             nxt += TICK

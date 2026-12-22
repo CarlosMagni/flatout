@@ -292,7 +292,8 @@ def test_the_lane_is_told_by_the_radius_of_a_whole_curve_pass_and_a_narrowing_fo
 
 def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world):
     """A braid bounce cuts the node for a quarter of a second while the car drives on. Until the silence is an "off"
-    the car coasts (slowing as a car without power does); published at speed 0 at once, a bot took it for stopped."""
+    the car is told to go on at its last speed: published as stopped, or as slowing down (live 2026-12-22: 0.7 m/s
+    read, throttle 9, no braking for turn 1), a bot gives it throttle. Off, it is where it stops without power."""
     hub = hub_for(world)
     run(hub, world, T=6.0)
     car = hub.cars[0]
@@ -300,8 +301,10 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     assert v > 0.8
     hub.tick(t + 0.35)  # past imu_active_s: no sample, not yet "off"
     pos = car.position(t + 0.35)
-    assert 0.0 < pos["v"] < v and not pos["off"] and hub.tm.wrap(car.x[0] - s) > 0.1
+    assert pos["v"] == pytest.approx(v, abs=0.05) and not pos["off"] and hub.tm.wrap(car.x[0] - s) == pytest.approx(0.35 * v, abs=0.1)
+    hub.tick(t + hub.p.off_silence_s - 0.05)
     hub.tick(t + hub.p.off_silence_s + 0.2)
+    assert hub.tm.wrap(car.x[0] - s) < v * hub.p.boot_s + v * v / (2 * hub.p.coast_decel) + 0.1
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)
 
 
@@ -336,3 +339,18 @@ def test_a_car_that_starts_from_the_grid_crosses_the_line_with_its_real_speed(wo
     hub.crossing(0, 1, t + p.fix_delay_s)
     car = hub.cars[0]
     assert car.locked and car.x[1] > 0.6 * v  # (the accelerometer's filters are ~0.15 s late; 0.43 v without it)
+
+
+def test_the_speed_published_is_the_speed_now_not_the_filters(world):
+    """The low-pass on the acceleration is 0.02 to 0.11 s late, more when the car shakes. The place was carried on to
+    now, the speed was not: a bot read 1.8 m/s for 1.2 while it braked, late first and then too long (2026-12-22)."""
+    hub = hub_for(world)
+    p = hub.p
+    p.acc_fc_max = p.acc_fc_min  # the filter of a car that shakes a lot: 0.11 s late
+    run(hub, world, T=6.0)
+    car, node = hub.cars[0], hub.nodes[1]
+    t, yaw = car.imu_t + node.filters(p)["ax"].delay, float(car.x[1]) * car._kap()[0]
+    v = car.position(t)["v"]
+    for i in range(1, 13):  # it brakes at 5 m/s² for 0.12 s
+        hub.ingest(raw_sample(1, 600 + i, t + i * 0.01, (-5.0, 0.0, 9.81), (0, 0, yaw), t + i * 0.01, p))
+    assert v - car.position(t + 0.12)["v"] > 0.5  # 0.6 m/s, seen as it happens (0.38 when the filter's delay was left in)
