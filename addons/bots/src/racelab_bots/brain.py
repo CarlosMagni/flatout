@@ -50,6 +50,8 @@ PIT_BLIND_STOP_S = 0.5  # pit lane without a usable position: stop this long aft
 EXPLORE_LAPS = 2  # `fastest`: clean laps on a lane before trying, then judging, the other one
 CRASH_RATIO = 1.25  # a lap this much slower than the lane's best is an incident: it teaches nothing
 SLOWER_MPS = 0.2  # `overtake`: the car ahead is slower than us by at least this much
+HELD_M, HELD_MPS = 2.0, 0.3  # ... or this close and not running away while the pilot says it is held back: behind a car we
+# drive at its speed, 1.2 m back, so "slower than us" and "within gap_m" were never true for long (live 2026-12-22: 102 of 173)
 
 LANE_POLICIES = ("keep", "fastest", "overtake", "alternate")
 PIT_POLICIES = ("off", "auto", "now")
@@ -598,11 +600,13 @@ class BrainProfile:
             self._manual = None  # done
         policy = self.lane["policy"]
         if policy == "overtake":
-            slot = self._blocker(ctx, view)
+            slot = self._blocker(ctx, view, lane)
             if slot is not None:
                 return 1 - lane, ("brain.intent.overtake", {"slot": slot})
         if policy in ("fastest", "overtake"):
             best = self._stretch_best(ctx, view)
+            if policy == "overtake" and best not in (None, lane) and self._blocker(ctx, view, best) is not None:
+                best = None  # the quicker lane has the car we are passing on it: not back behind it
             if best is not None:
                 return best, ("brain.intent.fastest", {"lane": best + 1})
         if policy == "alternate" and self._alt is not None:
@@ -669,15 +673,17 @@ class BrainProfile:
             return 1 - lane  # time the other lane
         return 1 - lane if min(here) > min(there) * (1 + self.lane["hysteresis_pct"] / 100) else lane
 
-    def _blocker(self, ctx: Context, view: dict[str, Any]) -> int | None:
-        """The closest car ahead in our lane, within `gap_m` and slower than us; None if there is none."""
-        best = None
+    def _blocker(self, ctx: Context, view: dict[str, Any], lane: int) -> int | None:
+        """The closest car ahead on `lane`: within `gap_m` and slower than us, or holding us back (HELD_M; on the other
+        lane it would); None if there is none."""
+        best, held = None, lane != view["lane"] or getattr(self._model, "_following", False)
         for o in ctx.others:
             v = o.get("v")
-            if o.get("lane", 0) != view["lane"] or o.get("off") or not _fraction(o.get("s")) or not _speed(v):
+            if o.get("lane", 0) != lane or o.get("off") or not _fraction(o.get("s")) or not _speed(v):
                 continue
             ahead = ((o["s"] - view["s"]) % 1.0) * view["length"]
-            if 0 < ahead <= self.lane["gap_m"] and v < view["v"] - SLOWER_MPS and (best is None or ahead < best[0]):
+            slower = ahead <= self.lane["gap_m"] and v < view["v"] - SLOWER_MPS
+            if ahead > 0 and (slower or held and ahead <= HELD_M and v <= view["v"] + HELD_MPS) and (best is None or ahead < best[0]):
                 best = (ahead, o["slot"])
         return None if best is None else best[1]
 

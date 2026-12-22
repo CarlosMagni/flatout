@@ -300,6 +300,16 @@ def test_overtake_asks_behind_a_slower_car_only_when_the_other_lane_is_free(env)
         assert link.lanes == []
 
 
+def test_overtake_asks_when_held_back_at_the_speed_of_the_car_ahead(env):
+    """Live 2026-12-22: 1.2 m behind the BMW and at its speed, the Audi never asked to pass it."""
+    bots, link, _ = env
+    for v, asked in ((ME[3], [0]), (ME[3] + 1, [])):  # at our speed; running away
+        drive(bots, brain_profile({"policy": "overtake"}, pilot="mpc"))
+        link.lanes.clear()
+        bots.tick(engine(), positions(ME, (2, 0.367, 0, v)), geo())
+        assert link.lanes == asked
+
+
 def test_one_request_per_changer_with_old_positions(env):
     """A connector feed 300 ms old: the window uses where the car is now, and the same changer is
     never asked for twice while the car closes in on it."""
