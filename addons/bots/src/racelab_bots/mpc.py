@@ -204,7 +204,9 @@ class MPCProfile(CornersProfile):
     def motor_drift(self) -> float | None:
         """Measured / expected over the last ~20 s of driving: what the throttle really gave the car, as a share of what
         its sheet says (1 = the sheet's car; under 0.8: braids badly seated, or a changed CU speed). None: no sheet, or
-        not enough driving yet. Told, never used to drive."""
+        not enough driving yet. Told, never used to drive: as the model's gain it was right in the closed loop (a car at 75 %:
+        23 -> 14 s a lap), but replayed on the bot sessions of 2026-12-22 it read 0.83 for BMW stints that had all of their drive,
+        and the bot would have given them too much throttle. Badly seated braids make a slow bot, not a crash."""
         return round(self._dxy / self._dxx, 2) if self._sheet is not None and self._dxx > DRIFT_MIN else None
 
     @property
