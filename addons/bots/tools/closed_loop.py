@@ -41,8 +41,20 @@ for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
 from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa: E402
 
 DT = 0.05  # the manager's tick
+LINK_S = 0.075  # the CU takes one order per cycle
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
+# chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 39 offs in 916 turns
+# of the Audi and the BMW, 2026-12-22. No sharp limit: a few in a hundred leave at any speed, one in three at 25.
+# (Over 25 nothing was measured: the last point is a guess.)
+LEAVE = ((0.0, 0.022), (6.5, 0.022), (9.5, 0.048), (13.0, 0.067), (17.5, 0.26), (25.0, 0.36), (40.0, 1.0))
+
+
+def leave_chance(a: float) -> float:
+    for (a0, p0), (a1, p1) in zip(LEAVE, LEAVE[1:]):
+        if a <= a1:
+            return p0 + (p1 - p0) * (a - a0) / (a1 - a0)
+    return 1.0
 
 
 @dataclass
@@ -61,6 +73,17 @@ class Car:
     grip: float = 11.0  # m/s², lateral acceleration it holds (humans hold 1.6 m/s on the tight lane of an R1)
     stall_v: float = 0.35  # m/s: slower than this on a dead spot, it stays there
     latency_s: float = 0.1  # from the pilot's decision to the rails
+    # as measured on recorded sessions (tools/compare_real.py):
+    shares: tuple = ()  # the share of its drive the car gets after each put-back (how its braids sit): one drawn each time
+    leave: bool = False  # it leaves the slot by chance (LEAVE), not over a sharp `grip`
+    share: float = 1.0  # ... the one in use
+
+    @classmethod
+    def of_sheet(cls, motor: dict, **kw) -> "Car":
+        """The car of a calibration sheet's `motor` part (docs/calibration.md)."""
+        names = {"drag": "curve_drag"}
+        return cls(**{names.get(k, k): motor[k] for k in ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag", "min_move",
+                                                          "breakaway", "latency_s")}, **kw)
 
     def step(self, v: float, u: float, kappa: float, dt: float) -> float:
         if v <= 0.02 and u < self.breakaway:
@@ -68,7 +91,7 @@ class Car:
         if u < self.min_move:
             a = -(self.b0 + self.b1 * v)
         else:
-            target = self.k * u + self.c
+            target = self.share * (self.k * u + self.c)
             a = (target - v) / (self.tau_acc if target > v else self.tau_coast)
         a -= self.curve_drag * abs(kappa) * v
         return max(0.0, v + a * dt)
@@ -93,6 +116,15 @@ class Fusion:
     err: float = 0.0
     since_curve: float = 0.0
     drift: float | None = None
+    # as measured on a recorded session: the speed's error lasts (0.3 s), the lane told after a turn may be the wrong one
+    # or not known, the car loses its power for good now and then (`cut_per_min`; it stands until somebody touches it)
+    v_err: float = 0.0  # m/s, standard deviation of that lasting error
+    lane_wrong: float = 0.0
+    lane_unknown: float = 0.0
+    cut_per_min: float = 0.0
+    find_turns: tuple = ()  # turns driven before it knows its place again, one figure drawn per put-back (else `found_1`) ...
+    lost_per_min: float = 0.0  # ... and spells of not knowing it without having been put back
+    turns_left: int = 0
     state: str = ""  # "lost" / "wrong" (sure of a wrong place) since the car was put back; "": it knows
 
     def put_back(self, rng: random.Random) -> None:
@@ -100,7 +132,15 @@ class Fusion:
         if self.lost:
             self.err, self.state = rng.gauss(0, 1.5) if rng.random() < 0.7 else rng.uniform(-8, 8), "lost"
 
+    def lose(self, luck: random.Random) -> None:
+        self.state, self.turns_left = "lost", luck.choice(self.find_turns)
+
     def curve_done(self, rng: random.Random) -> None:
+        if self.state and self.find_turns:
+            self.turns_left -= 1
+            if self.turns_left <= 0:
+                self.state, self.err = "", rng.gauss(0, 0.1)
+            return
         if self.state:
             x = rng.random()
             self.state = "" if x < self.found_1 or self.state == "wrong" else "wrong" if x < self.found_1 + self.sure_wrong else "lost"
@@ -125,6 +165,13 @@ class Result:
     stop_at: list[float] = field(default_factory=list)
     seconds: float = 0.0
     # per corner, per clean pass: where the pilot lifted for it (m before its entry) and the lowest speed in it
+    entries: list[float] = field(default_factory=list)  # speed at the entry of each turn
+    cuts: int = 0
+    driven_s: float = 0.0  # on the track and told so
+    zero_s: float = 0.0  # ... of which at throttle 0
+    lost_s: float = 0.0  # ... not knowing its place (confidence under 0.3)
+    clean: list[float] = field(default_factory=list)  # laps without an off
+    flips: int = 0  # ... changes between 0 and a driving throttle
     lifts: dict[int, list[float]] = field(default_factory=dict)
     vmins: dict[int, list[float]] = field(default_factory=dict)
 
@@ -151,12 +198,17 @@ class Result:
 
 
 def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | None = None, laps: int = 30, lane: int = 1,
-        seed: int = 1, marshal_s: float = 4.0, max_s: float = 1500.0, slot: int = 0, on_tick=None,
+        seed: int = 1, marshal_s: float | list = 4.0, max_s: float = 1500.0, slot: int = 0, on_tick=None,
         settings: dict | None = None, changes: dict | None = None) -> Result:
     """Drive `profile` (anything with output(ctx) / on_lap) for `laps` laps. -> Result.
     `settings`: the car's CU settings as RaceLab knows them (None: not known). `changes`: {lap: (car attributes to
     set, new settings or None)}: the car is reprogrammed in the Garage after that lap (a new brake level...)."""
     car, fus, rng = car or Car(), fusion or Fusion(), random.Random(seed)
+    luck = random.Random(1000 + seed)  # of what was measured on the track: apart, so that without it nothing changes
+    v_off, told, known, prev_u = 0.0, lane, True, 0
+    wait = marshal_s if not isinstance(marshal_s, list) else luck.choice(marshal_s)
+    if car.shares:
+        car.share = luck.choice(car.shares)
     geo = curvature(geometry)
     n, ds, L, fin = geo["n"], geo["ds"], geo["length"], geo["finish"]
     kc = geo["kappa"]
@@ -182,7 +234,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
     queue = [0] * max(1, round(car.latency_s / DT))
     silent_since: float | None = None  # the node is silent since (left the slot, or stalled on a dead spot)
     hole_until, frozen, coast = 0.0, (0.0, 0.0), 0.0
-    standing = 0.0
+    off_n, standing, leaves = 0, 0.0, None  # leaves: when the car will be out of the slot, once a turn's speed decided it
     while len(res.laps) < laps and t < max_s:
         i = idx(s)
         # ---- what the pilot sees
@@ -192,7 +244,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             since = t - (silent_since if silent_since is not None else hole_until - 0.3)
             coast = max(0.0, coast - 4.0 * DT)  # the fusion lets a silent car roll on, slowing, until it is "off"
             frozen = ((frozen[0] + coast * DT / L) % 1.0, frozen[1])
-            pos = {"s": frozen[0], "v": round(coast, 2), "lane": lane, "off": since >= fus.off_after_s,
+            pos = {"s": frozen[0], "v": round(coast, 2), "lane": told, "lane_known": known, "off": since >= fus.off_after_s,
                    "conf": round(frozen[1], 3), "age_ms": 20}
         else:
             if abs(kc[i]) > 1.0 and not fus.state:
@@ -204,13 +256,23 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 fus.err += fus.drift * v * DT
             conf = fus.conf()
             s_est = (s + fus.err - v * DT) % L  # one tick late
-            pos = {"s": s_est / L, "v": max(0.0, v + rng.gauss(0, fus.v_noise)), "lane": lane, "off": False,
+            if fus.v_err:
+                e = math.exp(-DT / 0.3)
+                v_off = e * v_off + math.sqrt(1 - e * e) * luck.gauss(0, fus.v_err)
+            pos = {"s": s_est / L, "v": max(0.0, v + v_off + rng.gauss(0, fus.v_noise)), "lane": told, "lane_known": known, "off": False,
                    "conf": round(conf, 3), "age_ms": 20}
             frozen, coast = (s_est / L, conf), v
         ctx = Context(now=t, since_cross_s=None if lap_t0 is None else t - lap_t0, laps=laps_done, pos=pos,
                       geometry=geometry, slot=slot, settings=settings)
         u = int(profile.output(ctx))
         res.sent.append(u)
+        if not pos["off"]:
+            res.driven_s += DT
+            res.zero_s += DT * (u == 0)
+            if int(t / LINK_S) != int((t - DT) / LINK_S):  # (counted on what the radio link sends: one order per CU cycle)
+                res.flips += (u == 0) != (prev_u == 0)
+                prev_u = u
+            res.lost_s += DT * (pos["conf"] < 0.3)
         if on_tick:
             on_tick(t, s, v, u, pos)
         queue.append(u)
@@ -221,6 +283,10 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
         elif c_now < 0:
             if in_c >= 0:
                 fus.curve_done(rng)
+                if fus.lane_wrong or fus.lane_unknown:
+                    x = luck.random()
+                    known, told = x >= fus.lane_unknown, 1 - lane if fus.lane_unknown <= x < fus.lane_unknown + fus.lane_wrong else lane
+                    told = told if known else 0  # (an unknown lane is published as 0)
             if in_c >= 0 and clean_c:
                 res.vmins.setdefault(in_c, []).append(vmin_c)
             in_c, clean_c = -1, True
@@ -228,21 +294,39 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 lift_s = s
         else:
             if in_c != c_now:
+                res.entries.append(v)
+                if car.leave:
+                    leaves = t + 0.15 if luck.random() < leave_chance(v * v * max(k for k, c in zip(kl, corner) if c == c_now)) else None
                 if lift_s is not None and clean_c:
                     res.lifts.setdefault(c_now, []).append((s - lift_s) % L)
                 in_c, vmin_c, lift_s = c_now, v, None
             vmin_c = min(vmin_c, v)
         # ---- the car
         if silent_since is not None:
-            if t - silent_since >= marshal_s:  # put back / pushed: on the rails, standing, just past the place
+            if t - silent_since >= wait:  # put back / pushed: on the rails, standing, just past the place
                 silent_since, v = None, 0.0
                 s = (s + 0.3) % L
                 fus.put_back(rng)
-                in_c = -1
+                if fus.find_turns:
+                    fus.lose(luck)
+                    if not fus.turns_left:  # found at once
+                        fus.state, fus.err = "", rng.gauss(0, 0.1)
+                in_c, leaves = -1, None
+                if isinstance(marshal_s, list):
+                    wait = luck.choice(marshal_s)
+                if car.shares:
+                    car.share = luck.choice(car.shares)
         else:
+            if fus.lost_per_min and not fus.state and luck.random() < fus.lost_per_min / 60 * DT:
+                fus.lose(luck)
+                fus.turns_left = max(1, fus.turns_left)
             v = car.step(v, applied, kl[i], DT)
             s_new = s + v * DT
-            if v * v * kl[i] > car.grip:  # over the grip: out of the slot
+            if fus.cut_per_min and v > 0.1 and luck.random() < fus.cut_per_min / 60 * DT:  # no power any more
+                res.cuts += 1
+                res.off_at.append(round(s, 2))
+                silent_since, v = t, 0.0
+            elif (leaves is not None and t >= leaves) if car.leave else v * v * kl[i] > car.grip:  # out of the slot
                 res.offs += 1
                 res.off_at.append(round(s, 2))
                 silent_since, v = t, 0.0
@@ -254,6 +338,8 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                 s_new -= L
                 if lap_t0 is not None:
                     res.laps.append(t - lap_t0)
+                    if len(res.off_at) == off_n:
+                        res.clean.append(t - lap_t0)
                     laps_done += 1
                     profile.on_lap(laps_done, round((t - lap_t0) * 1000), False)
                     if changes and laps_done in changes:
@@ -261,7 +347,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
                         for name, value in attrs.items():
                             setattr(car, name, value)
                         settings = new if new is not None else settings
-                lap_t0 = t
+                lap_t0, off_n = t, len(res.off_at)
             s = s_new
             if v < 0.05 and silent_since is None:
                 standing += DT

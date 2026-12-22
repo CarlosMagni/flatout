@@ -206,6 +206,7 @@ class CornersProfile(TargetLapProfile):
         self.why: str | None = None  # the pilot cannot go on by itself: a dictionary key for the UI (snapshot `brain.pilot_why`)
         self._seen: list[tuple[float, float, int | None, bool]] = []  # (time, speed, last corner, lost) of the last 3 s
         self._place_lost, self._off_why = False, None
+        self._lane_known = True  # (the position's `lane_known`: false = its lane is only a guess)
         self._sw_more = 0.0  # m/s over `switch_speed`, learnt from the switches it stalled on
         self._at: tuple[int, int] | None = None  # (lane, track sample) of the last position driven on
         self._pos_conf: float | None = None
@@ -654,6 +655,7 @@ class CornersProfile(TargetLapProfile):
         off = bool(pos.get("off"))
         self._new_corner_offset(ctx, int(fi) % n, ds)
         lost = self._is_lost(pos)
+        self._lane_known = pos.get("lane_known") is not False
         self._observe(geo, lane, int(fi) % n, v, off, ctx.now)
         if off:
             self._u_prev = 0.0
@@ -662,6 +664,8 @@ class CornersProfile(TargetLapProfile):
             self._u_prev = self._creep(v, self._u_prev)
             return self._u_prev
         prof = self._table(geo, lane)  # rebuilt if what was just learned changed it
+        if not self._lane_known:  # the tighter lane of every corner
+            prof = [min(a, b) for a, b in zip(prof, self._table(geo, 1 - lane))]
         chg = self._chg_table(geo, lane, self._arm) if self._arm is not None else None
         vp = self._model(v, self._u_prev, self.latency_s)  # speed when this decision takes effect
         j = int((fi * ds + (v + vp) / 2 * self.latency_s + self._bo) / ds)
@@ -745,6 +749,7 @@ class CornersProfile(TargetLapProfile):
                 n = len(self._near)
                 self._arm = min(range(len(self._chg)), key=lambda k: (self._chg[k] - i + self._chg_half) % n)
                 self._arm_t, self._cin, self._cvmin = now, False, math.inf
+        doubt = self._place_lost or not self._lane_known  # which corner, or which of its lanes: nobody knows
         sw = getattr(self, "_sw", None)
         # the speed it had when it went: an off is told about a second after the node goes silent, and until then the
         # position rolls on, slowing down (the fusion lets a silent car coast). So: the speed of 0.9 to 1.6 s ago.
@@ -766,9 +771,9 @@ class CornersProfile(TargetLapProfile):
             blamed = self._watch_changer(lane, i, v, edge, now)
         if not off:
             self.why = None
-            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, self._place_lost)]
+            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, doubt)]
         # it did not know where it was when it went (not: since it is silent): no corner is to blame, nor its speed there
-        if edge and (any(e[3] for e in before) if before else self._place_lost):
+        if edge and (any(e[3] for e in before) if before else doubt):
             blamed = True
         if edge and not blamed:
             # the speed and the corner of the moment it left: an off is told a second late (its node went silent), and
@@ -785,8 +790,8 @@ class CornersProfile(TargetLapProfile):
         self._was_off = off
         if not off:
             self._v_prev = v
-        if self._place_lost:
-            self._pass_off = True  # the pass is not judged: which corner it is, nobody knows
+        if doubt:
+            self._pass_off = True  # the pass is not judged
         elif self._last_c is not None and prof[i] > 0 and not self._following:
             key = (lane, self._last_c)
             self._lost[key] = self._lost.get(key, 0.0) + dt * max(0.0, 1 - v / prof[i])

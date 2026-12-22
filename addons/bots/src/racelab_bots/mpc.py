@@ -86,6 +86,8 @@ SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch 
 # drives, every way through cost more than not going, and the bot parked before it. Not for a faster car: it made the
 # bots brake less than they should, 0.4 s a lap.
 STAND_PEN, CRAWL_V = 40.0, 0.8
+DRIFT_S, DRIFT_TAU_S = 0.5, 20.0  # the check of a sheet's motor: over stretches this long, forgotten over this time ...
+DRIFT_MIN = 3.0  # ... told from about 5 s of driving on (the sum of the squares of the speeds the throttle gave)
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
 
 
@@ -103,6 +105,17 @@ OVER_PEN = 20.0
 # - a curve drags (the guide and the tyres scrub): drag x curvature x v.
 # `breakaway`: the throttle a standing car needs to start (learnt by the kick, see _breakaway_kick).
 REAL_CAR = {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35}
+
+
+def motor(sections: dict[str, Any] | None) -> dict[str, float] | None:
+    """The `motor` part of the car's calibration sheet (docs/calibration.md), or None: no sheet, or not a whole one.
+    ponytail: racelab.calibration.motor does this once it is merged; replace this function by its import."""
+    m = (((sections or {}).get("calibration") or {}).get("data") or {}).get("motor")
+    if not isinstance(m, dict) or any(isinstance(m.get(k), bool) or not isinstance(m.get(k), (int, float)) or not math.isfinite(m[k])
+                                      for k in (*REAL_CAR, "min_move", "breakaway", "latency_s")):
+        return None
+    ok = m["k"] > 0 and m["tau_acc"] > 0 and m["tau_coast"] > 0 and m["b1"] >= 0 and 0 <= m["min_move"] <= 15 and 0 <= m["latency_s"] <= 1
+    return m if ok else None
 
 
 def _risk(pen: float, ratio: np.ndarray, sigma: float) -> np.ndarray:
@@ -171,6 +184,56 @@ class MPCProfile(CornersProfile):
         self._car: dict[str, float] | None = getattr(self, "_car", None)  # the measured motor of a real car (REAL_CAR's keys)
         self._cars: dict[str, dict] = getattr(self, "_cars", {})  # ... per CU setting "speed/brake" ("?" = not known)
         self._car_key: str = getattr(self, "_car_key", "?/?")
+        self._sheet: dict[str, float] | None = getattr(self, "_sheet", None)  # its calibration sheet's motor: never relearnt
+        self._win: list[float] | None = None  # the running check of that motor (see _check_motor)
+        self._dxy = self._dxx = 0.0
+        self._use_sheet()
+
+    def car_sections(self, sections: dict[str, Any] | None) -> None:
+        """... and its calibration sheet, if it has one: the motor, `min_move`, breakaway throttle and latency are the
+        sheet's. They are facts of the car: nothing here changes them, nor saves them with what is learnt."""
+        super().car_sections(sections)
+        had, self._sheet = self._sheet, motor(sections)
+        if self._sheet is None and had is not None:  # another car, or its sheet was taken away
+            self.min_move, self._car, self._cars, self._breakaway = self._min_move_set, dict(REAL_CAR), {}, None
+            self.gain, self._lat = 1.0, min(LATENCIES, key=lambda d: abs(d - self.latency_s))
+            self.latency_est, self._env_cache = self._lat, None
+        self._use_sheet()
+
+    def _use_sheet(self) -> None:
+        m = self._sheet
+        if m is None:
+            return
+        if not hasattr(self, "_min_move_set"):
+            self._min_move_set = self.min_move  # the saved setting, for a car without a sheet
+        self._car, self._cars, self._motor = {k: float(m[k]) for k in REAL_CAR}, {}, None
+        self.gain, self._lat, self.latency_est = 1.0, float(m["latency_s"]), float(m["latency_s"])
+        self.min_move, self._breakaway, self._env_cache = float(m["min_move"]), int(m["breakaway"]), None
+
+    @property
+    def motor_drift(self) -> float | None:
+        """Measured / expected over the last ~20 s of driving: what the throttle really gave the car, as a share of what
+        its sheet says (1 = the sheet's car; under 0.8: braids badly seated, or a changed CU speed). None: no sheet, or
+        not enough driving yet. Told, never used to drive."""
+        return round(self._dxy / self._dxx, 2) if self._sheet is not None and self._dxx > DRIFT_MIN else None
+
+    @property
+    def learned(self) -> dict[str, Any]:
+        return {**super().learned, "motor_drift": self.motor_drift}
+
+    def _check_motor(self, v: float, t: float, u: float, dt: float) -> None:
+        """Half-second stretches: the sheet's motor is driven by the throttles sent from the speed at their start, once as it
+        is and once giving nothing. Where the measured speed lies between the two is the share of the drive it got."""
+        if self._win is None:
+            self._win = [t, v, v]
+            return
+        kap = float(self._kd[self._at[0]][self._at[1]]) if self._at is not None else 0.0
+        w = self._win
+        w[1], w[2] = float(self._dyn(np.float64(w[1]), u, kap, dt, 1.0)), float(self._dyn(np.float64(w[2]), u, kap, dt, 0.0))
+        if t - w[0] < DRIFT_S:
+            return
+        x, y, keep = w[1] - w[2], v - w[2], math.exp(-(t - w[0]) / DRIFT_TAU_S)
+        self._dxy, self._dxx, self._win = keep * self._dxy + x * y, keep * self._dxx + x * x, [t, v, v]
 
     def _drop(self) -> None:
         super()._drop()
@@ -181,6 +244,8 @@ class MPCProfile(CornersProfile):
 
     def export_learned(self) -> dict[str, Any] | None:
         data = super().export_learned()
+        if self._sheet is not None:
+            return data
         if data is None and self._sxx == 0 and self._car is None:
             return None
         out = {**(data or {}), "motor": {"vmax": round(self.gain * self._vm, 4), "lat": self._lat,
@@ -221,7 +286,7 @@ class MPCProfile(CornersProfile):
         old = self._set_sig
         super()._settings(ctx)
         new = self._set_sig
-        if new == old or self._car is None:
+        if new == old or self._car is None or self._sheet is not None:
             return
         # the car's speed or brake level was changed in the Garage: its motor is another one. The model learnt at
         # these levels if there is one, else the one in hand scaled as a first guess (the estimators take it from there)
@@ -237,6 +302,8 @@ class MPCProfile(CornersProfile):
 
     def import_learned(self, data: dict[str, Any] | None, **kw: Any) -> None:
         super().import_learned(data, **kw)
+        if self._sheet is not None:
+            return
         if isinstance(data, dict) and isinstance(data.get("motor"), dict):
             self._motor = data["motor"]
         if isinstance(data, dict):
@@ -291,7 +358,7 @@ class MPCProfile(CornersProfile):
             self._kick_t = None
             return value
         if v >= START_V:
-            if getattr(self, "_kick_t", None) is not None and self._last_out and self._last_out > mm:
+            if self._sheet is None and getattr(self, "_kick_t", None) is not None and self._last_out and self._last_out > mm:
                 # it moved: the throttle that broke it away (a running mean, never under min_move)
                 self._breakaway = max(mm, round(0.5 * brk + 0.5 * self._last_out))
             self._kick_t = None
@@ -380,13 +447,15 @@ class MPCProfile(CornersProfile):
 
     def _estimate(self, v: float, t: float, off: bool) -> None:
         last, self._meas = self._meas, (t, v)
-        if last is None or off:
-            return
-        dt = t - last[0]
-        if not 0.01 <= dt <= 0.5:
+        dt = t - last[0] if last is not None else 0.0
+        if off or not 0.01 <= dt <= 0.5:
+            self._win = None
             return
         v0 = last[1]
         mid = t - dt / 2
+        if self._sheet is not None:
+            self._check_motor(v, t, self._sent_at(mid - self._lat), dt)
+            return
         for d in LATENCIES:  # which delay explains the measured speed best
             pred = self._model_g(v0, self._sent_at(mid - d), dt, self.gain)
             self._lat_score[d] = FORGET * self._lat_score[d] + (v - pred) ** 2
@@ -488,6 +557,7 @@ class MPCProfile(CornersProfile):
         # held back: a slower leader close ahead (in the lane, or in a single-file zone): not a verdict on the corner
         self._following = lead is not None and lead[0] < FOLLOW_HELD_M and lead[1] <= v + 0.3
         lost = self._is_lost(pos)
+        self._lane_known = pos.get("lane_known") is not False
         self._observe(geo, lane, int(fi) % n, v, off, ctx.now)  # grip learning (corner profile)
         self._estimate(v, t_meas, off or lost)  # (a lost car's speed is as doubtful as its place)
         if off:
@@ -503,7 +573,7 @@ class MPCProfile(CornersProfile):
         self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
-                          unsure=POS_AHEAD * pos_sigma(pos.get("conf")))
+                          unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
 
     def _wrecks(self, ctx: Context, geo: dict[str, Any], lane: int) -> list[tuple[float, float, float]]:
         """Slow zones (start m, length m, speed m/s) around the cars that went off. Where it lies (`blocks`) known:
@@ -678,19 +748,24 @@ class MPCProfile(CornersProfile):
         return max(0.0, min(1.0, risk))
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float,
-              lead: tuple | None = None, slow: list | tuple = (), unsure: float = 0.0) -> float:
-        """`unsure`: metres the car may be ahead of or behind `s0` (its position's spread). Then every plan is scored
+              lead: tuple | None = None, slow: list | tuple = (), unsure: float = 0.0,
+              lanes: tuple[int, ...] | None = None) -> float:
+        """`lanes`: the lanes the car may be on (both when nobody knows): a plan counts for its worse one too, so it holds on
+        the tighter lane of every corner. `unsure`: metres the car may be ahead of or behind `s0` (its position's spread). Then every plan is scored
         from both ends and counts for its worse: it brakes for a corner where that corner may already begin, and
         only goes back on the throttle where it may well be over; on a straight it simply keeps going."""
         n, ds, length = geo["n"], geo["ds"], geo["length"]
         j0 = int((s0 % length) / ds) % n  # where we are: is a corner close enough that we must brake for it?
-        nc0, kd0 = self._nid[lane][j0], self._kd[lane][j0]
-        grip0 = self._grip(lane)
-        if self._near_np[j0] >= 0:
-            self._brake_now = v0 * v0 * kd0 / grip0[self._near_np[j0]] > BRAKE_NOW
-        elif nc0 >= 0:
-            ve0 = float(self._braked(v0, self._dn[lane][j0]))
-            self._brake_now = ve0 * ve0 * self._kn[lane][nc0] / grip0[nc0] > BRAKE_NOW
+        lanes = lanes or (lane,)
+        self._brake_now = False
+        for ln in lanes:
+            nc0, kd0 = self._nid[ln][j0], self._kd[ln][j0]
+            grip0 = self._grip(ln)
+            if self._near_np[j0] >= 0:
+                self._brake_now |= bool(v0 * v0 * kd0 / grip0[self._near_np[j0]] > BRAKE_NOW)
+            elif nc0 >= 0:
+                ve0 = float(self._braked(v0, self._dn[ln][j0]))
+                self._brake_now |= bool(ve0 * ve0 * self._kn[ln][nc0] / grip0[nc0] > BRAKE_NOW)
         cap = max(0, min(15, math.floor(self.cap * self.level)))
         H, S, E = max(2, round(self.horizon_s / PLAN_DT)), self.samples, self.elite
         mm = math.ceil(self.min_move - 1e-9)
@@ -710,9 +785,7 @@ class MPCProfile(CornersProfile):
         sent = np.array([self._sent_at(t) for t in t_apply])
         plan_idx = np.floor(h_idx - lat_steps + 1e-9).astype(int)
         from_plan = plan_idx >= 0
-        kd, near, grip_c = self._kd[lane], self._near_np, self._grip(lane)
-        dn, nid, kn = self._dn[lane], self._nid[lane], self._kn[lane]
-        rf = self._rf[lane]
+        near = self._near_np
         # a lower bound next to the corners' upper ones: the speed carried over a switch piece (its dead spot stops a
         # crawling car for good). Braking hard before it is fine; arriving, or being, slower than that is not. Not
         # behind a car we follow: stopping short of it comes first.
@@ -776,7 +849,9 @@ class MPCProfile(CornersProfile):
             applied = np.where(from_plan, U[:, np.clip(plan_idx, 0, H - 1)], sent)
             applied = np.where(applied >= self.min_move, applied, 0.0)  # under the threshold the motor does not drive
             worst = None
-            for s_h in starts:  # where the car may be: a plan is as good as it is in the worse case
+            for ln, s_h in ((ln, s_h) for ln in lanes for s_h in starts):  # where the car may be: a plan is worth its worst case
+                kd, grip_c, rf = self._kd[ln], self._grip(ln), self._rf[ln]
+                dn, nid, kn = self._dn[ln], self._nid[ln], self._kn[ln]
                 s = np.full(S, s_h)
                 v = np.full(S, max(0.0, v0))
                 seg, prev, cost = np.zeros(S), np.full(S, -2), np.zeros(S)
