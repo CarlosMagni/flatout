@@ -296,8 +296,9 @@ void loop() {
     TRACE(4);
   } else if (++fails == 10) {
     // The sensor stopped answering: a knock on a wire, a dip of its supply, the bus stuck in the middle of a byte.
-    // Freeing the bus and writing the settings again is enough most times (5 ms, then the 40 ms wake above), so it is
-    // done after 10 reads; the chip's own reset (100 ms) only every 8th try. It was 250 reads, then the reset: the car
+    // Freeing the bus and writing the settings again should be enough (5 ms, then the 40 ms wake above; expected, not
+    // measured: every recovery recorded so far had the reset), so it is done after 10 reads; the chip's own reset
+    // (100 ms) only every 8th try. It was 250 reads, then the reset: the car
     // drove blind for 1.03 s each time, 490 times in 105 minutes on the Porsche, 17 % of its driving (2026-12-21).
     mpuInit(++tries % 8 == 0);
     fails = 0;
