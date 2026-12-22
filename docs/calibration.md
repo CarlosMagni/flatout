@@ -45,5 +45,8 @@ speed before), the bot uses the cautious default motor and refines it as before.
 
 ## Measuring it
 
-`python -m imu_fusion.calibrate --car Audi SESSION...` measures the sheet from recorded sessions (RaceLab keeps them all)
-and prints it with its spread; `--write` stores it in the Garage. It refuses a part with too little data.
+From recorded sessions (RaceLab keeps them all), one command per part. Each prints what it found, refuses with too little
+data, and with `--write` (RaceLab closed) stores its part in the Garage without touching the other one.
+
+- the sensor, from any session: `python -m imu_fusion.calibrate --car Audi --node 4 SESSION...`
+- the motor, from sessions a bot drove: `python addons/imu_fusion/tools/motor_fit.py --car Audi --track TRACK.json SESSION...`

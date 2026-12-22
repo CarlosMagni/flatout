@@ -56,3 +56,19 @@ def test_only_what_was_changed_is_saved_and_a_setting_that_is_gone_costs_the_oth
     assert json.loads(f.read_text()) == {"off_silence_s": 1.5, "node_slots": {"3": 3}}
     f.write_text(json.dumps({"mounts": {"1": [0, 0, 1]}, "off_silence_s": 1.5}))
     assert params.load(f).off_silence_s == 1.5
+
+
+def test_the_motor_and_the_sensor_are_written_apart_and_neither_erases_the_other(tmp_path):
+    from imu_fusion.calibrate import write
+    from racelab import calibration
+    from racelab.garage import GarageStore
+
+    g = GarageStore(tmp_path)
+    g.save({"name": "Audi", "scale": "1:24"})
+    g.set_section("Audi", "physics", {"addon": "imu", "base_rev": None, "data": {"a": 1}, "summary": {}})
+    write("Audi", {"schema": calibration.SCHEMA, "sensor": {"node": 4, "date": "2026-12-21"}}, tmp_path)
+    write("Audi", {"schema": calibration.SCHEMA, "motor": {"k": 0.4, "date": "2026-12-22"}}, tmp_path)
+    sec = GarageStore(tmp_path).section("Audi", calibration.SECTION)
+    assert sec["data"]["sensor"]["node"] == 4 and sec["data"]["motor"]["k"] == 0.4
+    assert sec["summary"] == {"sensor": "2026-12-21", "motor": "2026-12-22"}
+    assert GarageStore(tmp_path).section("Audi", "physics")["data"] == {"a": 1}

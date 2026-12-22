@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import car_physics as CP  # noqa: E402  (puts the add-on's sources on the path)
 from replay_eval import _clock_offset  # noqa: E402
 
+from imu_fusion.calibrate import write  # noqa: E402
+from racelab import calibration  # noqa: E402
 from racelab.bots.profiles import curvature  # noqa: E402
 
 KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag")
@@ -403,6 +405,7 @@ def main() -> None:
     ap.add_argument("--track", required=True)
     ap.add_argument("--params", default=str(Path.home() / ".racelab/addons/imu_fusion.json"))
     ap.add_argument("--json")
+    ap.add_argument("--write", action="store_true", help="store it in the Garage (RaceLab closed)")
     a = ap.parse_args()
     doc = measure(a.sessions, a.car, json.loads(Path(a.track).read_text()), json.loads(Path(a.params).read_text()))
     print(json.dumps({**doc, "stints": [s for s in doc.get("stints", []) if s["share"] < WEAK]}, indent=1))
@@ -410,6 +413,8 @@ def main() -> None:
         Path(a.json).write_text(json.dumps(doc, indent=1))
     if doc["motor"] is None:
         sys.exit(1)
+    if a.write:
+        write(a.car, {"schema": calibration.SCHEMA, "motor": doc["motor"]})
 
 
 if __name__ == "__main__":
