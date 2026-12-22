@@ -82,6 +82,7 @@ def read(base: str, car: str, params: dict) -> dict | None:
     o = np.argsort(t, kind="stable")
     return {"name": Path(base).name, "t": t[o], "ax": al[o, 0], "ay": al[o, 1],
             "wz": gl[o, 2] - (np.median(gl[quiet, 2]) if quiet.sum() > 50 else 0.0),
+            "roll": np.abs(gl[o, :2] - (np.median(gl[quiet, :2], axis=0) if quiet.sum() > 50 else 0.0)).max(axis=1),
             "tx": (np.array([x[0] for x in tx]), np.array([float(x[1]) for x in tx]))}
 
 
