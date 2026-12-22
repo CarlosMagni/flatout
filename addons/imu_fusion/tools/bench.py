@@ -68,16 +68,14 @@ CHECKS = [
     ("lane_wrong", "lane told at a turn's start, wrong, %", 100, 10.0, 20),
     ("lane_after", "... just after the turn, wrong, %", 100, 10.0, 20),
     ("lane_none", "... at its start, not known, %", 100, None, 20),
+    ("lane_none_after", "... just after the turn, not known, %", 100, None, 20),
     ("cost", "replay_eval cost, m", 1, None, 1),
 ]
-KNOWN = {  # check -> why the code of 2026-12-22 does not pass it
-    "tilt_off": "the vertical follows the slope of each stand; a z offset is learnt from one sample (Node.convert), a bump will do",
-    "tilt_bad": "the z offset learnt from one sample, 1.6 m/s² at once; a car that stood at a slant, kept to the end",
+KNOWN = {  # check -> why the code of 2026-12-22 (sheets, the lane in the locator) does not pass it
     "stand_fast": "a `blind` car is told at its lap profile's speed though its own sensor says it stands (conf 0.25)",
     "turn_still": "the 0.5 s after a hole in the samples: the locator starts again from a standstill",
     "entry_late": "the place falls behind along the straights, most before the turn at 10.7 m",
     "lane_wrong": "a human's lane change is only seen in the next turn",
-    "lane_after": "the car's sideways offset is not known, its radius offset learnt from passes on different lanes",
 }
 # --baseline: a figure is worse when it moved by more than this (in the unit of the table): more than another draw of the
 # particles alone (`pf_seed` 1 for 0) moved it on 2026-12-21 and 22
@@ -412,7 +410,8 @@ def pool(rs: list[dict]) -> dict:
     for key, side in (("lane_wrong", "told_in"), ("lane_after", "told_out")):
         w = [x[side] != x["lane"] for x in ps if x[side] >= 0]
         out[key] = (float(np.mean(w)) if w else math.nan, len(w))
-    out["lane_none"] = (float(np.mean([x["told_in"] < 0 for x in ps])) if ps else math.nan, len(ps))
+    for key, side in (("lane_none", "told_in"), ("lane_none_after", "told_out")):
+        out[key] = (float(np.mean([x[side] < 0 for x in ps])) if ps else math.nan, len(ps))
     sc = [{0: r["score"]} for r in rs if r["score"]]
     out["cost"] = (E.objective(sc) if sc else math.nan, sum(len(r["laps"]) for r in rs))
     return out
