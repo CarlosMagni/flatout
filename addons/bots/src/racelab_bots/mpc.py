@@ -83,6 +83,9 @@ WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other 
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
+# ... of which a corner on a switch piece is asked no more than this share of what it holds. Live 2026-12-22 stalls elsewhere
+# had raised the speed asked to 1.3 m/s, the limit of T1: every way through cost, so the plan braked and stood before it.
+SWITCH_SHARE = 0.6
 # a (nearly) standing car's plan that ends (nearly) standing on a free road costs this much (m of progress), from nothing
 # at CRAWL_V. Standing was free: after an off in the hairpin its limit came under the speed of the lowest throttle that
 # drives, every way through cost more than not going, and the bot parked before it. Not for a faster car: it made the
@@ -846,6 +849,8 @@ class MPCProfile(CornersProfile):
             for ln, s_h in ((ln, s_h) for ln in lanes for s_h in starts):  # where the car may be: a plan is worth its worst case
                 kd, grip_c, rf = self._kd[ln], self._grip(ln), self._rf[ln]
                 dn, nid, kn = self._dn[ln], self._nid[ln], self._kn[ln]
+                if sw is not None:
+                    carry = sw * np.minimum(self.switch_speed + self._sw_more, SWITCH_SHARE * np.sqrt(grip_c[near] * rf / np.maximum(kd, 1e-9)))
                 s = np.full(S, s_h)
                 v = np.full(S, max(0.0, v0))
                 seg, prev, cost = np.zeros(S), np.full(S, -2), np.zeros(S)
@@ -867,7 +872,7 @@ class MPCProfile(CornersProfile):
                     seg = np.where(new, r, np.maximum(seg, r))
                     overc += np.maximum(r - 1.0, 0.0)
                     if sw is not None:
-                        under += np.where(sw[j], np.maximum(self.switch_speed + self._sw_more - v, 0.0), 0.0)
+                        under += np.maximum(carry[j] - v, 0.0)
                     prev = c
                     for k, z in enumerate(zones):
                         inz = ((s % length) - z[0]) % length <= z[1]

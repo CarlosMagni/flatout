@@ -200,6 +200,19 @@ def test_a_car_never_parks_before_a_corner_it_believes_too_slow_to_drive():
     assert not parked  # (10 of these 28 places without the cost of standing)
 
 
+def test_a_changer_in_a_corner_is_not_asked_more_speed_than_the_corner_holds():
+    """Live 2026-12-22: stalls on other switches had raised the speed asked over all of them to 1.3 m/s, about what T1 (a
+    corner on a changer) holds. Every way through it cost, braking before it did not: the bot cut there and nearly stood."""
+    p, lows = pilot(f_max=1.0), []
+    p.output(Context(now=0.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0}))
+    geo = {**GEO, "changers": [p._spans[0].start / len(p._near)]}
+    p = pilot(f_max=1.0)  # (its corners hold 1.4 to 2 m/s, whatever it learns)
+    p._sw_more = 0.5  # five stalls elsewhere
+    C.run(geo, p, laps=4, lane=0, seed=1, fusion=C.Fusion(sigma0=0, grow=0, v_noise=0),
+          on_tick=lambda t, s, v, u, pos: lows.append(v) if t > 5 else None)
+    assert min(lows) > 0.8
+
+
 def test_a_car_told_to_stand_is_never_kicked():
     """The kick starts a car that should drive and does not. With "moving(1, 5)" = 0 it also kicked one whose order was
     0: held before a car that went off, where a marshal's hand may be."""
