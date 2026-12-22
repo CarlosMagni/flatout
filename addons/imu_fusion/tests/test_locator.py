@@ -47,7 +47,8 @@ class Drive:
         self.v += a * dt
         self.s = (self.s + self.v * dt) % self.tm.L
         self.t += dt
-        return self.t, self.v * self.kap(self.s) + self.rng.normal(0, 0.03), a + self.rng.normal(0, 0.5)
+        yaw = self.v * self.kap(self.s - 0.10)  # the body is towed by the guide, which is at s
+        return self.t, yaw + self.rng.normal(0, 0.03), a + self.rng.normal(0, 0.5)
 
 
 def params() -> Params:
@@ -108,6 +109,14 @@ def test_a_short_power_cut_is_a_car_that_coasts_on():
     loc.gap(0.25, rebooted=True)
     rows = follow(loc, car, 3.0)
     assert np.percentile([e for e, _ in rows], 90) < 0.5
+
+
+def test_a_braid_bounce_hardly_slows_the_car():
+    """0.23 s of silence is 0.21 s of a node starting again and 0.02 s without power: not a second of braking."""
+    loc = Locator(Map(), params(), seed=5, s=0.0, sigma=0.05)
+    loc.v[:] = 3.0
+    loc.gap(0.23, rebooted=True)
+    assert np.mean(loc.v) == pytest.approx(3.0 - 0.02 * loc.p.coast_decel, abs=0.05)
 
 
 def test_a_crossing_heard_late_puts_the_car_where_it_has_driven_since():
@@ -201,6 +210,23 @@ def test_a_rebooted_node_is_told_from_a_radio_hole(world):
     hub.ingest(RawSample(1, 1, 133456, (0, 0, 8192), (0, 0, 0), t + 0.01))
     assert not node.rebooted and node.dt == pytest.approx(0.01)
     assert abs(node.clock.to_local(node.t_node, 0.0) - (t + 0.01)) < 0.02  # its new clock is mapped at once
+
+
+def test_a_sensor_dropout_is_a_car_that_drove_on(world):
+    """The sensor stops answering for a second, the node lives on (490 times in 105 minutes on one car, 2026-12-21): its
+    clock went on but its counter did not. One packet averages readings from before and after, stamped in between."""
+    hub = hub_for(world)
+    p, seen, emit = hub.p, [], hub.emit
+    hub.emit = lambda m: (seen.append(m), emit(m))[1]
+    for i in range(1, 101):
+        hub.ingest(raw_sample(1, i, 500.0 + i * 0.01, (0, 0, 9.81), (0, 0, 0), i * 0.01, p))
+    n, node = len(seen), hub.nodes[1]
+    hub.ingest(raw_sample(1, 101, 501.5, (0, 0, 9.81), (0, 0, 0), 2.03, p))
+    assert node.straddle and not node.rebooted and len(seen) == n  # nothing is made of that packet
+    hub.ingest(raw_sample(1, 102, 502.04, (0, 0, 9.81), (0, 0, 0), 2.04, p))
+    assert [(round(m.value, 2), m.sigma) for m in seen[n:] if m.kind == "restart"] == [(1.04, 0.0)]  # the whole hole, once
+    hub.ingest(raw_sample(1, 103, 502.05, (0, 0, 9.81), (0, 0, 0), 2.05, p))
+    assert not node.straddle and not node.rebooted and node.gap == pytest.approx(0.01)
 
 
 def test_the_cu_clock_restart_of_a_new_session_does_not_misplace_the_crossings(world):

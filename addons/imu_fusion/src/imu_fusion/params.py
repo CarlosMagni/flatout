@@ -53,6 +53,9 @@ class Params:
     pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
     pf_hz: float = 50.0               # at most this many steps per second (the samples in between are skipped)
     kappa_smooth_m: float = 0.2       # the map's curvature is averaged over this length (a car's yaw sets in over its own)
+    yaw_lag_m: float = 0.10           # a car is towed by its guide: the body turns this much track after the guide does.
+                                      # Set so that the position has no bias at the CU's line (2026-12-21, four cars:
+                                      # 9 cm short without it, 1 cm with it)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
     pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
@@ -66,6 +69,8 @@ class Params:
     pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)
     pf_turn_rad_s: float = 1.0        # a yaw rate above this is a curve
     coast_decel: float = 4.0          # m/s², a car whose power is cut slows down this fast
+    boot_s: float = 0.21              # a node is this long back on the air after its power returns: of a silence, only
+                                      # the rest was without power (a braid bounce is 20 ms, not 230)
     putback_sigma_m: float = 1.5      # a car back after a crash is put back this close (std dev) to where it left ...
     putback_any: float = 0.3          # ... or, with this probability, anywhere on the track
     overdue_laps: float = 1.5         # no IMU: no crossing after this many times the last lap = not where the model says

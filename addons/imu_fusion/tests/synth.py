@@ -83,7 +83,7 @@ def run(hub: Hub, world: World, slot: int = 0, lane: int = 0, T: float = 40.0, s
         crossed = car.step(DT, thr)
         t = round(t + DT, 6)
         u = track.fraction(car.lane, car.s)
-        k = world.kap(car.lane, u)
+        k = world.kap(car.lane, u - 0.10 / L)  # the body, and its sensor, are towed: they turn after the guide (at u)
         v = car.v
         if imu(t):
             a = (nrng.normal(0, 0.2) + (v - v_prev) / DT, v * v * k + nrng.normal(0, 0.3), G + nrng.normal(0, 0.2))

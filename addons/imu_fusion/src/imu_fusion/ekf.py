@@ -139,7 +139,7 @@ class Car:
                 silent = t - self.imu_t if self.imu_t is not None else math.inf
                 if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
                     h = t - self.t
-                    v1 = max(0.0, self.x[1] - self.p.coast_decel * h)
+                    v1 = max(0.0, self.x[1] - self.p.coast_decel * h) if silent > self.p.boot_s else self.x[1]
                     self.x[0] = (self.x[0] + (self.x[1] + v1) / 2 * h) % self.tm.L
                     self.x[1] = v1
                 else:

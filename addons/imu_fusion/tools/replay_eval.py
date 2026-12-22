@@ -53,6 +53,7 @@ GOOD_M = 0.5         # an estimate within this of the truth is "right"
 LAP_BAND = 0.25      # a good lap's time is within this share of the car's median clean lap
 CONF_MIN = 0.3       # the bots ignore a position under this confidence
 FIX_DELAY = 0.03     # CU crossing -> its cu_ts, as the add-on assumes
+BODY_LAG = 0.10      # m: the body (its gyro) turns this much track after the guide; the truth is where the guide is
 
 
 # ---------------------------------------------------------------------------------------------- loading
@@ -186,15 +187,30 @@ def _crossing_times(rec: dict) -> dict[int, list[float]]:
     for t, (_, _, ts), grid in cr:
         if ts is not None:
             if last is None or grid or ts < last - 1000 or abs(t - ts / 1000 - dl) > 3.0:
-                eps.append(math.inf)
+                eps.append(([], []))
             last, dl = ts, t - ts / 1000
-            eps[-1] = min(eps[-1], dl)
+            eps[-1][0].append(t), eps[-1][1].append(dl)
         ep.append(len(eps) - 1)
-    cr = [(t, d) for t, d, _ in cr]
+    off = [_clock_offset(np.array(a), np.array(b)) for a, b in eps]
     out: dict[int, list[float]] = {}
-    for (t, (slot, _, ts)), k in zip(cr, ep):
-        out.setdefault(slot, []).append(t - FIX_DELAY if ts is None else ts / 1000 + eps[k] - FIX_DELAY)
+    for (t, (slot, _, ts), _), k in zip(cr, ep):
+        out.setdefault(slot, []).append(t - FIX_DELAY if ts is None else ts / 1000 + float(off[k](t)) - FIX_DELAY)
     return out
+
+
+def _clock_offset(t: np.ndarray, d: np.ndarray, win: float = 150.0):
+    """The offset host - device clock at any time, from (arrival, arrival - device time) pairs: the earliest arrivals
+    within `win` s, the clocks' drift taken out. Two crystals drift: the CU's 90 ppm off the Mac on 2026-12-21, 65 ms in
+    12 minutes = 20 cm at 3 m/s. One offset for the whole recording put that in the truth, as an error of the fusion."""
+    o = np.argsort(t)
+    t, d = t[o], d[o]
+    b = np.floor((t - t[0]) / win).astype(int)
+    lo = np.array([[t[b == k].mean(), d[b == k].min()] for k in np.unique(b) if (b == k).sum() >= 4])
+    drift = float(np.clip(np.polyfit(lo[:, 0], lo[:, 1], 1)[0], -3e-4, 3e-4)) if len(lo) >= 3 else 0.0
+    q = d - drift * (t - t[0])
+    g = np.unique(np.concatenate([np.arange(t[0], t[-1], win / 5), t[-1:]]))
+    m = np.array([q[np.searchsorted(t, x - win): np.searchsorted(t, x + win, side="right")].min() for x in g])
+    return lambda x: np.interp(x, g, m) + drift * (np.asarray(x) - t[0])
 
 
 def _gyro(rec: dict) -> dict[int, tuple[np.ndarray, np.ndarray]]:
@@ -211,7 +227,7 @@ def _gyro(rec: dict) -> dict[int, tuple[np.ndarray, np.ndarray]]:
         t, i0 = np.empty_like(tn), 0
         for i in range(1, len(tn) + 1):
             if i == len(tn) or tn[i] < tn[i - 1] or tn[i] - tn[i - 1] > 2.0:
-                t[i0:i] = tn[i0:i] + np.min(rx[i0:i] - tn[i0:i]) - 0.002
+                t[i0:i] = tn[i0:i] + _clock_offset(rx[i0:i], rx[i0:i] - tn[i0:i], 20.0)(rx[i0:i]) - 0.002
                 i0 = i
         calm = np.abs(a[:, 5:8]).max(axis=1) < 20 * 65.5  # not turning: the acceleration is gravity (plus what averages out)
         u = a[calm if calm.sum() > 50 else slice(None), 2:5].mean(axis=0)
@@ -242,7 +258,7 @@ def _dtw(a: np.ndarray, b: np.ndarray, free_start: bool) -> np.ndarray:
 
 def _map_heading(tm: TrackMap, ds: float = 0.02) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     s = np.arange(0, tm.L + 1e-9, ds)
-    k = np.array([tm.kap(None, x)[0] for x in s])
+    k = np.array([tm.kap(None, x - BODY_LAG)[0] for x in s])
     return s, k, np.concatenate([[0], np.cumsum((k[1:] + k[:-1]) / 2 * ds)])
 
 

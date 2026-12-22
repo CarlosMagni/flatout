@@ -48,7 +48,7 @@ class Locator:
     def _smooth(self, width_m: float) -> np.ndarray:
         """The centre line's curvature per map sample, averaged over `width_m`: a car's yaw rate sets in over its own
         length, the map's curvature in one step."""
-        k = np.asarray(self.tm._k[0], dtype=float)
+        k = np.roll(np.asarray(self.tm._k[0], dtype=float), round(self.p.yaw_lag_m / self.tm.ds))  # the body follows the guide
         m = int(round(width_m / self.tm.ds)) | 1
         if m <= 1:
             return k
@@ -156,9 +156,19 @@ class Locator:
         and was put back: near where it stopped, or anywhere. A node that kept its clock was only out of radio
         range: the car drove on for dt, at the speed model's speed `v_ref` if there is one."""
         p, n, rng = self.p, self.n, self.rng
-        if not rebooted:
-            for _ in range(max(1, math.ceil(dt / 0.1))):
-                h = dt / max(1, math.ceil(dt / 0.1))
+        drove = dt
+        if rebooted:  # without power, then on again while the node started
+            drove = min(dt, p.boot_s)
+            v1 = np.maximum(0.0, self.v - p.coast_decel * (dt - drove))
+            d = (self.v ** 2 - v1 ** 2) / (2 * p.coast_decel)
+            self.s, self.odo, self.v = (self.s + d) % self.L, self.odo + d, v1
+        if rebooted and dt >= p.off_silence_s:
+            self.v = np.abs(0.2 * rng.standard_normal(n))
+            self.scatter(p.putback_sigma_m, p.putback_any)
+        else:
+            k = max(1, math.ceil(drove / 0.1))
+            h = drove / k
+            for _ in range(k):
                 self.v = self.v + p.pf_accel_sigma * math.sqrt(h) * rng.standard_normal(n)
                 if v_ref is not None:
                     ref = (v_ref[np.minimum((self.s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)]
@@ -166,13 +176,6 @@ class Locator:
                     self.v += (ref - self.v) * min(1.0, h / 0.2)
                 self.v = np.clip(self.v, 0, p.v_max)
                 self.s, self.odo = (self.s + self.v * h) % self.L, self.odo + self.v * h
-        else:
-            v1 = np.maximum(0.0, self.v - p.coast_decel * dt)
-            d = (self.v ** 2 - v1 ** 2) / (2 * p.coast_decel)
-            self.s, self.odo, self.v = (self.s + d) % self.L, self.odo + d, v1
-            if dt >= p.off_silence_s:
-                self.v = np.abs(0.2 * rng.standard_normal(n))
-                self.scatter(p.putback_sigma_m, p.putback_any)
         if self.t is not None:
             self.t += dt
         self._est()

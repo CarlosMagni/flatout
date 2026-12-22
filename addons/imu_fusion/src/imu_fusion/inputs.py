@@ -63,6 +63,9 @@ class Node:
         self.t_node = 0.0
         self.dt = 0.0
         self.gap, self.rebooted = 0.0, False  # this sample: the silence before it (s), and whether the node restarted in it
+        # the sensor alone dropped out (its supply or a wire): the node's clock went on, so the car had power and drove on.
+        # Its first packet back is half from before and stamped in the middle of the hole: `straddle`, not to be used.
+        self.straddle, self._owed, self._held = False, 0.0, 0.0
         # how much the acceleration shakes right now (m/s², over ~0.1 s); `_shake_s`: for how long it has been measured
         # since the last hole (under 0.1 s it is not known yet: reported as shaking)
         self.shake, self._shake, self._shake_s, self._a1, self._a2 = 9.9, 0.0, 0.0, None, None
@@ -88,7 +91,15 @@ class Node:
         # Seen as: its sample counter and its clock no longer agree on the time since the last sample.
         self.gap = s.rx - self.last_rx if self.last_rx is not None else 0.0
         dseq = ((s.seq - self.last_seq) & 0xFFFF) / p.imu_hz if self.last_seq is not None else dt
-        self.rebooted = self.n > 0 and abs(dseq - dt) > max(0.05, 0.05 * dt)
+        odd = self.n > 0 and abs(dseq - dt) > max(0.05, 0.05 * dt)
+        # a restarted node's clock starts from a random value: one that moved by no more than the silence never stopped
+        dropout = odd and dseq <= dt + 0.05 and dt <= self.gap + self._owed + 0.1
+        self.rebooted = odd and not dropout
+        self._owed = max(0.0, self._owed + self.gap - dt) if dropout else 0.0
+        self.gap, self._held = self.gap + self._held, 0.0
+        self.straddle = dropout and self._owed > 0.1
+        if self.straddle:
+            self._held = self.gap  # told with the next sample
         if self.rebooted:
             dt, self.wraps, self.clock, self.still_t = max(self.gap, 0.0), 0, ClockMap(), 0.0
         self.dt = dt
@@ -314,7 +325,7 @@ class ImuSource(_Base):
         thr = hub.throttle.get(slot) if slot is not None else None
         t, a, g = node.convert(raw, p, None if thr is None else thr == 0)
         hub.physics.sample(raw.node, raw, t, a, g, slot, node.up)  # the car's physics (physics.py)
-        if slot is None:
+        if slot is None or node.straddle:
             return
         emit, n = hub.emit, self.name
         f, dt = node.filters(p), node.dt

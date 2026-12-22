@@ -36,6 +36,15 @@ class Recorder(Hub):
         super().crossing(slot, sector, t, cu_ts)
 
 
+def test_two_clocks_that_drift_apart_still_give_the_crossings_their_own_time():
+    rng = np.random.default_rng(1)
+    dev = np.sort(rng.uniform(0, 3600, 400))  # an hour of crossings on a clock 90 ppm off the computer's: 0.32 s in the end
+    true = 1000 + dev * (1 + 9e-5)
+    arrival = true + 0.02 + rng.exponential(0.08, len(dev))
+    err = dev + R._clock_offset(arrival, arrival - dev)(arrival) - 0.02 - true
+    assert np.abs(err).max() < 0.03
+
+
 def test_a_recording_is_replayed_and_scored_against_the_crossings_and_the_gyro_heading(tmp_path):
     world = World()
     rec_hub = Recorder(hub_for(world))
