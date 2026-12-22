@@ -44,6 +44,19 @@ export function sourceLine(sec) {
     h("span", {}, t(`gphys.src.${key}`, { name, ago: when }), link ? " " : "", link));
 }
 
+/** The car's calibration sheet (section "calibration": what does not change while it drives): what is measured, what is
+ *  missing. Nothing for a car no sensor was ever heard of. */
+export function calibLine(car) {
+  const sec = car.sections?.calibration;
+  if (!sec || (sec.rev == null && physicsOf(car)?.rev == null)) return null;
+  const parts = ["sensor", "motor"], done = parts.filter((k) => sec.summary?.[k]), left = parts.filter((k) => !done.includes(k));
+  const names = (ks) => ks.map((k) => t(`gcal.${k}`)).join(", ");
+  const text = [done.length ? t("gcal.done", { parts: names(done), ago: ago(sec.updated) }) : "",
+    left.length ? t("gcal.todo", { parts: names(left) }) : ""].filter(Boolean).join(" · ");
+  return h(`p.gsrc.${left.length ? "frozen" : "live"}`, { title: t("gcal.why") },
+    h("i.gsrc-dot", { "aria-hidden": "true" }), h("span", { text }));
+}
+
 const reason = (d) => t("gphys.scale_bad", { v: num(d?.calibration?.rest_accel_ms2, 1) });
 
 // ------------------------------------------------------------ card: headline figures
