@@ -442,8 +442,9 @@ class MPCProfile(CornersProfile):
         eq = np.where(drive, target / tau, -b0) / rate
         vn = np.maximum(eq + (v - eq) * np.exp(-rate * dt), 0.0)
         brk = getattr(self, "_breakaway", None)
-        if brk:  # a standing car does not start under its breakaway throttle
-            vn = np.where((v < 0.03) & (u < brk), 0.0, vn)
+        if brk:  # a standing car does not start under its breakaway throttle (learnt, so never taken for more than what
+            # may be sent: with a cap under it no plan could start the car, and the bot stood for ever)
+            vn = np.where((v < 0.03) & (u < min(brk, math.floor(self.cap * self.level))), 0.0, vn)
         return vn
 
     def _braked(self, v, d):

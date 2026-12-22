@@ -210,3 +210,15 @@ def test_a_car_told_to_stand_is_never_kicked():
         ctx = Context(now=1 + k * 0.05, since_cross_s=None, laps=3, pos=pos, geometry=GEO)
         assert p._breakaway_kick(ctx, 0, 5) == 0
     assert p._breakaway_kick(ctx, 5, 5) >= 8  # told to drive: started at the throttle it needs
+
+
+def test_a_bot_capped_under_the_breakaway_it_learnt_still_starts():
+    """A breakaway of 12 learnt with a cap of 15, then a cap of 10: no throttle allowed could start the car in the
+    planner's model, so standing was as good as any plan."""
+    for cap, level in ((10, 1.0), (12, 0.9)):
+        p = MPCProfile(a_lat=10, cap=cap, level=level)
+        p.real_car(True)
+        p._breakaway = 12
+        r = C.run(GEO, p, laps=2, seed=1, max_s=60)
+        assert len(r.laps) == 2, (cap, level)
+
