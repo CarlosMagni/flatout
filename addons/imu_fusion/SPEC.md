@@ -121,7 +121,10 @@ lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hyp
   it rebooted = the car had no power: it coasted (`coast_decel`), and after `off_silence_s` or more it was taken off
   and put back: each hypothesis is moved by `putback_sigma_m` (std dev) and a share `putback_any` of them restart anywhere;
 - lost (the mean likelihood under `pf_lost_fit` over `pf_lost_s`): a share `pf_lost_share` of the least likely
-  hypotheses restart where the gyro fits now (a curve turning that way, or a straight), near a current hypothesis first;
+  hypotheses restart where the gyro fits now (a curve turning that way, or a straight), near a current hypothesis first.
+  From then on the car is doubtful (`conf` at most 0.25), as it is after a put-back: until it went through two turns or
+  crossed the line, or, not after a put-back, until it is found again (one cluster, the gyro explained) within 2 s where
+  it can have driven since the last place it was sure of: from 1 m behind it to 1 m further than its speed takes it;
 - while an IMU car is silent it stands still (`off`), it is not driven by the speed model. Exception: a car seen
   crossing the line while silent drives without its IMU (`blind`): speed model through the silences, a wide locator
   at each return, used once it has found the car, until a whole lap with the node alive.

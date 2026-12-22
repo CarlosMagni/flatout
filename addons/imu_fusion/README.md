@@ -27,6 +27,10 @@ crossings, nothing to set (SPEC.md §5). `POST /camera` accepts an optional `age
 Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 1.5 m (so the bots' minimum of 0.3 is a place known to about a metre), thresholds
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
+A car put back by hand, or whose gyro contradicted the map (told in a turn it had not reached yet, a changer), is told
+with `conf` 0.25 at most until two turns or the line prove its place: the first turn that looks right is often another one.
+One found again within two seconds where it can have driven is believed at once.
+
 A car whose lane is not known is published without `lane`: RaceLab then draws it between the lanes and a bot drives the
 tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
 `overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample

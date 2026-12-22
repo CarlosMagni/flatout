@@ -28,7 +28,10 @@ from .trackmap import TrackMap, towed
 BLIND_SIGMA = 2.0  # m/s per sqrt(s): how far the speed may wander while no sample says anything (a hole)
 TURN_RAD, TURNS = 0.7, 2  # after it was put back a car is not sure of its place before it went through this many turns (of
 # this much at least) or crossed the line: one turn and a straight look the same in several places (live 2026-12-22:
-# sure of the start straight after the end of a U, it accelerated into the next one)
+# sure of the start straight after the end of a U, it accelerated into the next one). The same after its gyro contradicted
+# the map (_reseed): told sure in the hairpin while it was still before the last turn, a car ran into the next one at
+# 3.2 m/s. There it was in nobody's hand: found again within reach of the last place it was sure of, it needs no turn
+SURE_M, SURE_FIT, NEAR_M, NEAR_S = 0.5, 0.3, 1.0, 2.0  # sure: spread (m) under, fit over; in reach: this far (m) around, this long (s)
 LANE_DOUBT = 0.003  # share of the particles that try the other slot at each resampling: a lane is never certain for good
 HIST_DT, HIST_N = 0.1, 32  # the distance each particle has driven, kept every 0.1 s for 3.2 s: a late crossing is placed with it
 
@@ -69,6 +72,7 @@ class Locator:
         self.t: float | None = None
         self.fit = 1.0  # how well the particles explain the gyro lately (mean likelihood, 1 = perfectly)
         self.turns_left, self._turn = 0, 0.0  # turns to go through before the place is believed, the angle of this one
+        self.sure: tuple[float, float, float] | None = None  # when, where and how fast it was last sure; None: put back since
         self.jumps = 0  # times hypotheses were moved by hand: put back after a crash, lost and looked for again
         self._est()
 
@@ -139,7 +143,20 @@ class Locator:
         if self.fit < p.pf_lost_fit:
             self._reseed(yaw, min(n // 2, max(1, round(p.pf_lost_share * n * dt / p.pf_lost_s))))
         self._est()
+        self._settle()
         return True
+
+    def _settle(self) -> None:
+        """Remembers the last sure place, and ends the doubt of a car found again where it can have driven since."""
+        if self.sigma_s > SURE_M or self.fit < SURE_FIT:
+            return
+        if self.turns_left and self.sure:
+            t, s, v = self.sure
+            dt = self.t - t
+            if dt < NEAR_S and (self.mean_s - s + NEAR_M) % self.L < 2 * NEAR_M + min(v + 1.0, 3.5) * dt:
+                self.turns_left = 0
+        if not self.turns_left:
+            self.sure = (self.t, self.mean_s, self.mean_vs)
 
     def _reseed(self, yaw: float, k: int) -> None:
         """Nothing explains the gyro any more: the car is not where any particle is. The `k` least likely ones start
@@ -153,6 +170,8 @@ class Locator:
         if not len(bins):
             return
         self.jumps += 1
+        if self.sure:  # (else it was put back, and its turns are being counted)
+            self.turns_left, self._turn = TURNS, 0.0
         j = np.argsort(self.w)[:k]
         b = rng.choice(bins, k)
         near = self._i(self.s[rng.choice(n, k, p=self.w)])
@@ -229,7 +248,7 @@ class Locator:
         `anywhere` of them restart at any place of the track."""
         n, rng = self.n, self.rng
         self.jumps += 1
-        self.turns_left, self._turn = TURNS, 0.0
+        self.turns_left, self._turn, self.sure = TURNS, 0.0, None
         self.s = (self.s + sigma * rng.standard_normal(n)) % self.L
         j = rng.random(n) < anywhere
         self.s[j] = rng.uniform(0, self.L, int(j.sum()))

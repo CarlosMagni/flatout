@@ -109,6 +109,37 @@ def test_a_car_put_back_elsewhere_after_a_crash_is_found_again_and_never_sure_of
     assert sure_wrong < 0.1 and np.percentile(late, 90) < 0.5
 
 
+def moved(shift: float, after: float, seed: int) -> tuple[Locator, Drive]:
+    """A car well followed for `after` s, then `shift` m from where it is told with no silence at all."""
+    tm = Map()
+    loc, car = Locator(tm, params(), seed=seed, s=0.0, sigma=0.05), Drive(tm)
+    follow(loc, car, after)
+    car.s = (car.s + shift) % tm.L
+    return loc, car
+
+
+def test_a_car_whose_gyro_contradicts_the_map_is_not_sure_of_the_first_turn_that_looks_right():
+    """Live 2026-12-22: told in the last turn before it was there, then sure of the hairpin, it ran into the car ahead."""
+    for shift, after in ((7.0, 6.0), (-4.0, 6.0)):
+        for seed in range(4):
+            loc, car = moved(shift, after, seed)
+            j0, wrong = loc.jumps, 0
+            for _ in range(800):
+                loc.step(*car.step(), ay=car.ay)
+                wrong += loc.jumps > j0 and not loc.turns_left and loc.p.conf(loc.sigma_s) >= 0.3 and err(loc, car) > 1.5
+            assert wrong == 0, (shift, after, seed)
+            assert not loc.turns_left and err(loc, car) < 0.3  # found, and believed again
+
+
+def test_a_car_found_again_close_to_its_last_sure_place_is_believed_without_two_turns():
+    loc, car = moved(-1.0, 6.0, 0)
+    left = []
+    for _ in range(150):  # 1.5 s: the second turn from there is further
+        loc.step(*car.step(), ay=car.ay)
+        left.append(loc.turns_left)
+    assert max(left) == 2 and left[-1] == 0 and err(loc, car) < 0.3
+
+
 def test_a_short_power_cut_is_a_car_that_coasts_on():
     tm = Map()
     loc, car = Locator(tm, params(), seed=5, s=0.0, sigma=0.05), Drive(tm)

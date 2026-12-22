@@ -20,7 +20,7 @@ from .trackmap import TrackMap
 
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
-PUT_BACK_CONF = 0.25  # the most a car put back by hand is sure of its place at first (the bots drive on from 0.3)
+PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
 class Car:
@@ -431,8 +431,8 @@ class Car:
         self.P = np.diag([max(lo.sigma_s, 1e-3) ** 2, max(lo.sigma_v, 1e-2) ** 2, b])
 
     def _conf(self) -> float:
-        """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand went
-        through the turns that tell one place from another (Locator.turns_left)."""
+        """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand, or lost,
+        went through the turns that tell one place from another (Locator.turns_left)."""
         c = self.p.conf(math.sqrt(self.P[0, 0]))
         return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
 
