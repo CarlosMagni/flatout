@@ -156,16 +156,15 @@ def _catmull_rom(points: list[tuple[float, float]], per_segment: int = 400) -> l
     return out
 
 
-def _resample(points: list[tuple[float, float]], n: int) -> tuple[list[float], list[float], float]:
-    """Resample a closed curve into n equidistant points (arc length); returns x, y, length."""
+def _resample(points: list[tuple[float, ...]], n: int) -> tuple:
+    """Resample a closed curve into n equidistant points (arc length); returns x, y, any column after them, length."""
     m = len(points)
     cum = [0.0]
     for i in range(m):
         a, b = points[i], points[(i + 1) % m]
         cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
     total = cum[-1]
-    xs: list[float] = []
-    ys: list[float] = []
+    cols: list[list[float]] = [[] for _ in points[0]]
     j = 0
     for k in range(n):
         target = total * k / n
@@ -173,9 +172,9 @@ def _resample(points: list[tuple[float, float]], n: int) -> tuple[list[float], l
             j += 1
         a, b = points[j], points[(j + 1) % m]
         f = (target - cum[j]) / (cum[j + 1] - cum[j])
-        xs.append(a[0] + f * (b[0] - a[0]))
-        ys.append(a[1] + f * (b[1] - a[1]))
-    return xs, ys, total
+        for col, u, v in zip(cols, a, b):
+            col.append(u + f * (v - u))
+    return (*cols, total)
 
 
 def _smooth(values: list[float], half: int) -> list[float]:
@@ -230,13 +229,18 @@ class Track:
         self.finish = 0.0
         self.moves: list[str] = []  # per changer, where a car can go: to_left, to_right or both
         self.lane_offset = LANE_OFFSET
+        self.slots = False
         self.pit = PIT
         if plan:
-            xs, ys, length = _resample([(float(x), float(y)) for x, y in plan["points"]], n)
+            self.lane_offset = float(plan["lane_offset"])
+            # where the plan draws each slot (a hairpin's or a narrowing's come together), else side by side
+            self.slots = bool(plan.get("lane_offsets"))
+            offs = plan.get("lane_offsets") or [[s * self.lane_offset] * len(plan["points"]) for s in (1, -1)]
+            *cols, length = _resample([(float(x), float(y), a, b) for (x, y), a, b in zip(plan["points"], *offs)], n)
             finish = float(plan.get("finish") or 0.0)
             shift = round(finish * n) % n
-            xs, ys, h = xs[shift:] + xs[:shift], ys[shift:] + ys[:shift], length / n
-            self.lane_offset = float(plan["lane_offset"])
+            xs, ys, *offs = [c[shift:] + c[:shift] for c in cols]
+            h = length / n
             pit = [(u - finish) % 1.0 for u in plan.get("pit") or ()]
             moving = list(plan.get("single_file_merging") or [])
             for k, z in enumerate(plan.get("single_file") or ()):
@@ -252,6 +256,7 @@ class Track:
             # scaling: lane 0 (inner, total turning of 2π) measures LAP_LENGTH
             k = (LAP_LENGTH + 2 * math.pi * LANE_OFFSET) / length
             xs, ys, h = [x * k for x in xs], [y * k for y in ys], length * k / n
+            offs = [[LANE_OFFSET] * n, [-LANE_OFFSET] * n]
 
         tx, ty = [], []
         # a plan is a polyline (25 mm chords in the curves): tangents over a chord, or the inner lane zigzags
@@ -290,9 +295,7 @@ class Track:
                         self.forced.append(((float(sp["at"]) - finish) % 1.0, moved, sp["kind"]))
         else:
             self.changers = CHANGERS if shape_seed is None else _straightest_fractions(kappa, n)
-        self.lanes = tuple(
-            self._lane(xs, ys, tx, ty, kappa, offset, k) for k, offset in enumerate((self.lane_offset, -self.lane_offset))
-        )
+        self.lanes = tuple(self._lane(xs, ys, tx, ty, kappa, o, k) for k, o in enumerate(offs))
         if shape_seed is not None and not plan:
             self.single_file = _generated_single_file(shape_seed, kappa, n, self.changers)
         self._xs, self._ys = xs, ys
@@ -312,19 +315,23 @@ class Track:
             held.append(a[2])
         return factors, held
 
-    def _lane(self, xs, ys, tx, ty, kappa, offset: float, lane_index: int = 0) -> Lane:
+    def _lane(self, xs, ys, tx, ty, kappa, off: list[float], lane_index: int = 0) -> Lane:
         n = self.n
-        lx = [xs[i] - offset * ty[i] for i in range(n)]  # left normal = (-ty, tx)
-        ly = [ys[i] + offset * tx[i] for i in range(n)]
+        lx = [xs[i] - off[i] * ty[i] for i in range(n)]  # left normal = (-ty, tx)
+        ly = [ys[i] + off[i] * tx[i] for i in range(n)]
         s = [0.0]
         for i in range(n):
             s.append(s[-1] + math.hypot(lx[(i + 1) % n] - lx[i], ly[(i + 1) % n] - ly[i]))
         vc = []
-        for k in kappa:
-            k_lane = abs(k / (1 - offset * k))  # curvature of the offset line
+        h = s[-1] / n
+        w = max(1, round(SMOOTH_M / h))
+        own = _smooth([(off[(i + w) % n] - 2 * off[i] + off[i - w]) / (w * h) ** 2 for i in range(n)], w) \
+            if self.slots else [0.0] * n  # the bend of a slot that moves across the road
+        for k, offset, b in zip(kappa, off, own):
+            k_lane = abs(k / (1 - offset * k) + b)  # curvature of the offset line
             vc.append(min(V_C_MAX, math.sqrt(self.grip / k_lane)) if k_lane > 1e-6 else V_C_MAX)
         lane = Lane(s[-1], s, vc, [], 0.0, 0.0, 0.0)
-        lane.turn = [offset * k for k in kappa]
+        lane.turn = [offset * k for offset, k in zip(off, kappa)]
 
         def at(u: float) -> float:
             i = int(u * n)

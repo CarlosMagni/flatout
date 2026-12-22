@@ -307,7 +307,8 @@ class BotManager:
         data = getattr(s.profile, "export_learned", lambda: None)() if key and s.driver == "profile" else None
         if data:
             old = (self.store.load(*key) or {}).get("profile") or {}
-            self.store.save(*key, {**data, "held_at": merge_held(old.get("held_at"), data.get("held_at"))})
+            # what the humans hold is theirs to write (_keep_held): the bot's copy is from its session's start
+            self.store.save(*key, {**data, "held_at": old.get("held_at") or data.get("held_at") or []})
 
     def _keep_held(self, slot: int) -> None:
         """The speeds the human on `slot` holds in the corners, into the car's file (the bots' priors)."""

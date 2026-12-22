@@ -1857,6 +1857,542 @@
       }
     },
     {
+      "id": "narrow-left-right",
+      "parts": [
+        "30350",
+        "30351"
+      ],
+      "name": {
+        "en": "Digital narrow section, left then right",
+        "fr": "Rétrécissement à gauche, réouverture à droite"
+      },
+      "kind": "other",
+      "length_mm": 1380,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s24",
+        "s25",
+        "s43",
+        "s53",
+        "s56"
+      ],
+      "confidence": "medium",
+      "notes": "The narrowing half of one Carrera set (30350 / 30351) followed by the opening half of the other: the road loses its left lane and gets a new one on the right, so it ends one lane spacing (99 mm) further right. Each half has the edge profile measured on Carrera's product picture. Seen on the owner's track (photo), and in the yaw rate of the cars' IMUs: the left slot makes the S, the right one runs straight through and comes out as the left lane.",
+      "narrow": {
+        "side": "left",
+        "width_mm": 99,
+        "from": 0.41,
+        "to": 0.59,
+        "edge_profile": [
+          [
+            0,
+            198
+          ],
+          [
+            0.05,
+            196
+          ],
+          [
+            0.1,
+            186
+          ],
+          [
+            0.15,
+            171
+          ],
+          [
+            0.2,
+            154
+          ],
+          [
+            0.25,
+            134
+          ],
+          [
+            0.3,
+            117
+          ],
+          [
+            0.35,
+            106
+          ],
+          [
+            0.4,
+            100
+          ],
+          [
+            0.41,
+            99
+          ],
+          [
+            0.59,
+            99
+          ],
+          [
+            0.6,
+            100
+          ],
+          [
+            0.65,
+            106
+          ],
+          [
+            0.7,
+            117
+          ],
+          [
+            0.75,
+            134
+          ],
+          [
+            0.8,
+            154
+          ],
+          [
+            0.85,
+            171
+          ],
+          [
+            0.9,
+            186
+          ],
+          [
+            0.95,
+            196
+          ],
+          [
+            1,
+            198
+          ]
+        ],
+        "out": "right",
+        "slot_profile": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0145,
+            0.0044
+          ],
+          [
+            0.029,
+            0.0173
+          ],
+          [
+            0.0435,
+            0.0385
+          ],
+          [
+            0.058,
+            0.0682
+          ],
+          [
+            0.0725,
+            0.1063
+          ],
+          [
+            0.087,
+            0.1484
+          ],
+          [
+            0.1014,
+            0.1905
+          ],
+          [
+            0.1159,
+            0.2326
+          ],
+          [
+            0.1304,
+            0.2747
+          ],
+          [
+            0.1449,
+            0.3168
+          ],
+          [
+            0.1594,
+            0.3589
+          ],
+          [
+            0.1739,
+            0.4011
+          ],
+          [
+            0.1884,
+            0.4432
+          ],
+          [
+            0.2029,
+            0.4853
+          ],
+          [
+            0.2174,
+            0.5274
+          ],
+          [
+            0.2319,
+            0.5695
+          ],
+          [
+            0.2464,
+            0.6116
+          ],
+          [
+            0.2609,
+            0.6537
+          ],
+          [
+            0.2754,
+            0.6958
+          ],
+          [
+            0.2899,
+            0.7379
+          ],
+          [
+            0.3043,
+            0.78
+          ],
+          [
+            0.3188,
+            0.8221
+          ],
+          [
+            0.3333,
+            0.8642
+          ],
+          [
+            0.3478,
+            0.9053
+          ],
+          [
+            0.3623,
+            0.9395
+          ],
+          [
+            0.3768,
+            0.9661
+          ],
+          [
+            0.3913,
+            0.9851
+          ],
+          [
+            0.4058,
+            0.9964
+          ],
+          [
+            0.4203,
+            1.0
+          ],
+          [
+            0.5,
+            1
+          ]
+        ]
+      },
+      "slots": {
+        "points": [
+          {
+            "kind": "merge",
+            "at": 0.41,
+            "default": {
+              "1": "0",
+              "0": "0"
+            },
+            "switched": null,
+            "sensor_at": null
+          },
+          {
+            "kind": "switch",
+            "at": 0.59,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "0": "1"
+            },
+            "sensor_at": 0.5175,
+            "sensor_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used). The digital narrowing is ONE slot in its middle: the moving-side slot is forced onto the straight one at the merge, the exit is a digital switch (straight unless the request is on). Positions from the drawn profile; the exit sensor is an estimate (100 mm before the split)."
+      }
+    },
+    {
+      "id": "narrow-right-left",
+      "parts": [
+        "30351",
+        "30350"
+      ],
+      "name": {
+        "en": "Digital narrow section, right then left",
+        "fr": "Rétrécissement à droite, réouverture à gauche"
+      },
+      "kind": "other",
+      "length_mm": 1380,
+      "radius_mm": null,
+      "angle_deg": null,
+      "sensor_at_mm": null,
+      "sources": [
+        "s24",
+        "s25",
+        "s43",
+        "s53",
+        "s56"
+      ],
+      "confidence": "medium",
+      "notes": "The narrowing half of one Carrera set (30350 / 30351) followed by the opening half of the other: the road loses its right lane and gets a new one on the left, so it ends one lane spacing (99 mm) further left. Each half has the edge profile measured on Carrera's product picture. Seen on the owner's track (photo), and in the yaw rate of the cars' IMUs: the right slot makes the S, the left one runs straight through and comes out as the right lane.",
+      "narrow": {
+        "side": "right",
+        "width_mm": 99,
+        "from": 0.41,
+        "to": 0.59,
+        "edge_profile": [
+          [
+            0,
+            198
+          ],
+          [
+            0.05,
+            196
+          ],
+          [
+            0.1,
+            186
+          ],
+          [
+            0.15,
+            171
+          ],
+          [
+            0.2,
+            154
+          ],
+          [
+            0.25,
+            134
+          ],
+          [
+            0.3,
+            117
+          ],
+          [
+            0.35,
+            106
+          ],
+          [
+            0.4,
+            100
+          ],
+          [
+            0.41,
+            99
+          ],
+          [
+            0.59,
+            99
+          ],
+          [
+            0.6,
+            100
+          ],
+          [
+            0.65,
+            106
+          ],
+          [
+            0.7,
+            117
+          ],
+          [
+            0.75,
+            134
+          ],
+          [
+            0.8,
+            154
+          ],
+          [
+            0.85,
+            171
+          ],
+          [
+            0.9,
+            186
+          ],
+          [
+            0.95,
+            196
+          ],
+          [
+            1,
+            198
+          ]
+        ],
+        "out": "left",
+        "slot_profile": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0145,
+            0.0044
+          ],
+          [
+            0.029,
+            0.0173
+          ],
+          [
+            0.0435,
+            0.0385
+          ],
+          [
+            0.058,
+            0.0682
+          ],
+          [
+            0.0725,
+            0.1063
+          ],
+          [
+            0.087,
+            0.1484
+          ],
+          [
+            0.1014,
+            0.1905
+          ],
+          [
+            0.1159,
+            0.2326
+          ],
+          [
+            0.1304,
+            0.2747
+          ],
+          [
+            0.1449,
+            0.3168
+          ],
+          [
+            0.1594,
+            0.3589
+          ],
+          [
+            0.1739,
+            0.4011
+          ],
+          [
+            0.1884,
+            0.4432
+          ],
+          [
+            0.2029,
+            0.4853
+          ],
+          [
+            0.2174,
+            0.5274
+          ],
+          [
+            0.2319,
+            0.5695
+          ],
+          [
+            0.2464,
+            0.6116
+          ],
+          [
+            0.2609,
+            0.6537
+          ],
+          [
+            0.2754,
+            0.6958
+          ],
+          [
+            0.2899,
+            0.7379
+          ],
+          [
+            0.3043,
+            0.78
+          ],
+          [
+            0.3188,
+            0.8221
+          ],
+          [
+            0.3333,
+            0.8642
+          ],
+          [
+            0.3478,
+            0.9053
+          ],
+          [
+            0.3623,
+            0.9395
+          ],
+          [
+            0.3768,
+            0.9661
+          ],
+          [
+            0.3913,
+            0.9851
+          ],
+          [
+            0.4058,
+            0.9964
+          ],
+          [
+            0.4203,
+            1.0
+          ],
+          [
+            0.5,
+            1
+          ]
+        ]
+      },
+      "slots": {
+        "points": [
+          {
+            "kind": "merge",
+            "at": 0.41,
+            "default": {
+              "0": "1",
+              "1": "1"
+            },
+            "switched": null,
+            "sensor_at": null
+          },
+          {
+            "kind": "switch",
+            "at": 0.59,
+            "default": {
+              "0": "0",
+              "1": "1"
+            },
+            "switched": {
+              "1": "0"
+            },
+            "sensor_at": 0.5175,
+            "sensor_estimated": true
+          }
+        ],
+        "note": "Slot topology at the piece's switch points (positions = fractions of the piece length; lanes 0 = left, 1 = right, 'pit'). `default`: no lane-change request (the through branch, or a forced move); `switched`: request on. `sensor_at`: where the IR sensor reads the request (null = not documented, then the piece start is used). The digital narrowing is ONE slot in its middle: the moving-side slot is forced onto the straight one at the merge, the exit is a digital switch (straight unless the request is on). Positions from the drawn profile; the exit sensor is an estimate (100 mm before the split)."
+      }
+    },
+    {
       "id": "pit-entry",
       "parts": [
         "30356",

@@ -11,7 +11,7 @@ import pytest
 
 from racelab_bots import corners as profiles
 from racelab.bots.manager import BotManager
-from racelab.bots.profiles import PROFILE_LABELS, Context, Profile, curvature, lane_curvature, profile_from_dict
+from racelab.bots.profiles import PROFILE_LABELS, Context, Profile, curvature, profile_from_dict
 from racelab.bots.profiles import PROFILES
 from racelab_bots.corners import CornersProfile, F_MAX, F_MIN, CONF0, FALLBACK_HOLD_S
 from racelab.config import SafetyConfig
@@ -82,7 +82,7 @@ def test_curvature_gives_the_sims_critical_speed():
     track, geo = default_track(), curvature(GEO)
     n = geo["n"]
     for lane in (0, 1):
-        k = lane_curvature(geo["kappa"], geo["lane_off"], lane)
+        k = [abs(x) for x in geo["lanes"][lane]]
         errors = []
         for i in range(n):
             vc = track.lanes[lane].vc[int(i / n * track.n)]

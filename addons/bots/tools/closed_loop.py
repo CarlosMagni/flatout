@@ -10,7 +10,8 @@ badly. This puts between the pilot and the car what was measured on the track:
 - the position the pilot gets (`Fusion`): exact in the curves, drifting on the stretches without one (the spread
   grows with the distance since the last curve, the confidence falls with it), late by a tick, a noisy speed; a
   car that left or stalled goes silent: its position stands still at speed 0, "off" a second later; a marshal
-  puts it back after `marshal_s`.
+  puts it back after `marshal_s`, somewhere near: its position is then wrong by metres and not sure, until it has
+  recognised a curve or two (now and then the wrong one).
 
     python closed_loop.py GEOMETRY.json [--laps 30] [--profile '{"kind": "brain", "pilot": "mpc"}'] [--learned FILE]
                           [--car '{"k": 0.21, ...}'] [--physics FILE] [--seed 1]
@@ -37,7 +38,7 @@ for p in (HERE.parent / "src", HERE.parents[2] / "racelab" / "src"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from racelab.bots.profiles import Context, curvature, lane_curvature, profile_from_dict  # noqa: E402
+from racelab.bots.profiles import Context, curvature, profile_from_dict  # noqa: E402
 
 DT = 0.05  # the manager's tick
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point
@@ -84,11 +85,30 @@ class Fusion:
     off_after_s: float = 1.0
     dropout_per_min: float = 0.0  # node power cuts while driving (worn braids): each a 0.3 s hole
     err_share: float = 0.6  # the real error as a share of the spread the fusion gives (it is a cautious one)
+    # a car put back (292 of them, 2026-12-21): found again after one curve 2 times in 3, sure of a wrong place 1 in 6
+    lost: bool = True
+    found_1: float = 0.67  # ... at each curve
+    sure_wrong: float = 0.16
     err: float = 0.0
     since_curve: float = 0.0
     drift: float | None = None
+    state: str = ""  # "lost" / "wrong" (sure of a wrong place) since the car was put back; "": it knows
+
+    def put_back(self, rng: random.Random) -> None:
+        self.err, self.since_curve = rng.gauss(0, 0.3), 2.0
+        if self.lost:
+            self.err, self.state = rng.gauss(0, 1.5) if rng.random() < 0.7 else rng.uniform(-8, 8), "lost"
+
+    def curve_done(self, rng: random.Random) -> None:
+        if self.state:
+            x = rng.random()
+            self.state = "" if x < self.found_1 or self.state == "wrong" else "wrong" if x < self.found_1 + self.sure_wrong else "lost"
+            if not self.state:
+                self.err = rng.gauss(0, 0.1)
 
     def conf(self) -> float:
+        if self.state:
+            return 0.1 if self.state == "lost" else 0.8
         sigma = self.sigma0 + self.grow * self.since_curve
         return max(0.0, min(1.0, (self.conf_lo - sigma) / (self.conf_lo - self.conf_hi)))
 
@@ -139,7 +159,7 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
     geo = curvature(geometry)
     n, ds, L, fin = geo["n"], geo["ds"], geo["length"], geo["finish"]
     kc = geo["kappa"]
-    kl = lane_curvature(kc, geo["lane_off"], lane)
+    kl = [abs(k) for k in geo["lanes"][lane]]
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
     pts = [c for c in geometry.get("changers") or [] if num(c)]
     pts += [m["at"] for m in geometry.get("merges") or [] if isinstance(m, dict) and num(m.get("at"))]
@@ -174,9 +194,9 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             pos = {"s": frozen[0], "v": round(coast, 2), "lane": lane, "off": since >= fus.off_after_s,
                    "conf": round(frozen[1], 3), "age_ms": 20}
         else:
-            if abs(kc[i]) > 1.0:
+            if abs(kc[i]) > 1.0 and not fus.state:
                 fus.since_curve, fus.err, fus.drift = 0.0, 0.7 * fus.err, None  # the curve tells where the car is
-            else:
+            elif not fus.state:
                 if fus.drift is None:  # on a straight the speed is what is not known: one error per stretch,
                     fus.drift = fus.err_share * fus.grow * rng.gauss(0, 1.0)  # growing with the distance like the spread
                 fus.since_curve += v * DT
@@ -198,6 +218,8 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
         if silent_since is not None:
             clean_c, lift_s = False, None
         elif c_now < 0:
+            if in_c >= 0:
+                fus.curve_done(rng)
             if in_c >= 0 and clean_c:
                 res.vmins.setdefault(in_c, []).append(vmin_c)
             in_c, clean_c = -1, True
@@ -214,7 +236,8 @@ def run(geometry: dict, profile, *, car: Car | None = None, fusion: Fusion | Non
             if t - silent_since >= marshal_s:  # put back / pushed: on the rails, standing, just past the place
                 silent_since, v = None, 0.0
                 s = (s + 0.3) % L
-                fus.err, fus.since_curve = rng.gauss(0, 0.3), 2.0
+                fus.put_back(rng)
+                in_c = -1
         else:
             v = car.step(v, applied, kl[i], DT)
             s_new = s + v * DT

@@ -373,8 +373,11 @@ def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_c
             w.observe(2, {"s": s, "v": 1.5 + 0.5 * math.cos(4 * math.pi * s) + 0.01 * lap, "off": off, "conf": 0.9}, geo)
     held = w.held(2)
     assert 2 <= len(held) <= 4 and all(0 <= u < 1 and 0.9 < v < 2.1 for u, v in held)
-    merged = merge_held(held, [[held[0][0] + 0.002, 9.0]])  # the same corner told twice: the higher speed
-    assert w.held(1) == [] and len(merged) == len(held) and max(v for _, v in merged) == 9.0
+    merged = merge_held([[held[0][0] + 0.002, 9.0], [0.123, 1.0]], held)  # the same corner told twice: the latest speed
+    assert w.held(1) == [] and merged == sorted([*held, [0.123, 1.0]])
+    for k in range(600):  # two laps at a speed no car holds in those curves: misread, not kept
+        w.observe(2, {"s": k / 300 % 1.0, "v": 4.5, "conf": 0.9}, geo)
+    assert w.held(2) == held
     w.observe(2, {"s": 0.5, "v": 1.0, "conf": 0.1}, geo)  # a doubtful position teaches nothing
     assert w.held(2) == held
 

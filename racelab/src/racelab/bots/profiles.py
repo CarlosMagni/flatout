@@ -355,6 +355,8 @@ def curvature(geometry: dict[str, Any]) -> dict[str, Any] | None:
 
     The shape is normalised ([0, 1]², y up); `length_m` gives the scale. Samples are
     indexed by the fraction of the path from the first point (arc length).
+    `lanes`: per lane (0 left, 1 right) the signed curvature of its slot, `offs` its offset (m, + = left).
+    `bends`: what the corners are cut from: the centre line's plus the most a slot adds to it.
     """
     try:
         pts = [(float(x), float(y)) for x, y in geometry["points"]]
@@ -370,7 +372,10 @@ def curvature(geometry: dict[str, Any]) -> dict[str, Any] | None:
         k = length / cum[-1]  # m per normalised unit
         n = max(120, min(1200, round(length / CORNER_NS)))
         ds = length / n
+        raw = geometry.get("lane_offsets")  # the slots' own offsets, where the map gives them
+        raw = raw if raw and all(len(lane) == len(pts) for lane in raw) else None
         xs, ys, j = [], [], 0
+        offs: list[list[float]] = [[], []]
         for t in range(n):
             target = cum[-1] * t / n
             while cum[j + 1] < target:
@@ -379,29 +384,37 @@ def curvature(geometry: dict[str, Any]) -> dict[str, Any] | None:
             f = (target - cum[j]) / (cum[j + 1] - cum[j]) if cum[j + 1] > cum[j] else 0.0
             xs.append((a[0] + f * (b[0] - a[0])) * k)
             ys.append((a[1] + f * (b[1] - a[1])) * k)
+            for lane in (0, 1) if raw else ():
+                o0, o1 = raw[lane][j], raw[lane][(j + 1) % len(pts)]
+                offs[lane].append((o0 + f * (o1 - o0)) * k)
         head = [math.atan2(ys[(i + 1) % n] - ys[i - 1], xs[(i + 1) % n] - xs[i - 1]) for i in range(n)]
         kap = [((head[(i + 1) % n] - head[i - 1] + math.pi) % (2 * math.pi) - math.pi) / (2 * ds)
                for i in range(n)]
         half = max(1, round(SMOOTH_M / ds))
-        kap = [sum(kap[(i + d) % n] for d in range(-half, half + 1)) / (2 * half + 1) for i in range(n)]
+
+        def smooth(a: list[float]) -> list[float]:
+            return [sum(a[(i + d) % n] for d in range(-half, half + 1)) / (2 * half + 1) for i in range(n)]
+
+        kap = smooth(kap)
         off = geometry.get("lane_offset")
         off = float(off) * k if isinstance(off, (int, float)) and math.isfinite(off) and off > 0 else 0.0
+        if not raw:
+            offs = [[off] * n, [-off] * n]
+        # the bend of a slot that moves across the road, on top of the road's
+        own = [smooth([(o[(i + 1) % n] - 2 * o[i] + o[i - 1]) / ds ** 2 for i in range(n)]) if raw else [0.0] * n
+               for o in offs]
+        lanes = [[c / (1 - w * c) + b for c, w, b in zip(kap, o, bend)] for o, bend in zip(offs, own)]
+        bends = [max(c + a, c + b, key=abs) for c, a, b in zip(kap, *own)]
         finish = geometry.get("finish")
         finish = float(finish) if isinstance(finish, (int, float)) and math.isfinite(finish) else 0.0
         chg = [float(c) % 1.0 for c in geometry.get("changers") or []
                if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)]
         cl = geometry.get("changer_len_m")
         cl = float(cl) if isinstance(cl, (int, float)) and not isinstance(cl, bool) and 0.1 <= cl <= 5 else CHANGER_LEN_M
-        return {"n": n, "ds": ds, "length": length, "kappa": kap, "lane_off": off, "finish": finish % 1.0,
-                "changers": chg, "change_len": cl}
+        return {"n": n, "ds": ds, "length": length, "kappa": kap, "lane_off": off, "lanes": lanes, "offs": offs,
+                "bends": bends, "finish": finish % 1.0, "changers": chg, "change_len": cl}
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return None
-
-
-def lane_curvature(kappa: list[float], lane_off: float, lane: int) -> list[float]:
-    """|curvature| of lane 0 (left of the driving direction) or 1 (right)."""
-    sign = 1.0 if lane == 0 else -1.0
-    return [abs(k / (1 - sign * lane_off * k)) for k in kappa]
 
 
 def segment_corners(kappa: list[float], enter: float, leave: float) -> tuple[list[int], list[range]]:

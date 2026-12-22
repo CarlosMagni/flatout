@@ -21,6 +21,7 @@ CORNER_KAPPA = 1.0  # 1/m: tighter than this is a corner (a Carrera R4 is 1.5, a
 MIN_PASSES = 3  # clean passes of a corner before its held speed is told
 KEEP = 8  # passes remembered per corner
 HELD_SHARE = 0.97  # the held speed is this share of the median pass
+HELD_MAX_LAT = 12.0  # m/s²: a pass over this was misread, no car holds it lap after lap (the best of four: 12.4 at p95)
 SAME_U = 0.01  # two held speeds this close (lap fraction) are the same corner
 
 
@@ -40,7 +41,7 @@ class CarWatch:
         geo = curvature(geometry)
         if geo is None:
             return False
-        n, kap = geo["n"], geo["kappa"]
+        n, kap = geo["n"], geo["bends"]
         start = min(range(n), key=lambda j: abs(kap[j]))  # begin on a straight
         run, sign, first = [-1] * n, 0, 0
         for t in range(n + 1):
@@ -54,6 +55,7 @@ class CarWatch:
             if s and t < n:
                 run[j] = len(self._mid)
         self._run, self._n, self._finish = run, n, geo["finish"]
+        self._bend = [statistics.median(abs(k) for k, r in zip(kap, run) if r == c) for c in range(len(self._mid))]
         return True
 
     def observe(self, slot: int, pos: dict[str, Any] | None, geometry: dict[str, Any] | None) -> None:
@@ -66,8 +68,9 @@ class CarWatch:
         c = self._run[int(((s + self._finish) % 1.0) * self._n) % self._n] if ok else -1
         cur = self._cur.get(slot)
         if cur is not None and c != cur[0]:  # left a corner
-            if cur[2] and ok and len(cur[1]) >= 3 and statistics.median(cur[1]) > 0.2:
-                self._passes.setdefault(slot, {}).setdefault(cur[0], deque(maxlen=KEEP)).append(statistics.median(cur[1]))
+            m = statistics.median(cur[1])
+            if cur[2] and ok and len(cur[1]) >= 3 and m > 0.2 and m * m * self._bend[cur[0]] <= HELD_MAX_LAT:
+                self._passes.setdefault(slot, {}).setdefault(cur[0], deque(maxlen=KEEP)).append(m)
             cur = None
         if c >= 0:
             clean = ok and not pos.get("off") and _conf(pos.get("conf")) >= max(MIN_CONF, 0.5)
@@ -87,12 +90,8 @@ class CarWatch:
         self._passes.pop(slot, None)
 
 
-def merge_held(a: list | None, b: list | None) -> list[list[float]]:
-    """Two `held_at` lists as one: per corner (same place within SAME_U) the higher speed."""
-    out: list[list[float]] = []
-    for u, v in sorted([*(a or []), *(b or [])]):
-        if out and abs(u - out[-1][0]) <= SAME_U:
-            out[-1][1] = max(out[-1][1], v)
-        else:
-            out.append([float(u), float(v)])
-    return out
+def merge_held(old: list | None, new: list | None) -> list[list[float]]:
+    """`old` brought up to date by `new`: per corner (same place within SAME_U) the latest speed. Not the highest: one
+    misread session (4.1 m/s in an R1 curve, 2026-12-21) then stayed what "drivers hold" there for ever."""
+    new = [[float(u), float(v)] for u, v in new or []]
+    return sorted([*([float(u), float(v)] for u, v in old or [] if all(abs(u - n[0]) > SAME_U for n in new)), *new])

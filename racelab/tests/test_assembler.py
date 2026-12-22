@@ -293,3 +293,38 @@ def test_the_hairpin_widens_the_road_and_brings_the_slots_closer():
 def test_an_end_piece_is_a_border_kind():
     b = build([{"piece": "lap", "border": {"left": "end"}}], CAT)
     assert b["pieces"][0]["borders"]["left"]["kind"] == "end"
+
+
+def test_a_road_that_narrows_left_and_opens_right_ends_one_lane_further_right():
+    b = build([{"piece": "straight"}, {"piece": "narrow-left-right"}])
+    (x0, y0, _), (x1, y1, h) = b["pieces"][1]["pose"], b["pieces"][1]["end"]
+    assert (round(x1 - x0), round(y1 - y0), h) == (1380, -99, 0)
+    left, right = b["pieces"][1]["lanes"]
+    assert left[0][1] == 49.5 and left[-1][1] == pytest.approx(-49.5, abs=0.5)  # the left slot moves over...
+    assert max(abs(y + 49.5) for _, y in left[len(left) // 2:]) < 1  # ... before the middle, then runs straight on
+    assert max(abs(y + 49.5) for _, y in right[:len(right) // 2]) < 1 and right[-1][1] == pytest.approx(-148.5, abs=0.5)
+
+
+def test_each_slot_has_its_own_curvature_where_the_slots_come_together():
+    from racelab.bots.profiles import curvature
+    from racelab.track import normalize_geometry
+
+    r1 = {"piece": "curve-r1-60", "turn": "right"}
+    hairpin = [{"piece": p, "turn": "right"} for p in ("hairpin-entry", "hairpin-r1-60", "hairpin-exit")]
+    leg = [{"piece": "straight"}, {"piece": "narrow-left-right"}]
+    b = build([*leg, *hairpin, *leg[::-1], r1, r1, r1])
+    assert b["closure"]["closed"]
+    c = curvature(normalize_geometry(b["geometry"]))
+
+    def at(mm):
+        return round(mm / b["length_mm"] * c["n"])
+
+    apex = at(5 * 345 + 86.25 + 1.5 * 297 * 1.0472)
+    assert 1 / abs(c["lanes"][0][apex]) == pytest.approx(0.283, abs=0.01)  # the outer slot, not 0.3465
+    assert 1 / abs(c["lanes"][1][apex]) == pytest.approx(0.246, abs=0.01)
+    start = 5 * 345 + 2 * 86.25 + 297 * 3.1416
+    kink = [c["lanes"][0][at(start + x)] for x in range(450, 650, 25)]
+    assert 0.6 < max(kink) < 1.5  # the left slot's kink, measured +1.1 1/m by the cars' gyros
+    assert max(abs(c["lanes"][1][at(start + x)]) for x in range(200, 600, 25)) < 0.1  # the right one runs straight
+    plain = curvature(normalize_geometry({**b["geometry"], "lane_offsets": None}))
+    assert plain["bends"] == plain["kappa"]  # a map without them: the corners are the centre line's, as before

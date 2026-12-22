@@ -33,7 +33,7 @@ from typing import Any
 
 import numpy as np
 
-from racelab.bots.profiles import (MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, lane_curvature, moving,
+from racelab.bots.profiles import (MIN_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, moving,
                                    pos_sigma)
 
 from .corners import CONF0, CornersProfile
@@ -80,6 +80,10 @@ WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other 
 WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
+# a plan that ends (nearly) standing on a free road costs this much (m of progress), from nothing at CRAWL_V. Standing
+# was free: after an off in the hairpin its limit came under the speed of the lowest throttle that drives, every way
+# through cost more than not going, and the bot parked before it lap after lap (live and in the closed loop).
+STAND_PEN, CRAWL_V = 40.0, 0.8
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
 
 
@@ -258,7 +262,7 @@ class MPCProfile(CornersProfile):
         # steadier throttle: at most RATE_STEP notches per planning step, up or down, except where the plan must brake
         # for a corner (and the stop rule or an off track: `_instant`), which stay immediate
         last = self._last_out
-        mm = moving(1, self.min_move)  # the lowest throttle that drives
+        mm = moving(1, self.min_move, rising=True)  # the lowest throttle that drives
         value = self._breakaway_kick(ctx, value, mm)
         if last is not None and not self._instant and value > last:  # a hand squeezes the trigger, and lets go at once
             step = max(1, math.ceil(RATE_STEP * (ctx.now - self._last_t) / PLAN_DT - 1e-9))
@@ -281,7 +285,7 @@ class MPCProfile(CornersProfile):
         pos = ctx.pos if isinstance(ctx.pos, dict) else None
         v = pos.get("v") if pos else None
         brk = getattr(self, "_breakaway", None) or mm
-        if v is None or self._instant or value < mm or pos.get("off"):
+        if v is None or self._instant or pos.get("off") or (value < mm and self._following):
             self._kick_t = None
             return value
         if v >= START_V:
@@ -293,6 +297,8 @@ class MPCProfile(CornersProfile):
         if getattr(self, "_kick_t", None) is None:
             self._kick_t = ctx.now
         waited = ctx.now - self._kick_t
+        if value < mm and waited < KICK_WAIT_S:  # the plan brakes: only a car that stays standing is started again
+            return value
         extra = 0 if waited < KICK_WAIT_S else 1 + int((waited - KICK_WAIT_S) / KICK_STEP_S)
         cap = max(mm, min(KICK_MAX, math.floor(self.cap * self.level)))
         return int(max(value, min(cap, brk + extra)))
@@ -317,12 +323,15 @@ class MPCProfile(CornersProfile):
         n, ds = geo["n"], geo["ds"]
         pad = round(0.12 / ds)
         self._near_np = np.array(self._near, dtype=np.int64)
-        self._kd, self._dn, self._nid, self._kn = [], [], [], []
+        self._kd, self._dn, self._nid, self._kn, self._kj, self._rf_key = [], [], [], [], [], None
+        around = sorted(range(-pad, pad + 1), key=abs)
         ncorner = len(self._spans)
         for lane in (0, 1):
-            ak = lane_curvature(geo["kappa"], geo["lane_off"], lane)
-            kd = np.array([max(ak[(i + d) % n] for d in range(-pad, pad + 1)) for i in range(n)])
+            ak = [abs(k) for k in geo["lanes"][lane]]
+            kj = np.array([max(((i + d) % n for d in around), key=ak.__getitem__) for i in range(n)])  # the tightest place around
+            kd = np.array(ak)[kj]
             self._kd.append(kd)
+            self._kj.append(kj)
             kmax = np.zeros(max(ncorner, 1))
             for c in range(ncorner):
                 sel = self._near_np == c
@@ -477,12 +486,16 @@ class MPCProfile(CornersProfile):
         lead = self._leader(ctx, geo, lane, s)
         # held back: a slower leader close ahead (in the lane, or in a single-file zone): not a verdict on the corner
         self._following = lead is not None and lead[0] < FOLLOW_HELD_M and lead[1] <= v + 0.3
+        lost = self._is_lost(pos)
         self._observe(geo, lane, int(fi) % n, v, off, ctx.now)  # grip learning (corner profile)
-        self._estimate(v, t_meas, off)
+        self._estimate(v, t_meas, off or lost)  # (a lost car's speed is as doubtful as its place)
         if off:
             self._mu = None
             self._instant = True  # an off-track car is stopped at once, never eased
             return 0.0
+        if lost:
+            self._mu = self._keep = None
+            return self._creep(v, self._last_out or 0)
         # the measurement is `age_ms` old: plan from where the car is now
         # ... and, as far as that place is not sure, a little further: a corner met early costs time, met late the car
         s_now = fi * ds + v * (ctx.now - t_meas) + self._bo
@@ -512,12 +525,16 @@ class MPCProfile(CornersProfile):
     def _prepare_room(self, geometry: dict[str, Any], n: int) -> None:
         """Per lane and track sample, how much margin the road gives on the outside of the slot, as a factor on
         the deslot ratio: sqrt(room / reference room) clamped to ROOM_LIMITS (1 without `room` in the geometry,
-        i.e. a plain road with one border, what the grip is calibrated for)."""
-        room = geometry.get("room")
-        key = id(room)
-        if getattr(self, "_rf_key", None) == (key, n):
+        i.e. a plain road with one border, what the grip is calibrated for). Read where the curvature is read (`_kj`):
+        the edges of a corner (its padding) lie on the straight, which has no border. With the corner's curvature and
+        the straight's room, the planner saw 1.2 to 1.5 m/s at the entry of corners it took at 1.7 (until 2026-12-22).
+        1 for a real car: more grip with more room is the virtual CU's rule, nobody measured it on a track, and what a
+        corner holds in each lane is learnt there."""
+        room = geometry.get("room") if self._car is None else None
+        key = (id(room), n)
+        if getattr(self, "_rf_key", None) == key:
             return
-        self._rf_key = (key, n)
+        self._rf_key = key
         ref = float(geometry.get("room_ref_mm") or 159.5)
         self._rf = []
         for lane in (0, 1):
@@ -528,7 +545,7 @@ class MPCProfile(CornersProfile):
             us = np.array([p[0] for p in pts])
             rooms = np.array([p[1] for p in pts])
             idx = (np.searchsorted(us, np.arange(n) / n, side="right") - 1) % len(pts)  # hold until the next point
-            self._rf.append(np.clip(np.sqrt(rooms[idx] / ref), *ROOM_LIMITS))
+            self._rf.append(np.clip(np.sqrt(rooms[idx] / ref), *ROOM_LIMITS)[self._kj[lane]])
 
     def _leader(self, ctx: Context, geo: dict[str, Any], lane: int, s: float) -> tuple[float, float] | None:
         """(gap m, speed m/s, slot, margin m) of the nearest car ahead in our lane within FOLLOW_RANGE_M, else None.
@@ -804,6 +821,8 @@ class MPCProfile(CornersProfile):
                     vz = self._braked(v, dz)
                     cost += _risk(pen, np.maximum(segz[k], (vz / z[2]) ** 2), sig)
                 cost += FOLLOW_PEN * np.maximum(viol, 0.0) + WRECK_PEN * over
+                if free and not slow:  # stopping short of a corner does not avoid it: it has to be driven anyway
+                    cost += STAND_PEN * np.maximum(1.0 - v / CRAWL_V, 0.0)
                 cost += -(s - s_h)
                 worst = cost if worst is None else np.maximum(worst, cost)
             cost = worst

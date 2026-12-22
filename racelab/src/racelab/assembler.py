@@ -177,6 +177,22 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
                     lane_len[1] + ((r + sign * half) * a if r else seg_len)]
         walked += seg_len
         cur = poses[-1]
+    narrow = p.get("narrow")
+    squeeze = [0.0] * len(poses)  # how much a narrowing takes off the road, per sample
+    if narrow:
+        w, a0, a1 = float(narrow["width_mm"]), float(narrow["from"]), float(narrow["to"])
+        us = [j / (len(poses) - 1) for j in range(len(poses))]
+        prof = narrow.get("edge_profile")
+        squeeze = [2 * edge - _interp(prof, u) if prof else _squeeze(u, a0, a1) * (2 * edge - w) for u in us]
+    # it narrows on one side and opens on the other (half of each Carrera set): the road ends one lane further
+    # over, and its middle goes there along the piece
+    shifts = narrow is not None and narrow.get("out", narrow["side"]) != narrow["side"]
+    if shifts:
+        sgn = 1.0 if narrow["side"] == "left" else -1.0
+        mid = [-sgn * (d / 2 if u <= 0.5 else 2 * edge - w - d / 2) for u, d in zip(us, squeeze)]
+        at_ = [(px - o * math.sin(ph), py + o * math.cos(ph), ph) for (px, py, ph), o in zip(poses, mid)]
+        poses = [at_[0], *((x1, y1, math.atan2(y2 - y0, x2 - x0)) for (x0, y0, _), (x1, y1, _), (x2, y2, _)
+                           in zip(at_, at_[1:], at_[2:])), at_[-1]]
     documented = p.get("lane_lengths_mm") or {}
     lane_len = [float(documented.get("left") or lane_len[0]), float(documented.get("right") or lane_len[1])]
 
@@ -186,7 +202,8 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     def side_at(offs: list[float]) -> list[list[float]]:  # a varying offset, one per sample
         return [[round(px - o * math.sin(ph), 1), round(py + o * math.cos(ph), 1)] for (px, py, ph), o in zip(poses, offs)]
 
-    outline, lanes_drawn = side(edge) + side(-edge)[::-1], [side(half), side(-half)]
+    outline = side(edge) + side(-edge)[::-1]
+    slots = [[half] * len(poses), [-half] * len(poses)]  # per lane, its slot's offset from the middle (+ = left)
     edges = None  # [left, right] edge offset per sample, where they are not the usual ±edge
     prof = p.get("cross_section")
     if prof:  # hairpin set: a wider road, its slots closer together: [u, outer edge, outer slot, inner slot, inner edge]
@@ -198,22 +215,28 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
         e_out, l_out, l_in, e_in = cols
         edges = [e_out, e_in] if out > 0 else [e_in, e_out]
         outline = side_at(edges[0]) + side_at(edges[1])[::-1]
-        lanes_drawn = [side_at(l_out), side_at(l_in)] if out > 0 else [side_at(l_in), side_at(l_out)]
-    narrow = p.get("narrow")
-    if narrow:  # one edge comes in; the slot on that side rides along it, the other slot stays straight
+        slots = [l_out, l_in] if out > 0 else [l_in, l_out]
+    if shifts:  # seen from the middle of the road both edges come in, then both open
+        edges = [[edge - d / 2 for d in squeeze], [d / 2 - edge for d in squeeze]]
+        outline = side_at(edges[0]) + side_at(edges[1])[::-1]
+        ride = [d / (2 * edge - w) for d in squeeze]  # how far across the moving slot is: as the edge, or its own way
+        if narrow.get("slot_profile"):
+            ride = [_interp(narrow["slot_profile"], min(u, 1 - u)) for u in us]
+        moving = [sgn * (half - 2 * half * f) if u <= 0.5 else -sgn * (3 * half - 2 * half * f) for u, f in zip(us, ride)]
+        pair = [[(o if u <= 0.5 else -sgn * half) - m for u, o, m in zip(us, moving, mid)],
+                [(-sgn * half if u <= 0.5 else o) - m for u, o, m in zip(us, moving, mid)]]
+        slots = pair if sgn > 0 else pair[::-1]
+    elif narrow:  # one edge comes in; the slot on that side rides along it, the other slot stays straight
         sgn = 1.0 if narrow["side"] == "left" else -1.0
-        w, a0, a1 = float(narrow["width_mm"]), float(narrow["from"]), float(narrow["to"])
-        us = [j / (len(poses) - 1) for j in range(len(poses))]
-        prof = narrow.get("edge_profile")
-        widths = [_interp(prof, u) if prof else 2 * edge - _squeeze(u, a0, a1) * (2 * edge - w) for u in us]
-        moved = [sgn * (-edge + wd) for wd in widths]            # the narrowed edge; the other one stays
+        moved = [sgn * (edge - d) for d in squeeze]            # the narrowed edge; the other one stays
         # how far the moving slot keeps from the moving edge: half a lane, less where the slots stay
         # apart at the narrowest (chicane: slot_gap_mm); they meet when the track is one lane wide
         d_min = w - half - float(narrow.get("slot_gap_mm", 0))
-        ride = [sgn * (-edge + wd - half - (d_min - half) * (2 * edge - wd) / (2 * edge - w)) for wd in widths]
+        ride = [sgn * (edge - d - half - (d_min - half) * d / (2 * edge - w)) for d in squeeze]
         stay = [-sgn * half] * len(poses)
         outline = (side_at(moved) + side(-sgn * edge)[::-1]) if sgn > 0 else (side(edge) + side_at(moved)[::-1])
-        lanes_drawn = [side_at(ride), side_at(stay)] if sgn > 0 else [side_at(stay), side_at(ride)]
+        slots = [ride, stay] if sgn > 0 else [stay, ride]
+    lanes_drawn = [side_at(o) for o in slots]
 
     def band(a: float, b: float) -> list[list[float]]:
         if edges:  # along the piece's own edges, which move
@@ -260,7 +283,7 @@ def _place(p: dict[str, Any], it: dict[str, Any], i: int, pose: tuple[float, flo
     along = [length * w / walk[-1] for w in walk] if walk[-1] else [0.0] * len(poses)
     merge = ({"left": 0, "right": 1}[narrow["side"]]) if narrow else None  # the slot that rides into the other
     return {"p": p, "poses": poses, "length": length, "lane_len": lane_len, "at": at, "border": border,
-            "drawn": drawn, "gaps": gaps, "along": along, "merge": merge, "room": room}
+            "drawn": drawn, "gaps": gaps, "along": along, "merge": merge, "room": room, "slots": slots}
 
 
 def _slots_of(p: dict[str, Any], length: float) -> list[dict[str, Any]]:
@@ -421,6 +444,7 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
     lanes = [0.0, 0.0]  # per lane the car starts on (a lane swap crossover moves it to the other one)
     swapped = 0
     center: list[tuple[float, float]] = []
+    slots: list[list[float]] = [[], []]  # per lane, its slot's offset from each point of `center` (mm, + = left)
     changers, moves, sectors, runs = [], [], [], []
     switch_points: list[dict[str, Any]] = []  # the slot network: see _network()
     room_pts: list[list[tuple[float, float, bool]]] = [[], []]  # per lane (distance, room mm, held) round the lap
@@ -438,6 +462,8 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             else:
                 runs.append({"side": side_, "kind": kind, "from": dist, "to": dist + length})
         center += [(px, py) for px, py, _ in g["poses"][:-1]]
+        for ln in (0, 1):
+            slots[ln] += g["slots"][ln][:-1]
         at = dist + g["at"]
         role = p.get("role")
         for ln in (0, 1):
@@ -491,6 +517,9 @@ def build(items: Any, cat: dict[str, Any] | None = None, name: str = "") -> dict
             "name": name,
             "points": [[round(px / 1000, 4), round(py / 1000, 4)] for px, py in center],
             "lane_offset": half / 1000,
+            # per lane, its slot's offset from each point (m, + = left): not always ±lane_offset, the slots of a
+            # hairpin or of a narrowing come together
+            "lane_offsets": [[round(o / 1000, 4) for o in lane] for lane in slots],
             "length_m": [round(v / 1000, 3) for v in lanes],
             "changers": frac,
             # per changer, where a car can go: to_left (lane 0), to_right (lane 1) or both

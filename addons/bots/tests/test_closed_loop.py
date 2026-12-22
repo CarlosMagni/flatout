@@ -32,7 +32,9 @@ def test_a_real_car_is_driven_without_stopping_crawling_or_leaving_the_track():
     a, b = new.summary(), old.summary()
     print("measured motor:", a, "\nfirst-order motor:", b)
     assert a["stops_per_lap"] == 0 and a["stalls_per_lap"] == 0 and a["offs_per_lap"] <= 0.15
-    assert a["late_median_s"] < 0.95 * b["late_median_s"]  # and faster than with the wrong motor in its head
+    # with the wrong motor in its head it brakes for its corners too late or too long (it used to stand and crawl, now
+    # that standing costs it leaves the track)
+    assert b["offs_per_lap"] > 0.5 or a["late_median_s"] < 0.95 * b["late_median_s"]
     assert max(new.laps[3:]) < 1.25 * a["late_median_s"]  # settled after three laps
 
 
@@ -162,3 +164,37 @@ def test_what_was_learnt_keeps_its_speeds_under_the_measured_prior():
         q._good((1, 1))  # ... and no higher than what it proved
         q._good((0, 1))
     assert grip(q, (1, 1)) == pytest.approx(14.4, rel=1e-3) and grip(q, (0, 1)) == pytest.approx(1.15 * 9.54, rel=1e-3)
+
+
+def test_a_car_that_does_not_know_its_place_keeps_rolling_slowly():
+    """Its lowest throttle that drives was computed as 0 ("moving(1, 5)"): a lost car was braked to a stop, kicked at
+    10, braked again, and stalled on the switches (0.05 to 0.18 stalls a lap in the closed loop)."""
+    p, sent = pilot(), []
+    for k in range(60):
+        v = 1.0 if k < 30 else 2.4  # slow enough, then too fast
+        pos = {"s": 0.3, "v": v, "lane": 1, "conf": 0.1, "age_ms": 20, "off": False}
+        sent.append(p.output(Context(now=1 + k * 0.05, since_cross_s=None, laps=1, pos=pos, geometry=GEO)))
+    assert set(sent[:30]) == {5}
+    assert 0 in sent[31:] and not any(a == b == 0 for a, b in zip(sent, sent[1:]))  # dabs of the brake, never a stop
+
+
+def test_a_car_never_parks_before_a_corner_it_believes_too_slow_to_drive():
+    """After offs its limit may come under the speed of the lowest throttle: standing before the corner was then the
+    cheapest plan, lap after lap. The corner has to be driven anyway."""
+    p = pilot()
+    C.run(GEO, p, laps=2, lane=1, seed=1, fusion=C.Fusion(sigma0=0, grow=0, v_noise=0))
+    n, fin, t, parked = len(p._near), p._geo["finish"], 1000.0, []
+    for c, span in enumerate(p._spans):
+        for d in (0.05, 0.1, 0.3, 0.5):  # standing this far before the corner
+            for k in range(len(p._spans)):
+                p._f[(1, k)], p._conf[(1, k)] = 0.5, 0.0
+            p._prof, p._keep, p._mu, p._last_out, p._kick_t = [None, None], None, None, 0, None
+            p._cc.clear()
+            t += 5.0
+            pos = {"s": ((span.start - round(d / p._geo["ds"])) / n - fin) % 1.0, "v": 0.0, "lane": 1, "conf": 0.95,
+                   "age_ms": 0, "off": False}
+            u = [p.output(Context(now=t + k * 0.05, since_cross_s=None, laps=3, pos=pos, geometry=GEO))
+                 for k in range(4)]  # (before the 0.25 s after which a standing car is kicked whatever the plan says)
+            if 0 in u[1:]:
+                parked.append((c, d))
+    assert not parked  # (10 of these 28 places without the cost of standing)

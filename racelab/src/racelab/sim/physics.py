@@ -227,7 +227,8 @@ class Car:
                     u = self.track.fraction(self.lane, s)
                     self.lane = moved[self.lane]
                     self.s = self.track.arc(self.lane, u)
-                    if kind == "merge":  # a merge is an S of the slot; a crossover is a flat swap
+                    if kind == "merge" and not self.track.slots:  # a merge is an S of the slot (where the plan does
+                        # not draw the slots itself); a crossover is a flat swap
                         self.switch_left = self.switch_m
                     lane, s = self.track.lanes[self.lane], self.s
                     break

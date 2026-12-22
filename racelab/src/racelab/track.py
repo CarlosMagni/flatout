@@ -68,9 +68,17 @@ def normalize_geometry(data: dict[str, Any]) -> dict[str, Any]:
     else:
         lane_offset = lane_offset / scale
 
+    offsets = data.get("lane_offsets")
+    if offsets is not None and (not isinstance(offsets, list) or len(offsets) != 2 or any(
+            not isinstance(lane, list) or len(lane) != len(pts) or not all(
+                isinstance(o, (int, float)) and not isinstance(o, bool) and math.isfinite(o) for o in lane)
+            for lane in offsets)):
+        raise TrackError("lane_offsets: per lane, one number per point (+ = left)")
+
     out: dict[str, Any] = {
         "points": norm,
         "lane_offset": round(float(lane_offset), 6),
+        **({"lane_offsets": [[round(o / scale, 6) for o in lane] for lane in offsets]} if offsets else {}),
         "finish": _fraction(data.get("finish", 0.0), "finish"),
         "changers": [_fraction(c, "changers") for c in data.get("changers") or []],
         "pit": None,

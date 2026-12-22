@@ -417,6 +417,9 @@ Conventions:
   units (pixels of a top-down image, centimetres…), 8 to 4000 points.
   `y_axis: "down"` for image coordinates. RaceLab maps everything into [0, 1]²,
   y axis pointing up.
+- `lane_offsets` (assembled layouts): per lane, the offset of its slot from each of the `points` (m, + = left). Not
+  always ±`lane_offset`: the slots come together in a hairpin set or a narrowing. The bots, the position fusion and
+  the virtual CU take each slot's own curvature from it.
 - `single_file: [[from, to], ...]` (optional): stretches where the two slots come closer than a car is wide
   (assembled layouts: the narrowing and the hairpin set; computed by `assembler.build`, `CAR_WIDTH_MM` 80):
   two cars cannot be side by side there. Lap fractions like `changers` (`from` > `to` = across the line);

@@ -17,10 +17,18 @@ class TrackMap:
         if c is None:
             raise ValueError("the map has no usable curvature (points, length_m)")
         self.L, self.n, self.ds, self.finish = c["length"], c["n"], c["ds"], c["finish"]
-        k, off = np.array(c["kappa"]), c["lane_off"]
-        # signed (+ = left) curvature of the lines offset by `off`: left lane, right lane
-        self._k = [k, k / (1 - off * k), k / (1 + off * k)]
-        self.off = off
+        # signed (+ = left) curvature of the centre line, of the left slot, of the right one
+        self._k = [np.array(c["kappa"]), *(np.array(k) for k in c["lanes"])]
+        self.off, self._offs = c["lane_off"], c["offs"]
+        # a narrowing: the road may end one lane further over, its middle then makes an S nobody drives: the slot
+        # that runs straight is the reference there
+        c0, l0, l1 = self._k
+        u = np.arange(self.n) / self.n
+        for (a, b), lane in zip(geometry.get("single_file") or [], geometry.get("single_file_merging") or []):
+            if lane is not None:
+                pad = 0.15 / self.L  # the curvature is smoothed: a bend shows a little before and after its place
+                z = (u - a + pad) % 1.0 <= (b - a) % 1.0 + 2 * pad
+                c0[z] = np.where(np.abs(l0) < np.abs(l1), l0, l1)[z]
         self.sectors = [((u - self.finish) % 1.0) * self.L for u in geometry.get("sectors") or []]
         moves = geometry.get("changer_moves") or []
         # a narrowing: at `s` a car on lane `a` is moved to lane `b`, whatever it wants
@@ -34,7 +42,8 @@ class TrackMap:
         inside lane of a curve (the inside lane is the shorter one)."""
         if lane is None:
             return 1.0
-        return 1.0 / (1.0 - (1 if lane == 0 else -1) * self.off * self.kap(None, s)[0])
+        off = self._offs[lane][int(((self.finish + s / self.L) % 1.0) * self.n) % self.n]
+        return 1.0 / (1.0 - off * self.kap(None, s)[0])
 
     def kap(self, lane: int | None, s: float) -> tuple[float, float]:
         """(curvature 1/m, its derivative along s) at centre position `s`."""
