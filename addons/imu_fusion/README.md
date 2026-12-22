@@ -86,6 +86,29 @@ given on the command line, never stored in the repository.
 cd tools && ../../../.venv/bin/python tune.py --fit REC_A --validate REC_B --out best.json
 ```
 
+### The gate: tools/bench.py
+
+A change of the filter passes `tools/bench.py` before it reaches a car: every recorded session replayed as after a restart
+of the app (a fresh Hub, nothing learnt), about two minutes with 3 processes, one table per car and day and the list of
+violated invariants. It looks at what live fixes broke on 2026-12-22 and unit tests did not see: the chip's vertical, the speed
+told to a car that stands or turns, the place told when a turn really starts (late = a bot brakes late), the lane,
+the status page's JSON. Exit code 1: an invariant is violated; 2: a figure got worse than in `--baseline`.
+
+```bash
+cd tools && python bench.py ~/.racelab/sessions --track TRACK.json --params ~/.racelab/addons/imu_fusion.json --json before.json
+python bench.py ~/.racelab/sessions --track TRACK.json --params ... --baseline before.json     # after the change
+```
+
+`--sheets FILE` gives each car its calibration sheet, `--params '{"mounts": {}}'` takes the known verticals away, `--only
+20261222` keeps one day, `IMU_FUSION_SRC=DIR` tests another copy of the sources. The limits are what the bots need, not what the
+code reaches: those it misses are listed with their cause (`KNOWN` in the file), never loosened; until they are fixed, judge a
+change with `--baseline`.
+
+The lanes really driven come from the raw samples alone: a pass's radius falls in one of two clusters 10 cm apart, whose
+middle gives the car's own offsets (radius and sideways). Checked on 2026-12-21 and 22: no bot that asked for nothing was ever seen
+off the narrowing's lane in the turn after it (132 of 132), nor changing lane between that turn and the next one (122 of 122); two turns
+with no changer between them agree 97 times in 100.
+
 ## Each car's physics, in RaceLab's garage
 
 While the cars drive, `physics.py` measures each one (the car of a slot is RaceLab's drivers config, human or bot
