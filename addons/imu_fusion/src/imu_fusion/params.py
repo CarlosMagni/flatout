@@ -132,6 +132,7 @@ class Params:
     acc_min: float = 0.5              # the factor on a source's reported sigma stays within [acc_min, acc_max]
     acc_max: float = 4.0
     # confidence of a car's position: 1 at a position std dev <= conf_sigma_hi_m, 0 at >= conf_sigma_lo_m, linear between
+    doubt_net: int = 0  # 1: the confidence of a car with an IMU comes from the network of doubt.py instead (beta, off until driven)
     conf_sigma_hi_m: float = 0.02
     conf_sigma_lo_m: float = 1.5
 

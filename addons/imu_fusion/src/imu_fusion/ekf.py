@@ -12,6 +12,7 @@ from collections import deque
 
 import numpy as np
 
+from .doubt import Doubt
 from .locator import Locator
 from .measure import Measurement
 from .params import Params
@@ -20,6 +21,7 @@ from .trackmap import TrackMap
 
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
+DOUBT = Doubt()
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -58,6 +60,8 @@ class Car:
         # in its rhythm: the lap before this one was driven through with no crash, no put-back, the locator never lost.
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
         self.rhythm, self._jumps = False, 0
+        self._doubt: tuple | None = None
+        self.yaw = 0.0  # rad/s, the last yaw rate heard
         self.loc: Locator | None = None  # a car with an IMU: the particle filter that says where it is (locator.py)
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
@@ -358,6 +362,7 @@ class Car:
         elif k == "yaw" and self.loc is not None:
             if m.raw is not None and not self.replaying:
                 self._roll.append(m.raw)
+            self.yaw = m.value
             if self.throttle is not None:
                 self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
             else:
@@ -433,8 +438,17 @@ class Car:
     def _conf(self) -> float:
         """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand, or lost,
         went through the turns that tell one place from another (Locator.turns_left)."""
+        if self.p.doubt_net and self.loc is not None and self.level_known and not self.blind:
+            wrong, spread = self.doubt()
+            return DOUBT.conf(wrong, self.p.conf(spread))
         c = self.p.conf(math.sqrt(self.P[0, 0]))
         return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
+
+    def doubt(self) -> tuple[float, float]:
+        """The network's word on the place (doubt.py), worked out once per moment of the locator."""
+        if self._doubt is None or self._doubt[0] != self.loc.t:
+            self._doubt = (self.loc.t, DOUBT(self.loc, self.yaw))
+        return self._doubt[1]
 
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not
@@ -559,6 +573,7 @@ class Car:
             "lane": self.lane, "lane_known": self.lane_known, "lane_confidence": round(self.confidence, 3),
             "off": self.off(now), "published": not self.stale(now), "innovation": {k: [round(a, 4), round(b, 2)] for k, (a, b) in self.innov.items()},
             "conf": round(self._conf(), 3),
+            "doubt": round(self.doubt()[0], 3) if self.loc is not None and self.loc.t is not None else None,  # (told, used or not)
             "inputs": {"fix": {"age_s": age(self.seen.get("cu")), "n": self.fixes},
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
