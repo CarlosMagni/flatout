@@ -1,7 +1,8 @@
 """Offline evaluation of the fusion on recordings of real driving.
 
 A recording is a set of files `<base>-radio.txt` (`<wall> [<monotonic t>, '<hub line>']`), `<base>-events.jsonl`
-(RaceLab's events: crossing, track, pit_in / pit_out ...) and `<base>-state.jsonl` (RaceLab's state, for the bots).
+(RaceLab's events: crossing, track, pit_in / pit_out ...) and `<base>-state.jsonl` (RaceLab's state, for the bots),
+each plain or gzipped (`.gz`, as RaceLab leaves them in ~/.racelab/sessions).
 `replay` feeds them to a fresh Hub faster than real time and keeps what it would have published at 20 Hz;
 `truth` builds what is known of where the cars really were; `score` compares.
 
@@ -24,12 +25,15 @@ from __future__ import annotations
 import argparse
 import ast
 import bisect
+import gzip
 import hashlib
 import json
 import math
 import os
 import pickle
 import sys
+import zlib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -58,73 +62,91 @@ BODY_LAG = 0.10      # m: the body (its gyro) turns this much track after the gu
 
 # ---------------------------------------------------------------------------------------------- loading
 def bases(args: list[str]) -> list[str]:
-    """Recording bases from paths: a base itself, or a folder (every `*-radio.txt` in it)."""
+    """Recording bases from paths: a base itself, or a folder (every `*-radio.txt` or `.txt.gz` in it)."""
     out = []
     for a in args:
         p = Path(a).expanduser()
-        out += sorted(str(f)[: -len("-radio.txt")] for f in p.glob("*-radio.txt")) if p.is_dir() else [str(p)]
+        out += sorted({str(f).split("-radio.txt")[0] for f in p.glob("*-radio.txt*")}) if p.is_dir() else [str(p)]
     return out
 
 
-VERSION = "2"  # of the parsed form (in the cache's file names)
+def _file(name: str) -> Path:
+    """The recording's file, plain or gzipped."""
+    return Path(name) if Path(name).exists() else Path(name + ".gz")
+
+
+def _lines(name: str) -> Iterator[str]:
+    """Its lines. A gzip that stops short (RaceLab was killed, or still writes it) gives what it has."""
+    p = _file(name)
+    try:
+        with (gzip.open if p.suffix == ".gz" else open)(p, "rt", encoding="utf-8", errors="replace") as f:
+            yield from f
+    except (EOFError, zlib.error):
+        return
+
+
+VERSION = "3"  # of the parsed form (in the cache's file names)
 
 
 def load(base: str, cache: str | None = None) -> dict:
-    """-> {name, ev: [(t, order, kind, data)] sorted, track: geometry | None, pits: {slot: [t]}}."""
-    sizes = "|".join(f"{f}:{Path(base + f).stat().st_size}" for f in ("-radio.txt", "-events.jsonl"))
+    """-> {name, ev: [(t, order, kind, data)] sorted, track: geometry | None, pits: {slot: [t]}, cars: {slot: name}}."""
+    sizes = "|".join(f"{f}:{_file(base + f).stat().st_size}" for f in ("-radio.txt", "-events.jsonl"))
     key = hashlib.sha1(f"{VERSION}|{sizes}".encode()).hexdigest()[:12]
     cfile = Path(cache) / f"{Path(base).name}-{key}.pkl" if cache else None
     if cfile and cfile.exists():
         return pickle.loads(cfile.read_bytes())
-    ev, track, pits, marks = [], None, {}, []
-    with open(base + "-radio.txt") as f:
-        for ln in f:
-            _, _, rest = ln.partition(" ")
-            if "'I," not in rest:
-                continue
-            try:
-                rx, line = ast.literal_eval(rest.strip())
-                v = [int(x) for x in line[2:].split(",")]
-            except (ValueError, SyntaxError):
-                continue
-            if len(v) == 9:
-                ev.append((float(rx), 1, "imu", tuple(v)))
-    with open(base + "-events.jsonl") as f:
-        for ln in f:
+    ev, track, pits, marks, cars = [], None, {}, [], {}
+    for ln in _lines(base + "-radio.txt"):
+        _, _, rest = ln.partition(" ")
+        if "'I," not in rest:
+            continue
+        try:
+            rx, line = ast.literal_eval(rest.strip())
+            v = [int(x) for x in line[2:].split(",")]
+        except (ValueError, SyntaxError):
+            continue
+        if len(v) == 9:
+            ev.append((float(rx), 1, "imu", tuple(v)))
+    for ln in _lines(base + "-events.jsonl"):
+        try:
             e = json.loads(ln)
-            t, d, name = e.get("t", e.get("mono")), e.get("data") or {}, e.get("name")
-            if t is None or not isinstance(d, dict):
-                continue
-            marks.append((e.get("wall"), t))
-            if name == "crossing" and "slot" in d:
-                ev.append((t, 0, "cross", (d["slot"], d.get("sector", 1), d.get("cu_ts"))))
-            elif name == "cu_lane" and "slot" in d:
-                ev.append((t, 0, "cu_lane", (d["slot"], d.get("sensor", 0))))
-            elif name == "session":
-                ev.append((t, 0, "session", d.get("state")))
-            elif name == "track" and d.get("geometry"):
-                track = d["geometry"]
-            elif name in ("pit_in", "pit_out") and "slot" in d:
-                pits.setdefault(d["slot"], []).append(t)
-    sp = Path(base + "-state.jsonl")
-    if sp.exists():
+        except ValueError:
+            continue
+        t, d, name = e.get("t", e.get("mono")), e.get("data") or {}, e.get("name")
+        if t is None or not isinstance(d, dict):
+            continue
+        marks.append((e.get("wall"), t))
+        if name == "crossing" and "slot" in d:
+            ev.append((t, 0, "cross", (d["slot"], d.get("sector", 1), d.get("cu_ts"))))
+        elif name == "cu_lane" and "slot" in d:
+            ev.append((t, 0, "cu_lane", (d["slot"], d.get("sensor", 0))))
+        elif name == "session":
+            ev.append((t, 0, "session", d.get("state")))
+        elif name == "track" and d.get("geometry"):
+            track = d["geometry"]
+        elif name in ("pit_in", "pit_out") and "slot" in d:
+            pits.setdefault(d["slot"], []).append(t)
+    if _file(base + "-state.jsonl").exists():
         prev = None
-        with open(sp) as f:
-            for ln in f:
-                i = ln.find('"mono": ')
-                j = ln.find('"bots": [')
-                if i < 0 or j < 0:
-                    continue
-                if ln.startswith('[]', j + 8) and prev == []:
-                    continue  # no bot, as before: nothing to tell the hub
+        for ln in _lines(base + "-state.jsonl"):
+            i = ln.find('"mono": ')
+            j = ln.find('"bots": [')
+            if i < 0 or j < 0:
+                continue
+            if cars and ln.startswith('[]', j + 8) and prev == []:
+                continue  # no bot, as before: nothing to tell the hub
+            try:
                 e = json.loads(ln)
-                bots = [{k: b.get(k) for k in ("slot", "active", "applied", "requested", "lane_pending")} for b in e.get("bots") or []]
-                if bots == prev and not any(b["active"] for b in bots):
-                    continue
-                prev = bots
-                ev.append((e["mono"], 2, "state", bots))
+            except ValueError:
+                continue
+            cars = cars or {c["slot"]: c["car"] for c in e.get("cars") or [] if c.get("car")}
+            bots = [{k: b.get(k) for k in ("slot", "active", "applied", "requested", "lane_pending")} for b in e.get("bots") or []]
+            if bots == prev and not any(b["active"] for b in bots):
+                continue
+            prev = bots
+            ev.append((e["mono"], 2, "state", bots))
     ev.sort(key=lambda x: (x[0], x[1]))
-    rec = {"name": Path(base).name, "ev": ev, "track": track, "pits": pits, "marks": marks[:: max(1, len(marks) // 200)]}
+    rec = {"name": Path(base).name, "ev": ev, "track": track, "pits": pits, "cars": cars, "marks": marks[:: max(1, len(marks) // 200)]}
     if cfile:
         cfile.parent.mkdir(parents=True, exist_ok=True)
         cfile.write_bytes(pickle.dumps(rec))
@@ -132,11 +154,15 @@ def load(base: str, cache: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- replay
-def replay(rec: dict, p: Params, geo: dict) -> dict:
-    """Feed the recording to a fresh Hub. -> {slot: arrays t, s (m, NaN = not published), v, conf, sigma, off, imu}."""
+def replay(rec: dict, p: Params, geo: dict, setup: Callable[[Hub], None] | None = None,
+           probe: Callable[[float, Hub], None] | None = None) -> dict:
+    """Feed the recording to a fresh Hub. -> {slot: arrays t, s (m, NaN = not published), v, conf, sigma, off, imu}.
+    `setup(hub)` is called before the first record, `probe(t, hub)` after each tick (bench.py)."""
     now = [0.0]
     hub = Hub(p, clock=lambda: now[0])
     hub.set_map(geo)
+    if setup:
+        setup(hub)
     rows: dict[int, list] = {}
     nxt = None
     for t, _, kind, d in rec["ev"]:
@@ -152,6 +178,8 @@ def replay(rec: dict, p: Params, geo: dict) -> dict:
                         (nxt, q["s"] * hub.tm.L if q else math.nan, q["v"] if q else float(c.x[1]), q["conf"] if q else 0.0,
                          math.sqrt(c.P[0, 0]), bool(q and q["off"]), c.imu_active(nxt),
                          q.get("lane", -1) if q else -1))
+            if probe:
+                probe(nxt, hub)
             nxt += TICK
         now[0] = t
         if kind == "imu":
@@ -213,9 +241,20 @@ def _clock_offset(t: np.ndarray, d: np.ndarray, win: float = 150.0):
     return lambda x: np.interp(x, g, m) + drift * (np.asarray(x) - t[0])
 
 
+def node_time(rx: np.ndarray, tn: np.ndarray) -> np.ndarray:
+    """A node's samples on the host clock, from their arrival and the node's own time (s). The node clock restarts at
+    each reboot: one offset per run of samples, the smallest (arrival - node time) of the run."""
+    t, i0 = np.empty_like(tn), 0
+    for i in range(1, len(tn) + 1):
+        if i == len(tn) or tn[i] < tn[i - 1] or tn[i] - tn[i - 1] > 2.0:
+            t[i0:i] = tn[i0:i] + _clock_offset(rx[i0:i], rx[i0:i] - tn[i0:i], 20.0)(rx[i0:i]) - 0.002
+            i0 = i
+    return t
+
+
 def _gyro(rec: dict) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """Per node: (time on the host clock, yaw rate rad/s about the vertical: the mean acceleration while not turning). The node clock (t_us) restarts
-    at each reboot: one offset per run of samples, the smallest (arrival - node time) of the run."""
+    """Per node: (time on the host clock, yaw rate rad/s about the vertical: the mean acceleration while
+    not turning)."""
     by: dict[int, list] = {}
     for t, _, k, d in rec["ev"]:
         if k == "imu":
@@ -223,12 +262,7 @@ def _gyro(rec: dict) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     out = {}
     for node, rows in by.items():
         a = np.array(rows, dtype=float)
-        rx, tn = a[:, 0], a[:, 1] / 1e6
-        t, i0 = np.empty_like(tn), 0
-        for i in range(1, len(tn) + 1):
-            if i == len(tn) or tn[i] < tn[i - 1] or tn[i] - tn[i - 1] > 2.0:
-                t[i0:i] = tn[i0:i] + _clock_offset(rx[i0:i], rx[i0:i] - tn[i0:i], 20.0)(rx[i0:i]) - 0.002
-                i0 = i
+        t = node_time(a[:, 0], a[:, 1] / 1e6)
         calm = np.abs(a[:, 5:8]).max(axis=1) < 20 * 65.5  # not turning: the acceleration is gravity (plus what averages out)
         u = a[calm if calm.sum() > 50 else slice(None), 2:5].mean(axis=0)
         u /= np.linalg.norm(u)
@@ -480,7 +514,8 @@ def table(summ: dict, names: dict[int, str] | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- run
-def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None) -> list[dict]:
+def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None,
+             sheets: dict | None = None) -> list[dict]:
     """Replay and score each recording with the code's defaults + `base_params` + `overrides`."""
     out = []
     for rec in recs:
@@ -490,7 +525,7 @@ def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_pa
         tru = rec.setdefault("_truth", {}).get(json.dumps(p.node_slots, sort_keys=True))
         if tru is None:
             tru = rec["_truth"][json.dumps(p.node_slots, sort_keys=True)] = truth(rec, tm, p.node_slots)
-        out.append(score(replay(rec, p, rec["track"] or geo), tru, tm.L))
+        out.append(score(replay(rec, p, rec["track"] or geo, (lambda hub: hub.use_sheets(sheets)) if sheets else None), tru, tm.L))
     return out
 
 

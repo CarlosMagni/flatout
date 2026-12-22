@@ -90,7 +90,7 @@ never dropped, so a lost filter cannot lock itself out. Crossings are not gated:
 
 `Source`: `name`, `stale_s`, `start()`, `stop()`, `health() -> dict`. Implemented: `CuSource` (CU sector n -> `sector` n-1,
 timestamp minus `fix_delay_s`), `CameraSource` (`POST /camera` -> `pos`, `speed`, `lane`, `off`), `ImuSource` (a serial / BLE /
-replay transport -> `yaw`, `ay`, `accel`, `off` on impact), `SpeedModelSource` (motor model / lap profile -> `speed`, `dspeed`).
+replay transport -> `yaw`, `accel`, `off` on impact), `SpeedModelSource` (motor model / lap profile -> `speed`, `dspeed`).
 
 Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s])`, one function `Params.conf`: 1 at
 <= `conf_sigma_hi_m` (2 cm), 0 at >= `conf_sigma_lo_m` (1.5 m), linear between. It is published in `track.positions`
@@ -99,13 +99,20 @@ records, outliers gated, age, extras).
 
 ### A car with an IMU: the locator (locator.py)
 
-From its first sample a car has a particle filter on (s, v), `pf_n` hypotheses, stepped at `pf_hz`: each is moved by
-the forward acceleration (`ax_gain`, noise `pf_accel_sigma`, a weak pull to the speed model `pf_model_tau_s`, speed in
-0..`v_max`) and weighted by the yaw rate against v·κ(s) (κ averaged over `kappa_smooth_m`; noise `pf_yaw_sigma` +
-`pf_yaw_rel` of the rate; a floor `pf_outlier`). Its weighted circular mean and standard deviation are the car's s and
-sigma (so `conf`); the EKF's own `yaw` / `ay` updates are not used for such a car (one Gaussian around one s cannot
-hold "one of these three hairpins", and its linearisation at a curve's edge threw the speed anywhere). In centre-line
-metres the yaw rate is v·κ(centre) whatever the lane.
+From its first sample a car has a particle filter on (s, lane, v), `pf_n` hypotheses, stepped at `pf_hz`. Each is moved
+by the forward acceleration (`ax_gain`, noise `pf_accel_sigma`, speed in 0..`v_max`) and weighted by two readings:
+
+- the yaw rate against v·κ (noise `pf_yaw_sigma` + `pf_yaw_rel` of the rate, a floor `pf_outlier`);
+- in a curve, the sideways acceleration over the yaw rate squared: the radius driven, whatever the speed. The two slots
+  of an R1 read 0.215 and 0.325 m, so this tells the lane (`pf_ay_sigma`, `pf_ay_rel`).
+
+κ is the slot's as the car's body follows it: the guide tows the body like a trailer, `tow_m` behind (`trackmap.towed`).
+A hypothesis changes lane where the track lets it: at a merge always, at a changer for a share of them
+(`lane_change_human`, `_asked`, `_unasked`). The lane belongs in the filter: between a yaw rate and a speed stands the
+slot's radius, and a car believed on the wrong one leaves a curve 17 % too slow or too fast.
+
+The weighted circular mean and standard deviation are the car's s and sigma (so `conf`), the weight of the hypotheses on
+lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hypotheses.
 
 - a CU crossing puts every hypothesis at the line plus what it has driven since the crossing's own time (each keeps
   3 s of its own odometer: a crossing heard 1.5 s late is placed exactly);
@@ -121,10 +128,12 @@ metres the yaw rate is v·κ(centre) whatever the lane.
 
 - standing: a car whose acceleration does not shake (fast noise over ~0.1 s under `still_vib_ms2`; measured 0.02-0.03
   m/s² standing, over 0.6 as soon as the motor turns) is not moving: every hypothesis is held at speed 0;
-- in its rhythm (the lap before was driven through with no crash, no put-back, the locator never lost): the speeds
-  are pulled to the car's lap profile (`pf_model_tau_s`), learnt on such laps only: the IMU gives the speed in the
-  curves, the lap time gives the rest to the straights. A real accelerometer says little of the speed on a straight
-  (its integral over a straight correlates 0.05-0.55 with the speed change seen at the curves).
+- a hole in the samples of a human's car in its rhythm (the lap before was driven through with no crash, no put-back,
+  the locator never lost) is driven at the car's own lap profile.
+
+The forward acceleration can be trusted over a straight only when the chip's vertical is right: with the calibration
+sheet (docs/calibration.md) it gives the map's lengths to about 1 % (2026-12-22, five straights); with a vertical learnt
+while driving, wrong by up to 19 degrees, it said nothing of the speed there.
 
 A node reboot is told from a radio hole by its sample counter and its clock no longer agreeing on the time since the
 last sample (`Node.rebooted`); its clock map then starts anew.
@@ -134,9 +143,8 @@ The CU's clock restarts with each session start: RaceLab's `session` event with 
 
 ### Per-car IMU filtering (vibration.py)
 
-Each IMU sample goes through one straight pipeline (`ImuSource.ingest`): convert (counts -> SI, axis signs, gyro bias
-learnt while standing) -> filter the yaw rate and the three accelerations -> crash test -> emit `off` / `accel` / `yaw`
-/ `ay`. The filter of each signal is one `AdaptiveLowPass` per car:
+Each IMU sample goes through one straight pipeline (`ImuSource.ingest`): convert (counts -> SI, the car's calibration sheet, gyro bias
+learnt while standing) -> filter the yaw rate and the three accelerations -> crash test -> emit `off` / `accel` / `yaw`. The filter of each signal is one `AdaptiveLowPass` per car:
 
 - vibration level: the second difference of the samples (zero for a smoothly moving signal, a corner entry included)
   averaged over `vib_tau_s` gives the RMS of the car's fast noise;
@@ -166,7 +174,7 @@ The page shows per node its vibration (yaw, accel) and the cut-offs it got.
   had arrived on time). Older than the history: applied at the oldest kept state, its own sigma inflated with its age
   (a position: + `late_speed_rel`·v·age and carried forward; other kinds: × (1 + age / `late_tau_s`)). Only the
   measurement's sigma is inflated, never the state covariance, so a late record can only reduce the uncertainty.
-- **Learnt accuracy.** Per source and kind (`pos`, `speed`, `yaw`, `ay`; not the CU, not the speed model) an exponentially
+- **Learnt accuracy.** Per source and kind (`pos`, `speed`; not the CU, not the speed model) an exponentially
   weighted mean (`acc_alpha`) of the normalised innovation² (`y²/S`, gated outliers excluded) scales the sigma the source reports
   by its square root, clamped to [`acc_min`, `acc_max`] = 0.5..4.
 - **CU crossings are the anchors**: near-certain (`fix_sigma_m` = 1 cm), never gated. At each T0 crossing the car's true s is

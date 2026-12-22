@@ -12,7 +12,6 @@ KINDS = {
     "sector": "a CU line crossing: 0 = finish line (T0), k>=1 = the map's k-th Check Lane",  # index, m
     "speed": "speed",                                         # m/s, m/s
     "yaw": "yaw rate, gyro z, bias already removed",          # rad/s, rad/s
-    "ay": "lateral acceleration",                             # m/s², m/s²
     "accel": "forward acceleration, moves v between measurements (also marks the IMU alive); sigma: its fast noise right now",  # m/s²
     "dspeed": "change of speed since the last record (a speed model's feed-forward)",  # m/s
     "lane": "lane seen, 0 or 1 (a vote, sigma unused)",
@@ -30,7 +29,7 @@ class Measurement:
     sigma: float    # standard deviation of `value`, in its own unit
     source: str     # the emitting Source's name
     rx: float | None = None  # when it reached the add-on (its clock; default: now), for the per-source delay
-    raw: tuple[float, float] | None = None  # the sample itself: "accel": (time, m/s²) before the low-pass and its delay, "yaw": (time, roll / pitch rate rad/s)
+    raw: tuple[float, float] | None = None  # the sample itself: "accel": (time, m/s²) before the low-pass and its delay, "yaw": (time, roll / pitch rate rad/s, sideways acceleration m/s²)
 
 
 class Source(Protocol):

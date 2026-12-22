@@ -11,6 +11,7 @@ import logging
 import time
 from pathlib import Path
 
+from racelab import calibration
 from racelab.client import Event, RaceLabClient, RaceLabError
 
 from . import params as params_mod
@@ -138,6 +139,18 @@ class Connector:
         cars, now = self.hub.cars.values(), time.monotonic()
         return f"{sum(1 for c in cars if c.locked)} cars, {sum(1 for c in cars if c.imu_active(now))} with IMU"
 
+    async def _sheets(self, c: RaceLabClient) -> None:
+        """Every garage car's calibration sheet, to the hub."""
+        sheets = {}
+        try:
+            for car in await c.request("garage.list"):
+                if (car["sections"].get(calibration.SECTION) or {}).get("rev") is not None:
+                    sheets[car["name"]] = (await c.request("garage.section", name=car["name"], section=calibration.SECTION))["data"]
+        except (RaceLabError, TimeoutError) as e:  # the sheets in use stay
+            log.warning("calibration sheets not read: %s", e)
+            return
+        self.hub.use_sheets(sheets)
+
     async def run(self) -> None:
         while True:
             try:
@@ -154,6 +167,7 @@ class Connector:
             self.state, self.error = "connected", hub.set_map((c.meta or {}).get("track"))
             meta = c.meta or {}
             hub.physics.use_drivers(meta.get("drivers") or [])
+            self._bg(self._sheets(c))
             self._bg(self.garage.start(c, [g["name"] for g in meta.get("garage") or [] if isinstance(g, dict) and g.get("name")]))
 
             def on_event(ev: Event) -> None:
@@ -165,6 +179,8 @@ class Connector:
                     hub.cu_lane(ev.data["slot"], ev.data.get("sensor", 0))
                 elif ev.name == "session":
                     hub.session(ev.data.get("state"))
+                    if ev.data.get("state") == "grid":  # a sheet may have been measured since
+                        self._bg(self._sheets(c))
                     if ev.data.get("state") in ("finished", "idle"):  # a session ended: its physics to the garage
                         self._bg(self.garage.push(c))
                 elif ev.name == "lap" and "slot" in ev.data:

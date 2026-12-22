@@ -11,6 +11,7 @@ from imu_fusion.locator import Locator
 from imu_fusion.params import Params
 from imu_fusion.sources import RawSample
 from imu_fusion.speed import Profile
+from imu_fusion.trackmap import towed
 
 from .synth import World, raw_sample, run
 from .test_estimator import hub_for
@@ -29,25 +30,33 @@ class Map:
     def __init__(self) -> None:
         self.ds = 0.05
         k = np.concatenate([np.full(round(length / self.ds), kap) for length, kap in SEGMENTS])
-        self.n, self.L, self.finish, self._k = len(k), len(k) * self.ds, 0.0, [k]
+        self.n, self.L, self.finish, self.off = len(k), len(k) * self.ds, 0.0, 0.0495
+        self._k = [k, k / (1 - self.off * k), k / (1 + self.off * k)]  # the centre line, the left slot, the right one
+        self._offs, self.changers, self.merges = [np.full(self.n, self.off), np.full(self.n, -self.off)], [], []
+        # what the sensor of a car on each slot reads there (per m/s, per (m/s)²)
+        self.body = [towed(self._k[j + 1], self.ds * (1 - o * k), params().tow_m) for j, o in enumerate(self._offs)]
 
 
 class Drive:
-    """A car on that track: slow in the curves, faster on the straights; its gyro and forward acceleration, noisy."""
+    """A car on one slot of that track: slow in the curves, faster on the straights; its gyro, forward and sideways
+    acceleration, noisy."""
 
-    def __init__(self, tm: Map, s: float = 0.0, seed: int = 1) -> None:
-        self.tm, self.s, self.v, self.t, self.rng = tm, s, 0.0, 0.0, np.random.default_rng(seed)
+    def __init__(self, tm: Map, s: float = 0.0, seed: int = 1, lane: int = 0) -> None:
+        self.tm, self.s, self.v, self.t, self.rng, self.lane, self.ay = tm, s, 0.0, 0.0, np.random.default_rng(seed), lane, 0.0
 
-    def kap(self, s: float) -> float:
-        return float(self.tm._k[0][int(s % self.tm.L / self.tm.ds) % self.tm.n])
+    def kap(self, s: float, line: int | None = None) -> float:
+        return float(self.tm._k[self.lane + 1 if line is None else line][int(s % self.tm.L / self.tm.ds) % self.tm.n])
 
     def step(self, dt: float = 0.01) -> tuple[float, float, float]:
         ahead = any(self.kap(self.s + d) for d in (0.0, 0.2, 0.4))
         a = float(np.clip(((1.3 if ahead else 2.8) - self.v) / 0.25, -6.0, 4.0))
         self.v += a * dt
-        self.s = (self.s + self.v * dt) % self.tm.L
+        off = self.tm.off if self.lane == 0 else -self.tm.off
+        self.s = (self.s + self.v * dt / (1 - off * self.kap(self.s, 0))) % self.tm.L  # the inside slot is the shorter one
         self.t += dt
-        yaw = self.v * self.kap(self.s - 0.10)  # the body is towed by the guide, which is at s
+        i = int(self.s % self.tm.L / self.tm.ds) % self.tm.n
+        yaw, side = self.v * self.tm.body[self.lane][0][i], self.v ** 2 * self.tm.body[self.lane][1][i]
+        self.ay = side + self.rng.normal(0, 1.0)
         return self.t, yaw + self.rng.normal(0, 0.03), a + self.rng.normal(0, 0.5)
 
 
@@ -67,7 +76,7 @@ def follow(loc: Locator, car: Drive, seconds: float) -> list[tuple[float, float]
     """-> [(error m, sigma m)] at each step."""
     out = []
     for _ in range(round(seconds / 0.01)):
-        if loc.step(*car.step()):
+        if loc.step(*car.step(), ay=car.ay):
             out.append((err(loc, car), loc.sigma_s))
     return out
 
@@ -248,46 +257,31 @@ def test_the_cu_clock_restart_of_a_new_session_does_not_misplace_the_crossings(w
     assert late[1:] == pytest.approx(want[1:], abs=0.06) and late[0] < want[0] - 10
 
 
-def test_the_lane_is_told_by_the_radius_of_a_whole_curve_pass_and_a_narrowing_forces_it(world):
-    """Sample by sample a_y / w² is too noisy for the 5 cm between the lanes; summed over one pass of a curve it is
-    the radius driven. One clear pass says the lane (a car may have changed at the changer before it); the car's
-    own offset (its sensor is not on the guide) comes from a left and a right curve; a merge puts it on one lane."""
-    hub = hub_for(world)
-    run(hub, world, lane=1, T=8.0)
-    car, tm = hub.cars[0], hub.tm
-    assert car.lane_known and car.lane == 1
-    k = 1 / 0.3
-    rc, w = 1 / k, 4.0
-
-    def curve(radius, left=True, n=40):
-        car._pass = [0.0, 0.0, 0, 0, 0.0]
-        tm_kap, tm.kap = tm.kap, lambda lane, s: (k if left else -k, 0.0)  # the map: a curve of radius rc here
-        try:
-            for _ in range(n):
-                car._pass_vote(w if left else -w, w * w * radius)
-            car._pass_vote(0.0, 0.0)  # out of the curve: the pass is judged
-        finally:
-            tm.kap = tm_kap
-
-    curve(rc - tm.off)  # inner line of a left curve: the left lane, said by this one pass
-    assert car.lane_known and car.lane == 0
-    curve(rc - tm.off, left=False)  # inner line of a right curve: the right lane
-    assert car.lane == 1
-    llr = car.llr
-    curve(rc + tm.off, n=10)  # too short a pass says nothing
-    assert car.llr == llr
-    # a sensor 3 cm off the guide: every radius reads 3 cm long; a left and a right pass on one lane tell it
-    car.r_off, car._r_seen = None, {}
-    for _ in range(14):
-        curve(rc - tm.off + 0.03)
-        curve(rc + tm.off + 0.03, left=False)
-    assert car.r_off == pytest.approx(0.03, abs=0.005) and car.lane == 0
-    tm.merges = [(1.0, 1, 0)]  # a narrowing at 1 m
-    car._vote(1, 6.0)
-    car.x[0], car.t = 0.9, 100.0
-    car._predict(0.1, 100.1)  # ... driven through
-    assert car.x[0] > 1.0 and car.lane == 0
-    tm.merges = []
+@pytest.mark.parametrize("lane", [0, 1])
+def test_the_lane_is_found_with_the_place_and_changes_where_the_track_lets_it(lane):
+    """The two slots' radii differ by 40 %: a_y / w² tells them apart whatever the speed. Between two curves only a
+    changer or a merge changes it."""
+    tm, p = Map(), params()
+    loc, car = Locator(tm, p, seed=4, s=0.0, sigma=0.05), Drive(tm, lane=lane)
+    rows = follow(loc, car, 12.0)
+    assert abs(loc.p_lane1 - lane) < 0.1 and err(loc, car) < 0.25 and np.median([e for e, _ in rows]) < 0.15
+    tm.merges = [((car.s + 0.3) % tm.L, lane, 1 - lane)]  # a narrowing just ahead: every car leaves it on the other slot
+    after = Locator(tm, p, seed=4, s=car.s, sigma=0.05, v=1.5)
+    after.lane[:] = lane
+    after._roll(np.full(after.n, 0.6))
+    assert after.lane.mean() == 1 - lane
+    tm.merges, tm.changers = [], [((car.s + 0.3) % tm.L, "both")]
+    for asked, share in ((None, p.lane_change_human), (True, p.lane_change_asked), (False, p.lane_change_unasked)):
+        one = Locator(tm, p, seed=4, s=car.s, sigma=0.05, v=1.5)
+        one.lane[:], one.asked = lane, asked
+        one._roll(np.full(one.n, 0.6))
+        assert np.mean(one.lane != lane) == pytest.approx(share, abs=0.03)
+    one_way = "to_right" if lane == 1 else "to_left"  # it is on that lane already: such a changer cannot move it
+    tm.changers = [(tm.changers[0][0], one_way)]
+    one = Locator(tm, p, seed=4, s=car.s, sigma=0.05, v=1.5)
+    one.lane[:], one.asked = lane, True
+    one._roll(np.full(one.n, 0.6))
+    assert (one.lane == lane).all()
 
 
 def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world):
@@ -341,6 +335,10 @@ def test_a_car_that_starts_from_the_grid_crosses_the_line_with_its_real_speed(wo
     assert car.locked and car.x[1] > 0.6 * v  # (the accelerometer's filters are ~0.15 s late; 0.43 v without it)
 
 
+def tm_kap(car):
+    return car.tm.kap(car.lane, car.x[0])[0]
+
+
 def test_the_speed_published_is_the_speed_now_not_the_filters(world):
     """The low-pass on the acceleration is 0.02 to 0.11 s late, more when the car shakes. The place was carried on to
     now, the speed was not: a bot read 1.8 m/s for 1.2 while it braked, late first and then too long (2026-12-22)."""
@@ -349,7 +347,7 @@ def test_the_speed_published_is_the_speed_now_not_the_filters(world):
     p.acc_fc_max = p.acc_fc_min  # the filter of a car that shakes a lot: 0.11 s late
     run(hub, world, T=6.0)
     car, node = hub.cars[0], hub.nodes[1]
-    t, yaw = car.imu_t + node.filters(p)["ax"].delay, float(car.x[1]) * car._kap()[0]
+    t, yaw = car.imu_t + node.filters(p)["ax"].delay, float(car.x[1]) * tm_kap(car)
     v = car.position(t)["v"]
     for i in range(1, 13):  # it brakes at 5 m/s² for 0.12 s
         hub.ingest(raw_sample(1, 600 + i, t + i * 0.01, (-5.0, 0.0, 9.81), (0, 0, yaw), t + i * 0.01, p))
@@ -372,3 +370,12 @@ def test_a_car_that_went_silent_says_why(world):
         return pos["why"]
 
     assert last(4.0, 2.2) == "crash" and last(0.0, 0.2) == "stall" and last(0.9, 2.5) == "cut"
+
+
+def test_a_towed_body_turns_late_and_on_a_tighter_circle():
+    k = np.r_[np.zeros(100), np.full(400, 1 / 0.2475), np.zeros(300)]  # 2 m of an R1's inner slot, 5 mm samples
+    yaw, side = towed(k, np.full(800, 0.005), 0.12)
+    assert yaw[100] < 0.1 and yaw[100 + 24] == pytest.approx((1 - math.exp(-1)) / 0.2475, rel=0.06)  # 0.12 m later: 63 %
+    assert yaw[480] == pytest.approx(1 / 0.2475, rel=1e-3)
+    assert side[480] / yaw[480] ** 2 == pytest.approx(math.sqrt(0.2475 ** 2 - 0.12 ** 2), rel=1e-3)  # 0.216 m, as read
+    assert 0 < yaw[520] < yaw[480] and side[520] == 0.0 and abs(yaw[700]) < 1e-3  # out of the curve it straightens

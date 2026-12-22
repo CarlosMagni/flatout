@@ -51,6 +51,7 @@ async def main(args: argparse.Namespace) -> None:
                 await asyncio.wait_for(conn.flush(), 2.0)
         for t in tasks:
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # its connection closed before the loop is
         await runner.cleanup()
 
 

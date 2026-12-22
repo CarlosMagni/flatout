@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 from dataclasses import MISSING, asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 # the data folder of the RaceLab that started this program (RACELAB_DATA_DIR), else ~/.racelab
 PATH = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expanduser() / "addons" / "imu_fusion.json"
@@ -15,13 +18,10 @@ PATH = Path(os.environ.get("RACELAB_DATA_DIR") or Path.home() / ".racelab").expa
 
 @dataclass
 class Params:
-    # node id -> RaceLab slot (0..5); axis signs per node: [ax, ay, az, gx, gy, gz], each +1 or -1
+    # for a node whose car has no calibration sheet (docs/calibration.md): its RaceLab slot (0..5), its axis signs
+    # ([ax, ay, az, gx, gy, gz], each +1 or -1)
     node_slots: dict[str, int] = field(default_factory=lambda: {str(i): i - 1 for i in range(1, 7)})
     axis_signs: dict[str, list[int]] = field(default_factory=dict)
-    # node -> its chip's vertical (gravity at rest on the track, any length, after axis_signs). A chip is glued: it reads
-    # the same within 1 degree at every stop, so a car that starts again without standing first knows it. Not given:
-    # learnt the first time the car stands (until then a tilted chip reads a part of gravity as acceleration)
-    mounts: dict[str, list[float]] = field(default_factory=dict)
     # conversion (MPU-6050 at +-4 g / +-500 deg/s)
     accel_lsb: float = 8192.0
     gyro_lsb: float = 65.5
@@ -35,8 +35,6 @@ class Params:
     bias_walk: float = 0.002          # rad/s per sqrt(s)
     ax_gain: float = 1.0              # 0 = pure constant speed; 1 = the forward accel moves the speed between measurements
     gyro_sigma: float = 0.03          # rad/s
-    ay_sigma: float = 2.0             # m/s², lower weight than the gyro
-    kappa_rel_err: float = 0.05       # map curvature error (share): inflates both noises in curves
     gate_sigma: float = 6.0           # IMU innovations beyond this many sigmas are skipped
     # per-car IMU filtering (vibration.py): a low-pass whose cut-off, between min and max, follows each car's
     # vibration so that about this much noise is left; that noise also lowers the IMU's weight for that car
@@ -51,25 +49,21 @@ class Params:
     init_speed: float = 1.5           # m/s before anything is known
     still_vib_ms2: float = 0.2        # a car whose acceleration shakes less than this (fast noise, ~0.1 s) is not moving:
                                       # measured 0.02-0.03 m/s² standing, over 0.6 as soon as the motor turns
-    v_max: float = 4.5                # m/s, no car goes faster on this kind of track (speeds are capped here)
+    v_max: float = 6.0                # m/s, no car goes faster on this kind of track (speeds are capped here; 4.84 seen)
     # a car with an IMU: the particle filter on (s, v) of locator.py says where it is
     pf_n: int = 2000                  # particles per car (0.1 ms a step: 0.5 % of a core per car)
     pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
     pf_hz: float = 50.0               # at most this many steps per second (the samples in between are skipped)
-    kappa_smooth_m: float = 0.2       # the map's curvature is averaged over this length (a car's yaw sets in over its own)
-    yaw_lag_m: float = 0.10           # a car is towed by its guide: the body turns this much track after the guide does.
-                                      # Set so that the position has no bias at the CU's line (2026-12-21, four cars:
-                                      # 9 cm short without it, 1 cm with it)
+    tow_m: float = 0.12               # the guide tows the body, whose rear axle is this far behind it (trackmap.towed)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
+    pf_ay_sigma: float = 1.5          # m/s², sideways acceleration against v² * kappa of the slot: a floor ...
+    pf_ay_rel: float = 0.25           # ... plus this share of it (slides, a body that leans)
     pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
     pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
-    pf_accel_sigma: float = 0.6       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
+    pf_accel_sigma: float = 0.25      # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
                                       # (at 2.0 the place stood still before each curve, the hypotheses that reached it
                                       # without a turn being dropped: 25 cm late at the entry in the median, now 6)
-    pf_model_tau_s: float = 0.3       # the speed is pulled to the speed model's (lap profile / motor) with this time constant; 0 = no pull
-    pf_bot_model: int = 0             # 1 = a bot's speed is pulled to the motor model's (its throttle is known). Off: on
-                                      # the real cars it put the bots half a metre off at the line (a linear motor they are not)
     pf_lost_fit: float = 0.1          # the gyro fits no hypothesis any more (mean likelihood under this ...
     pf_lost_s: float = 0.15           # ... averaged over this long): ...
     pf_lost_share: float = 0.3        # ... this share of them, per pf_lost_s, restart where the gyro fits (see Locator._reseed)
@@ -98,19 +92,11 @@ class Params:
     profile_imu_alpha: float = 0.02   # per IMU sample, the EKF speed refines the profile
     lost_laps: float = 3.0            # a human with no fix and no IMU for this many laps is dropped
     # lane
-    lane_min_kappa: float = 1.0       # 1/m, only curves tighter than this tell the lane
-    lane_min_omega: float = 1.0       # rad/s
-    lane_tau_s: float = 0.3
-    lane_min_curve_s: float = 0.2
-    lane_vote_rate: float = 3.0       # IMU radius vote: log-odds per second of curve at full evidence
-    # ... for a car with a locator, per pass of a curve instead (the per-sample ratio is too noisy to tell 5 cm):
-    # sum |a_y| / sum w² over the pass = the radius driven, against the two lanes' radii there, less the car's own
-    # offset (its sensor is not on the guide: learnt from a left and a right curve, whose mean is the centre's)
-    lane_pass_omega: float = 2.6      # rad/s (150 deg/s): the pass is the stretch turning faster than this ...
-    lane_pass_min: int = 25           # ... of at least this many samples
-    lane_vote_pass: float = 5.0       # log-odds per pass at one lane offset of evidence ...
-    lane_pass_keep: float = 0.3       # ... added to this share of what was believed before (a car may have changed lane
-                                      # at the changer before the curve: one clear pass must be able to say so)
+    # a car with an IMU: its lane is part of its locator's particles; how many of them change lane at a changer
+    lane_change_human: float = 0.15   # a driver's hand is not known: 10 to 14 % do at the doubles
+    lane_change_asked: float = 0.9    # a bot that asked for it
+    lane_change_unasked: float = 0.02  # a bot that did not
+    # any other car: log-odds, set by what is known of it
     lane_vote_merge: float = 6.0      # log-odds set by a merge (a narrowing puts every car on one lane)
     lane_vote_changer: float = 4.0    # log-odds set by a bot's lane change at a changer
     lane_vote_camera: float = 6.0     # log-odds set by a camera lane
@@ -158,10 +144,6 @@ class Params:
                     raise ValueError(f"{k}: an object is expected")
                 if k == "node_slots":
                     v = {str(a): int(b) for a, b in v.items()}
-                elif k == "mounts":
-                    v = {str(a): [float(x) for x in b] for a, b in v.items()}
-                    if any(len(b) != 3 or not all(map(math.isfinite, b)) or b[2] <= 0 for b in v.values()):
-                        raise ValueError("mounts: [x, y, z] per node, z up")
                 else:
                     v = {str(a): [1 if int(x) >= 0 else -1 for x in b] for a, b in v.items()}
                     if any(len(b) != 6 for b in v.values()):
@@ -186,14 +168,22 @@ class Params:
 
 
 def load(path: Path = PATH) -> Params:
+    """The saved settings over the defaults. A setting of an older version that is gone is skipped, not the others."""
     p = Params()
     try:
-        p.update(json.loads(path.read_text()))
-    except (OSError, ValueError, TypeError):
-        pass
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return p
+    for k, v in saved.items() if isinstance(saved, dict) else ():
+        try:
+            p.update({k: v})
+        except (ValueError, TypeError) as e:
+            log.warning("setting %s ignored: %s", k, e)
     return p
 
 
 def save(p: Params, path: Path = PATH) -> None:
+    """Only what was changed: a file with every value froze the defaults of the day it was written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(p), indent=1))
+    d = asdict(Params())
+    path.write_text(json.dumps({k: v for k, v in asdict(p).items() if v != d[k]}, indent=1))

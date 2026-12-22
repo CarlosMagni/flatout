@@ -4,7 +4,7 @@ import { h } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { refreshMeta, request, store } from "../store.js";
 import { Segmented, confirmModal, openDrawer, run, toast } from "../ui/components.js";
-import { Compare, headline, openPhysics, physicsOf, sourceLine, stateOf } from "./garage-physics.js";
+import { Compare, calibLine, headline, openPhysics, physicsOf, sourceLine, stateOf } from "./garage-physics.js";
 
 const NAME_MAX = 24;
 const NOTES_MAX = 500;
@@ -163,6 +163,7 @@ export class GarageView {
       "aria-label": t("garage.delete", { name: c.name }), onclick: () => this.panel.remove(c), text: "×" });
     return h(`article.gcar${measured ? "" : ".unmeasured"}`, {}, h("div.gcar-head", {}, edit, del),
       sec ? sourceLine(sec) : null,
+      calibLine(c),
       measured ? headline(sec) : null,
       measured ? h("button.btn.sm.gcar-more", { type: "button", onclick: () => openPhysics(c) }, t("gphys.more")) : null);
   }
