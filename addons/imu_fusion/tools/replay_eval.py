@@ -132,11 +132,12 @@ def load(base: str, cache: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- replay
-def replay(rec: dict, p: Params, geo: dict) -> dict:
+def replay(rec: dict, p: Params, geo: dict, sheets: dict | None = None) -> dict:
     """Feed the recording to a fresh Hub. -> {slot: arrays t, s (m, NaN = not published), v, conf, sigma, off, imu}."""
     now = [0.0]
     hub = Hub(p, clock=lambda: now[0])
     hub.set_map(geo)
+    hub.use_sheets(sheets or {})
     rows: dict[int, list] = {}
     nxt = None
     for t, _, kind, d in rec["ev"]:
@@ -480,7 +481,8 @@ def table(summ: dict, names: dict[int, str] | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- run
-def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None) -> list[dict]:
+def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_params: dict | None = None,
+             sheets: dict | None = None) -> list[dict]:
     """Replay and score each recording with the code's defaults + `base_params` + `overrides`."""
     out = []
     for rec in recs:
@@ -490,7 +492,7 @@ def evaluate(recs: list[dict], geo: dict, overrides: dict | None = None, base_pa
         tru = rec.setdefault("_truth", {}).get(json.dumps(p.node_slots, sort_keys=True))
         if tru is None:
             tru = rec["_truth"][json.dumps(p.node_slots, sort_keys=True)] = truth(rec, tm, p.node_slots)
-        out.append(score(replay(rec, p, rec["track"] or geo), tru, tm.L))
+        out.append(score(replay(rec, p, rec["track"] or geo, sheets), tru, tm.L))
     return out
 
 

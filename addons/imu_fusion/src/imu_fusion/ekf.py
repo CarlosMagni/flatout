@@ -37,6 +37,7 @@ class Car:
         self.P = np.diag([tm.L ** 2, 1.0, 0.05 ** 2])
         self.t: float | None = None
         self.locked = False  # a first fix tells where the car is
+        self.level_known = True  # False: its chip's vertical is not known yet, its speed not to be believed (inputs.Node)
         # what the speed gained since the start, from the accelerometer's own samples: [(t, m/s)], ~0.6 s. The filtered
         # acceleration is 0.02 to 0.11 s late: the speed made of it was too, and a bot braked late, then too long
         self._dv: deque[tuple[float, float]] = deque(maxlen=64)
@@ -458,7 +459,7 @@ class Car:
         """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand went
         through the turns that tell one place from another (Locator.turns_left)."""
         c = self.p.conf(math.sqrt(self.P[0, 0]))
-        return min(c, PUT_BACK_CONF) if self.loc is not None and self.loc.turns_left else c
+        return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
 
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not

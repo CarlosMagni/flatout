@@ -88,6 +88,12 @@ class Node:
         self.rot = _rotation_to_z(self.up)
 
     @property
+    def level_known(self) -> bool:
+        """Its vertical is known: by the sheet, or learnt since it stood once. Before that a tilted chip reads a part
+        of gravity as acceleration."""
+        return self.sheet is not None or self.up != (0.0, 0.0, 1.0)
+
+    @property
     def off_sheet_deg(self) -> float | None:
         """How far the vertical seen at rest is from the sheet's (degrees), once the car stood 3 s in all."""
         if not self.sheet or self.seen_n < 300:
@@ -366,6 +372,8 @@ class ImuSource(_Base):
         if slot is None or node.straddle:
             return
         emit, n = hub.emit, self.name
+        if (car := hub.car(slot)) is not None:
+            car.level_known = node.level_known
         f, dt = node.filters(p), node.dt
         if node.gap > 0.1:
             emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))
