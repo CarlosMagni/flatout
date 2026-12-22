@@ -21,6 +21,7 @@ from .mpc import MPCProfile
 
 WEIGHTS = Path(__file__).with_name("net.json")
 DT, TICKS = 0.05, 4  # s: the bots' tick; ticks from a position's time to the first effect of an order given on it
+LOST = 0.0  # over this confidence the network also drives a car whose place is in doubt (0: never, it creeps like the MPC pilot's)
 REP_S = 0.075  # s: a decision stands for two ticks, as in training
 AHEAD = np.array([0.0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9, 1.1, 1.3, 1.5, 1.75, 2.0, 2.4, 2.8, 3.3, 4.0, 5.0])  # m
 SOON = np.array([0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4])  # s
@@ -49,6 +50,7 @@ class NetProfile(MPCProfile):
         doc = json.loads(WEIGHTS.read_text())
         self._net = [(np.array(w), np.array(b)) for w, b in doc["layers"]]
         self._net_length = float(doc["length_m"])
+        self._mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
         self._ctx = self._net_t = self._net_key = None
         self._net_u = 0.0
 
@@ -61,15 +63,29 @@ class NetProfile(MPCProfile):
         if lead is not None or slow or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05:
             self._net_t = None
             return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
-        self._brake_now = self._mu = self._keep = None
+        self._mu = self._keep = None
+        self._brake_now = False
+        return self._think(geo, now)
+
+    def _creep(self, v: float, last: float) -> float:
+        """Its place in doubt, it goes on with its network, which was taught on such places; not where nobody knows."""
+        pos, geo = self._ctx.pos, self._geo
+        if not LOST or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05 or (pos.get("conf") or 0.0) < LOST:
+            return super()._creep(v, last)
+        return self._think(geo, self._ctx.now)
+
+    def _think(self, geo: dict[str, Any], now: float) -> float:
         if self._net_t is None or not 0 <= now - self._net_t < REP_S:
             x = self.features(geo, now)
+            seen, x = x[:2], np.concatenate([x, self._mem.ravel()])
             for w, b in self._net[:-1]:
                 x = np.tanh(w @ x + b)
             x = self._net[-1][0] @ x + self._net[-1][1]
             x[1:math.ceil(self.min_move - 1e-9)] = -np.inf  # (throttles that do not drive the car)
             x[max(0, min(15, math.floor(self.cap * self.level))) + 1:] = -np.inf
             self._net_t, self._net_u = now, float(np.argmax(x))
+            if len(self._mem):
+                self._mem = np.vstack([[*seen, self._net_u / 15], self._mem[:-1]])
         return self._net_u
 
     def _roads(self, geo: dict[str, Any]) -> None:

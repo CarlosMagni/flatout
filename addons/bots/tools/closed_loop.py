@@ -45,15 +45,14 @@ DT = 0.05  # the manager's tick
 LINK_S = 0.075  # the CU takes one order per cycle
 SWITCH_HALF_M = 0.12  # the dead spot of a switch piece reaches this far around its point ...
 CHANGER_M = 0.6  # ... and a lane changer's this far after it (its point is the sensor, the rails cross behind it)
-# chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²): 31 crashes in 927 turns
-# of the Audi and the BMW, 2026-12-22 (a crash = the car rolled at over 2 rad/s before its silence: 45 of 45 labelled ones
-# told from a cut or a stall). No sharp limit. Over 22 nothing was measured: the last point is a guess.
-LEAVE = ((0.0, 0.006), (2.6, 0.006), (6.4, 0.021), (9.1, 0.031), (12.9, 0.062), (17.2, 0.24), (21.5, 0.41), (40.0, 1.0))
-
-
-# ... and once in the turn, the most it holds: drawn at each turn, mean and spread (m/s²). Without it a pilot could enter slowly and
-# go flat out inside for free: a network trained here did (2026-12-22). 13.8 before the Ferrari's offs, 11.1 held by its bot laps (p95).
-HOLD = (13.8, 1.3)
+# chance of leaving the slot in a turn against its entry speed squared over the lane's radius (m/s²). Every turn of 36 sessions,
+# 2026-12-21 and 22: 7376 turns driven through, 547 real offs (the car rolled, then nothing for 1.5 s); the bots' own, their entry told
+# by the gyro. Under 7: 4 in 1542. (Until that evening the law came from 31 crashes and was three times too hard under 9.)
+LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), (13.0, 0.102), (15.0, 0.168), (18.0, 0.238), (22.0, 0.265), (40.0, 0.35))
+# ... and once in the turn, the most it holds: drawn at each turn, mean and spread (m/s²). Over the same sessions, by the gyro: 0 offs in
+# 1107 moments of 50 ms spent at 13 to 17, 2.2 % of them over 17. Without it a pilot could enter slowly and go flat out inside for
+# free: a network trained here did.
+HOLD = (19.0, 2.0)
 HOLD_AFTER_M = 0.15  # ... from this far into the turn: at its entry the car still brakes, LEAVE speaks
 
 
