@@ -221,6 +221,11 @@ export class ScreenView {
     this.gaps = gaps;
     setText(this.gapCol, gaps ? t("race.col.gap") : t("race.col.best"));
     if (swap) replay(this.gapCol, "swap");
+    // three digits and m:ss.sss do not fit the usual columns: a size step for the whole board
+    const digits = String(Math.max(0, ...cars.map((c) => c.laps))).length;
+    toggle(this.board, "many-laps", digits > 2);
+    this.board.style.setProperty("--digits", digits);
+    toggle(this.board, "long-times", cars.some((c) => c.last_ms >= 60000 || c.best_ms >= 60000));
     const order = cars.map((car) => this.fillRow(car, sess, fuel, gaps, swap));
     for (const [slot, row] of this.rows) {
       if (!cars.some((c) => c.slot === slot)) { row.el.remove(); this.rows.delete(slot); }
@@ -270,6 +275,7 @@ export class ScreenView {
     setText(r.last, lapTime(car.last_ms));
     const lastSb = car.last_sb && fastest && car.last_ms === sess.best.ms; // purple only while it is still the fastest
     toggle(r.last, "sb", lastSb);
+    toggle(r.last, "ten", car.last_ms >= 10000);
     toggle(r.last, "pb", car.last_pb && !lastSb);
     // the leader shows its best lap, the others their gap to it (best-lap sessions: the server
     // already compares best laps) or their own best lap

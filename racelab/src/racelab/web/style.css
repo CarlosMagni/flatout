@@ -923,6 +923,15 @@ body.bigscreen { background: #000; overflow: hidden; }
 .bs-last, .bs-gap { text-align: right; font-size: min(calc(var(--rowh) * .46), 4.4vw); font-weight: 800; white-space: nowrap; }
 .bs-gap { font-size: min(calc(var(--rowh) * .46), 4vw); } /* "+0.330" is one character longer than "8.150" */
 .bs-gap.laps { font-size: min(calc(var(--rowh) * .4), 3.4vw); } /* "+2 tours" is longer than a time */
+/* 100 laps or more: the count shrinks to stay in its column, the times keep their size */
+.bs-board.many-laps .bs-laps { font-size: min(calc(var(--rowh) * .4), calc(10.2vw / var(--digits))); }
+.many-laps .bs-gap.laps { font-size: min(calc(var(--rowh) * .4), 2.75vw); } /* "+104 tours" */
+/* a lap of a minute or more: wider time columns (taken from the gutters), slightly smaller times */
+.bs-board.long-times { --bs-cols: 6vw min(calc(var(--rowh) * .8), 7vw) minmax(0, 1fr) 7vw 17vw 17vw 8vw; }
+.long-times .bs-cols, .long-times .bs-row { column-gap: 1.4vw; }
+.long-times .bs-last.sb, .long-times .bs-gap.sb { margin-right: -.1em; padding: 0 .1em; } /* two blocks side by side */
+.long-times .bs-last, .long-times .bs-gap:not(.laps) { font-size: min(calc(var(--rowh) * .46), 3.7vw); }
+.bs-board:not(.long-times) .bs-last.ten { font-size: min(calc(var(--rowh) * .46), 3.6vw); } /* "12.345", a crash or a pit stop */
 .bs-last.pb { color: #3ddc84; }
 /* the session's fastest lap: a purple block (dark text: white on --sb is only 3.5:1), the text stays aligned */
 .bs-last.sb, .bs-gap.sb { justify-self: end; margin-right: -.2em; padding: 0 .2em; border-radius: .15em; background: var(--sb); color: #0b0c0e; }
