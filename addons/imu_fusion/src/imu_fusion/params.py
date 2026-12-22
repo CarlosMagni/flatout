@@ -60,7 +60,9 @@ class Params:
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
     pf_outlier: float = 0.035         # likelihood floor: one sample that fits nothing does not kill a hypothesis
     pf_tau_s: float = 0.05            # the gyro counts as one independent measurement per this many seconds
-    pf_accel_sigma: float = 2.0       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
+    pf_accel_sigma: float = 0.6       # m/s per sqrt(s): how far the speed may wander from the integrated acceleration
+                                      # (at 2.0 the place stood still before each curve, the hypotheses that reached it
+                                      # without a turn being dropped: 25 cm late at the entry in the median, now 6)
     pf_model_tau_s: float = 0.3       # the speed is pulled to the speed model's (lap profile / motor) with this time constant; 0 = no pull
     pf_bot_model: int = 0             # 1 = a bot's speed is pulled to the motor model's (its throttle is known). Off: on
                                       # the real cars it put the bots half a metre off at the line (a linear motor they are not)

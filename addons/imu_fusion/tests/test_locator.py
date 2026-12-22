@@ -303,3 +303,36 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     assert 0.0 < pos["v"] < v and not pos["off"] and hub.tm.wrap(car.x[0] - s) > 0.1
     hub.tick(t + hub.p.off_silence_s + 0.2)
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)
+
+
+def test_a_car_put_back_by_hand_is_not_sure_of_its_place_before_two_turns_or_the_line():
+    """One turn and a straight look the same in several places: put back at the end of a U a bot took the straight after
+    it for the start straight and accelerated into the next U (live 2026-12-22)."""
+    tm, p = Map(), params()
+    loc, car = Locator(tm, p, seed=4, s=0.0, sigma=0.05), Drive(tm)
+    follow(loc, car, 6.0)
+    assert loc.turns_left == 0
+    loc.gap(5.0, rebooted=True)
+    car.t, car.v = car.t + 5.0, 0.0
+    left = [loc.turns_left]
+    while loc.turns_left and car.t < 60:
+        follow(loc, car, 0.1)
+        left.append(loc.turns_left)
+    assert left[0] == 2 and 1 in left and left[-1] == 0  # one turn, then another
+    loc.gap(5.0, rebooted=True)
+    loc.fix(0.0, loc.t, 0.05)
+    assert loc.turns_left == 0  # the line says where it is
+
+
+def test_a_car_that_starts_from_the_grid_crosses_the_line_with_its_real_speed(world):
+    """Before its first crossing the locator was fed an acceleration of 0: at the line it read a third of the car's
+    speed, and the bot met the first turn believing itself a metre before it (live 2026-12-22)."""
+    hub, p, v, t, rng = hub_for(world), hub_for(world).p, 0.0, 0.0, np.random.default_rng(1)
+    for i in range(200):
+        a = 4.0 if i >= 120 else 0.0  # it stands 1.2 s, then accelerates for 0.8 s
+        v, t = v + a * 0.01, t + 0.01
+        nx, ny, nz = rng.normal(0, 1.0 if a else 0.02, 3)  # a car that moves shakes
+        hub.ingest(raw_sample(1, i, t, (a + nx, ny, 9.81 + nz), (0, 0, 0), t, p))
+    hub.crossing(0, 1, t + p.fix_delay_s)
+    car = hub.cars[0]
+    assert car.locked and car.x[1] > 0.6 * v  # (the accelerometer's filters are ~0.15 s late; 0.43 v without it)

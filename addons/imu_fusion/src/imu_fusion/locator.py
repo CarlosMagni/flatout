@@ -20,6 +20,10 @@ import numpy as np
 from .params import Params
 from .trackmap import TrackMap
 
+BLIND_SIGMA = 2.0  # m/s per sqrt(s): how far the speed may wander while no sample says anything (a hole)
+TURN_RAD, TURNS = 0.7, 2  # after it was put back a car is not sure of its place before it went through this many turns (of
+# this much at least) or crossed the line: one turn and a straight look the same in several places (live 2026-12-22:
+# sure of the start straight after the end of a U, it accelerated into the next one)
 HIST_DT, HIST_N = 0.1, 32  # the distance each particle has driven, kept every 0.1 s for 3.2 s: a late crossing is placed with it
 
 
@@ -42,6 +46,7 @@ class Locator:
         self.h_odo: list[np.ndarray] = []
         self.t: float | None = None
         self.fit = 1.0  # how well the particles explain the gyro lately (mean likelihood, 1 = perfectly)
+        self.turns_left, self._turn = 0, 0.0  # turns to go through before the place is believed, the angle of this one
         self.jumps = 0  # times hypotheses were moved by hand: put back after a crash, lost and looked for again
         self._est()
 
@@ -74,6 +79,12 @@ class Locator:
             self.v[:] = 0.0
             self.mean_v = self.sigma_v = 0.0
             return True
+        if self.turns_left:
+            if abs(yaw) > p.pf_turn_rad_s and yaw * self._turn >= 0:
+                self._turn += yaw * dt
+            elif abs(yaw) < 0.5 * p.pf_turn_rad_s or yaw * self._turn < 0:
+                self.turns_left -= abs(self._turn) > TURN_RAD
+                self._turn = 0.0
         n, s, v = self.n, self.s, self.v
         v = v + p.ax_gain * ax * dt + p.pf_accel_sigma * math.sqrt(dt) * self.rng.standard_normal(n)
         if v_ref is not None and p.pf_model_tau_s > 0:
@@ -169,7 +180,7 @@ class Locator:
             k = max(1, math.ceil(drove / 0.1))
             h = drove / k
             for _ in range(k):
-                self.v = self.v + p.pf_accel_sigma * math.sqrt(h) * rng.standard_normal(n)
+                self.v = self.v + BLIND_SIGMA * math.sqrt(h) * rng.standard_normal(n)
                 if v_ref is not None:
                     ref = (v_ref[np.minimum((self.s / self.L * len(v_ref)).astype(int), len(v_ref) - 1)]
                            if isinstance(v_ref, np.ndarray) else v_ref)
@@ -185,6 +196,7 @@ class Locator:
         `anywhere` of them restart at any place of the track."""
         n, rng = self.n, self.rng
         self.jumps += 1
+        self.turns_left, self._turn = TURNS, 0.0
         self.s = (self.s + sigma * rng.standard_normal(n)) % self.L
         j = rng.random(n) < anywhere
         self.s[j] = rng.uniform(0, self.L, int(j.sum()))
@@ -208,7 +220,7 @@ class Locator:
             t1, o1 = (self.h_t[k + 1], self.h_odo[k + 1]) if k + 1 < len(self.h_t) else (self.t, self.odo)
             since = self.odo - (o0 + (o1 - o0) * ((t_fix - t0) / (t1 - t0) if t1 > t0 else 0.0))
         self.s = (s_fix + since + sigma * self.rng.standard_normal(n)) % self.L
-        self.fit = 1.0
+        self.fit, self.turns_left = 1.0, 0
         self._est()
 
     def pos(self, s: float, sigma: float) -> None:

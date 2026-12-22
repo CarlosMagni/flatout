@@ -18,6 +18,8 @@ from .params import Params
 from .speed import Motor, Profile
 from .trackmap import TrackMap
 
+PUT_BACK_CONF = 0.25  # the most a car put back by hand is sure of its place at first (the bots drive on from 0.3)
+
 
 class Car:
     def __init__(self, slot: int, tm: TrackMap, p: Params, hooks: list | None = None,
@@ -33,6 +35,7 @@ class Car:
         self.P = np.diag([tm.L ** 2, 1.0, 0.05 ** 2])
         self.t: float | None = None
         self.locked = False  # a first fix tells where the car is
+        self._acc = 0.0  # the last forward acceleration, whether the car is found or not (m/s²)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
         self.cost: list[float] | None = None
         self.curve_t = 0.0
@@ -320,6 +323,7 @@ class Car:
             prev, self.imu_t = self.imu_t, m.t
             self.imu_n += 1
             self.shake = m.sigma if m.source != "model" else 1.0
+            self._acc = m.value  # for the locator, which needs it most while the car is not found (self.ax is 0 then)
             self._imu_dt = min(0.1, m.t - prev) if prev is not None and m.t > prev else 0.0
             if self.loc is None and not self.replaying:
                 seed = self.slot + 1000 * int(p.pf_seed)
@@ -338,7 +342,7 @@ class Car:
             self._g = m.value
             if not self.replaying:
                 self._gh.append((m.t, m.value))
-            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self.ax / p.ax_gain if p.ax_gain else 0.0, self._v_ref(),
+            if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._acc, self._v_ref(),
                                                         still=self.shake < p.still_vib_ms2):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
                     self._lock(self.loc.mean_s, self.loc.sigma_s, m.t)  # found from the curves alone, before any crossing
@@ -416,6 +420,12 @@ class Car:
         self.x[0], self.x[1] = (lo.mean_s + lo.mean_v * ahead) % self.tm.L, lo.mean_v
         b = self.P[2, 2]
         self.P = np.diag([max(lo.sigma_s, 1e-3) ** 2, max(lo.sigma_v, 1e-2) ** 2, b])
+
+    def _conf(self) -> float:
+        """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand went
+        through the turns that tell one place from another (Locator.turns_left)."""
+        c = self.p.conf(math.sqrt(self.P[0, 0]))
+        return min(c, PUT_BACK_CONF) if self.loc is not None and self.loc.turns_left else c
 
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not
@@ -553,7 +563,7 @@ class Car:
         ahead = min(max(now - self.t, 0.0), 0.2) if self.t is not None else 0.0
         s = (self.x[0] + self.ratio() * self.x[1] * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(float(self.x[1]), 3), "off": self.off(now),
-               "conf": 0.0 if self.overdue(now) else round(self.p.conf(math.sqrt(self.P[0, 0])) * self._silent_trust(now), 3)}
+               "conf": 0.0 if self.overdue(now) else round(self._conf() * self._silent_trust(now), 3)}
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
         return out
@@ -565,7 +575,7 @@ class Car:
             "gyro_bias": round(float(self.x[2]), 4), "sigma_s": round(float(math.sqrt(self.P[0, 0])), 3),
             "lane": self.lane, "lane_known": self.lane_known, "lane_confidence": round(self.confidence, 3),
             "off": self.off(now), "published": not self.stale(now), "innovation": {k: [round(a, 4), round(b, 2)] for k, (a, b) in self.innov.items()},
-            "conf": round(self.p.conf(math.sqrt(self.P[0, 0])), 3),
+            "conf": round(self._conf(), 3),
             "inputs": {"fix": {"age_s": age(self.seen.get("cu")), "n": self.fixes},
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
