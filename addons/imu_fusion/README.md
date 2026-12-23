@@ -224,7 +224,7 @@ before its regulator: 12 cuts by hand and rolling, every one restarted the node,
   `-DTEST_HANG` build shows it), and so do 3 s of packets the radio refuses;
 - the guard, only in the `node_guard` image (`pio run -e node_guard`): a chip that hangs next to the motors (9.2 s of
   silence each time, 6.5 to 6.9 s when it crashed) is reset by the RTC watchdog after 0.5 s. It waits 10 s around flash
-  writes, is off from the start of an update to the next boot, and stays off after 3 watchdog resets in a row (30 s of
+  writes, is off from the start of an update to the next boot, and stays off after 3 watchdog resets in a row (5 s of
   normal running or a power cut end the row): such a car does what it does without the guard, and can still be updated
   over the radio. Its resets show as `rst=W`, like those of the other watchdogs, and a crash can show so too: the guard
   does not wait for the end of the crash handler;

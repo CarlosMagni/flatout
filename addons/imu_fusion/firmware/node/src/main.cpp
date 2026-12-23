@@ -139,7 +139,7 @@ static bool mpuRead(int16_t a[3], int16_t g[3]) {
 // the boot count), where it waits 10 s.
 // Nor keep a car from being updated over the radio. An update switches it off, from its first packet to the next boot: the
 // one way back into a closed car must not depend on how this watchdog behaves. And after 3 watchdog resets in a row it stays
-// off, and the car does what it did without it. 30 s of normal running, or a power cut, end the row. (So the row alone would
+// off, and the car does what it did without it. 5 s of normal running, or a power cut, end the row. (So the row alone would
 // not save an update: its transfer lasts longer than that. Of the 317 hangs in the recorded sessions, 313 would have found
 // the guard on.) A new image that it resets before the hub has confirmed it goes back to the one before.
 #define GUARD_KEY 0x47554152
@@ -174,7 +174,7 @@ static void guardedOtaLoop() {
     delay(2);
   }
   if (guard_on) guardFeed(false);
-  if (ms > 30000) guard_resets = 0;
+  if (ms > 5000) guard_resets = 0;  // (30 s: next to the motors the Audi hung every 10 to 25 s, and every fourth one cost 9 s again)
 }
 #endif
 

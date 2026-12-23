@@ -204,7 +204,7 @@ class CornersProfile(TargetLapProfile):
         self._vf = 0.0
         self._pt: tuple[float, float] | None = None
         self.why: str | None = None  # the pilot cannot go on by itself: a dictionary key for the UI (snapshot `brain.pilot_why`)
-        self._seen: list[tuple[float, float, int | None, bool]] = []  # (time, speed, last corner, lost) of the last 3 s
+        self._seen: list[tuple[float, float, int | None, bool, int]] = []  # (time, speed, last corner, lost, lane) of the last 3 s
         self._place_lost, self._off_why = False, None
         self._lane_known = True  # (the position's `lane_known`: false = its lane is only a guess)
         self._sw_more = 0.0  # m/s over `switch_speed`, learnt from the switches it stalled on
@@ -772,7 +772,7 @@ class CornersProfile(TargetLapProfile):
             blamed = self._watch_changer(lane, i, v, edge, now)
         if not off:
             self.why = None
-            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, self._place_lost)]
+            self._seen = [e for e in self._seen if now - e[0] <= 3.0] + [(now, v, self._last_c, self._place_lost, lane)]
         # it did not know where it was when it went (not: since it is silent): no corner is to blame, nor its speed there
         if edge and (any(e[3] for e in before) if before else self._place_lost):
             blamed = True
@@ -780,8 +780,12 @@ class CornersProfile(TargetLapProfile):
             # the speed and the corner of the moment it left: an off is told a second late (its node went silent), and
             # by then the position stands still at speed 0
             vc, corner = rolled, self._last_c if self._last_c is not None else self._nearest(i)
-            if max(v, self._v_prev) <= 0.3 and before and before[-1][2] is not None:
+            if (told == "crash" or max(v, self._v_prev) <= 0.3) and before and before[-1][2] is not None:
+                # (a silent car's place rolls on, into the next corner: two spins out of the last one were put on the first)
                 corner = before[-1][2]
+                heard = [e for e in self._seen if 1.1 <= now - e[0] <= 1.8 and e[2] is not None]  # (off is told 1.1 s after its last sample)
+                if told == "crash" and heard:
+                    vc, corner, lane = max(e[1] for e in heard), heard[-1][2], heard[-1][4]
             if corner is not None:
                 if not self._lane_known:  # the corner is known, its lane is not: it was driven as the tighter one
                     at = [k for k, c in enumerate(self._near) if c == corner]

@@ -32,6 +32,8 @@ ORDER_S = 0.09  # s from the pilot's decision to the rails, on top of the sheet'
 # chance that a car leaves a corner it enters at this sideways force (m/s²: speed² x the tightest curvature of its lane in there) ...
 LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), (13.0, 0.102), (15.0, 0.168), (18.0, 0.238), (22.0, 0.265), (40.0, 0.35))
 HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
+EXIT_M, EXIT_MAX = 0.5, 12  # in a corner and this far out of it, never more throttle: at 14-15 the rear goes (8 of 147 passes, 7 of 1762 below; 2026-12-22 and 23)
+MOST = 1.2  # a corner that was passed clean again and again is believed to hold up to this share of the usual speed
 CORNER_K = 1.0  # 1/m: the road bends by more than this in a corner (less: a narrowing, a bend taken flat out)
 # from a careful driver (risk 0) to a bold one (risk 1): what an off costs (s), how unsure its speed (m/s) and place (m) are, and
 # how much harder than measured it takes the forces
@@ -82,6 +84,8 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     far, low = go.astype(int), speed.astype(int)
     fg, fv, mid = go - far, speed - low, np.rint((np.arange(SPEEDS) + speed) / 2).astype(int).clip(0, SPEEDS - 1)
     to = {(m[1], int(m[0] * n) % n): m[2] for m in merges}  # a lane that ends in the other
+    turning = np.convolve(np.tile(inside, 2), np.ones(int(EXIT_M / ds) + 1))[n:2 * n] > 0  # in a corner, or just out of it
+    wild = np.where(u > max(EXIT_MAX, u[min(1, len(u) - 1)]), 1e6, 0.0)[:, None]
     end = n * laps
     left = np.zeros((2, end + 60, SPEEDS))  # s to the far end of the road, from there at that speed
     sums = np.concatenate([np.zeros((2, 1, SPEEDS)), np.cumsum(np.tile(risk, (1, laps + 1, 1)), 1)], 1)  # risk met along the road
@@ -93,7 +97,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
             rest, met = left[to.get((lane, j), lane)], sums[lane]
             then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
             offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
-            cost = lasts[lane, j] + then + offs * (price + 1.0)
+            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0)
             best = cost.argmin(0)
             left[lane, x] = cost[best, col]
             if x < n:
@@ -114,7 +118,7 @@ class TableProfile(FreeRoad):
     def _wanted(self, geo: dict[str, Any]) -> tuple:
         """What the table must be made for: track, motor, throttle allowed, boldness, what each corner is learnt to hold."""
         risk = 0.5 if self.risk == "auto" else float(self.risk)
-        share = [[round(min(1.0, max(WEAKEST, self.level * self._eff((lane, c)))) / STEP) for c in range(len(self._spans))] for lane in (0, 1)]
+        share = [[round(min(MOST, max(WEAKEST, self.level * self._eff((lane, c)))) / STEP) for c in range(len(self._spans))] for lane in (0, 1)]
         merges = tuple((float(m["at"]) % 1.0, m["from_lane"], m["to_lane"]) for m in (self._ctx.geometry or {}).get("merges") or ())
         return (geo["n"], round(geo["length"], 3), round(float(np.abs(np.array(geo["lanes"])).sum()), 3), merges,
                 tuple(round(float(self._sheet[k]), 4) for k in KEYS), max(0, min(15, math.floor(self.cap * self.level))),

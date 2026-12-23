@@ -137,3 +137,29 @@ def test_unsure_of_its_place_it_is_ready_for_the_road_ahead():
         return np.array(out)
     sure, lost = orders(1.0), orders(0.3)
     assert (lost <= sure).all() and lost.sum() < 0.95 * sure.sum()
+
+
+def test_it_does_not_floor_it_while_the_car_still_turns():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    out = corners(p)
+    for _ in range(int(table.EXIT_M / p._geo["ds"])):
+        out |= np.roll(out, 1)
+    assert p._gas[:, out].max() <= table.EXIT_MAX < p._gas.max()
+
+
+def test_a_crash_told_late_is_put_on_the_corner_it_left_not_on_the_one_its_place_rolled_to():
+    p = pilot(MPCProfile)
+    drive(p, 0.0, 0.3)
+    g, near = p._geo, p._near
+    left = near[int(((0.3 + g["finish"]) % 1) * g["n"])]
+    first = next(s / 200 for s in range(60, 260) if (c := near[int(((s / 200 + g["finish"]) % 1) * g["n"])]) >= 0 and c != left)
+    corner = near[int(((first + g["finish"]) % 1) * g["n"])]
+    beyond = next(s / 200 for s in range(int(first * 200), 460) if near[int(((s / 200 + g["finish"]) % 1) * g["n"])] not in (corner, -1) and near[int(((s / 200 + g["finish"]) % 1) * g["n"])] >= 0)
+    for k in range(30):
+        drive(p, 1 + k * 0.05, first % 1, v=1.6)
+    for k in range(20):  # silent: its place rolls on, into the next corner
+        drive(p, 2.55 + k * 0.05, beyond % 1, v=1.0)
+    p.output(Context(now=3.6, since_cross_s=None, laps=0, geometry=GEO, others=[],
+                     pos={"s": beyond % 1, "lane": 0, "v": 0.9, "off": True, "why": "crash", "age_ms": 0, "conf": 0.9}))
+    assert {c for _, c in p._ncrash} == {corner}
