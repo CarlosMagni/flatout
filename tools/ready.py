@@ -3,7 +3,7 @@
 
 The checkout (clean, equal to origin/main as last fetched), the ports of a forgotten RaceLab, the settings, the
 garage and its sensors, the newest car node image; then a simulated RaceLab on a copy of the data folder, on other
-ports, with its add-ons and the bots, until every bot has done one lap. No serial port is opened, nothing is killed
+ports, with its add-ons and the bots, until every bot has done one whole lap. No serial port is opened, nothing is killed
 that this program did not start.
 
     python tools/ready.py [--data-dir ~/.racelab]
@@ -240,17 +240,17 @@ async def _drive(url: str, child: subprocess.Popen, cars: dict[int, str], extens
         await op("drivers.update", drivers=[{"slot": s, "driven_by": "bot"} for s in cars])
         await op("race.setup", settings={"type": "practice"})
         await op("race.start")
-        laps: dict[int, int] = {}
+        best: dict[int, int | None] = {}  # the first lap, from the grid, never counts: a whole one is wanted
         st = {}
         try:
-            while not all(laps.get(s, 0) >= 1 for s in cars):
+            while not all(best.get(s) for s in cars):
                 st = await asyncio.wait_for(state(), max(0.1, min(10.0, end - time.monotonic())))
-                laps = {c["slot"]: c["laps"] for c in st["cars"]}
+                best = {c["slot"]: c["best_ms"] for c in st["cars"]}
                 if st.get("estop"):
                     raise RuntimeError("arrêt d'urgence (E-STOP) pendant la simulation")
         except TimeoutError:
             late = [f"{car} ({(st.get('bots') or [{}] * 8)[s].get('gate') or 'sans raison dite'})"
-                    for s, car in cars.items() if laps.get(s, 0) < 1]
+                    for s, car in cars.items() if not best.get(s)]
             raise RuntimeError(f"pas de tour bouclé pour : {', '.join(late)}") from None
         plugins = {p["id"]: p for p in st["plugins"]}
         for pid in extensions:

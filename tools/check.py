@@ -2,10 +2,11 @@
 """The three test suites (racelab, imu_fusion, bots) and check_public, at once: one line each, failures in full.
 
     python tools/check.py              everything, before a commit goes to main
-    python tools/check.py --changed    the test files that import (or name) what changed since origin/main
+    python tools/check.py --changed    the test files that import (or name) what changed since origin/main, in seconds
 
---changed follows the imports in the source (ast). It does not see what is only loaded by name (add-ons found by
-entry point): run everything before main.
+--changed takes the test files that import a changed file themselves (ast, or through a test helper). It does not
+see a test that reaches it through another module (grid.py picks test_grid, not the tests of the estimator that
+uses the grid), nor what is only loaded by name (add-ons found by entry point): run everything before main.
 """
 
 from __future__ import annotations
@@ -61,16 +62,19 @@ def affected(changed: list[str], root: Path = ROOT) -> tuple[set[str], list[str]
     wanted, unseen = set(), []
     for change in changed:
         path = Path(change)
+        if path.suffix == ".md":  # a README is named everywhere and changes nothing
+            continue
         if path.name == "conftest.py":
             hit = {t for t in tests if t.startswith(f"{path.parent.as_posix()}/")}
         else:
             hit = {change} & set(graph)
             if not hit:  # data, page, script: whoever names it (net.json, i18n.js, ready.py)
                 hit = {f for f, body in text.items() if re.search(rf"\b{re.escape(path.name)}\b", body)}
-            while more := {f for f, imports in graph.items() if imports & hit and f not in hit}:
-                hit |= more
-        wanted |= hit & tests
-        if not hit & tests and path.suffix != ".md":
+        # one step, two through a test helper: the whole chain picks nearly every test for nearly any change
+        helpers = {f for f, imports in graph.items() if imports & hit and f.startswith(TEST_DIRS)} - tests
+        found = {t for t in tests if t in hit or graph[t] & (hit | helpers)}
+        wanted |= found
+        if not found:
             unseen.append(change)
     return wanted, unseen
 
@@ -99,8 +103,9 @@ def main(argv: list[str]) -> int:
     for name, (folder, workers) in SUITES.items():
         files = [] if only is None else sorted(f[len(folder) + 1:] for f in only if f.startswith(f"{folder}/"))
         if only is None or files:
-            few = only is not None and len(files) < 3  # starting workers costs more than it saves
-            start(name, [sys.executable, "-m", "pytest", "-q", "--tb=short", "-n", "0" if few else workers, *files],
+            few = only is not None and len(files) < 3 and name != "bots"  # workers cost more than they save
+            steal = ["--dist", "worksteal"] if name == "bots" else []  # a few long tests among short ones
+            start(name, [sys.executable, "-m", "pytest", "-q", "--tb=short", "-n", "0" if few else workers, *steal, *files],
                   ROOT / folder)
         else:
             print(f"--  {name:<13} rien à lancer")
