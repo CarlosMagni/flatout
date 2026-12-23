@@ -176,7 +176,15 @@ motor of the car; no place, no speed, no lane, no map.
   from the step to now by the accelerometer's own samples, as the locator's is;
 - its confidence is the chance it gives to the 0.6 m around the place it tells, put on the locator's scale so that both are sure
   as often (`conf` in the file); a lane is told from the least chance `lane` on;
-- it and the locator over 1 m apart for over 2 s: one of them is lost, `conf` is 0.25 at most.
+- it and the locator over 1 m apart for over 2 s: one of them is lost, `conf` is 0.25 at most;
+- a fast car heard as a slow one is left to the locator: the motor of its sheet, on the orders it was sent, says over 3 m/s, the ear
+  0.8 less for 0.1 s, and the locator is nearer the motor (a power cut, that the motor does not know of, is not that). For a second
+  each time, and for good after five times in a minute: then this network does not suit this car.
+
+What a network of this kind leans on is not always what one would think. The first one, taught on real sessions alone, knew a car's
+speed by how much its sensor shook (roll and pitch: 0.15 rad/s at a crawl, 0.9 at 4 m/s): right on every real car, and 1.5 m/s
+too slow on a simulated one whose sensor shook as little at any speed. Teach it on cars that shake more, less and not at all, and
+judge it on fast laps set aside, not only on an evening of slow ones.
 
 The forward acceleration can be trusted over a straight only when the chip's vertical is right: with the calibration
 sheet (docs/calibration.md) it gives the map's lengths to about 1 % (2026-12-22, five straights); with a vertical learnt

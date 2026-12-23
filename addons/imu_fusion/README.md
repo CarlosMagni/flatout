@@ -71,16 +71,16 @@ loop as late as they are live, judged at the moment each position is published:
 
 | share of the driving time | locator (grid) | with the network |
 |---|---|---|
-| a bot would crawl, for want of a place | 5.0 % | **3.4 %** |
-| the place told is more than 0.5 m wrong | 6.4 % | **2.7 %** |
-| ... and a bot would drive on it | 4.4 % | **1.5 %** |
-| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.12 %** |
-| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **90.4 / 1.2 %** |
-| error of the speed told, on average | 0.23 m/s | **0.18 m/s** |
+| a bot would crawl, for want of a place | 5.0 % | **3.6 %** |
+| the place told is more than 0.5 m wrong | 6.4 % | **3.7 %** |
+| ... and a bot would drive on it | 4.4 % | **2.0 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.11 %** |
+| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **94 / 2 %** |
+| error of the speed told, on average | 0.23 m/s | **0.19 m/s** |
 
 The trajectories it is judged on were rebuilt from the same sensors. At the CU's line, which owes them nothing, the two are as good
-as each other so far (229 crossings: 11 of the grid's more than 0.5 m wrong, 7 of the network's). It was taught at the pace of these
-sessions: 1 % of the evening's driving was over 3.5 m/s.
+as each other so far (125 crossings: 4 more than 0.5 m wrong for both). On fast laps it had never heard either (humans, under 10 s, with the
+orders a bot would have sent), over 3 m/s: 1.1 % of the places wrong, the speed right to 0.02 m/s on average.
 
 ## Install and run
 

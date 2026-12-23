@@ -161,6 +161,7 @@ def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
     car, L = hub.cars[0], hub.tm.L
     car.motor_sheet = {"k": 0.3, "c": 0.4, "tau_acc": 0.3, "tau_coast": 0.3, "b0": 2.5, "b1": 2.0, "drag": 0.0, "min_move": 3, "latency_s": 0.05}
     grid = car.position(12.0)
+    by_locator = [grid["v"]]
 
     def told(says, throttle, t0, seconds):
         """The speeds published while the ear says `says` and the bot sends `throttle`."""
@@ -170,12 +171,19 @@ def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
             car.imu_t = now  # (still heard)
             car.set_throttle(throttle, now)
             car.ear = SimpleNamespace(t=now, s=grid["s"] * L, v=says, conf=0.8, lane=None, order=lambda *_: None)
-            out.append(car.position(now)["v"] != grid["v"])  # by the ear?
+            car.x[1] = by_locator[0]
+            out.append(car.position(now)["v"] == says)  # by the ear?
         return out
     assert all(told(2.0, 5, 20.0, 2.0))  # 1.9 m/s by its motor
-    fast = told(2.5, 14, 22.0, 1.5)  # ... then 4.6 m/s: believed until the motor is well over it, then not
+    assert all(told(1.5, 14, 16.0, 1.5))  # the motor alone against it: its power is cut, the ear is the one to believe
+    told(4.4, 14, 17.5, 2.0)
+    by_locator[0] = 4.0
+    fast = told(2.5, 14, 22.0, 1.5)  # ... then 4.6 m/s, and the locator says so too: believed until they are well over it, then not
     assert fast[0] and not fast[-1] and 3 <= fast.index(False) <= 12
     after = told(4.4, 14, 23.5, 2.0)  # it hears it as fast as it is: again the one that is published, a second later
     assert not after[0] and after[-1] and after.index(True) == pytest.approx(LEAVE_S / 0.05, abs=2)
     assert all(told(1.0, 5, 26.5, 2.0)[8:])  # 0.9 m/s under the motor, but no fast car: the ear knows better (its power is cut)
     assert all(told(1.0, None, 30.0, 1.0))  # a human's throttle is not known
+    for k in range(5):
+        told(2.5, 14, 40.0 + 5 * k, 1.5), told(4.4, 14, 41.5 + 5 * k, 3.5)
+    assert not any(told(4.4, 14, 65.0, 3.0)) and car._leave_t == math.inf  # every lap: this car stays with the locator

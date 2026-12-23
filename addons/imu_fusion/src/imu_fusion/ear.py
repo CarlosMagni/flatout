@@ -4,7 +4,7 @@ The locator (grid.py) weighs every place of the track against a model of the car
 instead on recorded sessions whose trajectories were rebuilt afterwards from both ends. Every 50 ms it hears what the car gives,
 and nothing that was worked out from it: the samples that came in, how long the car has been silent, the crossings of the line,
 the orders sent to it, its motor. Its memory does the rest. On an evening it had never heard (4 cars, 30 min, 2026-12-22) it was
-more than 0.5 m wrong 2.4 % of the time, the grid 6.2 %; the lane right 93 %, the grid 71 % (not known 26 %).
+more than 0.5 m wrong 3.3 % of the time, the grid 6.2 %; the lane right 92 %, the grid 71 % (not known 26 %).
 
 What it learnt is one track and a few cars, so its weights are data of this RaceLab, not a part of the add-on: a file of
 <RaceLab data>/addons/imu_fusion/*.npz (`Model`). With no file for the track in use, or for another car, the locator speaks alone.
