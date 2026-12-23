@@ -342,7 +342,9 @@ void setup() {
   transportInit();
   TRACE(3);
   t_base = esp_random();
-  sayVitals();  // here, before the hub can confirm a new image: one that crashed on it would go back to the one before
+  // Here for the first time, before the hub can confirm a new image: one that crashed on them would go back to the one before.
+  sayVitals();
+  noMeasure();
   Serial.printf("#racelab-imu node %d ready%s\n", node_id, mpu_ok ? "" : ", no sensor yet");
 }
 

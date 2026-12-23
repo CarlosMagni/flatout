@@ -14,7 +14,7 @@ For session `<id>`, in the sessions folder, gzipped like `<id>-radio.txt.gz`:
 Same line formats as the external recorder of 2026-12-20, so addons/imu_fusion/tools/replay_eval.py reads them
 after `gunzip -k` (base = `<sessions>/<id>`). Callers only format a string and queue it; one thread compresses and
 writes, flushes (a gzip sync flush: readable up to there if RaceLab dies) every FLUSH_S, and drops what comes in
-when it cannot keep up. About 40 MB an hour with 4 cars; a session stops recording radio and state at MAX_BYTES
+when it cannot keep up. About 70 MB an hour with 4 cars, 110 with their channel at both hubs; a session stops recording radio and state at MAX_BYTES
 (events go on: they are tiny).
 """
 
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 FLUSH_S = 1.0
 STATE_S = 0.1
 RADIO_STATE_S = 1.0
-MAX_BYTES = 400 * 1024 * 1024  # compressed, per session: ~10 h with 4 cars
+MAX_BYTES = 400 * 1024 * 1024  # compressed, per session: ~6 h with 4 cars
 MAX_QUEUE = 200_000  # lines waiting for the writer: past it (stuck disk) new ones are dropped
 KINDS = ("radio.txt", "events.jsonl", "state.jsonl")
 

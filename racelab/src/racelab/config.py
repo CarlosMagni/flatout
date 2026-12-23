@@ -195,9 +195,10 @@ class Config:
     car_settings: dict[str, dict[str, int]] = field(default_factory=dict)
     layout: str = ""  # name of the track layout in use: records are kept per layout
     debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
-    # keep each session's radio lines, events and state next to its file (race/trace.py), ~40 MB an hour
+    # keep each session's radio lines, events and state next to its file (race/trace.py), ~70 MB an hour
     record_telemetry: bool = True
-    # which radio hubs also measure the channel (CSI) of the cars' packets for these recordings: "" none, "listener", "both".
+    # which radio hubs also measure the channel (CSI) of the cars' packets for these recordings: "" none, "listener", "both"
+    # (~20 MB an hour more for each hub).
     # Only cars that send at 6 Mbit/s or more give one (firmware/esp32/README.md)
     record_channel: str = ""
     record_references: bool = True  # learn reference laps from the people driving (bots/reference.py)
