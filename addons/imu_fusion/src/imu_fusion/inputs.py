@@ -349,7 +349,12 @@ class ImuSource(_Base):
     async def _pump(self) -> None:
         try:
             async for s in self.transport.samples():
-                self.ingest(s)
+                try:
+                    self.ingest(s)
+                except Exception:  # one car's trouble: it is looked for again from nothing, the others go on
+                    log.exception("node %s: a sample could not be used", s.node)
+                    if (car := self.hub.cars.get(self.hub.slot_of(s.node))) is not None:
+                        car.loc = None
         except SourceUnavailable as e:
             self.error = str(e)
             log.error("%s", e)
@@ -374,6 +379,7 @@ class ImuSource(_Base):
         emit, n = hub.emit, self.name
         if (car := hub.car(slot)) is not None:
             car.level_known = node.level_known
+            car.motor_sheet = (node.sheet or {}).get("motor")
         f, dt = node.filters(p), node.dt
         if node.gap > 0.1:
             emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))

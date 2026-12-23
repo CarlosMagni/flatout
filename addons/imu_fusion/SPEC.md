@@ -138,19 +138,23 @@ lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hyp
 
 The same readings, the same noise models, no particles: the chance of every (slot, speed, place), on a grid of 2 x 54 x
 about 490 cells (0.1 m/s, 4 cm), 25 steps a second. Nothing is drawn at random, thrown away or thrown back in, so the rules
-above for a lost car and for the two turns after a put-back are gone: a car put back is everywhere it may be, each place with
-its chance, and the turns settle it.
+above for a lost car are gone: a car put back is everywhere it may be, each place with its chance, and the turns settle it. It
+is believed (`conf` over 0.25) after one turn or the line, not two.
 
 - the forward acceleration changes the speed of every hypothesis alike: the rows' own speed moves (row j is v0 + 0.1 j), and
   nothing is smeared from one row to the next; a row moves by whole cells and keeps its remainder;
 - told: the metre of track that holds the most chance, and as `sigma_s` the spread around it, a hypothesis further than
   3 m counting for 3 m (`FAR_M`): a few per cent of chance on the other side of the track are a doubt, not a panic;
-- after a hole of 0.25 s or more a small network (comeback.py: 20 inputs, 32 wide) says how far the car went, give or take,
-  the chance that it is around there at all, and its speed; the grid is moved and widened by that much;
-- a crossing of the line always wins, however sure the grid was of another place.
+- after a hole of 0.25 s or more a small network (comeback.py: 26 inputs, 32 wide) says how far the car went, give or take,
+  the chance that it is around there at all, and its speed; the grid is moved and widened by that much. It starts from the
+  physics (the motor of the car's sheet on the orders really given, or a human's pace) and says how far from there;
+- a changer's rails cross 0.2 m after its place on the map: a hypothesis goes over there, once, in a hole too (the power is cut
+  where the rail is, at the changers);
+- a crossing of the line always wins, however sure the grid was of another place, however late it is heard (the grid keeps its
+  odometer), and in a hole of the samples the hole starts again from there.
 
-Both filters: during a hole the car is told to go on at its last speed, and `conf` falls as that gets wrong: 1.3 t^1.5 m after
-t seconds.
+Both filters: during a hole the car is told where its motor takes it on the bot's orders (a human's car: his pace), and `conf`
+falls as that gets wrong: 0.9 t^1.5 m after t seconds.
 
 How well: the table in README.md. The rebuilt trajectories it is judged on are the same model run forwards and backwards in
 time over the whole recording; they find 98.6 % of the line crossings hidden from them to better than 0.5 m.

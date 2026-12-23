@@ -62,7 +62,7 @@ def test_connector_publishes_positions_and_the_card():
                 await asyncio.sleep(0.05)
             ops = {o["op"] for o in fake.ops}
             assert fake.agent == "imu" and ops == {"connector.set", "track.positions", "garage.list", "garage.section"}
-            assert hub.sheet_of(4) == SHEET["sensor"]  # the cars' calibration sheets, read from the garage
+            assert hub.sheet_of(4) == {**SHEET["sensor"], "motor": None}  # the cars' calibration sheets, read from the garage
             card = next(o for o in fake.ops if o["op"] == "connector.set")
             assert card["name"] == "IMU" and card["ui_url"] == "http://127.0.0.1:8140/" and len(card["status"]) <= 80
             pos = [o for o in fake.ops if o["op"] == "track.positions"][-1]["cars"]

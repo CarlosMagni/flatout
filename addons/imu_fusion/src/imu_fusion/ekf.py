@@ -12,7 +12,7 @@ from collections import deque
 
 import numpy as np
 
-from .comeback import Comeback, heard
+from .comeback import Comeback, drove, heard
 from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
@@ -24,7 +24,8 @@ RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
 COMEBACK = Comeback()
 HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
-HOLE_DRIFT = 1.3  # told to go on at its last speed, a silent car is that many m wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
+SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
+HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -53,6 +54,7 @@ class Car:
         self._orders: deque[tuple[float, int | None]] = deque(maxlen=64)  # (t, throttle) each time it changed
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
+        self.motor_sheet: dict | None = None  # the motor part of its calibration sheet, if it was measured (inputs.Node)
         self._bot = False
         self.off_impact, self.off_t = False, None  # a jolt was felt (and when)
         self.ax = 0.0  # forward acceleration (IMU, bias-corrected): the mean of the speed prediction
@@ -143,6 +145,8 @@ class Car:
         if dt <= 0:
             return
         s_old, imu = self.x[0], self.imu_active(t)
+        if imu and self.loc is not None and not self.blind and t - self.imu_t > SILENT_S:
+            imu = False
         if not imu:
             self.ax = 0.0  # a stale reading must not keep accelerating the car
             if self.imu_t is not None and t - self.imu_t > self.p.off_silence_s:
@@ -152,16 +156,19 @@ class Car:
             if (self.loc is not None and not self.blind) or self.overdue(t):
                 # an IMU car gone silent has no power (the rails feed its node): it stands where it stopped, not
                 # where a speed model would drive it. A car with no IMU whose crossing is overdue: the same.
-                # Until the silence is an "off" (off_silence_s) it may be a braid bounce, or its node starting again while
-                # the car drives: it is told to go on at its last speed, the most it may be doing. Published as standing,
-                # or as slowing down (until 2026-12-22), a bot gave it throttle and met the next corner at full speed.
+                # Until the silence is an "off" (off_silence_s) it may be a braid bounce, its node starting again or its sensor
+                # stuck while the car drives: it is told where its motor takes it on the orders a bot really gave, a human's
+                # car at his pace. Published as standing, or as slowing down, a bot gave it throttle and met the next corner at
+                # full speed; at its last speed (2026-12-22), a bot that braked was still told 3 m/s, took its corner for lost
+                # and went back on the throttle. After 1 s: 0.5 m/s wrong instead of 2.3 (33 real holes of bots).
                 silent = t - self.imu_t if self.imu_t is not None else math.inf
                 h = t - self.t if self.t is not None else 0.0
                 if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
                     s, v = self._coast or (self.x[0], self.x[1])
                     v1 = max(0.0, v - self.p.coast_decel * h) if silent > self.p.boot_s else v
                     self._coast = ((s + (v + v1) / 2 * h) % self.tm.L, v1)  # where it is if it had no power: told if it is off
-                    self.x[0] = (self.x[0] + self.x[1] * h) % self.tm.L
+                    went, self.x[1] = drove(self.tm, h, self.t, self.x[0], self.x[1], self._orders, self.profile.v, self.motor_sheet)
+                    self.x[0] = (self.x[0] + went) % self.tm.L
                     self.P[0, 0] += HOLE_DRIFT ** 2 * (silent ** 3 - max(0.0, silent - h) ** 3)
                 else:
                     if self._coast:
@@ -363,8 +370,11 @@ class Car:
                 self.advance(m.t)
         elif k == "restart":
             if self.loc is not None and not self.replaying:
-                back = m.value, m.sigma > 0
-                self.loc.gap(*back, self._comeback(*back) if isinstance(self.loc, GridLocator) else self._v_ref())
+                if isinstance(self.loc, GridLocator):  # (a crossing told in the hole shortens it: see GridLocator.fix)
+                    dt = min(m.value, m.t - self.loc.t) if self.loc.t is not None else m.value
+                    self.loc.gap(dt, m.sigma > 0, self._comeback(dt, m.sigma > 0))
+                else:
+                    self.loc.gap(m.value, m.sigma > 0, self._v_ref())
                 self._located(m.t)
         elif k == "yaw" and self.loc is not None:
             if m.raw is not None and not self.replaying:
@@ -423,7 +433,8 @@ class Car:
         lo = self.loc
         if lo.t is None or dt < HOLE_S:
             return None
-        return COMEBACK(heard(self.tm, dt, rebooted, lo.t, lo.mean_s, lo.mean_v, lo.past, [x[:2] for x in self._roll], self._orders))
+        return COMEBACK(heard(self.tm, dt, rebooted, lo.t, lo.mean_s, lo.mean_v, lo.past, [x[:2] for x in self._roll], self._orders,
+                              self.profile.v, self.motor_sheet))
 
     def _v_ref(self) -> np.ndarray | None:
         """For the locator, over a hole in the samples: how fast this driver goes there (a bot's laps are not his)."""
@@ -510,8 +521,10 @@ class Car:
             elif self.silent_t is None or (self.abs_t is not None and self.silent_t < self.abs_t):
                 self.blind = False
         if self.loc is not None and not self.replaying:
+            in_hole = self.loc.t is not None and tc > self.loc.t + 0.1  # then its speed carries it on from the line (above)
             self.loc.fix(s_fix, tc, math.hypot(p.fix_sigma_m, self.x[1] * p.fix_jitter_s))
-            self._located(self.t)
+            if not in_hole:
+                self._located(self.t)
         self.off_impact = False
         self.abs_t, self.fixes = tc, self.fixes + 1
         return gated

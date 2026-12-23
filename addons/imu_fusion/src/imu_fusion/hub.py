@@ -93,8 +93,8 @@ class Hub:
 
     def use_sheets(self, sheets: dict[str, dict[str, Any]]) -> None:
         """The garage cars' calibration sheets ({car: {"sensor": {...}, ...}}), also to the nodes already heard."""
-        read = {str(car).strip().casefold(): calibration.sensor({calibration.SECTION: {"data": d}}) for car, d in sheets.items()}
-        self.sheets = {car: s for car, s in read.items() if s}
+        parts = {str(car).strip().casefold(): {calibration.SECTION: {"data": d}} for car, d in sheets.items()}
+        self.sheets = {car: {**s, "motor": calibration.motor(x)} for car, x in parts.items() if (s := calibration.sensor(x))}
         for i, node in self.nodes.items():
             node.use_sheet(self.sheet_of(i))
 

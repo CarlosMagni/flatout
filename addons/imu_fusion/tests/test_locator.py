@@ -317,7 +317,7 @@ def test_the_lane_is_found_with_the_place_and_changes_where_the_track_lets_it(la
 
 def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world):
     """A braid bounce cuts the node for a quarter of a second while the car drives on. Until the silence is an "off"
-    the car is told to go on at its last speed: published as stopped, or as slowing down (live 2026-12-22: 0.7 m/s
+    the car is told to go on, a human's at his pace: published as stopped, or as slowing down (live 2026-12-22: 0.7 m/s
     read, throttle 9, no braking for turn 1), a bot gives it throttle. Off, it is where it stops without power."""
     hub = hub_for(world)
     run(hub, world, T=6.0)
@@ -326,9 +326,10 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     assert v > 0.8
     hub.tick(t + 0.35)  # past imu_active_s: no sample, not yet "off"
     pos = car.position(t + 0.35)
-    assert pos["v"] == pytest.approx(v, abs=0.05) and not pos["off"] and hub.tm.wrap(car.x[0] - s) == pytest.approx(0.35 * v, abs=0.1)
+    assert min(car.profile.v) - 0.1 < pos["v"] < max(car.profile.v) + 0.1 and not pos["off"]
+    assert 0.2 * v < hub.tm.wrap(car.x[0] - s) < 0.35 * max(car.profile.v)
     hub.tick(t + hub.p.off_silence_s - 0.05)
-    assert float(car.P[0, 0]) > 1.2  # ... and less and less sure of it: 1.2 m, give or take, after 0.95 s
+    assert float(car.P[0, 0]) > 0.6  # ... and less and less sure of it: 0.8 m, give or take, after 0.95 s
     hub.tick(t + hub.p.off_silence_s + 0.2)
     assert hub.tm.wrap(car.x[0] - s) < v * hub.p.boot_s + v * v / (2 * hub.p.coast_decel) + 0.1
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)

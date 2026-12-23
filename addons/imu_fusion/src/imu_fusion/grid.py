@@ -3,7 +3,7 @@
 The particle filter (locator.py) follows 2000 guesses and needs rules around them: guesses thrown back in when none fits any
 more, two turns to drive before a car put back is believed. Here nothing is drawn at random and nothing is thrown away: a grid
 of 4 cm x 0.1 m/s x 2 slots holds the whole posterior. A car put back is at once in every place it may be, each with its
-chance, and the turns that follow settle it by themselves.
+chance, and the turns that follow settle it by themselves; it is believed after the first one.
 
 What it hears is what the particles heard: the yaw rate against speed x curvature, the sideways acceleration against the
 radius, the forward acceleration as the change of speed, the car standing still, the CU's line. The settings (GRID) were
@@ -30,7 +30,10 @@ from .trackmap import TrackMap, towed
 
 DS, DV, ROWS = 0.04, 0.1, 54  # m, m/s, speeds up to 5.3 m/s
 NEAR_M, FAR_M = 0.5, 3.0  # the place told is the metre of track that holds the most chance; in its spread no error counts more than FAR_M
-CHANGE_M = 0.4  # a changer takes this far to carry a car over
+SWITCH_M = 0.2  # the rails of a changer cross this far after its place on the map (0: places and lanes told right less often)
+# a car put back by hand goes through a turn (this much yaw, rad) or crosses the line before it is believed: one in ten is put
+# back somewhere else, whatever the network of holes thinks of it (270 put-backs, 2026-12-21 and 22)
+OFF_TURNS, TURN_RAD = 1, 0.7
 STEP_S = 0.032  # s: samples that come sooner are averaged into the next step (25 steps a second)
 F = np.float32
 
@@ -63,15 +66,11 @@ class Road:
         self.other = np.zeros((2, w), int)  # the cell beside, on the other slot
         for l in (0, 1):
             self.other[l, : self.n[l]] = self.cells(1 - l, self.centre[l, : self.n[l]])
-        # the cells just after each changer or merge: where a car may go over, from slot 0 / from slot 1
-        ways = [(s, "to_left" not in m, "to_right" not in m, False) for s, m in ((s, (m,)) for s, m in tm.changers)]
+        # the switches of each slot, where the track lets a car go over to the other: their cell, and whether all cars do (a merge)
+        ways = [(s, "to_left" not in m, "to_right" not in m, False) for s, m in tm.changers]
         ways += [(s, b == 1, b == 0, True) for s, _a, b in tm.merges]
-        self.over = []
-        for merge in (False, True):
-            at = [np.flatnonzero(self.ok[l] & np.any([((self.centre[l] - w_[0]) % tm.L < CHANGE_M) & bool(w_[1 + l])
-                                                      for w_ in ways if w_[3] == merge] or [np.zeros(w, bool)], axis=0)) for l in (0, 1)]
-            if len(at[0]) or len(at[1]):
-                self.over.append((merge, at))
+        self.switches = [(np.array([self.cells(l, np.array(w_[0] + SWITCH_M)) for w_ in ways if w_[1 + l]], int),
+                          np.array([w_[3] for w_ in ways if w_[1 + l]], bool)) for l in (0, 1)]
         self.bins = int(round(tm.L / 0.05))  # the answer is read on the centre line, every 5 cm
         self.bin = np.where(self.ok, (self.centre / tm.L * self.bins).astype(int) % self.bins, self.bins)
 
@@ -81,8 +80,6 @@ class Road:
 
 class GridLocator:
     """The place of one car. Same calls as locator.Locator; `near`: the chance to be within NEAR_M of `mean_s`."""
-
-    turns_left = 0  # (a rule of the particle filter: none here)
 
     def __init__(self, tm: TrackMap, p: Params, seed: int = 0, s: float | None = None, sigma: float = 0.0, v: float = 0.0) -> None:
         self.tm, self.p, self.L = tm, p, tm.L
@@ -95,12 +92,14 @@ class GridLocator:
         self.P = np.zeros((2, ROWS, road.w), F)
         self.P[:, :30] = road.ok[:, None]
         if s is not None:
-            self._times(np.exp(-0.5 * (self._from(s) / max(0.1, sigma)) ** 2)[:, None])
+            self._times(np.exp(-0.5 * (self._from(s) / max(0.1, sigma)) ** 2)[:, None] * (np.exp(-np.abs(self.speeds - v)) + 0.05)[:, None])
         self.t: float | None = None
         self.asked: bool | None = None  # a bot: it asked for a lane change (True) or not (False); None: a human, who may
         self._heard: list[tuple[float, float, float | None]] = []  # (t, yaw rate, sideways) since the last step
         self.past: deque[tuple[float, float, float]] = deque(maxlen=32)  # the last (t, yaw rate, forward acceleration)
         self.jumps = 0  # how many times it was lost, or put back
+        self.turns_left, self._turned = 0, 0.0  # turns to go through before a car put back is believed (see ekf.Car._conf)
+        self.driven: deque[tuple[float, float]] = deque(maxlen=128)  # (t, centre-line metres driven so far), the last seconds
         self._norm()
         self._est()
 
@@ -160,26 +159,40 @@ class GridLocator:
         self.P += (here * F(share / self.road.ok.sum()))[None, :, None] * self.road.ok[:, None]
 
     def _move(self, d: np.ndarray, share: float) -> None:
-        """Row j drives `d[j]` metres of its slot; past a changer a `share` of it goes over."""
-        road, P = self.road, self.P
+        """Row j drives `d[j]` metres of its slot; past a switch a `share` of it goes over."""
+        road, P, moved = self.road, self.P, []
         for l in (0, 1):
             x = self.rest[l] + d / road.cell[l]
             n = np.floor(x).astype(int)
+            moved.append(n)
             self.rest[l] = x - n
             k = road.n[l]
             for m in np.unique(n[n > 0]):  # (at 25 steps a second a row moves 0 to 6 cells: whole blocks at once)
                 j = np.flatnonzero(n == m)
                 a = P[l, j, :k]
                 P[l, j, m:k], P[l, j, :m] = a[:, :-m], a[:, -m:]
-        for merge, at in road.over:
-            f = (1 - (1 - (0.98 if merge else share)) ** np.minimum(1.0, d / CHANGE_M)).astype(F)[:, None]
-            if not f.any():
-                continue
-            go = [P[l][:, at[l]] * f for l in (0, 1)]
-            for l in (0, 1):
-                P[l][:, at[l]] -= go[l]
-            for l in (0, 1):  # (two cells of a slot may face the same one of the other)
-                np.add.at(P[1 - l].T, road.other[l, at[l]], go[l].T)
+        self._over(np.array(moved), share)
+
+    def _over(self, moved: np.ndarray, share: float, further: int = 0) -> None:
+        """Row j of slot l has just driven `moved[l, j]` cells: a `share` of what passed a switch goes over, all at once. At a
+        merge nearly all of it, up to `further` cells beyond (a hole whose length is not well known)."""
+        road, P, go = self.road, self.P, []
+        for l, (first, merge) in enumerate(road.switches):
+            for c, all_ in zip(first, merge):  # one after the other: a long hole may pass two
+                far = moved[l] + (further if all_ else 0)
+                at = (c + np.arange(far.max())) % road.n[l]
+                x = P[l][:, at] * (np.arange(len(at)) < far[:, None]) * F(0.98 if all_ else share)
+                P[l][:, at] -= x
+                go.append((1 - l, road.other[l, at], x))
+        for l, to, x in go:  # (after both slots: nothing goes over twice)
+            np.add.at(P[l].T, to, x.T)
+
+    def _share(self) -> float:
+        p = self.p
+        return p.lane_change_human if self.asked is None else p.lane_change_asked if self.asked else p.lane_change_unasked
+
+    def _drove(self, metres: float) -> None:
+        self.driven.append((self.t, (self.driven[-1][1] if self.driven else 0.0) + metres))
 
     # ------------------------------------------------------------------ what it hears
     def step(self, t: float, yaw: float, ax: float, still: bool = False, ay: float | None = None) -> bool:
@@ -194,6 +207,7 @@ class GridLocator:
         self.past.append((t, yaw, ax))
         if still:
             self.t = t
+            self._drove(0.0)
             self._heard.clear()
             j = max(0, round(-self.v0 / DV))
             all_ = self.P.sum(1)
@@ -214,8 +228,12 @@ class GridLocator:
         self._faster(gained)
         self._wander(min(0.33, g["acc"] ** 2 * dt / (2 * DV * DV)), g["leap"] * dt)
         self._anywhere(g["elsewhere"] * dt)
-        self._move(np.maximum(0.0, self.speeds - gained / 2) * dt,
-                   p.lane_change_human if self.asked is None else p.lane_change_asked if self.asked else p.lane_change_unasked)
+        self._drove(max(0.0, self.mean_vs + gained / 2) * dt)
+        if self.turns_left:
+            self._turned = self._turned + yaw * dt if abs(yaw) > p.pf_turn_rad_s else 0.0
+            if abs(self._turned) > TURN_RAD:
+                self.turns_left, self._turned = self.turns_left - 1, 0.0
+        self._move(np.maximum(0.0, self.speeds - gained / 2) * dt, self._share())
         # the gyro: v * kappa of the place, within a floor and a share of the rate; the radius driven, whatever the speed
         m = np.clip(self.speeds[:, None].astype(F) * self.road.kap[:, None], -SATURATED, SATURATED)
         e = (F(yaw) - m) ** 2 * F(1 / (g["sig"] ** 2 + (g["rel"] * yaw) ** 2))
@@ -235,7 +253,12 @@ class GridLocator:
         self._heard.clear()
         off = rebooted and dt >= p.off_silence_s  # no power that long: it stopped, or left the slot and was put back
         self.jumps += off
-        if off or guess is not None:
+        if off:
+            self.turns_left, self._turned = OFF_TURNS, 0.0
+        went = 0.0
+        if self.mean_v == 0.0 and not off:  # it stood: it still does, or has just started
+            self._wander(0.0, 0.1)
+        elif off or guess is not None:
             here, v = self.P.sum(1), self.speeds
             if guess is not None:
                 far, spread, near, v1, dv1 = guess
@@ -254,6 +277,9 @@ class GridLocator:
                 np.add.at(out[1 - l], road.other[l, :k], (1 - same) * near * y)
             out += road.ok * (1 - near) * float(here.sum()) / road.ok.sum()
             self.P = (out[:, None] * (rows / rows.sum())[None, :, None]).astype(F)
+            went = max(0.0, far)
+            if not off:  # (the power is cut where the rail is: at the switches)
+                self._over(np.repeat(np.round(went / road.cell).astype(int)[:, None], ROWS, 1), self._share(), round(2 * spread / DS))
         else:
             drove = min(dt, p.boot_s) if rebooted else dt
             if rebooted and dt > drove:  # without power, then on again while the node started
@@ -265,22 +291,32 @@ class GridLocator:
                 np.add.at(q.transpose(1, 0, 2), to, self.P.transpose(1, 0, 2))
                 self.P = q
             h = max(1, math.ceil(drove / 0.1))
-            x = g["blind"] ** 2 * (drove / h) / (2 * DV * DV)
-            m = max(1, math.ceil(x / 0.3))
+            j = np.arange(ROWS) * DV
+            blur = np.exp(-0.5 * (j[:, None] - j) ** 2 / (g["blind"] ** 2 * drove / h))
+            blur = (blur / blur.sum(0)).astype(F)  # [speed after 0.1 s, before]
             for _ in range(h):
-                for _ in range(m):
-                    self._wander(x / m)
-                self._move(self.speeds * (drove / h), p.lane_change_human)
+                self.P = np.einsum("ij,ljk->lik", blur, self.P)
+                self._move(self.speeds * (drove / h), self._share())
+            went = self.mean_vs * drove
         if self.t is not None:
             self.t += dt
+            self._drove(went)
         self._norm()
         self._est()
 
     def fix(self, s_fix: float, t_fix: float, sigma: float) -> None:
-        """The car was at `s_fix` at `t_fix` (a CU crossing, maybe heard late): whatever the grid thought, it was there."""
+        """The car was at `s_fix` at `t_fix` (a CU crossing, maybe heard late): whatever the grid thought, it was there. In a
+        hole of the samples, the hole starts again from there."""
+        self.turns_left = 0
+        if self.t is not None and t_fix > self.t + 0.1:
+            self.t = t_fix
         self._anywhere(1e-3)
-        since = max(-0.1, self.t - t_fix) if self.t is not None else 0.0
-        d = (self.road.centre[:, None] - (s_fix + self.speeds[:, None] * since) + self.L / 2) % self.L - self.L / 2
+        went = np.zeros(ROWS)  # since then, by its own odometer; a hypothesis faster than the mean, a little further
+        if self.t is not None:
+            since = max(-0.1, self.t - t_fix)
+            t, m = zip(*self.driven) if self.driven else ((self.t,), (0.0,))
+            went = m[-1] - np.interp(t_fix, t, m) + self.mean_vs * min(0.0, since) + (self.speeds - self.mean_v) * min(since, 0.3)
+        d = (self.road.centre[:, None] - (s_fix + went[:, None]) + self.L / 2) % self.L - self.L / 2
         self._times(np.exp(-0.5 * (d / max(GRID["fix"], sigma)) ** 2) + 1e-7)
         self._norm()
         self._est()
@@ -300,10 +336,9 @@ class GridLocator:
     def scatter(self, sigma: float, anywhere: float) -> None:
         """The car may have been moved by up to `sigma` (m), or `anywhere`."""
         self.jumps += 1
-        near = np.exp(-0.5 * (self._from(self.mean_s) / max(sigma, 0.1)) ** 2) * self.road.ok
+        near = np.exp(-0.5 * (self._from(self.mean_s) / max(sigma, 0.1)) ** 2) * self.road.ok  # (it drives: any speed up to 3 m/s)
         out = (1 - anywhere) * near / max(near.sum(), 1e-9) + anywhere * self.road.ok / self.road.ok.sum()
-        rows = np.where(self.speeds < 0.45, np.exp(-self.speeds / 0.12), 0.0)
-        self.P = (out[:, None] * (rows / rows.sum())[None, :, None]).astype(F)
+        self.P[:] = (out[:, None] * (self.speeds < 3.0)[None, :, None]).astype(F)
         self._norm()
         self._est()
 

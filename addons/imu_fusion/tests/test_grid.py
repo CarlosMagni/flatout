@@ -9,7 +9,11 @@ import pytest
 from imu_fusion.comeback import Comeback, heard
 from imu_fusion.grid import FAR_M, GridLocator
 
+from .synth import World, run
+from .test_estimator import hub_for
 from .test_locator import Drive, Map, err, params
+
+PACE = [2.0] * 48  # m/s, a driver's speed per bin of the lap
 
 
 def follow(loc, car, seconds):
@@ -40,13 +44,14 @@ def test_a_car_put_back_elsewhere_is_found_again_and_seldom_sure_of_a_wrong_plac
         loc, car = GridLocator(tm, params()), Drive(tm, s=5.0, seed=seed)
         follow(loc, car, 15.0)
         car.s, car.v = (car.s + 6.0) % tm.L, 0.0
-        loc.gap(3.0, True)
+        loc.gap(3.0, True, (0.1, 0.3, 0.9, 0.0, 0.1) if seed % 2 else None)  # what the network says of it, or nothing
+        assert loc.turns_left == 1  # (ekf.Car._conf: not believed yet)
         car.t += 3.0
         assert loc.jumps  # (that lap is not one to learn from)
         seen = follow(loc, car, 14.0)
         wrong += sum(e > 1.0 and sigma < 1.0 for e, _, sigma in seen)
         steps += len(seen)
-        assert seen[-1][0] < 0.4 and seen[-1][1] > 0.9
+        assert seen[-1][0] < 0.4 and seen[-1][1] > 0.9 and loc.turns_left == 0
     assert wrong / steps < 0.05
 
 
@@ -76,17 +81,105 @@ def test_a_car_that_stands_does_not_move_and_a_late_crossing_puts_it_where_it_ha
     assert abs((loc.mean_s - s - 3.0 + tm.L / 2) % tm.L - tm.L / 2) < 0.2
 
 
+def test_a_crossing_heard_long_after_puts_the_car_where_its_odometer_says():
+    tm = Map()
+    for late in (0.3, 1.0, 2.0):
+        loc, car = GridLocator(tm, params(), s=5.0, sigma=0.1), Drive(tm, s=5.0)
+        been = [(t, car.s) for t in [0.0]]
+        for _ in range(1500):
+            t, yaw, ax = car.step()
+            loc.step(t, yaw, ax, ay=car.ay)
+            been.append((t, car.s))
+        t_fix, s_fix = been[-1 - round(late / 0.01)]
+        loc.P = np.roll(loc.P, 60, axis=2)  # it thinks it is 2.4 m further on, and is sure of it
+        loc._est()
+        assert err(loc, car) > 2.0
+        loc.fix(s_fix, t_fix, 0.05)
+        assert err(loc, car) < 0.3, late
+
+
+def test_a_hole_that_passes_two_switches_keeps_every_chance_and_none_below_zero():
+    tm = Map()
+    tm.changers, tm.merges = [(7.0, "both"), (8.5, "both"), (8.6, "to_right")], [(7.2, 1, 0)]
+    for asked in (None, True, False):
+        loc = GridLocator(tm, params(), s=6.0, sigma=0.3, v=3.0)
+        loc.t, loc.asked = 0.0, asked
+        for far in (3.4, 9.0, 0.0):
+            loc.gap(1.02, False, (far, 0.4, 0.95, 3.0, 0.3))
+            assert loc.P.min() >= 0 and loc.P.sum() == pytest.approx(1.0, abs=1e-4)
+
+
+def test_a_crossing_inside_a_hole_is_not_driven_twice_and_a_standing_car_stays():
+    tm = Map()
+    loc = GridLocator(tm, params(), s=tm.L - 1.0, sigma=0.05, v=2.0)
+    loc.t = 10.0
+    loc.fix(0.0, 10.5, 0.05)  # half a second after its last sample
+    assert loc.t == 10.5 and abs((loc.mean_s + 1) % tm.L - 1) < 0.1
+    loc.gap(0.5, False, (1.0, 0.1, 0.99, 2.0, 0.1))
+    assert loc.mean_s == pytest.approx(1.0, abs=0.15) and loc.t == 11.0
+    for k in range(20):
+        loc.step(11.0 + 0.02 * (k + 1), 0.0, 0.0, still=True)
+    at = loc.mean_s
+    for _ in range(4):
+        loc.gap(0.3, True, (0.6, 0.1, 0.99, 1.4, 0.3))
+        loc.step(loc.t + 0.02, 0.0, 0.0, still=True)
+    assert abs(loc.mean_s - at) < 0.05
+
+
+@pytest.mark.parametrize("lane", [0, 1])
+def test_a_bot_that_asked_goes_over_once_and_its_lane_is_known(lane):
+    tm = Map()
+    tm.changers = [(8.0, "both")]
+    loc = GridLocator(tm, params(), s=7.0, sigma=0.05)
+    loc.seen_on(lane, 12.0)
+    loc.asked = True
+    rows = np.exp(-np.abs(loc.speeds - 2.0) / 0.05)  # at 2 m/s, on a straight that says nothing
+    loc.P = (loc.P.sum(1)[:, None] * (rows / rows.sum())[None, :, None]).astype(np.float32)
+    loc.step(0.0, 0.0, 0.0)
+    for k in range(1, 50):
+        loc.step(k * 0.02, 0.0, 0.0)
+    assert 8.6 < loc.mean_s < 9.4 and (loc.p_lane1 if lane == 0 else 1 - loc.p_lane1) == pytest.approx(params().lane_change_asked, abs=0.05)
+
+
 def test_the_network_hears_the_last_third_of_a_second_and_answers_in_metres():
     tm = Map()
     past = [(t / 50, 5.0, -2.0) for t in range(50)] + [(5.0, 1.0, 1.0)]  # the last one after the hole: not heard
-    x = heard(tm, 1.02, False, 1.0, 1.0, 3.0, past, [(0.9, 0.5), (2.0, 9.0)], [(0.0, 5), (0.8, 10), (1.5, 0)])
-    assert len(x) == len(Comeback().mean) == 20 and np.isfinite(x).all()
-    assert x[8:14] == pytest.approx([5 / 15, 10 / 15, 10 / 15, 0.1, -0.4, 1.0])
-    assert heard(tm, 1.02, False, 1.0, 1.0, 3.0, [], [], [(0.0, 5), (0.5, None)])[10] == -0.2  # a human took over
+    x = heard(tm, 1.02, False, 1.0, 1.0, 3.0, past, [(0.9, 0.5), (2.0, 9.0)], [(0.0, 5), (0.8, 10), (1.5, 0)], PACE)
+    assert len(x) == len(Comeback().mean) == 26 and np.isfinite(x).all()
+    assert x[8:14] == pytest.approx([5 / 15, 10 / 15, 10 / 15, 0.1, -0.4, 1.0]) and x[20:24].tolist() == [10 / 15, 0.0, 0.0, 0.0]
+    assert heard(tm, 1.02, False, 1.0, 1.0, 3.0, [], [], [(0.0, 5), (0.5, None)], PACE)[10] == -0.2  # a human took over
     far, spread, near, v, dv = Comeback()(x)
     assert -1.0 < far < 5.0 and 0.03 < spread < 5.0 and 0.0 < near < 1.0 and 0.0 <= v < 5.0 and dv > 0
     # a braid bounce at 3 m/s: it went on; three seconds without power: it stopped there
-    bounce = Comeback()(heard(tm, 0.27, True, 1.0, 9.0, 3.0, past, [], []))
-    crash = Comeback()(heard(tm, 5.0, True, 1.0, 9.0, 3.0, past, [], []))
+    bounce = Comeback()(heard(tm, 0.27, True, 1.0, 9.0, 3.0, past, [], [], PACE))
+    crash = Comeback()(heard(tm, 5.0, True, 1.0, 9.0, 3.0, past, [], [], PACE))
     assert 0.3 < bounce[0] < 1.3 and bounce[1] < 0.4 and bounce[3] > 1.0 and crash[3] < 0.6
     assert math.isfinite(crash[0])
+
+
+def test_a_second_of_silence_at_full_speed_ends_as_fast_as_what_the_bot_ordered():
+    """Taught on real holes alone, whose cars mostly braked, it said 1.5 m/s after any of them: a bot at 3 m/s on a straight
+    believed it and left the next turn four times in ten."""
+    tm, past = Map(), [(t / 50, 0.0, 0.5) for t in range(50)]
+    go = Comeback()(heard(tm, 1.02, False, 1.0, 6.0, 3.0, past, [], [(0.0, 9)], PACE))
+    brake = Comeback()(heard(tm, 1.02, False, 1.0, 6.0, 3.0, past, [], [(0.0, 9), (1.1, 0)], PACE))
+    assert go[3] > 2.3 and 2.2 < go[0] < 3.8 and brake[3] < go[3] - 0.8 and brake[0] < go[0] - 0.4
+
+
+def test_in_a_hole_a_bot_is_told_what_its_own_orders_do():
+    """Told its last speed all along, a bot that braked took the corner for lost and went back on the throttle."""
+    w = World()
+    hub = hub_for(w)
+    run(hub, w, T=6.0)
+    car, t = hub.cars[0], hub.cars[0].imu_t
+    car.x[1] = v = 3.0
+    car.set_throttle(9, t - 1.0)
+    car.set_throttle(0, t + 0.1)
+    for k in range(1, 13):
+        hub.tick(t + 0.05 * k)
+    slow = car.position(t + 0.6)["v"]
+    assert slow < 1.2
+    car.set_throttle(10, t + 0.6)
+    for k in range(13, 19):
+        hub.tick(t + 0.05 * k)
+    assert car.position(t + 0.9)["v"] > slow + 0.8 and v > slow
