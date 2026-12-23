@@ -71,12 +71,15 @@ loop as late as they are live, judged at the moment each position is published:
 
 | share of the driving time | locator (grid) | with the network |
 |---|---|---|
-| a bot would crawl, for want of a place | 5.0 % | **3.6 %** |
+| a bot would crawl, for want of a place | **5.0 %** | 6.3 % |
 | the place told is more than 0.5 m wrong | 6.4 % | **3.7 %** |
-| ... and a bot would drive on it | 4.4 % | **2.0 %** |
-| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.11 %** |
-| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **94 / 2 %** |
-| error of the speed told, on average | 0.23 m/s | **0.19 m/s** |
+| ... and a bot would drive on it | 4.4 % | **1.6 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.05 %** |
+| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **92.1 / 1.7 %** |
+| error of the speed told, on average | 0.23 m/s | **0.18 m/s** |
+
+It was set to doubt a little more than the locator does: in a simulated chain of the same cars at racing speed, crawling cost less than
+the offs it saved.
 
 The trajectories it is judged on were rebuilt from the same sensors. At the CU's line, which owes them nothing, the two are as good
 as each other so far (125 crossings: 4 more than 0.5 m wrong for both). On fast laps it had never heard either (humans, under 10 s, with the
