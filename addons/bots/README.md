@@ -45,7 +45,7 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   a crawl on one stalled there: `brain.pilot_why` = `pilot.why.stalled_switch` (push it), no crash is learnt.
 - **A narrowing is not a corner.** Its slots move sideways on a straight road; a real car feels half of that bend
   (`SHIFT_SHARE`, an armed changer too). Taken for corners, the three bends of a narrowing in the longest straight held
-  the bots at throttle 8 and 2.5 m/s where the cars go through at 3 to 5.
+  the bots at throttle 8 and 2.5 m/s. Real cars were off 3 times in 94 passes at over 3 m/s, 12 times in 727 slower ones.
 - **The shorter lane is the inside of the corners, not the faster lane.** A lane is worth a change when its path is
   7 % shorter (`SHORTER_PCT`), until the clock has timed the stretch on both.
 - **An "off" is often a power cut, not a crash.** A corner's limit never goes under the speed the car's other

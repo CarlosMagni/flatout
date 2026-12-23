@@ -115,8 +115,8 @@ OVER_PEN = 20.0
 # `breakaway`: the throttle a standing car needs to start (learnt by the kick, see _breakaway_kick).
 # a "corner" where the road turns by less than this (rad) is a slot moving sideways on a straight (a narrowing, like an
 # armed changer): it bends one way then the other within 40 cm and a real car feels this share of it. As corners, the three
-# such places of a home track's long straight held the bots at throttle 8 and 2.5 m/s; the cars went through them at 3 to
-# 5 m/s 276 times and were off 5 times, as on any straight (2026-12-21 and 22). The real corners there turn by 58 degrees or more
+# such places of a home track's long straight held the bots at throttle 8 and 2.5 m/s. Real cars (2026-12-21 and 22) were off
+# 3 times in 94 passes of that narrowing at over 3 m/s, 12 times in 727 slower ones. The real corners there turn by 58 degrees or more
 SHIFT_RAD, SHIFT_SHARE = 0.35, 0.5
 REAL_CAR = {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35}
 
