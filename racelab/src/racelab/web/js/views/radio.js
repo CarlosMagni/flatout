@@ -43,7 +43,8 @@ export function deviceName(d) {
   if (isCu(d)) return t("radio.cu");
   if (d.role === "imu-node" && d.slot == null) return t("radio.new");
   if (d.slot == null) return t("radio.device", { n: d.node });
-  const name = driverOf(d.slot)?.name;
+  const { car, name } = driverOf(d.slot) || {};
+  if (car) return name ? `${car} · ${name}` : car;
   return name ? t("radio.car_driver", { n: d.node, name }) : t("radio.car", { n: d.node });
 }
 
@@ -150,7 +151,7 @@ class DeviceRow {
     setText(this.name, deviceName(d));
     const car = d.slot != null ? driverOf(d.slot) : null;
     const color = isCu(d) ? "#ecebe6" : d.slot == null ? "#e5383b" : car?.color || "#8a8d95";
-    setText(this.avatar, isCu(d) ? "CU" : d.slot == null ? "?" : String(d.node));
+    setText(this.avatar, isCu(d) ? "CU" : d.slot == null ? "?" : String(d.slot + 1)); // its driver's number (the node's own: below)
     this.avatar.style.background = color;
     this.avatar.style.color = inkOn(color);
 

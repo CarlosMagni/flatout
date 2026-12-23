@@ -65,6 +65,7 @@ class GarageStore:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._rows: list[dict[str, Any]] | None = None  # the list, kept until a car changes (it is in meta)
+        self._nodes: dict[int, str] = {}  # radio node -> the car it is glued in, kept with the list
 
     def _path(self, name: str) -> Path:
         return self.folder / f"{hashlib.sha1(name.strip().casefold().encode()).hexdigest()[:16]}.json"
@@ -82,7 +83,7 @@ class GarageStore:
     def list(self) -> list[dict[str, Any]]:
         """Every car without its photo (`has_photo` says whether it has one), by name."""
         if self._rows is None:
-            rows = []
+            rows, self._nodes = [], {}
             for path in sorted(self.folder.glob("*.json")) if self.folder.is_dir() else []:
                 try:
                     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -92,10 +93,18 @@ class GarageStore:
                                  # heads (+ the writer's connection, which the app turns into "running")
                                  "sections": {k: {**section_head(v), "client": v.get("client")}
                                               for k, v in (doc.get("sections") or {}).items()}})
+                    sheet = ((doc.get("sections") or {}).get("calibration") or {}).get("data") or {}
+                    self._nodes[int(sheet["sensor"]["node"])] = str(doc["name"])
                 except (OSError, ValueError, KeyError, TypeError):
-                    continue  # not a car file
+                    continue  # not a car file, or a car without a node
             self._rows = sorted(rows, key=lambda r: r["name"].casefold())
         return [{**r, "sections": {k: dict(v) for k, v in r["sections"].items()}} for r in self._rows]
+
+    def nodes(self) -> dict[int, str]:
+        """radio node -> the car it is glued in, as the calibration sheets say (the imu add-on writes them)."""
+        if self._rows is None:
+            self.list()
+        return self._nodes
 
     def save(self, args: dict[str, Any]) -> dict[str, Any]:
         name = _text(args.get("name"), "name", NAME_MAX)

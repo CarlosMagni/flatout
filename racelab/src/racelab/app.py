@@ -1628,7 +1628,11 @@ class RaceLabApp:
                     logger.exception("radio lines")
 
     def _radio_state(self) -> dict[str, Any]:
-        return {**self.radio.state(), "build": self.radio_build}
+        state, glued = self.radio.state(), self.garage.nodes()
+        slots = {(d.car or "").casefold(): d.slot for d in reversed(self.cfg.drivers)}
+        for d in state["devices"]:  # the car it is glued in, if a sheet says so and someone drives it; else car n (radio/)
+            d["slot"] = slots.get(glued.get(d["node"], "").casefold() or None, d["slot"])
+        return {**state, "build": self.radio_build}
 
     def _op_radio_devices(self, args, client):
         """The radio hub and every node it hears, the updates under way, the images (radio/)."""
