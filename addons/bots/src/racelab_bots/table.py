@@ -21,6 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from racelab.bots.profiles import pos_sigma
+
 from .net import FreeRoad
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,7 @@ CORNER_K = 1.0  # 1/m: the road bends by more than this in a corner (less: a nar
 # from a careful driver (risk 0) to a bold one (risk 1): what an off costs (s), how unsure its speed (m/s) and place (m) are, and
 # how much harder than measured it takes the forces
 CAREFUL, BOLD = (12.0, 0.18, 0.15, 1.15), (4.0, 0.15, 0.10, 1.0)
+UNSURE = 0.5  # sigmas of the told place that it reads ahead: after a hole of the sensor it is lost, and must not floor it
 SPEED_GAIN, PLACE_GAIN, LOST_M = 0.07, 0.12, 1.5  # share of the gap to what it is told that its own reckoning takes back each step; a bigger jump is believed
 WEAKEST, STEP = 0.7, 0.04  # a corner is never believed to hold less than this share of the usual speed; a learnt share that moved by less keeps the table
 LATE_V = 0.03  # s: the speed told is that of so long before the time it carries, the place is not (2026-12-22, messages against rebuilt trajectories)
@@ -100,6 +103,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
 
 @dataclass
 class TableProfile(FreeRoad):
+    rate_step = 6  # it squeezes the trigger: full throttle at once spins the wheels out of a corner (seen on the track, 2026-12-23)
     kind = "table"
 
     def __post_init__(self) -> None:
@@ -165,6 +169,7 @@ class TableProfile(FreeRoad):
         pos, length, m = self._ctx.pos, geo["length"], self._sheet
         v = max(0.0, float(pos["v"]))
         told, s = now - pos.get("age_ms", 0) / 1000 - LATE_V, pos["s"] * length - v * LATE_V
+        s_told = s
         lanes = (int(pos.get("lane") == 1),) if pos.get("lane_known") is not False else (0, 1)
         if self._own is not None and 0 < told - self._own[0] < 1.5:
             s1, v1 = self._go(geo, lanes[0], self._own[1], self._own[2], self._own[0], told)
@@ -174,10 +179,13 @@ class TableProfile(FreeRoad):
                 s, v = s1 + share[1] * off, max(0.0, v1 + share[0] * (v - v1))
         if self._own is None or told > self._own[0]:
             self._own = (told, s, v)
+        # what it doubts, or was just told, of being further than it reckons: it is ready for the road from here to there
+        reach = max(UNSURE * pos_sigma(pos.get("conf")), (s_told - s + length / 2) % length - length / 2, 0.0)
         s, v = self._go(geo, lanes[0], s, v, told, now + m["latency_s"] + ORDER_S)
         j, i = int(((s / length + geo["finish"]) % 1.0) * geo["n"]) % geo["n"], min(SPEEDS - 1, round(v / DV))
-        u = min(int(self._gas[lane, j, i]) for lane in lanes)
-        return float(min(max(u, m.get("breakaway", m["min_move"])) if v < 0.1 else u, math.floor(self.cap * self.level)))
+        w = [(j + d) % geo["n"] for d in range(int(reach / geo["ds"] + 0.5) + 1)]
+        u = min(int(self._gas[lane, w, i].min()) for lane in lanes)
+        return float(min(max(u, (m.get("breakaway") or m["min_move"])) if v < 0.1 else u, math.floor(self.cap * self.level)))
 
 
 from .brain import Pilot  # noqa: E402  (as in mpc.py)

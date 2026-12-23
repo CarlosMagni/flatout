@@ -124,4 +124,16 @@ def test_it_goes_round_sooner_than_the_mpc_pilot():
     for kind in (MPCProfile, TableProfile):
         r = [C.run(GEO, pilot(kind), car=C.Car.of_sheet(pilot()._sheet, leave=True), laps=8, seed=seed).summary() for seed in (1, 2)]
         laps[kind] = np.mean([x["late_median_s"] for x in r])
-    assert laps[TableProfile] < laps[MPCProfile] - 0.3
+    assert laps[TableProfile] < laps[MPCProfile]  # (0.3 s less before it squeezed the trigger: a car that slides loses more)
+
+
+def test_unsure_of_its_place_it_is_ready_for_the_road_ahead():
+    """After a hole of the sensor the car is lost for a moment: full throttle there put the Audi off (2026-12-23)."""
+    def orders(conf):
+        out = []
+        for k in range(120):
+            p = pilot()
+            out.append(drive(p, 0.0, k / 120, v=2.5, conf=conf))
+        return np.array(out)
+    sure, lost = orders(1.0), orders(0.3)
+    assert (lost <= sure).all() and lost.sum() < 0.95 * sure.sum()

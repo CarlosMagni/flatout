@@ -58,7 +58,7 @@ class FreeRoad(MPCProfile):
     def __post_init__(self) -> None:
         super().__post_init__()
         self._ctx = None
-        self._bag, self._lap = [], None
+        self._bag, self._lap, self._lead_t = [], None, -math.inf
 
     def output(self, ctx: Any) -> int:
         self._ctx = ctx
@@ -72,8 +72,11 @@ class FreeRoad(MPCProfile):
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
               slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
         mine = self.arm != "mpc" and self._taught(geo)
-        self.rate_step = (type(self) if mine else MPCProfile).rate_step
-        if not mine or lead is not None or slow:
+        if lead is not None:
+            self._lead_t = now
+        follow = bool(slow) or now - self._lead_t < 1.0  # a car ahead that is not seen for a moment is still there
+        self.rate_step = (type(self) if mine and not follow else MPCProfile).rate_step
+        if not mine or follow:
             self._left()
             return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
         self._mu = self._keep = None
