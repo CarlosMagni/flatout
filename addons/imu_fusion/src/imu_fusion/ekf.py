@@ -13,6 +13,7 @@ from collections import deque
 import numpy as np
 
 from .comeback import Comeback, drove, heard
+from .ear import Ear
 from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
@@ -27,6 +28,7 @@ HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
 SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
 HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
+APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
 
 
 class Car:
@@ -67,6 +69,11 @@ class Car:
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
         self.rhythm, self._jumps = False, 0
         self.loc: Locator | GridLocator | None = None  # a car with an IMU: the filter that says where it is
+        # ... and the network that hears its samples, on a track and a car it was taught (Hub._tune): what it says is what is
+        # published of the place, the lane, the speed and the confidence; the locator keeps all the rest
+        self.ear: Ear | None = None
+        self._apart = 0.0  # m from the locator's place to the ear's, when the car was last heard
+        self._apart_t: float | None = None  # since when they are over APART_M apart
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
@@ -129,12 +136,16 @@ class Car:
     def set_lane_request(self, pending: bool, t: float) -> None:
         if pending:
             self.armed_t = t
+        if self.ear is not None:
+            self.ear.ask(t, pending)
 
     # ------------------------------------------------------------------ time
     def set_throttle(self, thr: int | None, t: float = -math.inf) -> None:
         if thr != self.throttle:
             self._orders.append((t, thr))
         self.throttle = thr
+        if self.ear is not None:
+            self.ear.order(t, thr)
 
     def advance(self, t: float) -> None:
         """Predict to time t, then the speed model's measurement of v."""
@@ -587,7 +598,31 @@ class Car:
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
+        if self.ear is not None and self.ear.t is not None and self.loc is not None:
+            self._by_ear(out, s, now)
         return out
+
+    def _by_ear(self, out: dict, s_loc: float, now: float) -> None:
+        """What the ear says, put in `out` in place of what the locator does (`s_loc`: its place, m)."""
+        e = self.ear
+        if out["off"]:  # where the locator stopped it, from where the ear had it
+            out["s"] = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5)
+            return
+        ahead, lane = min(max(now - e.t, 0.0), 0.2), e.lane
+        standing = self.shake < self.p.still_vib_ms2 and self.imu_active(now)
+        v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
+        s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
+        self._apart, conf = self.tm.wrap(s - s_loc), min(e.conf, self._silent_trust(now))
+        if abs(self._apart) < APART_M:
+            self._apart_t = None
+        elif self._apart_t is None:
+            self._apart_t = now
+        elif now - self._apart_t > APART_S:
+            conf = min(conf, PUT_BACK_CONF)
+        out.update(s=round(s / self.tm.L, 5), v=round(v, 3), conf=round(conf, 3))
+        out.pop("lane", None)
+        if lane is not None:
+            out["lane"] = lane
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731
@@ -601,6 +636,8 @@ class Car:
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
                        "imu": self.imu_active(now), "imu_age_s": age(self.imu_t), "located": self.located, "blind": self.blind,
+                       "ear": None if self.ear is None or self.ear.t is None else {
+                           "s": round(self.ear.s, 2), "v": round(self.ear.v, 2), "near": round(self.ear.near, 3), "lane": self.ear.lane},
                        "rhythm": self.rhythm, "still": self.shake < self.p.still_vib_ms2, "camera_age_s": age(self.seen.get("camera")),
                        "sources": {k: age(v) for k, v in self.seen.items()}},
         }

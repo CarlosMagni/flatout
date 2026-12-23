@@ -380,6 +380,8 @@ class ImuSource(_Base):
         if (car := hub.car(slot)) is not None:
             car.level_known = node.level_known
             car.motor_sheet = (node.sheet or {}).get("motor")
+            if car.ear is not None:
+                car.ear.sample(raw.rx, a, g, node.rebooted)
         f, dt = node.filters(p), node.dt
         if node.gap > 0.1:
             emit(Measurement(slot, t, "restart", node.gap, float(node.rebooted), n, raw.rx))

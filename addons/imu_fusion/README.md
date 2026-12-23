@@ -59,6 +59,29 @@ At the CU's line, which owes nothing to either model, just before the car is tol
 In a hole of the sensor (33 real ones of a second or so, bots): the speed told is 0.5 m/s wrong at its end instead of 2.3, the place
 0.7 m instead of 1.6.
 
+### A network taught on your track (`ear.py`, `ear` = 0 to do without)
+
+On a track and with cars it was taught, a recurrent network that hears the raw samples says where a car is, how fast, on which
+lane, and how sure that is; the locator runs next to it and keeps all the rest (off, put back, standing). Its weights are not in
+this repository, they know one track: a file in `<RaceLab data>/addons/imu_fusion/*.npz`, found by the track's print when the map
+is loaded (SPEC.md). Without one, nothing changes.
+
+The add-on itself, fed again with an evening the network had never heard (4 cars, 29 minutes driven by bots, 2026-12-22), lines and
+loop as late as they are live, judged at the moment each position is published:
+
+| share of the driving time | locator (grid) | with the network |
+|---|---|---|
+| a bot would crawl, for want of a place | 5.0 % | **3.4 %** |
+| the place told is more than 0.5 m wrong | 6.4 % | **2.7 %** |
+| ... and a bot would drive on it | 4.4 % | **1.5 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.12 %** |
+| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **90.4 / 1.2 %** |
+| error of the speed told, on average | 0.23 m/s | **0.18 m/s** |
+
+The trajectories it is judged on were rebuilt from the same sensors. At the CU's line, which owes them nothing, the two are as good
+as each other so far (229 crossings: 11 of the grid's more than 0.5 m wrong, 7 of the network's). It was taught at the pace of these
+sessions: 1 % of the evening's driving was over 3.5 m/s.
+
 ## Install and run
 
 ```bash
