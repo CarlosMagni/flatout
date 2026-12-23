@@ -248,8 +248,17 @@ Design, figures and deployment order: `docs/superpowers/specs/2026-12-20-radio-t
   node heard. A RaceLab from before ignores them.
 - Since 2026-12-23, per packet of a car and from both hubs: `R,<node>,<seq>,<rssi>`, how strongly it was heard (dBm), after
   its `I,` line; and `N,<node>,<seq>,<t_us>` in place of the `I,` line for a car that runs but whose sensor does not answer
-  (`imu_link.h`, "no measure"). A RaceLab from before ignores both; a hub from before counts such a number as lost. RaceLab
-  keeps them in the session's `radio.txt`, `R,` with the hub it is from (0 the hub, 1 the listener): `R,<hub>,<node>,<seq>,<rssi>`.
+  (`imu_link.h`, "no measure"); and once a second per car `V,<node>,<t_us>,<temperature>,<failed>`, its chip in degrees C and how
+  many reads of its sensor have failed since it booted. A RaceLab from before ignores them; a hub from before counts a "no
+  measure" number as lost and drops the vitals; a car from before sends neither. RaceLab keeps them all in the session's
+  `radio.txt`, `R,` and `V,` with the hub they are from (0 the hub, 1 the listener): `R,<hub>,<node>,<seq>,<rssi>`.
+  `addons/imu_fusion/tools/replay_eval.py`, `signals()`, reads them back.
+- The channel (CSI) of the cars' packets, off unless the host sends `P,1` to a hub or a listener (`P,0`, or a restart: off again):
+  `P,<node>,<seq>,<rssi>,<rate>,<hex>`, 64 sub-carriers of two signed bytes each (imaginary, real; the first two are zeros when the
+  radio says they are not valid), 10 times a second and per car at most. RaceLab asks for it with `record_channel` ("listener" or
+  "both", nothing by default) and keeps it with the rest. It is measured on the training symbols of OFDM packets, 6 Mbit/s and
+  more: the cars send at 1 Mbit/s, which has none, so nothing is expected from them as they are. Not tried yet; the test, five
+  minutes with a spare board and no car: `addons/imu_fusion/firmware/bench_rates.py`.
 
 ```bash
 make -C firmware/esp32 test                                    # the plain-C parts, and the cars' software I2C

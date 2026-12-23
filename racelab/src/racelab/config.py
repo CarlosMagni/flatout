@@ -197,6 +197,9 @@ class Config:
     debug_log: bool = False  # full debug log (debuglog.py), switched in Settings
     # keep each session's radio lines, events and state next to its file (race/trace.py), ~40 MB an hour
     record_telemetry: bool = True
+    # which radio hubs also measure the channel (CSI) of the cars' packets for these recordings: "" none, "listener", "both".
+    # Only cars that send at 6 Mbit/s or more give one (firmware/esp32/README.md)
+    record_channel: str = ""
     record_references: bool = True  # learn reference laps from the people driving (bots/reference.py)
     # per layout (key: name, case aside): {"min_lap_ms", "mode": "time" | "lap"}, a lap faster than
     # that is a wrong one (car put back past the line, sensor fired twice)
@@ -305,6 +308,10 @@ def _merge(cfg: Config, data: dict[str, Any]) -> None:
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid record_telemetry: {value!r}")
             cfg.record_telemetry = value
+        elif key == "record_channel":
+            if value not in ("", "listener", "both"):
+                raise ConfigError(f"invalid record_channel: {value!r}")
+            cfg.record_channel = value
         elif key == "record_references":
             if not isinstance(value, bool):
                 raise ConfigError(f"invalid record_references: {value!r}")
@@ -423,6 +430,8 @@ def save_overrides(cfg: Config) -> Path:
         "bot_source": cfg.connection.bot_source,
         "record_references": cfg.record_references,
         "record_telemetry": cfg.record_telemetry,
+        # only when it is set: a RaceLab from before that finds a key it does not know ignores the whole file
+        **({"record_channel": cfg.record_channel} if cfg.record_channel else {}),
         "layout_rules": cfg.layout_rules,
         "plugins_on": cfg.plugins_on,
     }

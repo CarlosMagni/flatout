@@ -172,6 +172,7 @@ class Radio:
         self.notify = notify  # called from the radio threads
         self.on_lines: Callable[[], None] = lambda: None  # the first IMU line of a batch: the app schedules a flush
         self.forward = False  # someone subscribed to the IMU lines
+        self.measure: set[int] = set()  # the hubs (0 the hub, 1 the listener) asked for the cars' channel (`P,` lines)
         self.ser: Any = None
         self.port: str | None = None
         self.channel: int | None = None  # from the hub's start banner, if it was read
@@ -393,8 +394,8 @@ class Radio:
                 self.quality[hub, node] = {"packets_s": packets, "recovered_s": recovered, "lost_s": lost,
                                            "rssi": rssi or None, "at": now}
             return
-        if text.startswith("R,"):  # how strongly this hub heard one packet: for the recordings, with the hub it is from
-            self._forward(now, f"R,{hub},{text[2:]}")
+        if text.startswith(("R,", "V,", "P,")):  # for the recordings, with the hub it is from: how strongly it heard a
+            self._forward(now, f"{text[0]},{hub},{text[2:]}")  # packet, a car's vitals, the channel of a packet
             return
         if text.startswith(("I,", "N,")):  # a sample, or a number that has none: the car runs, its sensor does not answer
             f = text.split(",", 4)
@@ -487,6 +488,8 @@ class Radio:
                     if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
                         self.channel = int(m.group(1))
                     if health.match(text):
+                        if (health is _L) in self.measure:
+                            ser.write(b"P,1\n")
                         return ser, True
                 buf = buf[-200:]
         except Exception:

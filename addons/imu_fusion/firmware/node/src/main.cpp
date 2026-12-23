@@ -58,7 +58,11 @@ static uint32_t tr[6];
 
 // What kind of firmware this is: an update image must carry the same marker (espnow_ota), so a CU node image
 // never lands on a car. `used`: kept in the image even though nothing reads it.
+#ifdef BENCH_RATES
+extern "C" __attribute__((used)) const char RL_ROLE[] = "RLROLE=bench;";
+#else
 extern "C" __attribute__((used)) const char RL_ROLE[] = "RLROLE=imu-node;";
+#endif
 
 // The car's id lives in NVS, so one image fits every car: NODE_ID (config.h) is only the first value, stored at
 // the first boot; the hub can change it (espnow_ota SETID).
@@ -236,6 +240,7 @@ static void transportInit() {
 }
 
 static uint32_t sent_at;  // micros() of the last packet of the cars' stream
+static uint16_t bad_reads;  // reads of the sensor without an answer, or with one not to be believed, since the boot
 
 #if TRANSPORT & TR_ESPNOW
 static iml_tx_t history;  // the last samples sent, which the next packets carry again
@@ -265,6 +270,38 @@ static void noMeasure() {
   radioSend(pkt, iml_blank(&history, pkt, node_id, seq++, t_base + t));
 #endif
 }
+
+// Once a second: how warm the chip is (does a car lose its packets as it warms up?) and how many reads have failed.
+static void sayVitals() {
+#if TRANSPORT & TR_ESPNOW
+  static uint32_t at = (uint32_t)-1000;  // the first one at once
+  if (millis() - at < 1000) return;
+  at = millis();
+  const float c = temperatureRead();  // the driver shares the chip's thermometer with the radio, which also uses it
+  uint8_t pkt[IML_VITALS];
+  radioSend(pkt, iml_vitals(pkt, node_id, t_base + micros(), c > -100 && c < 200 ? (int16_t)(c * 10) : IML_NO_TEMP, bad_reads));
+#endif
+}
+
+#ifdef BENCH_RATES  // bench build for the spare board (no sensor), never a car: a car's packets, 5 s at the cars' rate, 1 Mbit/s,
+// as node 7, then 5 s at 6 Mbit/s (OFDM) as node 8, and so on: same place, same power (firmware/bench_rates.py reads the hub)
+static void benchRates() {
+  static uint32_t next;
+  static uint16_t n[2];
+  static iml_tx_t sent[2];
+  static int rate = -1;
+  if ((int32_t)(micros() - next) < 0) return;
+  next = micros() + 10000;
+  const int r = millis() / 5000 % 2;
+  if (r != rate) esp_wifi_config_espnow_rate(WIFI_IF_STA, r ? WIFI_PHY_RATE_6M : WIFI_PHY_RATE_1M_L);
+  rate = r;
+  iml_sample_t s = {};
+  s.t_us = t_base + micros();
+  s.v[2] = 8192;
+  uint8_t pkt[IML_MAX];
+  radioSend(pkt, iml_pack(&sent[r], pkt, (uint8_t)(7 + r), n[r]++, &s, IMU_REDUNDANCY));
+}
+#endif
 
 // redundant: with the samples before it (the cars' stream; not the bench packets of BOOT_TRACE)
 static void transportSend(const Packet &p, bool redundant = true) {
@@ -305,6 +342,7 @@ void setup() {
   transportInit();
   TRACE(3);
   t_base = esp_random();
+  sayVitals();  // here, before the hub can confirm a new image: one that crashed on it would go back to the one before
   Serial.printf("#racelab-imu node %d ready%s\n", node_id, mpu_ok ? "" : ", no sensor yet");
 }
 
@@ -313,6 +351,11 @@ void loop() {
   guardedOtaLoop();
 #elif TRANSPORT & TR_ESPNOW
   otaLoop();
+#endif
+  sayVitals();
+#ifdef BENCH_RATES
+  benchRates();
+  return;
 #endif
   if (!mpu_ok) {  // no sensor took its settings (still powering up?): try again 20 times a second, keep the radio
     noMeasure();
@@ -349,7 +392,7 @@ void loop() {
     fails = 0;
     tries = 0;
     TRACE(4);
-  } else if (++fails == 10) {
+  } else if (bad_reads++, ++fails == 10) {
     // The sensor stopped answering, or says nothing that can be believed: a knock on a wire, a dip of its supply. Each
     // failed read has freed the bus and lasted under 1 ms, so these 10 are the 20 ms they are meant to be (with the
     // chip's own I2C one read could block for 1 s and count as one: this was never reached). Writing the settings again

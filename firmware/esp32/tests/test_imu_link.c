@@ -71,6 +71,19 @@ int main(void)
     n = iml_pack(&tx3, p, 3, 24, &s, 2); /* (23 was sent and lost on the radio) */
     assert(n == 20 && !iml_unblank(rx3, p, n, out, &lost));
     assert(iml_unpack(rx3, p, n, out, &lost) == 1 && lost == 1 && out[0].seq == 24);
+    /* the vitals: nobody takes them for a sample, and they change no count */
+    iml_rx_t before = rx3[3];
+    n = iml_vitals(p, 3, 0x01020304, -57, 65535);
+    assert(n == 12 && iml_unpack(rx3, p, n, out, &lost) == -1 && !iml_unblank(rx3, p, n, out, &lost));
+    assert(iml_unvitals(p, n, out) && out[0].node == 3 && out[0].s.t_us == 0x01020304 && out[0].s.v[0] == -57);
+    assert((uint16_t)out[0].s.v[1] == 65535 && !memcmp(&before, &rx3[3], sizeof before));
+    n = iml_blank(&tx3, p, 3, 25, 0);
+    assert(!iml_unvitals(p, n, out) && !iml_unvitals(p, 12, out));
+    s = sample(1);
+    for (int k = 0; k <= 3; k++) { /* an IMU packet, whatever it carries, is neither */
+        n = iml_pack(&tx3, p, 3, (uint16_t)(30 + k), &s, k);
+        assert(!iml_unvitals(p, n, out) && !iml_unblank(rx3, p, n, out, &lost));
+    }
     puts("ok: imu_link");
     return 0;
 }

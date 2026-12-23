@@ -290,10 +290,13 @@ def test_the_listeners_lines_are_merged_with_the_hubs(tmp_path):
         hub.push("R,1,7,-70")
         listener.push("N,1,7,71000")
         listener.push("N,1,8,81000")
-        assert wait_for(lambda: len([1 for _, line in r.lines if line[0] in "RN"]) == 4)
+        listener.push("V,1,90000,41.5,12")  # its vitals, and the channel of a packet
+        listener.push("P,1,8,-61,11," + "0a" * 128)
+        assert wait_for(lambda: len([1 for _, line in r.lines if line[0] in "RNVP"]) == 6)
         time.sleep(0.1)
-        got = [line for _, line in r.take_lines() if line[0] in "RN"]
-        assert sorted(got) == ["N,1,7,71000", "N,1,8,81000", "R,0,1,7,-70", "R,1,1,6,-61"]
+        got = [line for _, line in r.take_lines() if line[0] in "RNVP"]
+        assert sorted(got) == ["N,1,7,71000", "N,1,8,81000", "P,1,1,8,-61,11," + "0a" * 128, "R,0,1,7,-70",
+                               "R,1,1,6,-61", "V,1,1,90000,41.5,12"]
         assert r.streams[1].lost == 0 and r.streams[1].seq == 8
 
         # the CU's packets: numbered by their S line, each taken once, never one older than the last taken

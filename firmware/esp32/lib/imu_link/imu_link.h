@@ -9,7 +9,11 @@
  *
  * "No measure" packet: the node runs and its sensor does not answer. Its first 8 bytes only, with 15 for k: the same
  * numbering, the same clock, no values. The hub still hears that the car is there, and how strongly (iml_unblank). To
- * a hub from before it is not an IMU packet at all: that number is a sample lost, never a car that stands still. */
+ * a hub from before it is not an IMU packet at all: that number is a sample lost, never a car that stands still.
+ *
+ * "Vitals" packet, once a second: 14 for k, no number of its own (0), then how warm the node's chip is (i16, 0.1 degree C,
+ * IML_NO_TEMP: not known) and how many reads of its sensor have failed since it booted (u16, wraps). A hub from before
+ * ignores it. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +26,9 @@
 #define IML_MAX (IML_BASE + IML_MAX_K * IML_EXTRA)
 #define IML_BLANK 8
 #define IML_BLANK_K 15
+#define IML_VITALS 12
+#define IML_VITALS_K 14
+#define IML_NO_TEMP INT16_MIN
 
 typedef struct { uint32_t t_us; int16_t v[6]; } iml_sample_t;     /* accel x y z, gyro x y z */
 typedef struct { iml_sample_t h[IML_MAX_K]; uint8_t n; } iml_tx_t; /* a node: its last samples, newest first */
@@ -78,6 +85,17 @@ static inline int iml_blank(iml_tx_t *tx, uint8_t *out, uint8_t node, uint16_t s
     return IML_BLANK;
 }
 
+/* The "vitals" packet into out; returns its length. */
+static inline int iml_vitals(uint8_t *out, uint8_t node, uint32_t t_us, int16_t tenths, uint16_t failed)
+{
+    iml_head(out, node, IML_VITALS_K, 0, t_us);
+    out[8] = (uint8_t)tenths;
+    out[9] = (uint8_t)((uint16_t)tenths >> 8);
+    out[10] = (uint8_t)failed;
+    out[11] = (uint8_t)(failed >> 8);
+    return IML_VITALS;
+}
+
 static inline void iml_read(const uint8_t *p, int16_t *v)
 {
     for (int i = 0; i < 6; i++)
@@ -124,16 +142,34 @@ static inline int iml_unpack(iml_rx_t *rx, const uint8_t *p, int len, iml_out_t 
     return take + 1;
 }
 
+/* The node and the time of a packet without samples, of this kind and length, into *out. */
+static inline bool iml_bare(const uint8_t *p, int len, int k, int want, iml_out_t *out)
+{
+    if (len != want || p[0] != IML_MAGIC || p[1] >> 4 != k || (p[1] & 15) < 1 || (p[1] & 15) > 8)
+        return false;
+    out->node = p[1] & 15;
+    out->seq = (uint16_t)(p[2] | p[3] << 8);
+    out->s.t_us = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    return true;
+}
+
+/* Is it a "vitals" packet? Its node and time into *out, and in its first two values the temperature and the failed reads. */
+static inline bool iml_unvitals(const uint8_t *p, int len, iml_out_t *out)
+{
+    if (!iml_bare(p, len, IML_VITALS_K, IML_VITALS, out))
+        return false;
+    out->s.v[0] = (int16_t)(p[8] | p[9] << 8);
+    out->s.v[1] = (int16_t)(p[10] | p[11] << 8);
+    return true;
+}
+
 /* Is it a "no measure" packet (not a repeat of one)? Its node, number and time into *out (no values); *lost and rx as in
  * iml_unpack, to be called first: it answers -1 to these. */
 static inline bool iml_unblank(iml_rx_t *rx, const uint8_t *p, int len, iml_out_t *out, int *lost)
 {
     *lost = 0;
-    if (len != IML_BLANK || p[0] != IML_MAGIC || p[1] >> 4 != IML_BLANK_K || (p[1] & 15) < 1 || (p[1] & 15) > 8)
+    if (!iml_bare(p, len, IML_BLANK_K, IML_BLANK, out))
         return false;
-    out->node = p[1] & 15;
-    out->seq = (uint16_t)(p[2] | p[3] << 8);
-    out->s.t_us = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
     iml_rx_t *r = &rx[out->node];
     uint16_t d = (uint16_t)(out->seq - r->seq);
     if (r->any && d == 0)

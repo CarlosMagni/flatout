@@ -3,8 +3,9 @@
 For session `<id>`, in the sessions folder, gzipped like `<id>-radio.txt.gz`:
 
 - `<id>-radio.txt`: `<host wall time> [<rx monotonic time>, '<hub line>']`, every line the radio hubs forwarded
-  (IMU `I,` samples ~100 Hz a car, `N,` numbers without a sample, H/Q/L health), and `R,<hub 0 or 1>,<node>,<seq>,<dBm>`,
-  how strongly each hub heard each packet;
+  (IMU `I,` samples ~100 Hz a car, `N,` numbers without a sample, H/Q/L health), and, with the hub it is from
+  (0 the hub, 1 the listener) after the letter, how strongly each packet was heard (`R,`), each car's vitals once a second
+  (`V,`) and the channel of its packets if record_channel asks for it (`P,`): the hub's lines of firmware/esp32/README.md;
 - `<id>-events.jsonl`: `{"wall", "mono", "t", "name", "data"}`, every RaceLab event (crossing, lap, cu_lane, pit,
   session, bot, estop, link, bot_tx ...);
 - `<id>-state.jsonl`: `{"wall", "mono", "cars", "session", "driven_by", "positions", "bots", "link", "estop",

@@ -236,6 +236,7 @@ class RaceLabApp:
         self.fw_build: dict[str, Any] = {"state": "idle", "log": ""}
         # the ESP32 radio network (radio/): the hub on USB, the cars' IMU nodes, later the CU's own
         self.radio = Radio(cfg.data_path / "radio", exclude=self._ports_in_use, notify=self._from_radio)
+        self.radio.measure = {"listener": {1}, "both": {0, 1}}.get(cfg.record_channel, set())
         self.radio_build: dict[str, Any] = {"state": "idle", "log": ""}
         self._radio_listeners: set[Broadcast] = set()  # the IMU lines' subscribers (subscribe {radio: true})
         if self.sim is not None:
