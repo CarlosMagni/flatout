@@ -251,6 +251,8 @@ class GridLocator:
 
     def gap(self, dt: float, rebooted: bool, guess: tuple[float, float, float, float, float] | None = None) -> None:
         """The samples are back after `dt` s without any (see Locator.gap). `guess`: what comeback.Comeback says of it."""
+        if dt <= 0:  # nothing is left of the hole: the line was crossed as it ended, and the grid is there already
+            return
         g, p = GRID, self.p
         self._heard.clear()
         off = rebooted and dt >= p.off_silence_s  # no power that long: it stopped, or left the slot and was put back

@@ -127,6 +127,16 @@ def test_a_crossing_inside_a_hole_is_not_driven_twice_and_a_standing_car_stays()
     assert abs(loc.mean_s - at) < 0.05
 
 
+def test_a_hole_that_ends_as_the_line_is_crossed_leaves_the_car_on_the_line():
+    tm = Map()
+    loc = GridLocator(tm, params(), s=tm.L - 1.0, sigma=0.05, v=2.0)
+    loc.t = 10.0
+    loc.fix(0.0, 10.5, 0.05)
+    at, chances = loc.mean_s, loc.P.copy()
+    loc.gap(0.0, False)  # nothing is left of the hole
+    assert loc.mean_s == at and (loc.P == chances).all()
+
+
 @pytest.mark.parametrize("lane", [0, 1])
 def test_a_bot_that_asked_goes_over_once_and_its_lane_is_known(lane):
     tm = Map()
