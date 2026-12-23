@@ -34,8 +34,10 @@ def laps(path: Path) -> list[tuple[str, str, float, int]]:
             pos = d.get("positions") or {}
             pos = pos.get("cars", pos)
             pos = {c.get("slot"): c for c in (pos if isinstance(pos, list) else [v for v in pos.values() if isinstance(v, dict)])}
-            for car, bot in zip(d["cars"], d["bots"]):
+            bots = {b["slot"]: b for b in d["bots"]}
+            for car in d["cars"]:  # (in the order of the race)
                 k = car["slot"]
+                bot = bots.get(k) or {}
                 s = seen.setdefault(k, {"laps": car["laps"], "who": Counter(), "offs": 0, "off": False, "pit": False})
                 if car["laps"] != s["laps"]:
                     who = s["who"].most_common(1)[0][0] if s["who"] else None
