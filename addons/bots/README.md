@@ -10,6 +10,10 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
   gets the car round soonest, its risk of an off priced in seconds. Worked out in about 2 s from the car's motor sheet, the track map and
   the chance of leaving a corner measured on 7900 real ones; made again when a corner proves to hold less. `risk` sets how much an off
   costs (12 s careful, 4 s bold) and how unsure of its place and speed the car takes itself to be. No motor sheet: the MPC pilot drives.
+  `as_held` (0, the default, to 1; live with `bot.params`) brings its corners from what they were to what the car's drivers held there,
+  by its sheet ([calibration.md](../../docs/calibration.md)), never faster. Real passes whose place and lane were sure, each session
+  judged with a sheet made without it: 34 cars lost in 7237 under that bound, 273 in 4415 over it. The bound is there as soon as the
+  setting leaves 0, the entries come with it: half way, the car may be slower than at 0, whose exits go over it;
 - `net.py`: the MPC pilot with a small neural network on the throttle of a free road (beta). Trained by `tools/train_net.py` for one
   track and cars with a motor sheet; anywhere else it is the MPC pilot. In `closed_loop.py` with the errors of a real place replayed
   (3 cars, 42 starts), against the MPC on the same ones: offs 34 -> 18 in 100 laps, 1.4 s a lap less when an off costs 8 s, 0.9 s when

@@ -4,7 +4,8 @@ For every place, speed and lane, the table holds the throttle that brings the ca
 risks included. It is worked out (dynamic programming) from the car's own motor sheet and from how often a car left a corner at
 that sideways force: 7900 real ones, 2026-12-21 and 22. The place and the speed it is told are not sure, so the table is made for a
 corner that may begin a little sooner and a speed a little higher. A corner the car has learnt to hold less weighs more, and the
-table is made again. An order reaches the car late: the table is read where the car will be by then.
+table is made again. An order reaches the car late: the table is read where the car will be by then. With a sheet that says how fast its
+drivers held a corner, it can be brought to those speeds (`as_held`), never over them.
 
 The speed told jumps by 0.2 to 0.4 m/s; in between, the car can only do what its motor does on the orders it was sent. So the pilot
 keeps its own reckoning from those, which what it is told corrects little by little: simulated with the real sensor's noise, that
@@ -22,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from racelab.bots.profiles import pos_sigma
+from racelab.calibration import CORNER_STEP_M, corners
 
 from .net import FreeRoad
 
@@ -31,6 +33,9 @@ DT, DV, SPEEDS = 0.05, 0.05, 111  # s one step of the table stands for; m/s betw
 ORDER_S = 0.09  # s from the pilot's decision to the rails, on top of the sheet's latency (as the MPC's)
 # chance that a car leaves a corner it enters at this sideways force (m/s²: speed² x the tightest curvature of its lane in there) ...
 LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), (13.0, 0.102), (15.0, 0.168), (18.0, 0.238), (22.0, 0.265), (40.0, 0.35))
+# ... and counted again on drives rebuilt afterwards: 418 cars lost in 13923 corners, 2026-12-21 to 23. LEAVE was fitted on the speeds told
+# live then, 0.45 m/s under those the cars really entered at (median), so half the force: it brakes for corners that hold
+LEFT = ((0.0, 0.008), (8.0, 0.008), (10.0, 0.015), (13.0, 0.024), (16.0, 0.038), (20.0, 0.056), (25.0, 0.080), (30.0, 0.120), (40.0, 0.30))
 HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
 EXIT_M, EXIT_MAX = 0.5, 12  # in a corner and this far out of it, never more throttle: at 14-15 the rear goes (8 of 147 passes, 7 of 1762 below; 2026-12-22 and 23)
 MOST = 1.2  # a corner that was passed clean again and again is believed to hold up to this share of the usual speed
@@ -47,9 +52,26 @@ WAIT = False  # True: the table is worked out before the first order (tests, sim
 _made: dict[tuple, np.ndarray] = {}  # the last tables, for a bot set again on the same track and car
 
 
+def bound(geo: dict[str, Any], held: tuple, force: np.ndarray, before_m: float) -> np.ndarray:
+    """Per lane and place, the fastest the car may go: what its drivers held there (`held`: (lane, from m, speeds) per corner), never more,
+    less where the bot has learnt that the corner holds less (`force` over 1), and from `before_m` sooner. NaN where nobody knows."""
+    n, length, out = geo["n"], geo["length"], np.full((2, geo["n"]), np.nan)
+    at = (np.arange(n) / n - geo["finish"]) * length
+    for lane, start, v in held:
+        x = ((at - start + CORNER_STEP_M / 2) % length) / CORNER_STEP_M - 0.5
+        there = x < len(v) - 0.5
+        out[lane, there] = np.interp(x[there], np.arange(len(v)), v)
+    out *= np.minimum(force ** -0.5, 1.0)
+    for _ in range(round(before_m / geo["ds"])):
+        out = np.fmin(out, np.roll(out, -1, 1))
+    return out
+
+
 def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int, price: float, v_unsure: float, s_unsure: float,
-          force: np.ndarray, laps: int = 3) -> np.ndarray:
-    """throttle[lane, place, speed]. `force`: per lane and place, how much stronger than measured the corner's sideways force counts."""
+          force: np.ndarray, laps: int = 3, held: np.ndarray | None = None, as_held: float = 0.0) -> np.ndarray:
+    """throttle[lane, place, speed]. `force`: per lane and place, how much stronger than measured the corner's sideways force counts.
+    `held`: per lane and place, the fastest it may ever go there (NaN: no such bound); a corner with one is entered at the risk
+    counted on real drives (LEFT) as far as `as_held` says, 0 to 1."""
     n, ds, v = geo["n"], geo["ds"], np.arange(SPEEDS) * DV
     road, bend = np.asarray(geo["kappa"]), np.abs(np.array(geo["lanes"]))
     stretch = 1 / (1 - np.array(geo["offs"]) * road)  # metres of the road's middle per metre of slot
@@ -64,13 +86,16 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
             while inside[end % n] and end < j + n:
                 end += 1
             tightest = max(bend[lane][i % n] * force[lane][i % n] for i in range(j, end))
-            risk[lane, j] += np.interp(v ** 2 * tightest, [a for a, _ in LEAVE], [p for _, p in LEAVE])
+            law, left = (np.interp(v ** 2 * tightest, *zip(*x)) for x in (LEAVE, LEFT))
+            risk[lane, j] += law + (left - law) * (as_held if held is not None and np.isfinite(held[lane, j]) else 0.0)
     risk = risk.clip(0, 0.9)
     blur = np.exp(-0.5 * ((v[:, None] - v) / v_unsure) ** 2)
     risk = risk @ (blur / blur.sum(1, keepdims=True)).T
     reach = int(3 * s_unsure / ds) + 1
     w = np.exp(-0.5 * (np.arange(-reach, reach + 1) * ds / s_unsure) ** 2)
     risk = sum(a * np.roll(risk, d, 1) for a, d in zip(w / w.sum(), range(-reach, reach + 1)))
+    if held is not None:
+        risk[v > held[:, :, None]] = 1.0  # an off for sure, at every place it crosses so fast
     # what one step does, for every place, throttle and speed: how far (in places), and the speed after it
     u = np.array([0, *range(max(1, math.ceil(motor["min_move"])), cap + 1)])
     goal = (motor["k"] * u + motor["c"])[:, None]
@@ -110,19 +135,33 @@ class TableProfile(FreeRoad):
     rate_step = 6  # it squeezes the trigger: full throttle at once spins the wheels out of a corner (seen on the track, 2026-12-23)
     kind = "table"
 
+    # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
+    as_held: float = 0.0
+
+    _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields
+
     def __post_init__(self) -> None:
+        if isinstance(self.as_held, bool) or not isinstance(self.as_held, (int, float)) or not 0 <= self.as_held <= 1:
+            raise ValueError("as_held: number between 0 and 1 expected")
         super().__post_init__()
         self._gas = self._gas_key = self._gas_job = None  # the table in use, what it was made for, what is being made
         self._own = None  # (time, place m, speed): its own reckoning
 
+    def car_sections(self, sections: dict[str, Any] | None) -> None:
+        super().car_sections(sections)
+        sheet = corners(sections) or {"held": [], "length_m": 0.0}
+        self._sheet_held = tuple((h["lane"], h["from_m"], tuple(h["v"])) for h in sheet["held"])
+        self._sheet_length = sheet["length_m"]
+
     def _wanted(self, geo: dict[str, Any]) -> tuple:
-        """What the table must be made for: track, motor, throttle allowed, boldness, what each corner is learnt to hold."""
+        """What the table must be made for: track, motor, throttle allowed, boldness, what each corner is learnt to hold, what drivers held."""
         risk = 0.5 if self.risk == "auto" else float(self.risk)
         share = [[round(min(MOST, max(WEAKEST, self.level * self._eff((lane, c)))) / STEP) for c in range(len(self._spans))] for lane in (0, 1)]
         merges = tuple((float(m["at"]) % 1.0, m["from_lane"], m["to_lane"]) for m in (self._ctx.geometry or {}).get("merges") or ())
         return (geo["n"], round(geo["length"], 3), round(float(np.abs(np.array(geo["lanes"])).sum()), 3), merges,
                 tuple(round(float(self._sheet[k]), 4) for k in KEYS), max(0, min(15, math.floor(self.cap * self.level))),
-                tuple(round(a + (b - a) * risk, 3) for a, b in zip(CAREFUL, BOLD)), tuple(map(tuple, share)))
+                tuple(round(a + (b - a) * risk, 3) for a, b in zip(CAREFUL, BOLD)), tuple(map(tuple, share)),
+                (round(self.as_held, 2), self._sheet_held) if self.as_held and abs(geo["length"] - self._sheet_length) < 0.05 else (0.0, ()))
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         if self._sheet is None:
@@ -147,7 +186,9 @@ class TableProfile(FreeRoad):
             share = np.array(key[7], dtype=float).reshape(2, -1) * STEP  # (no corner at all: nothing to look up)
             force = np.where(near >= 0, 1 / share[:, near] ** 2, 1.0) if share.size else np.ones((2, geo["n"]))
             price, v_unsure, s_unsure, harder = key[6]
-            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder)
+            as_held, held = key[8]
+            held = bound(geo, held, force, s_unsure) if held else None
+            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder, held=held, as_held=as_held)
             while len(_made) > 15:
                 _made.pop(next(iter(_made)))
             _made[key] = table
@@ -196,5 +237,6 @@ from .brain import Pilot  # noqa: E402  (as in mpc.py)
 
 PILOT = Pilot(TableProfile, "Worked-out table (beta)", "pilot.table.label", (
     {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
+    {"key": "as_held", "label_key": "pilot.table.as_held", "min": 0, "max": 100, "scale": 100},
     {"key": "trial", "label_key": "pilot.table.trial", "min": 0, "max": 1},
     {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))
