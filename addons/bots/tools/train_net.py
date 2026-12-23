@@ -12,7 +12,8 @@ The simulator is closed_loop.py's, in tensors: same motor, same delay, same chan
 with the errors of a real place replayed, and a lane told wrong or not at all as often as for real. Each simulated car differs a little
 from its sheet, holds its turns a little better or worse than the average, and half of them have their throttle capped.
 First a lesson (imitate a driver who sees the truth: flat out, then hard on the brake), then practice (PPO): metres made good, less
-what an off costs (WAIT_S standing) and a little per move of the trigger. The value network sees the truth, the pilot never does.
+what an off costs (a time standing, its own for each car: it is told, so that one network drives carefully or boldly) and a little per
+move of the trigger. The value network sees the truth, the pilot never does.
 
 Judge a new network with closed_loop.py, which is not what it was trained in, against the MPC on the same seeds, before it drives a
 car. It exploits every hole of a simulator: before HOLD it entered turns slowly and went flat out inside them.
@@ -31,14 +32,13 @@ from torch import nn
 
 import closed_loop as C
 import numpy as np
-from racelab_bots.net import AHEAD, KEYS, MID, SOON, TICKS, V_TOP, FREE_GRIP, envelope
+from racelab_bots.net import AHEAD, FREE_GRIP, KEYS, MID, PRICE_S, SOON, TICKS, V_TOP, envelope
 
 DT, REPEAT = C.DT, 2  # an order stands for two ticks
 CARS, STEPS, GAMMA, LAMBDA = 2048, 64, 0.985, 0.95
-WAIT_S = 8.0  # what an off costs: until somebody puts the car back
 MEMORY = 8  # last decisions the network remembers
 STRICT, HARD = 0.12, (0.9, 1.35)  # share of the cars that hold 12 m/s² and not a bit more; how much sooner a car leaves than the average
-WIDTH, NOBS, NTRUE = 128, 5 + 4 + len(AHEAD) + 2 * len(SOON) + len(KEYS) + 1 + 1 + 3 * MEMORY, 9
+WIDTH, NOBS, NTRUE = 128, 5 + 4 + len(AHEAD) + 2 * len(SOON) + len(KEYS) + 1 + 2 + 3 * MEMORY, 9
 AHEAD, SOON, MID = (torch.tensor(x, dtype=torch.float32) for x in (AHEAD, SOON, MID))
 
 
@@ -119,6 +119,7 @@ class Cars:
         self.since_put, self.hole = torch.full((n,), 99.0), torch.zeros(n)  # m since it was put back; s of silence left
         self.memory = torch.zeros(n, MEMORY, 3)
         self.cap = torch.where(torch.rand(n) < 0.5, 15.0, torch.randint(9, 15, (n,)).float())
+        self.price = PRICE_S[0] + (PRICE_S[1] - PRICE_S[0]) * torch.rand(n)  # s, what an off costs this one: its boldness
         zero, no = torch.zeros(n), torch.zeros(n, dtype=torch.bool)
         self.s, self.v, self.lane = torch.rand(n) * track.length, zero.clone(), torch.randint(0, 2, (n,))
         self.told_lane, self.known = self.lane.clone(), ~no
@@ -146,7 +147,7 @@ class Cars:
         x = features(self.track, self.told_s, self.told_v, self.conf, torch.where(self.known, self.told_lane, 0), self.known,
                      self.sent, self.last, self.sheet, self.min_move, self.limits, self.brakes)
         self.now = x[:, :2]
-        return torch.cat([x, self.cap[:, None] / 15, self.memory.flatten(1)], 1)
+        return torch.cat([x, self.cap[:, None] / 15, self.price[:, None] / 10, self.memory.flatten(1)], 1)
 
     def truth(self) -> torch.Tensor:
         next_k = self.track.kappa[self.lane, self.track.at(self.s + 0.5)].clamp(min=0.7)
@@ -187,7 +188,7 @@ class Cars:
             out = (self.leaves <= 0) | (torch.rand(n) < DT * 0.7 / 60)  # left the slot, or lost its power
             self.offs += int(out.sum())
             self.inside = torch.where(out, -1, corner)
-            gain = gain - out * (WAIT_S + 1) * 1.9
+            gain = gain - out * (self.price + 1) * 1.9
             self.v, self.s = torch.where(out, 0.0, self.v), torch.where(out, (self.s + 0.3) % tr.length, self.s)
             self.leaves = torch.where(out, 9.0, self.leaves)
             self.after_i = torch.where(out, torch.randint(0, len(self.after), (n,)), self.after_i)
@@ -271,7 +272,7 @@ def train(track: Track, sheets: dict, iterations: int, lessons: int = 250, cars:
 
 def dump(pilot: nn.Module, length_m: float) -> str:
     r = lambda x: [r(y) for y in x] if isinstance(x, list) else round(x, 5)  # noqa: E731
-    return json.dumps({"length_m": round(length_m, 4), "memory": MEMORY, "cap": True,
+    return json.dumps({"length_m": round(length_m, 4), "memory": MEMORY, "cap": True, "price": True,
                        "layers": [[r(m.weight.tolist()), r(m.bias.tolist())] for m in pilot if isinstance(m, nn.Linear)]}, separators=(",", ":"))
 
 

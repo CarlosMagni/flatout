@@ -30,6 +30,7 @@ SOON = np.array([0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4])  # s
 KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag")
 MID = np.array([0.25, 0.7, 0.35, 0.7, 3.0, 2.0, 0.35])
 FREE_GRIP, V_TOP = 11.0, 6.0  # m/s² where no corner is, m/s
+PRICE_S = (14.0, 2.0)  # s: what an off costs to a careful driver (risk 0), to a bold one (risk 1)
 
 
 def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
@@ -57,6 +58,7 @@ class NetProfile(MPCProfile):
         self._net = [(np.array(w), np.array(b)) for w, b in doc["layers"]]
         self._net_length = float(doc["length_m"])
         self._net_cap = bool(doc.get("cap"))  # it was taught to drive with its throttle capped, and is told where
+        self._net_price = bool(doc.get("price"))  # ... and with offs that cost more or less, and is told how much
         self._net_mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
         self._ctx = self._net_t = self._net_key = self._net_mem_t = self._net_seen = None
         self._net_u = 0.0
@@ -99,7 +101,8 @@ class NetProfile(MPCProfile):
         if self._net_t is None or not 0 <= now - self._net_t < REP_S:
             x = self.features(geo, now)
             self._net_seen = x[:2]
-            x = np.concatenate([x, [self.cap * self.level / 15] if self._net_cap else [], self._net_mem.ravel()])
+            x = np.concatenate([x, [self.cap * self.level / 15] if self._net_cap else [],
+                                [(PRICE_S[0] + (PRICE_S[1] - PRICE_S[0]) * self.risk_now) / 10] if self._net_price else [], self._net_mem.ravel()])
             for w, b in self._net[:-1]:
                 x = np.tanh(w @ x + b)
             x = self._net[-1][0] @ x + self._net[-1][1]

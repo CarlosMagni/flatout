@@ -37,7 +37,7 @@ def drive(p, t, s, v=1.5, others=(), **pos):
 def test_the_shipped_network_fits_its_inputs():
     doc = json.loads(net.WEIGHTS.read_text())
     own = 5 + 4 + len(net.AHEAD) + 2 * len(net.SOON) + len(net.KEYS) + 1
-    assert np.array(doc["layers"][0][0]).shape[1] == own + bool(doc["cap"]) + 3 * doc["memory"]
+    assert np.array(doc["layers"][0][0]).shape[1] == own + bool(doc["cap"]) + bool(doc.get("price")) + 3 * doc["memory"]
     assert len(doc["layers"][-1][1]) == 16 and doc["length_m"] > 1
 
 

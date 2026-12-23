@@ -38,6 +38,21 @@ silent (worn braids: the node keeps restarting while the car drives) is driven o
 silences, until it does a whole lap with its node alive. The `conf` of a silent car's place falls to 0 over
 `silent_forget_s`: by then it was picked up or moved, and no bot should wait behind it.
 
+How well it does: the add-on itself fed again with 195 minutes of recorded driving (2026-12-21 and 22, humans and bots, 51
+car-sessions, sensors with holes), against trajectories rebuilt afterwards from both ends of each recording; the network of
+holes had never seen the session it was judged on.
+
+| share of the driving time | particles (`grid` = 0) | grid |
+|---|---|---|
+| a bot would crawl, for want of a place (`conf` under 0.3, until 0.5) | 21.5 % | **6.2 %** |
+| the place told is more than 0.5 m wrong | 14.3 % | **5.6 %** |
+| ... and a bot would drive on it | 3.3 % | 3.0 % |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.97 % | **0.64 %** |
+| the lane told is the right one (else mostly: not known) | 68.7 % | **77.9 %** |
+
+At the CU's line, which owes nothing to either model, just before the car is told of its crossing and with its sensor heard
+(1587 crossings): more than 0.5 m wrong 19.5 % -> 10.6 %, crawling 22 % -> 8 %, wrong and driving 4.2 % -> 4.9 %.
+
 ## Install and run
 
 ```bash

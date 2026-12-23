@@ -152,9 +152,8 @@ its chance, and the turns settle it.
 Both filters: during a hole the car is told to go on at its last speed, and `conf` falls as that gets wrong: 1.3 t^1.5 m after
 t seconds.
 
-Judged on 143 minutes of recorded driving (2026-12-21 and 22, 28 sessions) against trajectories rebuilt from both ends of
-the recording, holes guessed by a network that had not seen the session: see the table in README.md. The rebuilt trajectories
-find 98.6 % of the line crossings hidden from them to better than 0.5 m.
+How well: the table in README.md. The rebuilt trajectories it is judged on are the same model run forwards and backwards in
+time over the whole recording; they find 98.6 % of the line crossings hidden from them to better than 0.5 m.
 
 The forward acceleration can be trusted over a straight only when the chip's vertical is right: with the calibration
 sheet (docs/calibration.md) it gives the map's lengths to about 1 % (2026-12-22, five straights); with a vertical learnt

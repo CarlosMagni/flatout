@@ -366,7 +366,7 @@ function brainPanel(v, slot, current) {
       v.pilot_params.risk = x === "auto" ? "auto" : 0.5;
       renderPilot();
     });
-    const riskBox = v.pilot === "mpc" ? h("details", {}, h("summary", { text: t("bots.ai.risk.title") }),
+    const riskBox = v.pilot === "mpc" || v.pilot === "net" ? h("details", {}, h("summary", { text: t("bots.ai.risk.title") }),
       h("div", { style: STACK }, field(t("bots.ai.risk.mode"), riskSel),
         manual ? number(v.pilot_params, { key: "risk", min: 0, max: 100, scale: 100 }, tOr("pilot.mpc.risk", "risk")) : null)) : null;
     if (riskBox && manual) riskBox.open = true;
