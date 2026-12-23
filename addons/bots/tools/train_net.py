@@ -270,9 +270,10 @@ def train(track: Track, sheets: dict, iterations: int, lessons: int = 250, cars:
     return pilot
 
 
-def dump(pilot: nn.Module, length_m: float) -> str:
+def dump(pilot: nn.Module, length_m: float, sheets: dict[str, dict]) -> str:
     r = lambda x: [r(y) for y in x] if isinstance(x, list) else round(x, 5)  # noqa: E731
     return json.dumps({"length_m": round(length_m, 4), "memory": MEMORY, "cap": True, "price": True,
+                       "motors": [[f(s["motor"][k] for s in sheets.values()) for f in (min, max)] for k in KEYS],
                        "layers": [[r(m.weight.tolist()), r(m.bias.tolist())] for m in pilot if isinstance(m, nn.Linear)]}, separators=(",", ":"))
 
 
@@ -289,4 +290,5 @@ if __name__ == "__main__":
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     road = Track(json.loads(args.geometry.read_text()))
-    args.out.write_text(dump(train(road, json.loads(args.sheets.read_text()), args.iterations, traces=args.traces), road.length))
+    motors = json.loads(args.sheets.read_text())
+    args.out.write_text(dump(train(road, motors, args.iterations, traces=args.traces), road.length, motors))

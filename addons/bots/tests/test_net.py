@@ -63,11 +63,14 @@ def test_other_cars_other_tracks_and_a_car_without_a_sheet_are_the_mpc_pilots(mo
     assert len(asked) == 1
     drive(pilot(here=False), 1.0, 0.3)
     assert len(asked) == 2  # another track than the one it was trained on
+    p._net_motors = np.array([[2 * p._sheet[k], 3 * p._sheet[k]] for k in net.KEYS])
+    drive(p, 1.3, 0.3)
+    assert len(asked) == 3  # a motor unlike those it was trained on
     p = NetProfile(a_lat=10, ramp_s=0)
     drive(p, 0.0, 0.3)
     p._net_length = p._geo["length"]
     drive(p, 1.0, 0.3)
-    assert len(asked) == 4
+    assert len(asked) == 5  # no motor sheet at all
 
 
 def test_from_the_envelope_the_brake_makes_every_turn():
@@ -105,7 +108,8 @@ def test_the_training_runs():
     import train_net as T
 
     torch.manual_seed(1)
-    doc = json.loads(T.dump(T.train(T.Track(GEO), {"a": {"motor": AUDI}}, iterations=1, lessons=2, cars=32), 5.0))
+    sheets = {"a": {"motor": AUDI}}
+    doc = json.loads(T.dump(T.train(T.Track(GEO), sheets, iterations=1, lessons=2, cars=32), 5.0, sheets))
     assert np.isfinite(np.array(doc["layers"][0][0])).all()
 
 

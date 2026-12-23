@@ -7,7 +7,10 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
 - `corners.py`: corner speed from the positions and the track shape (kind `corners`, the default pilot),
   with what each bot learns per corner (limits, confidences, crash speeds, fair learning);
 - `net.py`: the MPC pilot with a small neural network on the throttle of a free road (beta). Trained by `tools/train_net.py` for one
-  track and cars with a motor sheet; anywhere else it is the MPC pilot;
+  track and cars with a motor sheet; anywhere else it is the MPC pilot. In `closed_loop.py` with the errors of a real place replayed
+  (3 cars, 42 starts), against the MPC on the same ones: offs 34 -> 18 in 100 laps, 1.4 s a lap less when an off costs 8 s, 0.9 s when
+  it costs 5. Not judged on the track yet: that is what its `trial` is for, one lap in two drawn by lot for the MPC pilot, and
+  `tools/trial.py`, which counts the laps and the offs of both from the recorded sessions;
 - `mpc.py`: the predictive pilot (needs numpy: `pip install -e "addons/bots[mpc]"`);
 - `copy_pilot.py`: follows a reference lap recorded from a person;
 - `train.py`: headless races as fast as the CPU goes, learning kept like the app does:

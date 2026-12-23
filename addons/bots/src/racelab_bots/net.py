@@ -3,9 +3,10 @@
 The network learnt to drive in a simulator of our own cars (tools/train_net.py): the motor of their calibration sheets,
 the delay of an order, a place and a lane that are wrong or not known as often as on the track, turns left by chance as
 fast as they were for real. It is told what the bot knows and no more: place, speed, confidence, lane, its last orders,
-the road ahead and the corner limits this car has learnt. All the rest stays the MPC pilot's: learning the limits,
+the road ahead, the corner limits this car has learnt, the throttle it is allowed, and what it saw and did at its last
+eight decisions. All the rest stays the MPC pilot's: learning the limits,
 following a car, passing a wreck, finding its place again. And it is the MPC pilot that drives a car without a motor
-sheet, or on a track the network was not trained on.
+sheet, one with a motor unlike those the network learnt on, or any car on another track.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ class NetProfile(MPCProfile):
         doc = json.loads(WEIGHTS.read_text())
         self._net = [(np.array(w), np.array(b)) for w, b in doc["layers"]]
         self._net_length = float(doc["length_m"])
+        self._net_motors = np.array(doc["motors"]) if "motors" in doc else None  # per key, the lowest and highest it was taught on
         self._net_cap = bool(doc.get("cap"))  # it was taught to drive with its throttle capped, and is told where
         self._net_price = bool(doc.get("price"))  # ... and with offs that cost more or less, and is told how much
         self._net_mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
@@ -71,7 +73,6 @@ class NetProfile(MPCProfile):
         elif ctx.laps != self._lap:  # two of each in every four laps: a track that changes is shared by both
             self._bag, self._lap = self._bag or random.sample(["net", "net", "mpc", "mpc"], 4), ctx.laps
             self.arm = self._bag.pop()
-        self.rate_step = MPCProfile.rate_step if self.arm == "mpc" else NetProfile.rate_step
         value = super().output(ctx)
         if len(self._net_mem) and ctx.pos and ctx.pos.get("s") is not None and getattr(self, "_geo", None) and self._car is not None and (
                 self._net_mem_t is None or not 0 <= ctx.now - self._net_mem_t < REP_S):
@@ -83,17 +84,29 @@ class NetProfile(MPCProfile):
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
               slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
-        if self.arm == "mpc" or lead is not None or slow or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05:
+        mine = self.arm != "mpc" and self._taught(geo)
+        self.rate_step = (NetProfile if mine else MPCProfile).rate_step
+        if not mine or lead is not None or slow:
             self._net_t = None
             return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
         self._mu = self._keep = None
         self._brake_now = False
         return self._think(geo, now)
 
+    def _taught(self, geo: dict[str, Any]) -> bool:
+        """This track and a motor like those it learnt on? Elsewhere it is lost: on a car that brakes 1.5 times as hard as any
+        of its three teachers it was 4 s a lap slower than the MPC pilot (simulated, 2026-12-23)."""
+        if self._sheet is None or abs(geo["length"] - self._net_length) > 0.05:
+            return False
+        if self._net_motors is None:
+            return True
+        x = np.array([self._sheet[k] for k in KEYS])
+        return bool((x > self._net_motors[:, 0] * 0.8).all() and (x < self._net_motors[:, 1] * 1.25).all())
+
     def _creep(self, v: float, last: float) -> float:
         """Its place in doubt, it goes on with its network, which was taught on such places; not where nobody knows."""
         pos, geo = self._ctx.pos, self._geo
-        if not LOST or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05 or (pos.get("conf") or 0.0) < LOST:
+        if not LOST or not self._taught(geo) or (pos.get("conf") or 0.0) < LOST:
             return super()._creep(v, last)  # ponytail: no eye for a lead car or a wreck here; give it one before raising LOST
         return self._think(geo, self._ctx.now)
 
