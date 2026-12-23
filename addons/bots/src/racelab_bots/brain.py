@@ -565,6 +565,7 @@ class BrainProfile:
                 "lane_why": lane_why, "pit_why": pit_why,
                 "pilot_why": getattr(self._model, "why", None),  # the pilot cannot do its best: a dictionary key
                 "learned": getattr(self._model, "learned", None),  # what the pilot learnt (corners), else None
+                "arm": getattr(self._model, "arm", None),  # which of two pilots drives this lap of a trial, else None
                 # where the pilot is not sure right now: {corner, position, risk} 0..1 (None = not known), else None
                 "confidence": getattr(self._model, "confidence", None)}
 

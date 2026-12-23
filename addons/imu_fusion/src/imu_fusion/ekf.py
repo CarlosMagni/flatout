@@ -12,7 +12,8 @@ from collections import deque
 
 import numpy as np
 
-from .doubt import Doubt
+from .comeback import Comeback, heard
+from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
 from .params import Params
@@ -21,7 +22,9 @@ from .trackmap import TrackMap
 
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
-DOUBT = Doubt()
+COMEBACK = Comeback()
+HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
+HOLE_DRIFT = 1.3  # told to go on at its last speed, a silent car is that many m wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -47,6 +50,7 @@ class Car:
         self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
         self.throttle: int | None = None  # bot: throttle RaceLab applies; None = a human drives it
+        self._orders: deque[tuple[float, int | None]] = deque(maxlen=64)  # (t, throttle) each time it changed
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
         self._bot = False
@@ -60,9 +64,7 @@ class Car:
         # in its rhythm: the lap before this one was driven through with no crash, no put-back, the locator never lost.
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
         self.rhythm, self._jumps = False, 0
-        self._doubt: tuple | None = None
-        self.yaw = 0.0  # rad/s, the last yaw rate heard
-        self.loc: Locator | None = None  # a car with an IMU: the particle filter that says where it is (locator.py)
+        self.loc: Locator | GridLocator | None = None  # a car with an IMU: the filter that says where it is
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
@@ -127,7 +129,9 @@ class Car:
             self.armed_t = t
 
     # ------------------------------------------------------------------ time
-    def set_throttle(self, thr: int | None) -> None:
+    def set_throttle(self, thr: int | None, t: float = -math.inf) -> None:
+        if thr != self.throttle:
+            self._orders.append((t, thr))
         self.throttle = thr
 
     def advance(self, t: float) -> None:
@@ -158,6 +162,7 @@ class Car:
                     v1 = max(0.0, v - self.p.coast_decel * h) if silent > self.p.boot_s else v
                     self._coast = ((s + (v + v1) / 2 * h) % self.tm.L, v1)  # where it is if it had no power: told if it is off
                     self.x[0] = (self.x[0] + self.x[1] * h) % self.tm.L
+                    self.P[0, 0] += HOLE_DRIFT ** 2 * (silent ** 3 - max(0.0, silent - h) ** 3)
                 else:
                     if self._coast:
                         self.x[0] = self._coast[0]
@@ -348,8 +353,9 @@ class Car:
                     self._dv.append((m.raw[0], v0 + a * min(m.raw[0] - t0, 0.05)))
             if self.loc is None and not self.replaying:
                 seed = self.slot + 1000 * int(p.pf_seed)
-                self.loc = (Locator(self.tm, p, seed, float(self.x[0]), math.sqrt(self.P[0, 0]), float(self.x[1]))
-                            if self.locked else Locator(self.tm, p, seed))
+                kind = GridLocator if p.grid else Locator
+                self.loc = (kind(self.tm, p, seed, float(self.x[0]), math.sqrt(self.P[0, 0]), float(self.x[1]))
+                            if self.locked else kind(self.tm, p, seed))
                 if self.blind:  # somewhere around where the speed model has it, or anywhere
                     self.loc.scatter(p.putback_sigma_m, p.putback_any)
             if self.locked:
@@ -357,12 +363,12 @@ class Car:
                 self.advance(m.t)
         elif k == "restart":
             if self.loc is not None and not self.replaying:
-                self.loc.gap(m.value, m.sigma > 0, self._v_ref())
+                back = m.value, m.sigma > 0
+                self.loc.gap(*back, self._comeback(*back) if isinstance(self.loc, GridLocator) else self._v_ref())
                 self._located(m.t)
         elif k == "yaw" and self.loc is not None:
             if m.raw is not None and not self.replaying:
                 self._roll.append(m.raw)
-            self.yaw = m.value
             if self.throttle is not None:
                 self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
             else:
@@ -412,6 +418,13 @@ class Car:
         v = [x[2] for x in self._roll if abs(x[0] - t) <= 0.031]
         return sum(v) / len(v) if v else None
 
+    def _comeback(self, dt: float, rebooted: bool) -> tuple[float, float, float, float, float] | None:
+        """For the grid locator, over a hole in the samples: how far the car went, as a network guesses it (comeback.py)."""
+        lo = self.loc
+        if lo.t is None or dt < HOLE_S:
+            return None
+        return COMEBACK(heard(self.tm, dt, rebooted, lo.t, lo.mean_s, lo.mean_v, lo.past, [x[:2] for x in self._roll], self._orders))
+
     def _v_ref(self) -> np.ndarray | None:
         """For the locator, over a hole in the samples: how fast this driver goes there (a bot's laps are not his)."""
         return np.asarray(self.profile.v) if self.rhythm and self.throttle is None else None
@@ -438,17 +451,8 @@ class Car:
     def _conf(self) -> float:
         """The confidence of the place: its spread's, and no more than "doubtful" until a car put back by hand, or lost,
         went through the turns that tell one place from another (Locator.turns_left)."""
-        if self.p.doubt_net and self.loc is not None and self.level_known and not self.blind:
-            wrong, spread = self.doubt()
-            return DOUBT.conf(wrong, self.p.conf(spread), bool(self.loc.turns_left))
         c = self.p.conf(math.sqrt(self.P[0, 0]))
         return min(c, PUT_BACK_CONF) if self.loc is not None and (self.loc.turns_left or not self.level_known) else c
-
-    def doubt(self) -> tuple[float, float]:
-        """The network's word on the place (doubt.py), worked out once per moment of the locator."""
-        if self._doubt is None or self._doubt[0] != self.loc.t:
-            self._doubt = (self.loc.t, DOUBT(self.loc, self.yaw))
-        return self._doubt[1]
 
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not
@@ -573,7 +577,6 @@ class Car:
             "lane": self.lane, "lane_known": self.lane_known, "lane_confidence": round(self.confidence, 3),
             "off": self.off(now), "published": not self.stale(now), "innovation": {k: [round(a, 4), round(b, 2)] for k, (a, b) in self.innov.items()},
             "conf": round(self._conf(), 3),
-            "doubt": round(self.doubt()[0], 3) if self.loc is not None and self.loc.t is not None else None,  # (told, used or not)
             "inputs": {"fix": {"age_s": age(self.seen.get("cu")), "n": self.fixes},
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,

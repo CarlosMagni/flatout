@@ -15,9 +15,9 @@ It is useful **before any IMU exists**: one EKF per car, `[s, v, gyro z bias]`, 
 | CU `crossing` events | absolute fixes: sector 1 = finish line (s = 0), sectors 2/3 = the map's `sectors` |
 | a bot's throttle (`state.bots[].applied`) | speed between fixes: RaceLab's simulator motor model (`racelab.sim.physics`), its gain learnt per car at each fix |
 | a human car (no throttle known) | speed between fixes: its own lap-time profile along s, rescaled at each fix (and refined by the IMU when there is one) |
-| IMU samples | where the car is, from the curves it takes: a particle filter on (s, v) per car (`locator.py`), each hypothesis moved by the forward accel and weighted by the yaw rate against v·κ(s) (κ from `racelab.bots.profiles.curvature`). It finds a car with no crossing at all, and again after a crash; two possible places = a low `conf` |
+| IMU samples | where the car is, from the curves it takes: the chance of every (place, speed, lane) of the track (`grid.py`; or 2000 particles, `locator.py`, with `grid` = 0), moved by the forward accel and weighted by the yaw rate against v·κ(s) (κ from `racelab.bots.profiles.curvature`). It finds a car with no crossing at all, and again after a crash; two possible places = a low `conf` |
 | camera (`POST /camera`) | absolute fix (+ speed, lane) |
-| lane | each particle of the locator has its lane: in a curve the sideways acceleration over the turn rate squared is the radius driven, and the lane whose radius it is wins; a narrowing of the map (`merges`: every car ends on one lane), camera lane, a bot's lane request at a changer; told only when the odds are clear (`lane_llr_hyst`), else not known |
+| lane | each hypothesis of the locator has its lane: in a curve the sideways acceleration over the turn rate squared is the radius driven, and the lane whose radius it is wins; a narrowing of the map (`merges`: every car ends on one lane), camera lane, a bot's lane request at a changer; told only when the odds are clear (`lane_llr_hyst`), else not known |
 | `off` | no IMU sample for `off_silence_s` (a jolt alone is not an off: 5 in 6 are no crash; `impact_hold_s` > 0 brings it back): the node is powered by the rails, so a silent IMU car has no power. It stands where it stopped (it is not driven on by a speed model) until its samples are back; then it is looked for around there, and anywhere |
 
 Time is one clock: every record carries its capture time, source clocks (IMU node, CU `cu_ts`) are learnt automatically, late
@@ -27,9 +27,8 @@ crossings, nothing to set (SPEC.md §5). `POST /camera` accepts an optional `age
 Each car also carries `conf` (0..1, from the position standard deviation: 1 at <= 2 cm, 0 at >= 1.5 m (so the bots' minimum of 0.3 is a place known to about a metre), thresholds
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
-A car put back by hand, or whose gyro contradicted the map (told in a turn it had not reached yet, a changer), is told
-with `conf` 0.25 at most until two turns or the line prove its place: the first turn that looks right is often another one.
-One found again within two seconds where it can have driven is believed at once.
+A car put back by hand may be near where it left or anywhere: its `conf` says how much of the chance is around the place told,
+and the turns it goes through settle it (with `grid` = 0: 0.25 at most until two turns or the line).
 
 A car whose lane is not known is published without `lane`: RaceLab then draws it between the lanes and a bot drives the
 tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is

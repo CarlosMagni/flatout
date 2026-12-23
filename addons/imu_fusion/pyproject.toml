@@ -24,7 +24,7 @@ dev = ["pytest >= 8", "pytest-xdist >= 3"]
 package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-imu_fusion = ["page.html", "doubt.json"]
+imu_fusion = ["page.html", "comeback.json"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -122,3 +122,17 @@ def test_its_memory_goes_on_whoever_drives(monkeypatch, tmp_path):
     for k in range(8):  # its place in doubt: it crawls, slower and slower
         out = drive(p, 2 + 0.05 * k, 0.3, v=1.0 - 0.1 * k, conf=0.1)
     assert p._net_mem.shape == (3, 3) and np.allclose(p._net_mem[:, 0] * 3, [0.4, 0.6, 0.8], atol=0.11) and p._net_mem[0, 2] in (out / 15, p._sent[-2][1] / 15)
+
+
+def test_a_trial_draws_the_laps_between_the_network_and_the_mpc_pilot(monkeypatch):
+    planned = []
+    monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: planned.append(1) or 5.0)
+    p, arms = pilot(trial=1), []
+    for lap in range(8):
+        planned.clear()
+        p.output(Context(now=1.0 + lap, since_cross_s=None, laps=lap, geometry=GEO, others=[],
+                         pos={"s": 0.3, "lane": 0, "v": 1.5, "off": False, "age_ms": 50, "conf": 0.9}))
+        arms.append(p.arm)
+        assert bool(planned) == (p.arm == "mpc") and p.rate_step == (MPCProfile if planned else NetProfile).rate_step
+    assert sorted(arms[:4]) == sorted(arms[4:]) == ["mpc", "mpc", "net", "net"]
+    assert pilot().arm is None

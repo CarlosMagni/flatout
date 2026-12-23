@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import math
+import random
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,9 +43,13 @@ def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
     return v
 
 
+@dataclass
 class NetProfile(MPCProfile):
+    trial: int = 0  # 1: lap by lap, drawn by lot, this network or the MPC pilot; tools/trial.py says which is worth more
+
     kind = "net"
     rate_step = 15  # trained without the MPC's slower squeeze of the trigger
+    arm = None  # who drives this lap of a trial, "net" or "mpc" (the snapshot's `brain.arm`, kept in the recordings)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -54,9 +60,16 @@ class NetProfile(MPCProfile):
         self._net_mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
         self._ctx = self._net_t = self._net_key = self._net_mem_t = self._net_seen = None
         self._net_u = 0.0
+        self._bag, self._lap = [], None
 
     def output(self, ctx: Any) -> int:
         self._ctx = ctx
+        if not self.trial:
+            self.arm = None
+        elif ctx.laps != self._lap:  # two of each in every four laps: a track that changes is shared by both
+            self._bag, self._lap = self._bag or random.sample(["net", "net", "mpc", "mpc"], 4), ctx.laps
+            self.arm = self._bag.pop()
+        self.rate_step = MPCProfile.rate_step if self.arm == "mpc" else NetProfile.rate_step
         value = super().output(ctx)
         if len(self._net_mem) and ctx.pos and ctx.pos.get("s") is not None and getattr(self, "_geo", None) and self._car is not None and (
                 self._net_mem_t is None or not 0 <= ctx.now - self._net_mem_t < REP_S):
@@ -68,7 +81,7 @@ class NetProfile(MPCProfile):
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
               slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
-        if lead is not None or slow or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05:
+        if self.arm == "mpc" or lead is not None or slow or self._sheet is None or abs(geo["length"] - self._net_length) > 0.05:
             self._net_t = None
             return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
         self._mu = self._keep = None
@@ -136,4 +149,5 @@ from .brain import Pilot  # noqa: E402  (as in mpc.py)
 
 PILOT = Pilot(NetProfile, "Neural network (beta)", "pilot.net.label", (
     {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
+    {"key": "trial", "label_key": "pilot.net.trial", "min": 0, "max": 1},
     {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))

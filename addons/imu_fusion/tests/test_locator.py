@@ -328,6 +328,7 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     pos = car.position(t + 0.35)
     assert pos["v"] == pytest.approx(v, abs=0.05) and not pos["off"] and hub.tm.wrap(car.x[0] - s) == pytest.approx(0.35 * v, abs=0.1)
     hub.tick(t + hub.p.off_silence_s - 0.05)
+    assert float(car.P[0, 0]) > 1.2  # ... and less and less sure of it: 1.2 m, give or take, after 0.95 s
     hub.tick(t + hub.p.off_silence_s + 0.2)
     assert hub.tm.wrap(car.x[0] - s) < v * hub.p.boot_s + v * v / (2 * hub.p.coast_decel) + 0.1
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)

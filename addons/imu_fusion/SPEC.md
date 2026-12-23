@@ -97,7 +97,7 @@ Output: per car `conf` in 0..1 from the position standard deviation `sqrt(P[s,s]
 (optional field, see docs/api.md) and in `GET /api/status` (`cars[].conf`, plus `sources[]`: name, state ok / stale / idle,
 records, outliers gated, age, extras).
 
-### A car with an IMU: the locator (locator.py)
+### A car with an IMU: the particle locator (locator.py)
 
 From its first sample a car has a particle filter on (s, lane, v), `pf_n` hypotheses, stepped at `pf_hz`. Each is moved
 by the forward acceleration (`ax_gain`, noise `pf_accel_sigma`, speed in 0..`v_max`) and weighted by two readings:
@@ -133,6 +133,28 @@ lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hyp
   m/s² standing, over 0.6 as soon as the motor turns) is not moving: every hypothesis is held at speed 0;
 - a hole in the samples of a human's car in its rhythm (the lap before was driven through with no crash, no put-back,
   the locator never lost) is driven at the car's own lap profile.
+
+### The exact locator (grid.py): the default; `grid` = 0 goes back to the particles
+
+The same readings, the same noise models, no particles: the chance of every (slot, speed, place), on a grid of 2 x 54 x
+about 490 cells (0.1 m/s, 4 cm), 25 steps a second. Nothing is drawn at random, thrown away or thrown back in, so the rules
+above for a lost car and for the two turns after a put-back are gone: a car put back is everywhere it may be, each place with
+its chance, and the turns settle it.
+
+- the forward acceleration changes the speed of every hypothesis alike: the rows' own speed moves (row j is v0 + 0.1 j), and
+  nothing is smeared from one row to the next; a row moves by whole cells and keeps its remainder;
+- told: the metre of track that holds the most chance, and as `sigma_s` the spread around it, a hypothesis further than
+  3 m counting for 3 m (`FAR_M`): a few per cent of chance on the other side of the track are a doubt, not a panic;
+- after a hole of 0.25 s or more a small network (comeback.py: 20 inputs, 32 wide) says how far the car went, give or take,
+  the chance that it is around there at all, and its speed; the grid is moved and widened by that much;
+- a crossing of the line always wins, however sure the grid was of another place.
+
+Both filters: during a hole the car is told to go on at its last speed, and `conf` falls as that gets wrong: 1.3 t^1.5 m after
+t seconds.
+
+Judged on 143 minutes of recorded driving (2026-12-21 and 22, 28 sessions) against trajectories rebuilt from both ends of
+the recording, holes guessed by a network that had not seen the session: see the table in README.md. The rebuilt trajectories
+find 98.6 % of the line crossings hidden from them to better than 0.5 m.
 
 The forward acceleration can be trusted over a straight only when the chip's vertical is right: with the calibration
 sheet (docs/calibration.md) it gives the map's lengths to about 1 % (2026-12-22, five straights); with a vertical learnt

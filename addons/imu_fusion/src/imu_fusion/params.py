@@ -54,6 +54,7 @@ class Params:
     pf_n: int = 2000                  # particles per car (0.1 ms a step: 0.5 % of a core per car)
     pf_seed: int = 0                  # of the particles' random draws (a replay with the same seed gives the same result)
     pf_hz: float = 50.0               # at most this many steps per second (the samples in between are skipped)
+    grid: int = 1                     # the exact filter of grid.py says where an IMU car is; 0: the particles of locator.py, as until 2026-12-22
     tow_m: float = 0.12               # the guide tows the body, whose rear axle is this far behind it (trackmap.towed)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
@@ -132,7 +133,6 @@ class Params:
     acc_min: float = 0.5              # the factor on a source's reported sigma stays within [acc_min, acc_max]
     acc_max: float = 4.0
     # confidence of a car's position: 1 at a position std dev <= conf_sigma_hi_m, 0 at >= conf_sigma_lo_m, linear between
-    doubt_net: int = 0  # 1: the confidence of a car with an IMU comes from the network of doubt.py instead (beta, off until driven)
     conf_sigma_hi_m: float = 0.02
     conf_sigma_lo_m: float = 1.5
 
