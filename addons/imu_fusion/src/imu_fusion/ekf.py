@@ -7,12 +7,14 @@ The lane is a log-odds `llr` (> 0 = lane 1) that IMU radius, camera and changer 
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 from collections import deque
 
 import numpy as np
 
 from .comeback import Comeback, drove, heard
+from .ear import Ear
 from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
@@ -20,6 +22,7 @@ from .params import Params
 from .speed import Motor, Profile
 from .trackmap import TrackMap
 
+log = logging.getLogger(__name__)
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
 COMEBACK = Comeback()
@@ -27,6 +30,13 @@ HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
 SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
 HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
+APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
+# the car's motor, on the orders it was sent, says over FAST_V, the ear SLOWER less for SLOW_S, and the locator is nearer the motor (over
+# ALSO above the ear): the ear hears a fast car as a slow one, and a bot brakes too late on that. The locator is published for the
+# LEAVE_S that follow. Two against one, and only for a fast car: at any speed, an ear 0.5 m/s under the motor is the one that is right
+# (the power was cut, the motor does not know). Real bots, 2026-12-22: 0.04 % of the time
+FAST_V, SLOWER, ALSO, SLOW_S, LEAVE_S = 3.0, 0.8, 0.4, 0.1, 1.0
+LEFT_N, LEFT_S = 5, 60.0  # that many times in that long (real bots: 3 at most): this network does not suit this car, it stays with the locator
 
 
 class Car:
@@ -67,6 +77,15 @@ class Car:
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
         self.rhythm, self._jumps = False, 0
         self.loc: Locator | GridLocator | None = None  # a car with an IMU: the filter that says where it is
+        # ... and the network that hears its samples, on a track and a car it was taught (Hub._tune): what it says is what is
+        # published of the place, the lane, the speed and the confidence; the locator keeps all the rest
+        self.ear: Ear | None = None
+        self._apart = 0.0  # m from the locator's place to the ear's, when the car was last heard
+        self._apart_t: float | None = None  # since when they are over APART_M apart
+        self._motor_v: tuple[float, float] | None = None  # (t, m/s): a bot's speed by its motor on the orders it was sent
+        self._slow_t: float | None = None  # since when the ear is far under it, the car being fast
+        self._leave_t = -math.inf  # the locator is published until then
+        self._left: deque[float] = deque(maxlen=LEFT_N)  # when it had to be, the last times
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
@@ -129,12 +148,16 @@ class Car:
     def set_lane_request(self, pending: bool, t: float) -> None:
         if pending:
             self.armed_t = t
+        if self.ear is not None:
+            self.ear.ask(t, pending)
 
     # ------------------------------------------------------------------ time
     def set_throttle(self, thr: int | None, t: float = -math.inf) -> None:
         if thr != self.throttle:
             self._orders.append((t, thr))
         self.throttle = thr
+        if self.ear is not None:
+            self.ear.order(t, thr)
 
     def advance(self, t: float) -> None:
         """Predict to time t, then the speed model's measurement of v."""
@@ -587,7 +610,55 @@ class Car:
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
+        if self.ear is not None and self.ear.t is not None and self.loc is not None:
+            self._by_ear(out, s, now)
         return out
+
+    def _by_ear(self, out: dict, s_loc: float, now: float) -> None:
+        """What the ear says, put in `out` in place of what the locator does (`s_loc`: its place, m)."""
+        e = self.ear
+        if out["off"]:  # where the locator stopped it, from where the ear had it
+            out["s"], self._motor_v = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5), None
+            return
+        ahead, lane = min(max(now - e.t, 0.0), 0.2), e.lane
+        standing = self.shake < self.p.still_vib_ms2 and self.imu_active(now)
+        v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
+        s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
+        if self._too_slow(now, s, v, out["v"]):
+            self._apart = 0.0
+            return
+        self._apart, conf = self.tm.wrap(s - s_loc), min(e.conf, self._silent_trust(now))
+        if abs(self._apart) < APART_M:
+            self._apart_t = None
+        elif self._apart_t is None:
+            self._apart_t = now
+        elif now - self._apart_t > APART_S:
+            conf = min(conf, PUT_BACK_CONF)
+        out.update(s=round(s / self.tm.L, 5), v=round(v, 3), conf=round(conf, 3))
+        out.pop("lane", None)
+        if lane is not None:
+            out["lane"] = lane
+
+    def _too_slow(self, now: float, s: float, v: float, v_loc: float) -> bool:
+        """The ear takes a fast car for a slow one (`s`, `v`: what it says of it; `v_loc`: the locator): see FAST_V."""
+        if self.throttle is None or self.motor_sheet is None:  # a human's car, or a motor nobody measured: nothing to tell it by
+            self._motor_v = None
+            return False
+        t, by_motor = self._motor_v if self._motor_v is not None and 0.0 <= now - self._motor_v[0] < 1.0 else (now, v)
+        by_motor = drove(self.tm, now - t, t, s, by_motor, self._orders, self.profile.v, self.motor_sheet)[1]
+        self._motor_v = now, by_motor
+        if by_motor > FAST_V and by_motor - v > SLOWER and v_loc - v > ALSO and v > 1.0:  # (under that it is off, or held)
+            self._slow_t = now if self._slow_t is None else self._slow_t
+            if now - self._slow_t >= SLOW_S - 1e-6 and self._leave_t < math.inf:
+                if now >= self._leave_t:
+                    self._left.append(now)
+                self._leave_t = now + LEAVE_S
+                if len(self._left) == LEFT_N and now - self._left[0] < LEFT_S:
+                    self._leave_t = math.inf
+                    log.warning("car %d: heard as slow when fast %d times in %.0f s, left to the locator from now on", self.slot, LEFT_N, LEFT_S)
+        else:
+            self._slow_t = None
+        return now < self._leave_t
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731
@@ -601,6 +672,9 @@ class Car:
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
                        "imu": self.imu_active(now), "imu_age_s": age(self.imu_t), "located": self.located, "blind": self.blind,
+                       "ear": None if self.ear is None or self.ear.t is None else {
+                           "s": round(self.ear.s, 2), "v": round(self.ear.v, 2), "near": round(self.ear.near, 3), "lane": self.ear.lane,
+                           "left": self._leave_t > now},  # (to the locator, see FAST_V)
                        "rhythm": self.rhythm, "still": self.shake < self.p.still_vib_ms2, "camera_age_s": age(self.seen.get("camera")),
                        "sources": {k: age(v) for k, v in self.seen.items()}},
         }

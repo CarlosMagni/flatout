@@ -137,7 +137,8 @@ class Connector:
         if self.hub.tm is None:
             return "waiting for the map"
         cars, now = self.hub.cars.values(), time.monotonic()
-        return f"{sum(1 for c in cars if c.locked)} cars, {sum(1 for c in cars if c.imu_active(now))} with IMU"
+        heard = f", {sum(1 for c in cars if c.ear is not None)} by ear" if self.hub.model is not None else ""  # (ear.py)
+        return f"{sum(1 for c in cars if c.locked)} cars, {sum(1 for c in cars if c.imu_active(now))} with IMU{heard}"
 
     async def _sheets(self, c: RaceLabClient) -> None:
         """Every garage car's calibration sheet, to the hub."""
