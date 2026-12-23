@@ -47,6 +47,8 @@ the hub's port and looks at every Espressif port that appears, so it would read 
 | An image that breaks the radio | A new image must be confirmed by the hub (the tool's query) within 30 s of its first boot, else the bootloader goes back to the previous one by itself. | an image that cannot hear the hub (car node built with `-DOTA_TEST_DEAF`): back on the old one after 30 s |
 | An image for another kind of device | Each image carries a marker of its kind (`RLROLE=imu-node;`, `RLROLE=cu-node;`): a node refuses an image without its own. The tool says it before sending. | a CU-marked image refused by a car |
 | A damaged image | MD5 of the whole image, checked before the slot is switched. | wrong MD5 refused |
+| The node's clock jumps ahead (one car, next to its motor: 8 to 176 s, 26 times in 2.3 h of recordings) | The 30 s of a new image, or the 60 s of an update that hears nothing more, can be over at once: the old image stays, or comes back. Update with the motor stopped; send again. | no (read in the code, 2026-12-23) |
+| The watchdog of the cars' `node_guard` image cuts an update | It is off from BEGIN to the next boot. | no: the compiled image in an emulator only, 2026-12-23. To do on a spare board before any car (`addons/imu_fusion/README.md`) |
 
 A freshly flashed car comes up as number 8 (`NODE_ID`'s default: no car yet) and RaceLab shows it as a new device
 to give a number. Two devices with the same number share one entry in the hub, which sends to whichever it heard
@@ -78,9 +80,10 @@ ESP-NOW unicast from the hub to the node, and back; first byte `0xB7` (IMU sampl
 
 Info text: `id=1 built=Dec-16-2026_19:27:28 elf=2453b6af2dd9c670 part=app0 state=valid tx=15.0 rst=P/12 RLROLE=imu-node;`
 (`elf`: the first 8 bytes of the build's ELF SHA-256, also in the image at byte 176: the tool checks the node
-runs exactly the image it sent. `rst`: why it booted, `P` power-on, `B` brown-out, `W` watchdog, `X` crash, `S`
-restart asked by software (update, RESTART), `U` other; then its boot count, 0..999, kept in the node, a boot
-shorter than 1 s not counted. The text fills the 112-byte field with the longest role: nothing more fits).
+runs exactly the image it sent. `rst`: why it booted, `P` power-on, `B` brown-out, `W` watchdog (with the cars'
+`node_guard` image, a crash can show so too), `X` crash, `S` restart asked by software (update, RESTART), `U` other; then its
+boot count, 0..999, kept in the node, a boot shorter than 1 s not counted. The text fills the 112-byte field with the
+longest role: nothing more fits).
 `tools/espnow_ota.py --list` shows it, `--node N --restart` restarts a node.
 
 Hub serial lines (USB, among the `I,`/`H,` IMU lines): the computer sends `O,<node>,<hex packet>`, the hub
@@ -245,7 +248,7 @@ Design, figures and deployment order: `docs/superpowers/specs/2026-12-20-radio-t
   node heard. A RaceLab from before ignores them.
 
 ```bash
-make -C firmware/esp32 test                                    # the plain-C parts
+make -C firmware/esp32 test                                    # the plain-C parts, and the cars' software I2C
 python racelab/tests/radiosim.py                               # a fading radio on the computer: the design's tables
 ```
 
@@ -275,7 +278,7 @@ Hub serial lines, CU before everything else (in the hub's queue and between IMU 
   the port.
 
 The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer (with the
-journal and the cars' packets):
+journal, the cars' packets, and their software I2C against a simulated sensor):
 
 ```bash
 make -C firmware/esp32 test
