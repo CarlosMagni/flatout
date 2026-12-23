@@ -36,14 +36,15 @@ def drive(p, t, s, v=1.5, others=(), **pos):
 
 def test_the_shipped_network_fits_its_inputs():
     doc = json.loads(net.WEIGHTS.read_text())
-    assert np.array(doc["layers"][0][0]).shape[1] == 5 + 4 + len(net.AHEAD) + 2 * len(net.SOON) + len(net.KEYS) + 1
+    own = 5 + 4 + len(net.AHEAD) + 2 * len(net.SOON) + len(net.KEYS) + 1
+    assert np.array(doc["layers"][0][0]).shape[1] == own + bool(doc["cap"]) + 3 * doc["memory"]
     assert len(doc["layers"][-1][1]) == 16 and doc["length_m"] > 1
 
 
 def test_it_orders_only_what_drives_the_car_and_no_more_than_its_cap(monkeypatch):
     p = pilot(cap=9)
     wish = np.zeros(16)
-    p._net = [(np.zeros((16, len(p.features(p._geo, 0.0)))), wish)]
+    p._net = [(np.zeros((16, p._net[0][0].shape[1])), wish)]
     for best, sent in ((15, 9), (2, 0), (7, 7), (0, 0)):  # over the cap; under the lowest driving throttle (3)
         wish[:] = -np.abs(np.arange(16) - best)
         p._net_t = None
@@ -112,7 +113,8 @@ def test_its_memory_goes_on_whoever_drives(monkeypatch, tmp_path):
     """Kept from before a crawl or a lead car, it told the network of a car that was braking a while ago as if it did now."""
     doc = json.loads(net.WEIGHTS.read_text())
     w, b = doc["layers"][0]
-    doc["layers"][0] = [[[*row, *([0.0] * 9)] for row in w], b]  # the shipped one, with a memory of 3 it does not listen to
+    own = len(w[0]) - 3 * doc["memory"]
+    doc["layers"][0] = [[[*row[:own], *([0.0] * 9)] for row in w], b]  # the shipped one, with a memory of 3 it does not listen to
     doc["memory"] = 3
     (tmp_path / "net.json").write_text(json.dumps(doc))
     monkeypatch.setattr(net, "WEIGHTS", tmp_path / "net.json")

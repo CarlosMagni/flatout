@@ -673,6 +673,7 @@ class Radio:
             devices.append({
                 "node": nid, "mac": mac, "role": role, "online": online, "seen_s": round(now - seen, 1),
                 "built": built, "elf": elf, "part": info.get("part"), "state": info.get("state"), "tx_power": tx,
+                "reset": info.get("rst"),  # why it last booted and its boot count, "W/13" (firmware/esp32/README.md)
                 "slot": nid - 1 if role == "imu-node" and nid in CAR_IDS else None,
                 "imu_hz": round(rate) if online else 0,
                 "loss_pct": loss if online and rate else None, "signal": signal_word(loss) if online and rate else None,

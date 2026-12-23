@@ -78,7 +78,7 @@ class FakeNode:
 
     def info(self):
         return (f"id={self.id} built={self.built} elf={self.elf} part=app0 state=valid tx={self.tx:.1f} "
-                "RLROLE=imu-node;")
+                "rst=P/12 RLROLE=imu-node;")
 
     def answer(self, pkt: bytes) -> bytes | None:
         if time.monotonic() < self.down_until:
@@ -189,6 +189,7 @@ def test_the_hub_lists_its_nodes_and_the_imu_stream_gives_rate_and_losses(radio)
     d = device(radio)
     assert d["online"] and d["mac"] == "cc:68:c7:f8:64:cc" and d["role"] == "imu-node" and d["slot"] == 0
     assert d["tx_power"] == 8.5 and d["elf"] == "11" * 8 and d["update"] is None  # no image yet
+    assert d["reset"] == "P/12"
     assert d["loss_pct"] == 5.0 and d["signal"] == "fair" and d["imu_hz"] > 0
     st = radio.state()
     assert st["hub"]["port"] == "/dev/fake-hub" and st["hub"]["channel"] == 6 and st["hub"]["loss_pct"] == 5.0
