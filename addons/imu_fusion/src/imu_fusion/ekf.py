@@ -29,6 +29,10 @@ SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor'
 HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
+# the car's motor, on the orders it was sent, says over FAST_V and the ear SLOWER less for SLOW_S: it hears a fast car as a slow one, and
+# a bot brakes too late on that. The locator is published for the LEAVE_S that follow. Only there: at any speed, an ear 0.5 m/s under
+# the motor is right 4 times in 5 (the power was cut and the motor does not know). Real bots, 2026-12-22: 0.15 % of the time
+FAST_V, SLOWER, SLOW_S, LEAVE_S = 3.0, 0.8, 0.1, 1.0
 
 
 class Car:
@@ -74,6 +78,9 @@ class Car:
         self.ear: Ear | None = None
         self._apart = 0.0  # m from the locator's place to the ear's, when the car was last heard
         self._apart_t: float | None = None  # since when they are over APART_M apart
+        self._motor_v: tuple[float, float] | None = None  # (t, m/s): a bot's speed by its motor on the orders it was sent
+        self._slow_t: float | None = None  # since when the ear is far under it, the car being fast
+        self._leave_t = -math.inf  # the locator is published until then
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
@@ -606,12 +613,15 @@ class Car:
         """What the ear says, put in `out` in place of what the locator does (`s_loc`: its place, m)."""
         e = self.ear
         if out["off"]:  # where the locator stopped it, from where the ear had it
-            out["s"] = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5)
+            out["s"], self._motor_v = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5), None
             return
         ahead, lane = min(max(now - e.t, 0.0), 0.2), e.lane
         standing = self.shake < self.p.still_vib_ms2 and self.imu_active(now)
         v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
         s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
+        if self._too_slow(now, s, v):
+            self._apart = 0.0
+            return
         self._apart, conf = self.tm.wrap(s - s_loc), min(e.conf, self._silent_trust(now))
         if abs(self._apart) < APART_M:
             self._apart_t = None
@@ -623,6 +633,22 @@ class Car:
         out.pop("lane", None)
         if lane is not None:
             out["lane"] = lane
+
+    def _too_slow(self, now: float, s: float, v: float) -> bool:
+        """The ear takes a fast car for a slow one (`s`, `v`: what it says of it): see FAST_V."""
+        if self.throttle is None or self.motor_sheet is None:  # a human's car, or a motor nobody measured: nothing to tell it by
+            self._motor_v = None
+            return False
+        t, by_motor = self._motor_v if self._motor_v is not None and 0.0 <= now - self._motor_v[0] < 1.0 else (now, v)
+        by_motor = drove(self.tm, now - t, t, s, by_motor, self._orders, self.profile.v, self.motor_sheet)[1]
+        self._motor_v = now, by_motor
+        if by_motor > FAST_V and by_motor - v > SLOWER:
+            self._slow_t = now if self._slow_t is None else self._slow_t
+            if now - self._slow_t >= SLOW_S - 1e-6:
+                self._leave_t = now + LEAVE_S
+        else:
+            self._slow_t = None
+        return now < self._leave_t
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731

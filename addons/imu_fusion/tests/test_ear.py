@@ -9,7 +9,7 @@ import pytest
 
 from imu_fusion.ear import (AGE, ASKED, BOOT, CAP, CAR, CROSSED, GAP, HEARD, HUMAN, LATE_S, MOTOR, ORDERS, SINCE, STEP_S, Ear, Model,
                             find, track_print)
-from imu_fusion.ekf import APART_S, PUT_BACK_CONF
+from imu_fusion.ekf import APART_S, LEAVE_S, PUT_BACK_CONF
 from imu_fusion.hub import Hub
 from imu_fusion.trackmap import TrackMap
 
@@ -152,3 +152,30 @@ def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had
     assert p["off"] and p["v"] == grid["v"] and hub.tm.wrap((p["s"] - grid["s"]) * L) == pytest.approx(1.5, abs=0.01)
     car.ear.s = 0.0
     assert car.position(12.4 + APART_S + 3.0)["s"] == p["s"]
+
+
+def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
+    """Its motor, on the orders it was sent, says 4 m/s: the ear is wrong. A power cut the motor knows nothing of is not that."""
+    hub = hub_for(world)
+    run(hub, world, T=12.0)
+    car, L = hub.cars[0], hub.tm.L
+    car.motor_sheet = {"k": 0.3, "c": 0.4, "tau_acc": 0.3, "tau_coast": 0.3, "b0": 2.5, "b1": 2.0, "drag": 0.0, "min_move": 3, "latency_s": 0.05}
+    grid = car.position(12.0)
+
+    def told(says, throttle, t0, seconds):
+        """The speeds published while the ear says `says` and the bot sends `throttle`."""
+        out = []
+        for k in range(round(seconds / 0.05)):
+            now = t0 + 0.05 * k
+            car.imu_t = now  # (still heard)
+            car.set_throttle(throttle, now)
+            car.ear = SimpleNamespace(t=now, s=grid["s"] * L, v=says, conf=0.8, lane=None, order=lambda *_: None)
+            out.append(car.position(now)["v"] != grid["v"])  # by the ear?
+        return out
+    assert all(told(2.0, 5, 20.0, 2.0))  # 1.9 m/s by its motor
+    fast = told(2.5, 14, 22.0, 1.5)  # ... then 4.6 m/s: believed until the motor is well over it, then not
+    assert fast[0] and not fast[-1] and 3 <= fast.index(False) <= 12
+    after = told(4.4, 14, 23.5, 2.0)  # it hears it as fast as it is: again the one that is published, a second later
+    assert not after[0] and after[-1] and after.index(True) == pytest.approx(LEAVE_S / 0.05, abs=2)
+    assert all(told(1.0, 5, 26.5, 2.0)[8:])  # 0.9 m/s under the motor, but no fast car: the ear knows better (its power is cut)
+    assert all(told(1.0, None, 30.0, 1.0))  # a human's throttle is not known
