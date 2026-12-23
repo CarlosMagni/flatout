@@ -8,6 +8,7 @@ import pytest
 
 from imu_fusion.comeback import Comeback, heard
 from imu_fusion.grid import FAR_M, GridLocator
+from imu_fusion.measure import Measurement
 
 from .synth import World, run
 from .test_estimator import hub_for
@@ -61,7 +62,7 @@ def test_what_the_network_says_of_a_hole_moves_the_car_that_far():
     loc.t = 0.0
     loc.gap(1.02, False, (2.4, 0.15, 0.98, 1.3, 0.2))
     assert abs(loc.mean_s - 8.4) < 0.15 and abs(loc.mean_v - 1.3) < 0.25 and loc.t == pytest.approx(1.02)
-    assert loc.near > 0.9 and not loc.jumps  # it drove on: not lost
+    assert loc.near > 0.85 and not loc.jumps  # it drove on: not lost
     loc = GridLocator(tm, params(), s=6.0, sigma=0.1, v=2.0)
     loc.t = 0.0
     loc.gap(5.0, True, (0.0, 0.2, 0.6, 0.0, 0.2))
@@ -183,3 +184,23 @@ def test_in_a_hole_a_bot_is_told_what_its_own_orders_do():
     for k in range(13, 19):
         hub.tick(t + 0.05 * k)
     assert car.position(t + 0.9)["v"] > slow + 0.8 and v > slow
+
+
+def test_the_line_crossed_while_the_sensor_was_stuck_leaves_the_rest_of_the_hole_to_drive():
+    """The first packet of a sensor that was stuck is stamped in the middle of the hole: taken for its end, the car was left on the
+    line (2026-12-23, replayed sessions)."""
+    w = World()
+    hub = hub_for(w)
+    run(hub, w, T=6.0)
+    car, t = hub.cars[0], hub.cars[0].imu_t
+    car.set_throttle(8, t - 1.0)
+    lag = t - car.loc.t
+    hub.emit(Measurement(0, t + 0.2, "sector", 0, hub.p.fix_sigma_m, "cu", t + 0.23))
+    for k in range(5, 20):
+        hub.tick(t + 0.05 * k)
+        if k == 5:
+            assert abs((car.position(t + 0.25)["s"] * hub.tm.L + 1) % hub.tm.L - 1.1) < 0.2  # told on the line
+    told = car.position(t + 0.95)["s"] * hub.tm.L
+    hub.emit(Measurement(0, t + 0.06, "restart", 1.02, 0.0, "imu", t + 1.03))
+    assert car.loc.t == pytest.approx(t + 1.02, abs=0.001) and lag < 0.05
+    assert 1.0 < car.loc.mean_s < 3.0 and abs(car.loc.mean_s - told) < 0.5  # 0.8 s at 2 to 3 m/s, and so it was told

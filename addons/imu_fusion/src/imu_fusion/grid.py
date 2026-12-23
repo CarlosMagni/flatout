@@ -34,6 +34,8 @@ SWITCH_M = 0.2  # the rails of a changer cross this far after its place on the m
 # a car put back by hand goes through a turn (this much yaw, rad) or crosses the line before it is believed: one in ten is put
 # back somewhere else, whatever the network of holes thinks of it (270 put-backs, 2026-12-21 and 22)
 OFF_TURNS, TURN_RAD = 1, 0.7
+# what the network of holes says of its own precision, times this: what 934 real holes it had not seen were worth
+HOLE_MARGIN, OFF_MARGIN = 1.4, 2.0
 STEP_S = 0.032  # s: samples that come sooner are averaged into the next step (25 steps a second)
 F = np.float32
 
@@ -262,6 +264,7 @@ class GridLocator:
             here, v = self.P.sum(1), self.speeds
             if guess is not None:
                 far, spread, near, v1, dv1 = guess
+                spread *= OFF_MARGIN if off else HOLE_MARGIN
                 rows = np.exp(-np.abs(v - v1) / max(0.08, dv1)) + 1e-3
             else:
                 far, spread, near = 0.0, p.putback_sigma_m, 1 - p.putback_any

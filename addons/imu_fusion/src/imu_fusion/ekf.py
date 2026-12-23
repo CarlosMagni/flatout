@@ -370,8 +370,11 @@ class Car:
                 self.advance(m.t)
         elif k == "restart":
             if self.loc is not None and not self.replaying:
-                if isinstance(self.loc, GridLocator):  # (a crossing told in the hole shortens it: see GridLocator.fix)
-                    dt = min(m.value, m.t - self.loc.t) if self.loc.t is not None else m.value
+                if isinstance(self.loc, GridLocator):
+                    # a crossing told in the hole moved the grid on to it (GridLocator.fix): what is left counts from there. (m.t is
+                    # no help: the first packet of a sensor that was stuck is stamped in the middle of the hole)
+                    since = self.loc.t - self.imu_t if self.loc.t is not None and self.imu_t is not None else 0.0
+                    dt = max(0.0, m.value - max(0.0, since))
                     self.loc.gap(dt, m.sigma > 0, self._comeback(dt, m.sigma > 0))
                 else:
                     self.loc.gap(m.value, m.sigma > 0, self._v_ref())
@@ -521,9 +524,13 @@ class Car:
             elif self.silent_t is None or (self.abs_t is not None and self.silent_t < self.abs_t):
                 self.blind = False
         if self.loc is not None and not self.replaying:
-            in_hole = self.loc.t is not None and tc > self.loc.t + 0.1  # then its speed carries it on from the line (above)
+            in_hole = self.loc.t is not None and tc > self.loc.t + 0.1
             self.loc.fix(s_fix, tc, math.hypot(p.fix_sigma_m, self.x[1] * p.fix_jitter_s))
-            if not in_hole:
+            if in_hole and self.located:  # from the line on, as it is told in a hole
+                since = max(0.0, self.t - tc)
+                self.x[0] = (s_fix + drove(self.tm, since, tc, s_fix, self.x[1], self._orders, self.profile.v, self.motor_sheet)[0]) % self.tm.L
+                self.P[0, 0] = m.sigma ** 2 + (HOLE_DRIFT * since ** 1.5) ** 2
+            else:
                 self._located(self.t)
         self.off_impact = False
         self.abs_t, self.fixes = tc, self.fixes + 1
