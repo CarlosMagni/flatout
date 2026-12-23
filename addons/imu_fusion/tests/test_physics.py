@@ -310,6 +310,7 @@ def test_the_connector_seeds_the_garage_on_connect_and_pushes_at_the_end_of_a_se
             assert second["base_rev"] == 1 and second["data"]["human"]["laps"] == 157  # the session's lap, added
         finally:
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # its socket closed, or close() waits 10 s
             await server.close()
 
     asyncio.run(asyncio.wait_for(main(), 20))

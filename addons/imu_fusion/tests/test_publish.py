@@ -78,6 +78,7 @@ def test_connector_publishes_positions_and_the_card():
             assert 5 <= len([o for o in fake.ops if o["op"] == "track.positions"]) - n <= 14
         finally:
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # its socket closed, or close() waits 10 s
             await server.close()
     asyncio.run(asyncio.wait_for(main(), 20))
 

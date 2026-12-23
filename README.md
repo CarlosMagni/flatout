@@ -68,6 +68,10 @@ python3 -m venv .venv
 .venv/bin/racelab --sim        # simulated track, opens http://localhost:8130
 ```
 
+Before a session, `python tools/ready.py` answers "ready to drive" or says what is missing, in under 90 s.
+It changes nothing: it checks the checkout, the ports, settings, garage and car image, then simulates on a copy.
+Before a commit, `python tools/check.py` runs the test suites at once (`--changed`: only what your changes touch).
+
 ## Safety
 
 Slot cars leave the track at speed. Test bots and firmware with the car lifted first
