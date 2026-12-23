@@ -3,7 +3,9 @@
 For session `<id>`, in the sessions folder, gzipped like `<id>-radio.txt.gz`:
 
 - `<id>-radio.txt`: `<host wall time> [<rx monotonic time>, '<hub line>']`, every line the radio hubs forwarded
-  (IMU `I,` samples ~100 Hz a car, H/Q/L health);
+  (IMU `I,` samples ~100 Hz a car, `N,` numbers without a sample, H/Q/L health), and, with the hub it is from
+  (0 the hub, 1 the listener) after the letter, how strongly each packet was heard (`R,`), each car's vitals once a second
+  (`V,`) and the channel of its packets if record_channel asks for it (`P,`): the hub's lines of firmware/esp32/README.md;
 - `<id>-events.jsonl`: `{"wall", "mono", "t", "name", "data"}`, every RaceLab event (crossing, lap, cu_lane, pit,
   session, bot, estop, link, bot_tx ...);
 - `<id>-state.jsonl`: `{"wall", "mono", "cars", "session", "driven_by", "positions", "bots", "link", "estop",
@@ -12,8 +14,8 @@ For session `<id>`, in the sessions folder, gzipped like `<id>-radio.txt.gz`:
 Same line formats as the external recorder of 2026-12-20, so addons/imu_fusion/tools/replay_eval.py reads them
 after `gunzip -k` (base = `<sessions>/<id>`). Callers only format a string and queue it; one thread compresses and
 writes, flushes (a gzip sync flush: readable up to there if RaceLab dies) every FLUSH_S, and drops what comes in
-when it cannot keep up. About 40 MB an hour with 4 cars; a session stops recording radio and state at MAX_BYTES
-(events go on: they are tiny).
+when it cannot keep up. About 70 MB an hour with 4 cars, 110 with their channel at both hubs; a session stops
+recording radio and state at MAX_BYTES (events go on: they are tiny).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ logger = logging.getLogger(__name__)
 FLUSH_S = 1.0
 STATE_S = 0.1
 RADIO_STATE_S = 1.0
-MAX_BYTES = 400 * 1024 * 1024  # compressed, per session: ~10 h with 4 cars
+MAX_BYTES = 400 * 1024 * 1024  # compressed, per session: ~6 h with 4 cars
 MAX_QUEUE = 200_000  # lines waiting for the writer: past it (stuck disk) new ones are dropped
 KINDS = ("radio.txt", "events.jsonl", "state.jsonl")
 

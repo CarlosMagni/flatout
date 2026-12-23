@@ -283,6 +283,23 @@ def test_the_listeners_lines_are_merged_with_the_hubs(tmp_path):
         assert hubs["main"]["lost_s"] == 2 and hubs["listener"]["rssi"] == -61 and hubs["main"]["rssi"] is None
         assert r.streams[1].lost == 0 and r.taken[1, 1].n + sum(n for n, _ in r.taken[1, 1].hist) >= 2  # 3 and 4 at least
 
+        # how strongly each hub heard a packet: both kept, each with its hub. A car whose sensor does not answer still counts:
+        # its numbers 7 and 8 are no losses, and nobody takes them for samples
+        listener.push("R,1,6,-61")
+        hub.push("N,1,7,71000")
+        hub.push("R,1,7,-70")
+        listener.push("N,1,7,71000")
+        listener.push("N,1,8,81000")
+        listener.push("V,1,90000,41.5,12")  # its vitals, and the channel of a packet
+        listener.push("P,1,8,-61,11," + "0a" * 128)
+        assert wait_for(lambda: len([1 for _, line in r.lines if line[0] in "RNVP"]) == 6)
+        time.sleep(0.1)
+        got = [line for _, line in r.take_lines() if line[0] in "RNVP"]
+        assert sorted(got) == ["N,1,7,71000", "N,1,8,81000", "P,1,1,8,-61,11," + "0a" * 128, "R,0,1,7,-70",
+                               "R,1,1,6,-61", "V,1,1,90000,41.5,12"]
+        assert r.streams[1].lost == 0 and r.streams[1].seq == 8
+        assert r.streams[1].n + sum(n for n, _ in r.streams[1].hist) == 7  # the samples 0 to 6
+
         # the CU's packets: numbered by their S line, each taken once, never one older than the last taken
         r.cu_rx = rx = queue.Queue()
         hub.push("S,0abc0001")
@@ -302,8 +319,8 @@ def test_the_listeners_lines_are_merged_with_the_hubs(tmp_path):
         # unplugged: the hub carries on alone, and says so
         listener.read = lambda n=1: (_ for _ in ()).throw(OSError("gone"))
         assert wait_for(lambda: ("radio.listener", {"port": None, "lost": "/dev/fake-listener"}) in notes)
-        hub.push(i_line(7))
-        assert wait_for(lambda: r.streams[1].seq == 7) and r.state()["hub"]["listener"] is None
+        hub.push(i_line(9))
+        assert wait_for(lambda: r.streams[1].seq == 9) and r.state()["hub"]["listener"] is None
     finally:
         r.stop()
 

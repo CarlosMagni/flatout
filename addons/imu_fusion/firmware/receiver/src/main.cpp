@@ -6,19 +6,27 @@
 //   J,<hex>    a journal packet of the CU node, whole (cu_journal.h: the crossings it keeps until acknowledged)
 //   I,...      an IMU sample of a car (SPEC §2), each once and in order, also those a later packet brought
 //              (imu_link.h)
+//   N,<node>,<seq>,<t_us>   a car that runs and whose sensor does not answer: that number has no sample (imu_link.h)
+//   R,<node>,<seq>,<rssi>   how strongly packet <seq> of a car was heard, in dBm: once per packet, after its I or N line
+//   V,<node>,<t_us>,<temperature>,<failed>   once a second, a car's chip in degrees C (nan: not known) and how many reads
+//              of its sensor have failed since it booted
+//   P,<node>,<seq>,<rssi>,<rate>,<hex>   the channel (CSI) of a packet, only after "P,1": 64 sub-carriers, two signed
+//              bytes each (imaginary, real), 10 times a second and per car at most. <seq>: the last number heard from
+//              it, this packet's or the one before; <rate>: the radio's code (0: 1 Mbit/s, 11: 6 Mbit/s)
 //   H,...      health, every second (a listener: L,... with the same fields)
 //   Q,<node>,<packets>,<recovered>,<lost>,<rssi>   per node heard in the last second: its packets, the samples a
-//              later packet brought, those lost for good, its last signal in dBm (0: not known, the main hub)
+//              later packet brought, those lost for good, its last signal in dBm (0: not known)
 //   O,...      answers to update requests (below), #... comments
 // Lines from the host:
 //   C,<hex>    1..240 bytes for the CU (node 0), sent as one CU packet: whole frames per line, never half of one
 //   J,<hex>    an ack packet for the CU node's journal, sent as it is
 //   O,...      update relay (otaCommand)
+//   P,1 P,0    measure the channel (P lines above; R lines then end with the packet's rate too), or not: off at each start
 //
 // Built with -DHUB_LISTENER (pio run -e listener) this is a second hub that only listens: placed elsewhere around
 // the track, it gives the host what the main hub missed. It never transmits (no ESP-NOW, no acknowledgement: the
 // radio is in promiscuous mode and only reads), prints the same lines except H (L instead: a RaceLab that does not
-// know listeners never takes one for the hub) and takes no line from the host.
+// know listeners never takes one for the hub) and takes no line from the host but P.
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
@@ -61,7 +69,12 @@ static_assert(sizeof(Packet) == 20, "packet must be 20 bytes");
 // Single-producer (WiFi task) / single-consumer (loop) ring; if full, the packet is dropped
 // (and then shows up as a seq gap -> "lost"). The radio callback never waits on the USB.
 static const int RING = 128;
-static Packet ring[RING];
+struct Heard : Packet {
+  int8_t rssi;  // of the packet it came in; 0: not known, or a sample that a later packet brought
+  uint8_t rate;
+  char kind;    // 'I': a sample; 'N': no values, the car's sensor does not answer; 'V': its vitals, in a[0] and a[1]
+};
+static Heard ring[RING];
 static volatile uint32_t head = 0, tail = 0;
 
 // Each node's MAC, learnt from its packets: the update relay talks to it by id (0 = the CU, 1..8 = cars).
@@ -91,8 +104,37 @@ static iml_rx_t imu_rx[9];  // per car: the last sample printed
 static volatile uint16_t q_rx[9], q_rec[9], q_lost[9];
 static volatile int8_t q_rssi[9];
 
-// A packet of the radio network, from the device `mac` (rssi: 0 = not known).
-static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi) {
+// The channel of the cars' packets (CSI), if the host asked for it. Same kind of ring as the others.
+struct Csi {
+  uint8_t node, rate;
+  int8_t rssi;
+  uint16_t seq;
+  uint8_t d[128];
+};
+static const int CSI_Q = 8;
+static Csi csi_q[CSI_Q];
+static volatile uint32_t csi_head = 0, csi_tail = 0;
+static volatile bool csi_on;
+
+static void onCsi(void *, wifi_csi_info_t *c) {
+  static uint32_t at[9];
+  if (!csi_on || c->len < sizeof Csi::d || csi_head - csi_tail >= CSI_Q) return;
+  int node = 1;
+  while (node <= 8 && !(node_known[node] && !memcmp(node_mac[node], c->mac, 6))) node++;
+  if (node > 8 || millis() - at[node] < 100) return;  // not a car, or already 10 a second
+  at[node] = millis();
+  Csi &q = csi_q[csi_head % CSI_Q];
+  q.node = (uint8_t)node;
+  q.rate = c->rx_ctrl.rate;
+  q.rssi = c->rx_ctrl.rssi;
+  q.seq = imu_rx[node].seq;
+  memcpy(q.d, c->buf, sizeof q.d);
+  if (c->first_word_invalid) memset(q.d, 0, 4);
+  csi_head = csi_head + 1;
+}
+
+// A packet of the radio network, from the device `mac` (rssi: 0 = not known; rate: known if rssi is).
+static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi, int rate) {
   if (len > 0 && (data[0] == CUL_MAGIC || data[0] == CUJ_MAGIC)) {  // from the CU node
 #ifdef HUB_LISTENER  // which also hears the hub's own packets to the CU node: only the node's, known by its hello
     if (!node_known[0] || memcmp(mac, node_mac[0], 6)) return;
@@ -145,17 +187,28 @@ static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi)
   // a car's samples: this packet's, and before it those of the packets missed that it still carries (imu_link.h)
   iml_out_t out[IML_MAX_K + 1];
   int lost, k = iml_unpack(imu_rx, data, len, out, &lost);
-  if (k < 0) return;
+  char kind = 'I';
+  if (k < 0) {
+    if (iml_unblank(imu_rx, data, len, out, &lost)) kind = 'N';
+    else if (iml_unvitals(data, len, out)) kind = 'V';
+    else return;
+    k = 1;
+  }
   const int node = data[1] & 15;
   memcpy(node_mac[node], mac, 6);
   node_known[node] = true;
   node_seen[node] = millis();
-  q_rx[node] = q_rx[node] + 1;
-  q_lost[node] = q_lost[node] + lost;
-  q_rssi[node] = (int8_t)rssi;
+  if (kind != 'V') {  // (no number: it says nothing about losses)
+    q_rx[node] = q_rx[node] + 1;
+    q_lost[node] = q_lost[node] + lost;
+    q_rssi[node] = (int8_t)rssi;
+  }
   if (k > 1) q_rec[node] = q_rec[node] + (k - 1);
   for (int i = 0; i < k && head - tail < RING; i++) {
-    Packet &p = ring[head % RING];
+    Heard &p = ring[head % RING];
+    p.rssi = i == k - 1 && kind != 'V' ? (int8_t)rssi : 0;
+    p.rate = (uint8_t)rate;
+    p.kind = kind;
     p.magic = 0xA5;
     p.node = out[i].node;
     p.seq = out[i].seq;
@@ -178,14 +231,22 @@ static void onSniff(void *buf, wifi_promiscuous_pkt_type_t type) {
   const int len = pkt->rx_ctrl.sig_len;
   if (len < 39 || f[0] != 0xD0 || f[24] != 127 || memcmp(f + 25, oui, 3) || f[32] != 221 || f[33] < 5
       || memcmp(f + 34, oui, 3) || f[37] != 4 || 39 + f[33] - 5 > len) return;
-  onPacket(f + 10, f + 39, f[33] - 5, pkt->rx_ctrl.rssi);
+  onPacket(f + 10, f + 39, f[33] - 5, pkt->rx_ctrl.rssi, pkt->rx_ctrl.rate);
 }
 #elif ESP_ARDUINO_VERSION_MAJOR >= 3
 static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  onPacket(info->src_addr, data, len, info->rx_ctrl ? info->rx_ctrl->rssi : 0);
+  onPacket(info->src_addr, data, len, info->rx_ctrl ? info->rx_ctrl->rssi : 0, info->rx_ctrl ? info->rx_ctrl->rate : 0);
 }
 #else
-static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { onPacket(mac, data, len, 0); }
+// This SDK's ESP-NOW does not say how strong the packet was, but the data it hands over lies in the radio's own buffer, not
+// in a copy (read in libnet80211's ieee80211_recv_action_vendor_spec): after the 39 bytes of frame that onSniff
+// checks one by one, and the header the radio puts before every frame. Believed only if that header has this very frame's
+// length (its checksum, 4 bytes, included).
+static void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
+  const wifi_promiscuous_pkt_t *pkt = (const wifi_promiscuous_pkt_t *)(data - 39 - sizeof(wifi_pkt_rx_ctrl_t));
+  const bool known = pkt->payload[0] == 0xD0 && (int)pkt->rx_ctrl.sig_len == 39 + len + 4;
+  onPacket(mac, data, len, known ? pkt->rx_ctrl.rssi : 0, known ? pkt->rx_ctrl.rate : 0);
+}
 #endif
 
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
@@ -320,6 +381,27 @@ static void txCommand(const char *arg) {
   Serial.printf("#tx %d\n", now);
 }
 
+// Host -> hub or listener: "P,1" measures the channel of the cars' packets from now on, "P,0" no longer. The radio gives it
+// only for packets sent in OFDM, 6 Mbit/s and more (expected; firmware/bench_rates.py finds out), and only in promiscuous
+// mode, where a listener always is and the main hub only for this.
+static void csiCommand(bool on) {
+#ifndef HUB_LISTENER
+  const wifi_promiscuous_filter_t only_mgmt = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+  esp_wifi_set_promiscuous_filter(&only_mgmt);
+  if (on) esp_wifi_set_promiscuous(true);
+#endif
+  wifi_csi_config_t c = {};
+  c.lltf_en = true;  // the 64 sub-carriers every OFDM packet has; as measured: not smoothed across them
+  esp_err_t e = esp_wifi_set_csi_config(&c);
+  if (e == ESP_OK) e = esp_wifi_set_csi_rx_cb(onCsi, nullptr);
+  if (e == ESP_OK) e = esp_wifi_set_csi(on);
+#ifndef HUB_LISTENER
+  if (!on || e != ESP_OK) esp_wifi_set_promiscuous(false);
+#endif
+  csi_on = on && e == ESP_OK;
+  Serial.printf("#channel measure %s%s%s\n", csi_on ? "on" : "off", e == ESP_OK ? "" : ": ", e == ESP_OK ? "" : esp_err_to_name(e));
+}
+
 static void readHost() {
   static char line[2 * sizeof(OtaData) + 16];  // a C line of 240 bytes is 482 characters
   static int n = 0;
@@ -329,6 +411,11 @@ static void readHost() {
     if (c == '\r') continue;
     if (c == '\n') {
       line[n] = 0;
+      if (!cut && n == 3 && line[0] == 'P' && line[1] == ',') {
+        csiCommand(line[2] == '1');
+        n = 0;
+        continue;
+      }
 #ifdef HUB_LISTENER  // receive only: nothing a host says makes it transmit
       static uint32_t told;
       if (n > 0 && millis() - told >= 1000) {
@@ -406,20 +493,38 @@ void loop() {
   for (;;) {
     flushCu();  // CU first, also between IMU lines
     if (tail == head) break;
-    Packet p;
-    memcpy(&p, &ring[tail % RING], sizeof p);
+    const Heard p = ring[tail % RING];
     tail = tail + 1;
-    n++;
-    if (seen[p.node]) {
-      uint16_t gap = (uint16_t)(p.seq - last[p.node] - 1);
-      if (gap < 1000) lost += gap;  // a huge "gap" is a node reboot, not loss
+    char line[112];
+    int k;
+    if (p.kind == 'V') {
+      k = snprintf(line, sizeof line, "V,%u,%lu,%.1f,%u\n", p.node, (unsigned long)p.t_us,
+                   p.a[0] == IML_NO_TEMP ? NAN : p.a[0] / 10.0, (uint16_t)p.a[1]);
+    } else {
+      n++;
+      if (seen[p.node]) {
+        uint16_t gap = (uint16_t)(p.seq - last[p.node] - 1);
+        if (gap < 1000) lost += gap;  // a huge "gap" is a node reboot, not loss
+      }
+      seen[p.node] = true;
+      last[p.node] = p.seq;
+      k = p.kind == 'N' ? snprintf(line, sizeof line, "N,%u,%u,%lu\n", p.node, p.seq, (unsigned long)p.t_us)
+                        : snprintf(line, sizeof line, "I,%u,%u,%lu,%d,%d,%d,%d,%d,%d\n", p.node, p.seq, (unsigned long)p.t_us,
+                                   p.a[0], p.a[1], p.a[2], p.g[0], p.g[1], p.g[2]);
+      if (p.rssi && csi_on) k += snprintf(line + k, sizeof line - k, "R,%u,%u,%d,%u\n", p.node, p.seq, p.rssi, p.rate);
+      else if (p.rssi) k += snprintf(line + k, sizeof line - k, "R,%u,%u,%d\n", p.node, p.seq, p.rssi);
     }
-    seen[p.node] = true;
-    last[p.node] = p.seq;
-    char line[96];
-    int k = snprintf(line, sizeof line, "I,%u,%u,%lu,%d,%d,%d,%d,%d,%d\n", p.node, p.seq, (unsigned long)p.t_us,
-                     p.a[0], p.a[1], p.a[2], p.g[0], p.g[1], p.g[2]);
     if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);  // whole lines or none
+  }
+  while (csi_tail != csi_head) {
+    static char line[32 + 2 * sizeof(Csi::d)];
+    const Csi &q = csi_q[csi_tail % CSI_Q];
+    int k = snprintf(line, 32, "P,%u,%u,%d,%u,", q.node, q.seq, q.rssi, q.rate);
+    cul_hex(q.d, sizeof q.d, line + k);
+    k += 2 * sizeof q.d;
+    line[k++] = '\n';
+    if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);
+    csi_tail = csi_tail + 1;
   }
   if (millis() - tH >= 1000) {
     tH += 1000;

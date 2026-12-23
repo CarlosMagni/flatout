@@ -70,3 +70,12 @@ def test_marshal_time_knob_and_the_maison_preset(tmp_path):
     car = Simulator(sim, realtime=False).cars[0]
     assert car.marshal_s == (6.0, 15.0)
     assert all(6.0 <= car.marshal_time(random.Random(k)) <= 15.0 for k in range(20))
+
+
+def test_an_option_left_off_is_not_in_the_saved_settings(tmp_path):
+    """A RaceLab from before that finds a key it does not know ignores the whole file: the drivers, the bots, all of it."""
+    cfg = load_config(None, data_dir=str(tmp_path))
+    assert "record_channel" not in save_overrides(cfg).read_text()
+    cfg.record_channel = "listener"
+    save_overrides(cfg)
+    assert load_config(None, data_dir=str(tmp_path)).record_channel == "listener"

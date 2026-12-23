@@ -47,6 +47,8 @@ the hub's port and looks at every Espressif port that appears, so it would read 
 | An image that breaks the radio | A new image must be confirmed by the hub (the tool's query) within 30 s of its first boot, else the bootloader goes back to the previous one by itself. | an image that cannot hear the hub (car node built with `-DOTA_TEST_DEAF`): back on the old one after 30 s |
 | An image for another kind of device | Each image carries a marker of its kind (`RLROLE=imu-node;`, `RLROLE=cu-node;`): a node refuses an image without its own. The tool says it before sending. | a CU-marked image refused by a car |
 | A damaged image | MD5 of the whole image, checked before the slot is switched. | wrong MD5 refused |
+| The node's clock jumps ahead (one car, next to its motor: 8 to 176 s, 26 times in 2.3 h of recordings) | The 30 s of a new image, or the 60 s of an update that hears nothing more, can be over at once: the old image stays, or comes back. Update with the motor stopped; send again. | no (read in the code, 2026-12-23) |
+| The watchdog of the cars' `node_guard` image cuts an update | It is off from BEGIN to the next boot. | no: the compiled image in an emulator only, 2026-12-23. To do on a spare board before any car (`addons/imu_fusion/README.md`) |
 
 A freshly flashed car comes up as number 8 (`NODE_ID`'s default: no car yet) and RaceLab shows it as a new device
 to give a number. Two devices with the same number share one entry in the hub, which sends to whichever it heard
@@ -78,9 +80,10 @@ ESP-NOW unicast from the hub to the node, and back; first byte `0xB7` (IMU sampl
 
 Info text: `id=1 built=Dec-16-2026_19:27:28 elf=2453b6af2dd9c670 part=app0 state=valid tx=15.0 rst=P/12 RLROLE=imu-node;`
 (`elf`: the first 8 bytes of the build's ELF SHA-256, also in the image at byte 176: the tool checks the node
-runs exactly the image it sent. `rst`: why it booted, `P` power-on, `B` brown-out, `W` watchdog, `X` crash, `S`
-restart asked by software (update, RESTART), `U` other; then its boot count, 0..999, kept in the node, a boot
-shorter than 1 s not counted. The text fills the 112-byte field with the longest role: nothing more fits).
+runs exactly the image it sent. `rst`: why it booted, `P` power-on, `B` brown-out, `W` watchdog (with the cars'
+`node_guard` image, a crash can show so too), `X` crash, `S` restart asked by software (update, RESTART), `U` other; then its
+boot count, 0..999, kept in the node, a boot shorter than 1 s not counted. The text fills the 112-byte field with the
+longest role: nothing more fits).
 `tools/espnow_ota.py --list` shows it, `--node N --restart` restarts a node.
 
 Hub serial lines (USB, among the `I,`/`H,` IMU lines): the computer sends `O,<node>,<hex packet>`, the hub
@@ -243,9 +246,22 @@ Design, figures and deployment order: `docs/superpowers/specs/2026-12-20-radio-t
 - New hub lines: `S,<session><seq>` before each `C,` line (its packet's numbers, for the merge), `J,<hex>` both ways
   (journal packets and their acks, relayed whole), `Q,<node>,<packets>,<recovered>,<lost>,<rssi>` every second per
   node heard. A RaceLab from before ignores them.
+- Since 2026-12-23, per packet of a car and from both hubs: `R,<node>,<seq>,<rssi>`, how strongly it was heard (dBm), after
+  its `I,` line; and `N,<node>,<seq>,<t_us>` in place of the `I,` line for a car that runs but whose sensor does not answer
+  (`imu_link.h`, "no measure"); and once a second per car `V,<node>,<t_us>,<temperature>,<failed>`, its chip in degrees C and how
+  many reads of its sensor have failed since it booted. A RaceLab from before ignores them; a hub from before counts a "no
+  measure" number as lost and drops the vitals; a car from before sends neither. RaceLab keeps them all in the session's
+  `radio.txt`, `R,` and `V,` with the hub they are from (0 the hub, 1 the listener): `R,<hub>,<node>,<seq>,<rssi>`.
+  `addons/imu_fusion/tools/replay_eval.py`, `signals()`, reads them back.
+- The channel (CSI) of the cars' packets, off unless the host sends `P,1` to a hub or a listener (`P,0`, or a restart: off again):
+  `P,<node>,<seq>,<rssi>,<rate>,<hex>`, 64 sub-carriers of two signed bytes each (imaginary, real; the first two are zeros when the
+  radio says they are not valid), 10 times a second and per car at most. RaceLab asks for it with `record_channel` ("listener" or
+  "both", nothing by default) and keeps it with the rest. It is measured on the training symbols of OFDM packets, 6 Mbit/s and
+  more: the cars send at 1 Mbit/s, which has none, so nothing is expected from them as they are. Not tried yet; the test, five
+  minutes with a spare board and no car: `addons/imu_fusion/firmware/bench_rates.py`.
 
 ```bash
-make -C firmware/esp32 test                                    # the plain-C parts
+make -C firmware/esp32 test                                    # the plain-C parts, and the cars' software I2C
 python racelab/tests/radiosim.py                               # a fading radio on the computer: the design's tables
 ```
 
@@ -275,7 +291,7 @@ Hub serial lines, CU before everything else (in the hub's queue and between IMU 
   the port.
 
 The packet, the duplicate filter, the batching rule and the hex are plain C, tested on the computer (with the
-journal and the cars' packets):
+journal, the cars' packets, and their software I2C against a simulated sensor):
 
 ```bash
 make -C firmware/esp32 test

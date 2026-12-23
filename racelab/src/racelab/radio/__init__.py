@@ -71,7 +71,7 @@ def espressif_ports() -> list[tuple[str, str]]:
 
 
 def signal_word(loss_pct: float | None) -> str | None:
-    """The link's quality from the losses of the IMU stream (the hub gives no RSSI): good / fair / poor."""
+    """The link's quality from the losses of the IMU stream (a hub from before 2026-12-23 gives no RSSI): good / fair / poor."""
     if loss_pct is None:
         return None
     return "good" if loss_pct < 2 else "fair" if loss_pct < 10 else "poor"
@@ -85,13 +85,13 @@ class _Counts:
         self.seq: int | None = None
         self.hist: deque[tuple[int, int]] = deque(maxlen=WINDOW)
 
-    def packet(self, seq: int) -> None:
+    def packet(self, seq: int, sample: bool = True) -> None:
         if self.seq is not None:
             gap = (seq - self.seq - 1) & 0xFFFF
             if gap < 1000:  # a huge "gap" is a node restart, not losses (the hub's rule)
                 self.lost += gap
         self.seq = seq
-        self.n += 1
+        self.n += sample
 
     def roll(self) -> None:
         self.hist.append((self.n, self.lost))
@@ -172,6 +172,7 @@ class Radio:
         self.notify = notify  # called from the radio threads
         self.on_lines: Callable[[], None] = lambda: None  # the first IMU line of a batch: the app schedules a flush
         self.forward = False  # someone subscribed to the IMU lines
+        self.measure: set[int] = set()  # the hubs (0 the hub, 1 the listener) asked for the cars' channel (`P,` lines)
         self.ser: Any = None
         self.port: str | None = None
         self.channel: int | None = None  # from the hub's start banner, if it was read
@@ -393,7 +394,10 @@ class Radio:
                 self.quality[hub, node] = {"packets_s": packets, "recovered_s": recovered, "lost_s": lost,
                                            "rssi": rssi or None, "at": now}
             return
-        if text.startswith("I,"):
+        if text.startswith(("R,", "V,", "P,")):  # for the recordings, with the hub it is from: how strongly it heard a
+            self._forward(now, f"{text[0]},{hub},{text[2:]}")  # packet, a car's vitals, the channel of a packet
+            return
+        if text.startswith(("I,", "N,")):  # a sample, or a number that has none: the car runs, its sensor does not answer
             f = text.split(",", 4)
             try:
                 node, seq, t_us = int(f[1]), int(f[2]), int(f[3])
@@ -401,9 +405,10 @@ class Radio:
                 return
             if not self.merge.take(node, seq, t_us):
                 return  # the other hub's copy
+            sample = text[0] == "I"  # (the other kind is no loss, and no sample: a mute sensor shows 0 Hz)
             with self.lock:
-                self.streams.setdefault(node, _Counts()).packet(seq)
-                self.taken.setdefault((hub, node), _Counts()).n += 1
+                self.streams.setdefault(node, _Counts()).packet(seq, sample)
+                self.taken.setdefault((hub, node), _Counts()).n += sample
             self.heard(node, now)
         elif hub:
             if m := _L.match(text):
@@ -415,6 +420,9 @@ class Radio:
             if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
                 self.channel = int(m.group(1))
             return
+        self._forward(now, text)
+
+    def _forward(self, now: float, text: str) -> None:
         if self.forward:
             with self.lock:
                 first = not self.lines
@@ -481,6 +489,8 @@ class Radio:
                     if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
                         self.channel = int(m.group(1))
                     if health.match(text):
+                        if (health is _L) in self.measure:
+                            ser.write(b"P,1\n")
                         return ser, True
                 buf = buf[-200:]
         except Exception:

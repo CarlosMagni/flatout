@@ -153,6 +153,43 @@ def load(base: str, cache: str | None = None) -> dict:
     return rec
 
 
+def signals(base: str) -> dict[int, dict[str, np.ndarray]]:
+    """What the hubs also said of each car's packets, by node (nothing in a recording from before 2026-12-23). `t`: arrival, as in `load`;
+    `hub`: 0 the hub, 1 the listener; `seq`: the packet's number.
+    dbm: t, hub, seq, dBm | mute: t, seq (numbers the car sent without a sample, its sensor silent) |
+    vitals: t, chip in degrees C, failed reads since its boot | channel: t, hub, seq, dBm, rate, then its 128 values."""
+    kinds = {"R": "dbm", "N": "mute", "V": "vitals", "P": "channel"}
+    out: dict[int, dict[str, list]] = {}
+    told: dict[int, str] = {}  # the last vitals of each node: both hubs hear them
+    for ln in _lines(base + "-radio.txt"):
+        rest = ln.partition(" ")[2]
+        i = rest.find("'")
+        if rest[i + 1:i + 2] not in kinds or rest[i + 2:i + 3] != ",":
+            continue
+        try:
+            rx, line = ast.literal_eval(rest.strip())
+            kind, *f = line.split(",")
+            node = int(f[0] if kind == "N" else f[1])
+            if kind == "R":
+                row = [int(f[0]), int(f[2]), int(f[3])]
+            elif kind == "N":
+                row = [int(f[1])]
+            elif kind == "V":
+                if told.get(node) == f[2]:
+                    continue
+                told[node] = f[2]
+                row = [float(f[3]), int(f[4])]
+            else:
+                row = [int(f[0]), *map(int, f[2:5]), *np.frombuffer(bytes.fromhex(f[5]), np.int8)]
+                if len(row) != 132:
+                    continue
+        except (ValueError, SyntaxError, IndexError):
+            continue
+        out.setdefault(node, {k: [] for k in kinds.values()})[kinds[kind]].append([float(rx), *row])
+    wide = {"dbm": 4, "mute": 2, "vitals": 3, "channel": 133}
+    return {n: {k: np.array(v, float).reshape(-1, wide[k]) for k, v in d.items()} for n, d in out.items()}
+
+
 # ---------------------------------------------------------------------------------------------- replay
 def replay(rec: dict, p: Params, geo: dict, setup: Callable[[Hub], None] | None = None,
            probe: Callable[[float, Hub], None] | None = None) -> dict:

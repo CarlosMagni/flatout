@@ -289,6 +289,9 @@ def test_a_port_is_the_hub_only_if_it_prints_health_lines(tmp_path, monkeypatch)
     assert ser is None and sure
     ser, sure = r._probe("/dev/hub")
     assert ser is not None and sure and not ser.written and r.channel == 1  # never written to while probing
+    r.measure = {0}  # record_channel "both": the hub is asked for the channel of the cars' packets once it is known to be one
+    ser, sure = r._probe("/dev/hub")
+    assert ser.written == [b"P,1\n"] and r._probe("/dev/node") == (None, True)
 
     class Gone(Port):
         def read(self, n=1):

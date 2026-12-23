@@ -27,6 +27,10 @@ once, in order (`firmware/esp32/lib/imu_link/imu_link.h`; why: docs/superpowers/
 Axes on the car: x forward, y left, z up (the node firmware remaps the chip's axes with a
 compile-time setting; the add-on can flip signs per node).
 
+A car whose sensor does not answer sends its first 8 bytes only (high half of the node byte: 15), at the same pace: that number
+has no sample, but the car runs and is heard. Over ESP-NOW only. Once a second, 12 bytes (high half: 14, number 0) say how
+warm its chip is (i16, 0.1 °C) and how many reads have failed since it booted (u16): no sample either. A power cut or a hung chip sends nothing.
+
 The same 20-byte struct is the value of a BLE GATT notify characteristic, for a node used over
 Bluetooth directly (no receiver):
 - service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`;
@@ -37,6 +41,9 @@ Bluetooth directly (no receiver):
 
 - `I,<id>,<seq>,<t_us>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>` once per sample (same raw values), in order: a received
   packet's own, and before it those of the lost packets that it still carries;
+- `N,<id>,<seq>,<t_us>` in its place when the car runs and its sensor does not answer: that number has no sample;
+- `R,<id>,<seq>,<dBm>` how strongly packet `seq` was heard, after its line;
+- `V,<id>,<t_us>,<degrees C>,<failed reads>` once a second: the car's chip, and its sensor since it booted;
 - `H,<receiver_t_us>,<packets_last_s>,<lost_last_s>` once a second;
 - `#...` for comments (boot banner, errors). Unknown lines are ignored.
 

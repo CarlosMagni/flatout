@@ -71,3 +71,19 @@ def test_a_recording_is_replayed_and_scored_against_the_crossings_and_the_gyro_h
     assert d["good_n"] >= 8 and d["good_med"] < 0.15 and d["good_curve_med"] < 0.15
     assert 0.0 < R.objective(sc) < 0.5
     assert np.isfinite(d["cost"]) and d["ghost_s"] < 1.0
+
+
+def test_the_signals_of_a_recording_are_read_back_and_change_nothing_else(tmp_path):
+    imu = [f"1.0 [{5 + i / 100}, 'I,1,{i},{i * 10000},1,2,3,4,5,6']" for i in range(50)]
+    more = ["1.0 [5.0, 'R,0,1,7,-71']", "1.0 [5.0, 'R,1,1,7,-64,11']", "1.0 [5.1, 'N,1,50,510000']", "1.0 [5.2, 'V,0,1,99,41.5,12']",
+            "1.0 [5.2, 'V,1,1,99,41.5,12']", "1.0 [5.3, 'V,0,1,1099,nan,13']", f"1.0 [5.4, 'P,1,1,7,-64,11,{'ff' * 128}']",
+            "1.0 [5.5, 'P,1,1,7,-64,11,ff']", "1.0 [5.5, 'R,1,1']", "1.0 [5.5, 'R,"]  # the last three: cut
+    (tmp_path / "a-radio.txt").write_text("\n".join(imu) + "\n")
+    (tmp_path / "b-radio.txt").write_text("\n".join(imu + more) + "\n")
+    for x in "ab":
+        (tmp_path / f"{x}-events.jsonl").write_text("")
+    assert R.load(str(tmp_path / "a"))["ev"] == R.load(str(tmp_path / "b"))["ev"] and R.signals(str(tmp_path / "a")) == {}
+    d = R.signals(str(tmp_path / "b"))[1]
+    assert d["dbm"].tolist() == [[5.0, 0, 7, -71], [5.0, 1, 7, -64]] and d["mute"].tolist() == [[5.1, 50]]
+    assert d["vitals"][0].tolist() == [5.2, 41.5, 12] and len(d["vitals"]) == 2 and np.isnan(d["vitals"][1, 1])
+    assert d["channel"].shape == (1, 133) and d["channel"][0, :6].tolist() == [5.4, 1, 7, -64, 11, -1]

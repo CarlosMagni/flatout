@@ -211,14 +211,40 @@ before its regulator: 12 cuts by hand and rolling, every one restarted the node,
   system's start: nothing an update over the radio can change), 2 ms sensor, 47 ms radio, 12 ms to the first packet
   (the mean of 5 readings). A `-DBOOT_TRACE` build reports these times over the radio (`main.cpp`);
 - nothing read for 40 ms after the sensor wakes (its first values are wrong): the first packet is a good one;
-- never stuck: the I2C bus is freed before every sensor init (a cut can leave the sensor holding SDA low: up to
-  9 clocks, then a STOP), a missing sensor is tried again every 50 ms, a sensor that stops answering
-  for 10 reads (20 ms) gets its bus freed and its settings again, its own reset every 8th try (before 2026-12-22: after
-  250 reads, a 1 s hole each time), one that lost its settings (it lost its power and the ESP did not) is reset, a `loop()` stopped for 3 s
-  restarts the node (watchdog; a `-DTEST_HANG` build shows it), and so do 3 s of packets the radio refuses;
+- never mute while it runs: when the sensor does not answer, "no measure" packets keep the pace (SPEC.md §1), so the hub still
+  hears the car and how strongly. Once a second it also says how warm its chip is and how many reads have failed since it
+  booted. Both start before the hub can confirm a new image, so one that crashed on them goes back to the one before.
+  Emulated only (2026-12-23): 107 a second while the sensor is gone, no gap in the numbers;
+- never stuck: the I2C is done in software (`firmware/node/src/soft_i2c.h`; the chip's own could block one read for
+  1.02 s next to the motors, 961 times in 36 sessions), so a read that goes wrong costs 2 ms, frees the bus, and is
+  refused if a disturbed clock spoiled it; the bus is also freed before every sensor init (a cut can leave the sensor
+  holding SDA low), a missing sensor is tried again every 50 ms, a sensor that stops answering for 10 reads (20 ms) gets
+  its settings again (read back: noise must not leave it on another range), its own reset every 8th try, one that lost
+  its settings (it lost its power and the ESP did not) is reset, a `loop()` stopped for 3 s restarts the node (watchdog; a
+  `-DTEST_HANG` build shows it), and so do 3 s of packets the radio refuses;
+- the guard, only in the `node_guard` image (`pio run -e node_guard`): a chip that hangs next to the motors (9.2 s of
+  silence each time, 6.5 to 6.9 s when it crashed) is reset by the RTC watchdog after 0.5 s. It waits 10 s around flash
+  writes, is off from the start of an update to the next boot, and stays off after 3 watchdog resets in a row (30 s of
+  normal running or a power cut end the row): such a car does what it does without the guard, and can still be updated
+  over the radio. Its resets show as `rst=W`, like those of the other watchdogs, and a crash can show so too: the guard
+  does not wait for the end of the crash handler;
 - each boot is seen from the computer: the node's hello (at boot, then every 2 s) carries why it booted and its
   boot count (`rst=P/12`, `firmware/esp32/README.md`), `tools/espnow_ota.py --list` shows it;
 - its packets' clock starts from a random value at each boot (SPEC §1).
+
+**The software I2C, the guard: what each is for, and in which order** (2026-12-23: simulated and emulated only, neither
+has run on hardware). They answer two different faults: the car that hangs the most (74 of the 141 hangs of 9.2 s) had 2
+blocked reads, the one with the most blocked reads (597) hung 36 times. So the standard image should end the holes of
+1.02 s and leave the hangs. There it looks like the chip itself is upset: on the car that hangs the most, its clock also
+jumps ahead (8 to 176 s, 26 times in 2.3 h), 5 times in the half second before a hang. The guard only makes them short;
+the cure is more likely in the car (supply and ground of the ESP32, noise suppression on the motor).
+1. The standard image, on one car, the one with the most blocked reads. No second car before the first one has: driven 5
+   minutes with no hole of 1 s, about 100 samples/s (the `I,` lines: a mute sensor now sends as many `N,` ones, which must
+   stay a few per boot), and no restart but its power cuts; shown the acceleration and the gyro it had before, at rest; taken an update that starts from this image, and come back `state=valid`.
+2. `node_guard`, on no car before a spare ESP32-C3 with a sensor, USB at hand, has: run for over 60 s with the same boot
+   count (`rst=`); come back by itself, `rst=W`, from a hang in the middle of a read (`PLATFORMIO_BUILD_FLAGS=-DTEST_HANG
+   pio run -e node_guard`, then a restart over the radio: about 0.7 s of silence 20 s later); taken two updates that start
+   from it, after over 30 s of running: to itself, then to the standard image.
 
 The receiver cannot sleep between packets with this SDK (Arduino 2.0.17 / IDF 4.4: the ESP-NOW wake window is
 accepted and changes nothing, the node answered the hub in 12 ms at any time), so the node draws the same as before.
