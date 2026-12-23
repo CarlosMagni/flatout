@@ -14,7 +14,7 @@ import pytest
 from racelab_bots import brain
 from racelab_bots.brain import PILOTS, BrainProfile, Pilot, load_pilot, pilots_meta
 from racelab.bots.manager import BotManager
-from racelab.bots.profiles import PROFILE_LABELS, ConstantProfile, profile_from_dict
+from racelab.bots.profiles import PROFILE_LABELS, ConstantProfile, Context, profile_from_dict
 from racelab.bots.profiles import PROFILES
 from racelab.config import SafetyConfig
 from racelab.events import LinkState
@@ -778,3 +778,26 @@ def test_a_slightly_shorter_lane_is_not_worth_a_change():
             assert p._stretch_best(ctx, view) == best
         finally:
             brain._stretch_lengths = real
+
+
+def test_the_lane_button_stays_down_past_the_changer_and_not_into_the_next_switch_point():
+    """Live 2026-12-22: let go where the car was told to pass the changer, up to 0.5 m before it did, 130 requests in 300 came too early."""
+    g = geo()
+    length, at = g["length_m"][0], CHANGERS[0]
+    # its speed; where the pit entry follows; where the button is still down, and up again 0.2 m further
+    for v, entry_m, down_m, lane in ((1.0, None, 0.5, {}), (3.0, None, 0.5, {}), (1.0, 0.84, 0.25, {}), (3.0, 0.84, -0.05, {}), (1.0, None, -0.05, {"past_m": 0})):
+        pit = {"policy": "off"} if entry_m is None else {"policy": "auto", "zone": [(at + entry_m / length) % 1.0, 0.95]}
+        p = profile_from_dict(brain_profile({"policy": "overtake", **lane}, pit, pilot_params={"ramp_s": 0}))
+
+        def told(m, t):
+            s = at + m / length
+            p.output(Context(now=t, since_cross_s=None, laps=3, geometry=g, pit_lane=True, fuel_mode=True, fuel=15,
+                             pos={"s": s % 1.0, "lane": 0, "v": v, "off": False, "age_ms": 0},
+                             others=[{"slot": 2, "s": (s + 0.6 / length) % 1.0, "lane": 0, "v": 0.5, "off": False}]))
+
+        told(-1.5, 1.0)
+        assert p.take_lane_request() and p.lane_held()
+        told(down_m, 1.6)
+        assert p.lane_held()
+        told(down_m + 0.2, 1.7)
+        assert not p.lane_held()

@@ -49,6 +49,10 @@ WINDOW_MIN_M = 0.5  # the request window is never narrower than this (a fast car
 PIT_NOW_LAPS = 2  # a "pit now" that could not be honoured (entry missed) is dropped after this many laps
 SLOW_LAP = 1.5  # a lap this much slower than the best clean one (a stop, a crash) does not count for the fuel per lap
 HOLD_MAX_S = 6.0  # a request is held (the button kept down) until its switch point is passed, at most this long
+# ... and `past_m` further: the place told runs up to 0.5 m ahead of the car. Real cars, 2026-12-22: let go once the car had really passed
+# the changer's mark, 151 requests in 170 changed lane; before it, 18 in 130. Up again NEXT_M before the next switch point (a pit entry),
+# where a car at v m/s is LET_GO_S x v further once the release got through
+NEXT_M, LET_GO_S = 0.2, 0.3
 PIT_BLIND_STOP_S = 0.5  # pit lane without a usable position: stop this long after the CU's pit flag
 EXPLORE_LAPS = 2  # `fastest`: clean laps on a lane before trying, then judging, the other one
 CRASH_RATIO = 1.25  # a lap this much slower than the lane's best is an incident: it teaches nothing
@@ -59,7 +63,7 @@ HELD_M, HELD_MPS = 2.0, 0.3  # ... or this close and not running away while the 
 LANE_POLICIES = ("keep", "fastest", "overtake", "alternate")
 PIT_POLICIES = ("off", "auto", "now")
 LANE_DEFAULTS: dict[str, Any] = {
-    "policy": "keep", "every": 1, "gap_m": 0.8, "clear_m": 0.4, "hysteresis_pct": 2.0,
+    "policy": "keep", "every": 1, "past_m": 0.6, "gap_m": 0.8, "clear_m": 0.4, "hysteresis_pct": 2.0,
     "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25,
 }
 PIT_DEFAULTS: dict[str, Any] = {
@@ -67,7 +71,7 @@ PIT_DEFAULTS: dict[str, Any] = {
     "max_stop_s": 12.0, "zone": None, "lane": None,
 }
 LIMITS = {  # key: (low, high, whole number)
-    "every": (1, 50, True), "gap_m": (0.1, 5, False), "clear_m": (0, 2, False),
+    "every": (1, 50, True), "past_m": (0, 1.5, False), "gap_m": (0.1, 5, False), "clear_m": (0, 2, False),
     "hysteresis_pct": (0, 20, False), "d_min_m": (0, 2, False), "d_max_m": (0.2, 10, False),
     "latency_s": (0, 1, False), "reserve_laps": (0, 10, False), "last_laps": (0, 20, True),
     "min_laps": (0, 100, True), "throttle": (1, 15, True), "max_stop_s": (1, 60, False),
@@ -422,8 +426,11 @@ class BrainProfile:
         points = self._points(view, ctx.pit_lane) if view else []
         if self._asked is not None and view is not None:
             i, d0 = self._asked
-            if i >= len(points) or (points[i][0] - view["s"]) % 1.0 * view["length"] > d0 + REARM_M:
-                self._asked = None  # passed (its distance jumped to about a lap): its next pass may be asked
+            here = -1.0 if i >= len(points) else (view["s"] - points[i][0]) % 1.0 * view["length"]  # m since its switch point (nearly a lap: before it)
+            after = min(((p - points[i][0]) % 1.0 * view["length"] for j, (p, _) in enumerate(points) if j != i), default=99.0) if here >= 0 else 0.0
+            past = 0.0 if pit_want else max(0.0, min(self.lane["past_m"], after - NEXT_M - LET_GO_S * view["v"]))  # (a pit entry has to be asked for in time)
+            if here < 0 or past < here < view["length"] - d0 - REARM_M:
+                self._asked = None  # passed: its next pass may be asked
         if points:
             ahead = sorted((((p - view["s"]) % 1.0) * view["length"], i, kind) for i, (p, kind) in enumerate(points))
             d, i, kind = ahead[0]

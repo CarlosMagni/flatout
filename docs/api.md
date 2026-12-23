@@ -252,6 +252,7 @@ planner**, a **pit planner** and a small arbiter ([`racelab_bots/brain.py`](../a
  "pilot_params": {"cap": 8},    // that pilot's own parameters (the profile of the same name)
  "lane": {"policy": "keep",     // keep | fastest | overtake | alternate
           "every": 1,           // alternate: a change every N laps
+          "past_m": 0.6,        // the lane button stays down until the car is told this far past the changer (0: at the changer)
           "gap_m": 0.8,         // overtake: a slower car ahead in our lane, closer than this
           "clear_m": 0.4,       // a change needs the target lane free this far around the car
           "hysteresis_pct": 2.0, // fastest: the other lane must be this much faster (shorter path, or the clock's best clean timings, per stretch)
