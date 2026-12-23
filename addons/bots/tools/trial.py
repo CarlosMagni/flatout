@@ -1,4 +1,4 @@
-"""Which of two pilots is worth more, from recorded sessions: the laps of a trial (pilot "net", trial = 1), drawn by lot.
+"""Which of two pilots is worth more, from recorded sessions: the laps of a trial (pilot "net" or "table", trial = 1), drawn by lot.
 
     python trial.py ~/.racelab/sessions/20261223-*-state.jsonl.gz [--price 5 8]
 
@@ -73,10 +73,10 @@ def main() -> None:
             clean = sorted(t for t, n in r if not n)
             print(f"{car:10}{who:6}{len(r):4} laps | clean: best {clean[0]:.2f} median {median(clean):.2f} | {100 * sum(n for _, n in r) / len(r):3.0f} offs in 100 laps | "
                   + "  ".join(f"at {p:g} s an off: {bill(r, p):.2f} s" for p in args.price) if clean else f"{car:10}{who:6}{len(r):4} laps, none clean")
-        if "net" in arms and "mpc" in arms:
+        for new in sorted({"net", "table"} & set(arms)) if "mpc" in arms else ():
             for p in args.price:
-                d = sorted(bill(rng.choices(arms["net"], k=len(arms["net"])), p) - bill(rng.choices(arms["mpc"], k=len(arms["mpc"])), p) for _ in range(2000))
-                print(f"{'':10}net - mpc at {p:g} s an off: {bill(arms['net'], p) - bill(arms['mpc'], p):+.2f} s a lap (90 %: {d[100]:+.2f} to {d[-100]:+.2f})")
+                d = sorted(bill(rng.choices(arms[new], k=len(arms[new])), p) - bill(rng.choices(arms["mpc"], k=len(arms["mpc"])), p) for _ in range(2000))
+                print(f"{'':10}{new} - mpc at {p:g} s an off: {bill(arms[new], p) - bill(arms['mpc'], p):+.2f} s a lap (90 %: {d[100]:+.2f} to {d[-100]:+.2f})")
 
 
 if __name__ == "__main__":

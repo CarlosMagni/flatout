@@ -1,0 +1,188 @@
+"""Pilot "table": the MPC pilot, with the throttle of a free road read in a table worked out beforehand.
+
+For every place, speed and lane, the table holds the throttle that brings the car to the line soonest, the price of the offs it
+risks included. It is worked out (dynamic programming) from the car's own motor sheet and from how often a car left a corner at
+that sideways force: 7900 real ones, 2026-12-21 and 22. The place and the speed it is told are not sure, so the table is made for a
+corner that may begin a little sooner and a speed a little higher. A corner the car has learnt to hold less weighs more, and the
+table is made again. An order reaches the car late: the table is read where the car will be by then.
+
+The speed told jumps by 0.2 to 0.4 m/s; in between, the car can only do what its motor does on the orders it was sent. So the pilot
+keeps its own reckoning from those, which what it is told corrects little by little: simulated with the real sensor's noise, that
+halves the offs. All the rest stays the MPC pilot's: following a car, passing a wreck, finding its place again, lanes, learning.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from .net import FreeRoad
+
+logger = logging.getLogger(__name__)
+
+DT, DV, SPEEDS = 0.05, 0.05, 111  # s one step of the table stands for; m/s between its speeds, up to 5.5
+ORDER_S = 0.09  # s from the pilot's decision to the rails, on top of the sheet's latency (as the MPC's)
+# chance that a car leaves a corner it enters at this sideways force (m/s²: speed² x the tightest curvature of its lane in there) ...
+LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), (13.0, 0.102), (15.0, 0.168), (18.0, 0.238), (22.0, 0.265), (40.0, 0.35))
+HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
+CORNER_K = 1.0  # 1/m: the road bends by more than this in a corner (less: a narrowing, a bend taken flat out)
+# from a careful driver (risk 0) to a bold one (risk 1): what an off costs (s), how unsure its speed (m/s) and place (m) are, and
+# how much harder than measured it takes the forces
+CAREFUL, BOLD = (12.0, 0.18, 0.15, 1.15), (4.0, 0.15, 0.10, 1.0)
+SPEED_GAIN, PLACE_GAIN, LOST_M = 0.07, 0.12, 1.5  # share of the gap to what it is told that its own reckoning takes back each step; a bigger jump is believed
+WEAKEST, STEP = 0.7, 0.04  # a corner is never believed to hold less than this share of the usual speed; a learnt share that moved by less keeps the table
+LATE_V, LATE_S = 0.05, 0.025  # s: the speed and the place told are those of that long before the time they carry (2026-12-22, messages against rebuilt trajectories)
+KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag", "min_move")
+WAIT = False  # True: the table is worked out before the first order (tests, simulations faster than real time)
+_made: dict[tuple, np.ndarray] = {}  # the last tables, for a bot set again on the same track and car
+
+
+def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int, price: float, v_unsure: float, s_unsure: float,
+          force: np.ndarray, laps: int = 3) -> np.ndarray:
+    """throttle[lane, place, speed]. `force`: per lane and place, how much stronger than measured the corner's sideways force counts."""
+    n, ds, v = geo["n"], geo["ds"], np.arange(SPEEDS) * DV
+    road, bend = np.asarray(geo["kappa"]), np.abs(np.array(geo["lanes"]))
+    stretch = 1 / (1 - np.array(geo["offs"]) * road)  # metres of the road's middle per metre of slot
+    inside = np.abs(road) > CORNER_K
+    enters = inside & ~np.roll(inside, 1)
+    risk = np.zeros((2, n, SPEEDS))
+    for lane in (0, 1):
+        f = v[None] ** 2 * (bend[lane] * force[lane])[:, None]
+        risk[lane] = np.where(inside[:, None], 0.5 * (1 + np.vectorize(math.erf)((f - HOLD[0]) / HOLD[1] / math.sqrt(2))) * ds / HOLD_M, 0.0)
+        for j in np.flatnonzero(enters):
+            end = j
+            while inside[end % n] and end < j + n:
+                end += 1
+            tightest = max(bend[lane][i % n] * force[lane][i % n] for i in range(j, end))
+            risk[lane, j] += np.interp(v ** 2 * tightest, [a for a, _ in LEAVE], [p for _, p in LEAVE])
+    risk = risk.clip(0, 0.9)
+    blur = np.exp(-0.5 * ((v[:, None] - v) / v_unsure) ** 2)
+    risk = risk @ (blur / blur.sum(1, keepdims=True)).T
+    reach = int(3 * s_unsure / ds) + 1
+    w = np.exp(-0.5 * (np.arange(-reach, reach + 1) * ds / s_unsure) ** 2)
+    risk = sum(a * np.roll(risk, d, 1) for a, d in zip(w / w.sum(), range(-reach, reach + 1)))
+    # what one step does, for every place, throttle and speed: how far (in places), and the speed after it
+    u = np.array([0, *range(max(1, math.ceil(motor["min_move"])), cap + 1)])
+    goal = (motor["k"] * u + motor["c"])[:, None]
+    push = np.where(u[:, None] == 0, -(motor["b0"] + motor["b1"] * v), (goal - v) / np.where(goal > v, motor["tau_acc"], motor["tau_coast"]))
+    after = np.clip(v + (push - motor["drag"] * bend[:, :, None, None] * v) * DT, 0, (SPEEDS - 1.001) * DV)  # [lane, place, throttle, speed]
+    go = (v + after) / 2 * DT * stretch[:, :, None, None] / ds
+    slow = go < 1  # not out of its place yet: the time it takes to be, at this pace
+    lasts = np.where(slow, DT / np.maximum(go, 1e-3), DT) + np.where(go > 1e-3, 0.0, 1e3)
+    speed = np.where(slow, np.clip(v + (after - v) / np.maximum(go, 1e-3), 0, (SPEEDS - 1.001) * DV), after) / DV
+    go = np.clip(go, 1, 58)
+    far, low = go.astype(int), speed.astype(int)
+    fg, fv, mid = go - far, speed - low, np.rint((np.arange(SPEEDS) + speed) / 2).astype(int).clip(0, SPEEDS - 1)
+    to = {(m[1], int(m[0] * n) % n): m[2] for m in merges}  # a lane that ends in the other
+    end = n * laps
+    left = np.zeros((2, end + 60, SPEEDS))  # s to the far end of the road, from there at that speed
+    sums = np.concatenate([np.zeros((2, 1, SPEEDS)), np.cumsum(np.tile(risk, (1, laps + 1, 1)), 1)], 1)  # risk met along the road
+    out, col = np.zeros((2, n, SPEEDS), np.uint8), np.arange(SPEEDS)
+    for x in range(end - 1, -1, -1):
+        j = x % n
+        for lane in (0, 1):
+            a, b, f, g, m = far[lane, j], low[lane, j], fg[lane, j], fv[lane, j], mid[lane, j]
+            rest, met = left[to.get((lane, j), lane)], sums[lane]
+            then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
+            offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
+            cost = lasts[lane, j] + then + offs * (price + 1.0)
+            best = cost.argmin(0)
+            left[lane, x] = cost[best, col]
+            if x < n:
+                out[lane, j] = u[best]
+    return out
+
+
+@dataclass
+class TableProfile(FreeRoad):
+    kind = "table"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self._gas = self._gas_key = self._gas_job = None  # the table in use, what it was made for, what is being made
+        self._own = None  # (time, place m, speed): its own reckoning
+
+    def _wanted(self, geo: dict[str, Any]) -> tuple:
+        """What the table must be made for: track, motor, throttle allowed, boldness, what each corner is learnt to hold."""
+        risk = 0.5 if self.risk == "auto" else float(self.risk)
+        share = [[round(min(1.0, max(WEAKEST, self.level * self._eff((lane, c)))) / STEP) for c in range(len(self._spans))] for lane in (0, 1)]
+        merges = tuple((float(m["at"]) % 1.0, m["from_lane"], m["to_lane"]) for m in (self._ctx.geometry or {}).get("merges") or ())
+        return (geo["n"], round(geo["length"], 3), round(float(np.abs(np.array(geo["lanes"])).sum()), 3), merges,
+                tuple(round(float(self._sheet[k]), 4) for k in KEYS), max(0, min(15, math.floor(self.cap * self.level))),
+                tuple(round(a + (b - a) * risk, 3) for a, b in zip(CAREFUL, BOLD)), tuple(map(tuple, share)))
+
+    def _taught(self, geo: dict[str, Any]) -> bool:
+        if self._sheet is None:
+            return False
+        key = self._wanted(geo)
+        if key != self._gas_key:
+            if key in _made:
+                self._gas, self._gas_key = _made[key], key
+            elif self._gas_job is None:
+                self._gas_job = key
+                job = threading.Thread(target=self._make, args=(key, geo, self._near_np.copy(), dict(self._sheet)), name="table pilot", daemon=True)
+                job.start()
+                if WAIT:
+                    job.join()
+                    self._gas, self._gas_key = _made[key], key
+            if self._gas_key is not None and key[:6] != self._gas_key[:6]:
+                return False  # another track, another car: the MPC pilot drives until its table is there
+        return self._gas is not None
+
+    def _make(self, key: tuple, geo: dict[str, Any], near: np.ndarray, motor: dict[str, float]) -> None:
+        try:
+            share = np.array(key[7], dtype=float).reshape(2, -1) * STEP  # (no corner at all: nothing to look up)
+            force = np.where(near >= 0, 1 / share[:, near] ** 2, 1.0) if share.size else np.ones((2, geo["n"]))
+            price, v_unsure, s_unsure, harder = key[6]
+            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder)
+            while len(_made) > 15:
+                _made.pop(next(iter(_made)))
+            _made[key] = table
+        except Exception:
+            logger.exception("table pilot: no table, the MPC pilot drives")
+            _made[key] = None
+        self._gas_job = None
+
+    def _go(self, geo: dict[str, Any], lane: int, s: float, v: float, start: float, end: float) -> tuple[float, float]:
+        """Where the car is at `end` and its speed, from `start`, by its motor on the orders already sent."""
+        m, n, t = self._sheet, geo["n"], start
+        while t < end - 1e-9:
+            h = min(0.025, end - t)
+            u = self._sent_at(t - m["latency_s"] - ORDER_S + 1e-3)
+            j = int(((s / geo["length"] + geo["finish"]) % 1.0) * n) % n
+            goal = m["k"] * u + m["c"]
+            a = -(m["b0"] + m["b1"] * v) if u < m["min_move"] else (goal - v) / (m["tau_acc"] if goal > v else m["tau_coast"])
+            after = max(0.0, v + (a - m["drag"] * abs(geo["lanes"][lane][j]) * v) * h)
+            s, v, t = s + (v + after) / 2 * h / (1 - geo["offs"][lane][j] * geo["kappa"][j]), after, t + h
+        return s, v
+
+    def _think(self, geo: dict[str, Any], now: float) -> float:
+        pos, length, m = self._ctx.pos, geo["length"], self._sheet
+        v = max(0.0, float(pos["v"]))
+        told, s = now - pos.get("age_ms", 0) / 1000 - LATE_V, pos["s"] * length - v * (LATE_V - LATE_S)
+        lanes = (int(pos.get("lane") == 1),) if pos.get("lane_known") is not False else (0, 1)
+        if self._own is not None and 0 < told - self._own[0] < 1.5:
+            s1, v1 = self._go(geo, lanes[0], self._own[1], self._own[2], self._own[0], told)
+            off = (s - s1 + length / 2) % length - length / 2
+            if abs(off) < LOST_M:
+                share = 1 - (1 - SPEED_GAIN) ** ((told - self._own[0]) / DT), 1 - (1 - PLACE_GAIN) ** ((told - self._own[0]) / DT)
+                s, v = s1 + share[1] * off, max(0.0, v1 + share[0] * (v - v1))
+        if self._own is None or told > self._own[0]:
+            self._own = (told, s, v)
+        s, v = self._go(geo, lanes[0], s, v, told, now + m["latency_s"] + ORDER_S)
+        j, i = int(((s / length + geo["finish"]) % 1.0) * geo["n"]) % geo["n"], min(SPEEDS - 1, round(v / DV))
+        u = min(int(self._gas[lane, j, i]) for lane in lanes)
+        return float(min(max(u, m.get("breakaway", m["min_move"])) if v < 0.1 else u, math.floor(self.cap * self.level)))
+
+
+from .brain import Pilot  # noqa: E402  (as in mpc.py)
+
+PILOT = Pilot(TableProfile, "Worked-out table (beta)", "pilot.table.label", (
+    {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
+    {"key": "trial", "label_key": "pilot.table.trial", "min": 0, "max": 1},
+    {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))

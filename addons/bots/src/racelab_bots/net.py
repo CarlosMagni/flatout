@@ -46,12 +46,53 @@ def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
 
 
 @dataclass
-class NetProfile(MPCProfile):
-    trial: int = 0  # 1: lap by lap, drawn by lot, this network or the MPC pilot; tools/trial.py says which is worth more
+class FreeRoad(MPCProfile):
+    """The MPC pilot with another hand on the throttle of a free road (`_think`), once it is ready for this track and car
+    (`_taught`); behind a car, by a wreck and when its place is lost it stays the MPC pilot."""
 
+    trial: int = 0  # 1: lap by lap, drawn by lot, this pilot or the MPC pilot; tools/trial.py says which is worth more
+
+    rate_step = 15  # it does not go through the MPC's slower squeeze of the trigger
+    arm = None  # who drives this lap of a trial, `kind` or "mpc" (the snapshot's `brain.arm`, kept in the recordings)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self._ctx = None
+        self._bag, self._lap = [], None
+
+    def output(self, ctx: Any) -> int:
+        self._ctx = ctx
+        if not self.trial:
+            self.arm = None
+        elif ctx.laps != self._lap:  # two of each in every four laps: a track that changes is shared by both
+            self._bag, self._lap = self._bag or random.sample([self.kind, self.kind, "mpc", "mpc"], 4), ctx.laps
+            self.arm = self._bag.pop()
+        return super().output(ctx)
+
+    def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
+              slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
+        mine = self.arm != "mpc" and self._taught(geo)
+        self.rate_step = (type(self) if mine else MPCProfile).rate_step
+        if not mine or lead is not None or slow:
+            self._left()
+            return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
+        self._mu = self._keep = None
+        self._brake_now = False
+        return self._think(geo, now)
+
+    def _taught(self, geo: dict[str, Any]) -> bool:
+        raise NotImplementedError
+
+    def _think(self, geo: dict[str, Any], now: float) -> float:
+        raise NotImplementedError
+
+    def _left(self) -> None:
+        """The MPC pilot drives this tick."""
+
+
+@dataclass
+class NetProfile(FreeRoad):
     kind = "net"
-    rate_step = 15  # trained without the MPC's slower squeeze of the trigger
-    arm = None  # who drives this lap of a trial, "net" or "mpc" (the snapshot's `brain.arm`, kept in the recordings)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -62,17 +103,10 @@ class NetProfile(MPCProfile):
         self._net_cap = bool(doc.get("cap"))  # it was taught to drive with its throttle capped, and is told where
         self._net_price = bool(doc.get("price"))  # ... and with offs that cost more or less, and is told how much
         self._net_mem = np.zeros((int(doc.get("memory", 0)), 3))  # its last decisions, newest first: speed told, speed foreseen, order
-        self._ctx = self._net_t = self._net_key = self._net_mem_t = self._net_seen = None
+        self._net_t = self._net_key = self._net_mem_t = self._net_seen = None
         self._net_u = 0.0
-        self._bag, self._lap = [], None
 
     def output(self, ctx: Any) -> int:
-        self._ctx = ctx
-        if not self.trial:
-            self.arm = None
-        elif ctx.laps != self._lap:  # two of each in every four laps: a track that changes is shared by both
-            self._bag, self._lap = self._bag or random.sample(["net", "net", "mpc", "mpc"], 4), ctx.laps
-            self.arm = self._bag.pop()
         value = super().output(ctx)
         if len(self._net_mem) and ctx.pos and ctx.pos.get("s") is not None and getattr(self, "_geo", None) and self._car is not None and (
                 self._net_mem_t is None or not 0 <= ctx.now - self._net_mem_t < REP_S):
@@ -82,16 +116,8 @@ class NetProfile(MPCProfile):
         self._net_seen = None
         return value
 
-    def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
-              slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
-        mine = self.arm != "mpc" and self._taught(geo)
-        self.rate_step = (NetProfile if mine else MPCProfile).rate_step
-        if not mine or lead is not None or slow:
-            self._net_t = None
-            return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
-        self._mu = self._keep = None
-        self._brake_now = False
-        return self._think(geo, now)
+    def _left(self) -> None:
+        self._net_t = None
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         """This track and a motor like those it learnt on? Elsewhere it is lost: on a car that brakes 1.5 times as hard as any

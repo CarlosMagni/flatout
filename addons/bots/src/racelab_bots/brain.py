@@ -769,6 +769,7 @@ PILOTS: dict[str, Pilot] = {
     "mpc": load_pilot("mpc"),
     "copy": load_pilot("copy_pilot"),
     "net": load_pilot("net"),
+    "table": load_pilot("table"),
 }
 
 PROFILES[BrainProfile.kind] = BrainProfile  # type: ignore[assignment]  (duck-typed profile)
