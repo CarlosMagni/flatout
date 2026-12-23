@@ -45,3 +45,21 @@ def test_the_brain_only_asks_for_a_lane_change_a_one_way_changer_takes():
     assert brain.BrainProfile._lets_through(view, 0) is False   # to_left: only the right lane's cars go
     assert brain.BrainProfile._lets_through({**view, "lane": 1}, 0) is True
     assert brain.BrainProfile._lets_through(view, 1) is True
+
+
+def test_a_narrowing_is_not_a_corner_for_a_real_car():
+    """Its slot moves sideways and back on a straight: a real car feels half of that bend, and every real corner whole."""
+    g = layout()["geometry"]
+    ctx = Context(now=1.0, since_cross_s=None, laps=0, geometry=g, pos={"s": 0.1, "lane": 0, "v": 1.0, "off": False, "age_ms": 0})
+    pilot = MPCProfile(a_lat=10)
+    pilot.output(ctx)
+    geo, spans = pilot._geo, pilot._spans
+    turns = [abs(sum(geo["kappa"][i % geo["n"]] for i in r)) * geo["ds"] for r in spans]
+    tightest = lambda: [max(pilot._kd[0][i % geo["n"]] for i in r) for r in spans]  # noqa: E731
+    before = tightest()
+    pilot.real_car()  # told after a first look at the track: the tables are made again
+    pilot.output(ctx)
+    narrowing = turns.index(min(turns))
+    assert turns[narrowing] < 0.35 and tightest()[narrowing] == 0.5 * before[narrowing]
+    corners = [c for c, turn in enumerate(turns) if turn > 1]
+    assert len(corners) == 2 and all(tightest()[c] == before[c] for c in corners)

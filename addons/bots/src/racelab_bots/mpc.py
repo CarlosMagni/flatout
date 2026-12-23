@@ -113,6 +113,11 @@ OVER_PEN = 20.0
 #   tau_coast (far slower: the motor does not brake unless shorted) when the throttle is only eased;
 # - a curve drags (the guide and the tyres scrub): drag x curvature x v.
 # `breakaway`: the throttle a standing car needs to start (learnt by the kick, see _breakaway_kick).
+# a "corner" where the road turns by less than this (rad) is a slot moving sideways on a straight (a narrowing, like an
+# armed changer): it bends one way then the other within 40 cm and a real car feels this share of it. As corners, the three
+# such places of a home track's long straight held the bots at throttle 8 and 2.5 m/s; the cars went through them at 3 to
+# 5 m/s 276 times and were off 5 times, as on any straight (2026-12-21 and 22). The real corners there turn by 58 degrees or more
+SHIFT_RAD, SHIFT_SHARE = 0.35, 0.5
 REAL_CAR = {"k": 0.2, "c": 0.8, "tau_acc": 0.45, "tau_coast": 1.5, "b0": 2.5, "b1": 1.3, "drag": 0.35}
 
 
@@ -277,7 +282,7 @@ class MPCProfile(CornersProfile):
         """The car is a real one (the manager says so for a real track): unless a model of it was learnt, the
         measured motor of REAL_CAR instead of the virtual CU's first-order one."""
         if on and self._car is None:
-            self._car = dict(REAL_CAR)
+            self._car, self._key = dict(REAL_CAR), None  # (the corners' tables depend on it)
 
     @staticmethod
     def _setting_scale(sig: tuple | None) -> tuple[float, float]:
@@ -396,8 +401,13 @@ class MPCProfile(CornersProfile):
         self._kd, self._dn, self._nid, self._kn, self._kj, self._rf_key = [], [], [], [], [], None
         around = sorted(range(-pad, pad + 1), key=abs)
         ncorner = len(self._spans)
+        felt = [1.0] * n
+        for r in self._spans if self._car is not None else ():
+            if abs(sum(geo["kappa"][i % n] for i in r)) * ds < SHIFT_RAD:
+                for i in r:
+                    felt[i % n] = SHIFT_SHARE
         for lane in (0, 1):
-            ak = [abs(k) for k in geo["lanes"][lane]]
+            ak = [abs(k) * share for k, share in zip(geo["lanes"][lane], felt)]
             kj = np.array([max(((i + d) % n for d in around), key=ak.__getitem__) for i in range(n)])  # the tightest place around
             kd = np.array(ak)[kj]
             self._kd.append(kd)
@@ -420,6 +430,9 @@ class MPCProfile(CornersProfile):
             self._dn.append(dn)
             self._nid.append(nid)
         self._grip_key = None
+
+    def _chg_limit(self, lane: int, k: int) -> float:
+        return super()._chg_limit(lane, k) * (1.0 if self._car is None else SHIFT_SHARE ** -0.5)
 
     def _speeds(self, geo: dict[str, Any], lane: int) -> list[float]:
         """Reference speed of the grip learning (not a target the car is driven to): a corner
