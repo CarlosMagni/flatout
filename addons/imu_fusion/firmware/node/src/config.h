@@ -50,5 +50,10 @@
 #define READ_PERIOD_US 2000     // 500 Hz
 #define READS_PER_PACKET 5      // -> 100 Hz packets
 
+// 1: a last-resort watchdog as well (main.cpp, "the guard"; env node_guard): a chip that hangs restarts after 0.5 s, not 9.
+#ifndef GUARD
+#define GUARD 0
+#endif
+
 static_assert(NODE_ID >= 1 && NODE_ID <= 8, "NODE_ID must be 1..8");
 static_assert(IMU_REDUNDANCY >= 0 && IMU_REDUNDANCY <= 3, "IMU_REDUNDANCY must be 0..3");

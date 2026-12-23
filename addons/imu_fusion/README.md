@@ -198,6 +198,11 @@ before its regulator: 12 cuts by hand and rolling, every one restarted the node,
   its settings again, its own reset every 8th try, one that lost its settings (it lost its power and the ESP did not) is
   reset, a `loop()` stopped for 3 s restarts the node (watchdog; a `-DTEST_HANG` build shows it), and so do 3 s of
   packets the radio refuses;
+- the guard, only in the `node_guard` image (`pio run -e node_guard`; not tried on a car yet): a chip that hangs next to
+  the motors (9.2 s of silence each time, 6.5 to 6.9 s when it crashed) is reset by the RTC watchdog after 0.5 s. It
+  waits 10 s around updates and flash writes, and stays off after 3 watchdog resets in a row (30 s of normal running or
+  a power cut end the row): such a car does what it does without the guard, and can still be updated over the radio. Its
+  resets show as `rst=W`, like those of the other watchdogs;
 - each boot is seen from the computer: the node's hello (at boot, then every 2 s) carries why it booted and its
   boot count (`rst=P/12`, `firmware/esp32/README.md`), `tools/espnow_ota.py --list` shows it;
 - its packets' clock starts from a random value at each boot (SPEC §1).

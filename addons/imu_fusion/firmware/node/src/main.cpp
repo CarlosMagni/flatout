@@ -7,6 +7,10 @@
 #include <esp_task_wdt.h>
 #include "config.h"
 #include "soft_i2c.h"
+#if GUARD
+extern "C" void guardStop();           // guard.c
+extern "C" void guardFeed(bool wide);
+#endif
 
 #if TRANSPORT & TR_ESPNOW
 #include <esp_event.h>
@@ -118,6 +122,51 @@ static bool mpuRead(int16_t a[3], int16_t g[3]) {
   return true;
 }
 
+// ---- the guard: the RTC watchdog, a last resort (-DGUARD=1) ----
+#if GUARD
+// Next to the motors the chip sometimes hangs: 9.22 s of silence each time. The watchdog of setup() asks for an interrupt
+// at 3 s that is never served, resets the chip 6 s later, and it boots in 0.21 s. Or 6.5 to 6.9 s when it crashed: the
+// crash handler hangs in its turn, until the RTC watchdog that it had set to 7 s.
+// The guard is that RTC watchdog, on all the time: its own clock, no interrupt, a system reset 0.5 s after the last
+// loop() whatever the CPU does. The crash handler leaves it as it is when it is already on. (Its clock is an RC, up to
+// 10 % fast: 0.45 s. The longest thing done under it is a sensor reset, 0.1 s.)
+// It must never cut a flash write: these are all in otaLoop() (the blocks of an update, the check of its image, the boot
+// slot, the car's number, the boot count), where it waits 10 s.
+// Nor keep a car from being updated over the radio: after 3 watchdog resets in a row it stays off, and the car does what
+// it did without it. 30 s of normal running, or a power cut, end the row. (Of the 317 hangs in the recorded sessions, 313
+// would have found it on.) A new image that it resets before the hub has confirmed it goes back to the one before.
+#define GUARD_KEY 0x47554152
+RTC_NOINIT_ATTR static uint32_t guard_key, guard_resets;  // RTC memory: a reset leaves it as it is, a power cut does not
+static bool guard_on;
+
+static void guardInit() {  // decides for this boot; nothing runs before the first loop()
+  esp_reset_reason_t why = esp_reset_reason();
+  bool watchdog = why == ESP_RST_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_INT_WDT;
+  if (guard_key != GUARD_KEY) guard_resets = watchdog ? 3 : 0;  // a watchdog reset, and the count is gone: this memory
+  else if (watchdog) guard_resets++;                            // does not hold it, so no guard
+  else if (why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT) guard_resets = 0;
+  guard_key = GUARD_KEY;
+  guard_on = guard_resets < 3;
+  guardStop();
+}
+
+// Once a millisecond, not at every turn of a loop() that spins: a hang that falls in the wide setting lasts as before.
+static void guardedOtaLoop() {
+  static uint32_t last;
+  uint32_t ms = millis();
+  if (ms == last) return;
+  last = ms;
+  if (guard_on) guardFeed(true);
+  otaLoop();
+  if (guard_on && millis() - ms > 100) {  // a long flash write: the 0.5 s may be just about to end, and a feed takes a
+    guardFeed(true);                      // few ticks to get there
+    delay(2);
+  }
+  if (guard_on) guardFeed(otaBusy());  // wide from one end of an update to the other: nothing may stop it halfway
+  if (ms > 30000) guard_resets = 0;
+}
+#endif
+
 // ---- transports ----
 #if TRANSPORT & TR_BLE
 static BLECharacteristic *bleChar;
@@ -199,7 +248,12 @@ static void transportSend(const Packet &p, bool redundant = true) {
   // not send again: restart
   static uint16_t bad;
   if (esp_now_send(bc, pkt, len) == ESP_OK) bad = 0;
-  else if (++bad >= 300 && !otaBusy()) ESP.restart();
+  else if (++bad >= 300 && !otaBusy()) {
+#if GUARD
+    if (guard_on) guardFeed(true);  // it runs on through a restart, until the bootloader takes it over
+#endif
+    ESP.restart();
+  }
 #endif
 #if TRANSPORT & TR_BLE
   if (bleUp) { bleChar->setValue((uint8_t *)&p, sizeof p); bleChar->notify(); }
@@ -214,6 +268,9 @@ void setup() {
   // does: checking a received image (~0.5 s), the 300 ms before a restart, a sensor reset (100 ms).
   esp_task_wdt_init(3, true);
   enableLoopWDT();
+#if GUARD
+  guardInit();
+#endif
   loadId();
   mpu_ok = mpuInit(false);   // first: the sensor wakes and its filters settle while the radio starts (under 1 ms if it
   TRACE(1);                  // does not answer: a node whose sensor is dead can still be updated)
@@ -224,7 +281,9 @@ void setup() {
 }
 
 void loop() {
-#if TRANSPORT & TR_ESPNOW
+#if GUARD
+  guardedOtaLoop();
+#elif TRANSPORT & TR_ESPNOW
   otaLoop();
 #endif
   if (!mpu_ok) {  // no sensor took its settings (still powering up?): try again 20 times a second, keep the radio
@@ -296,7 +355,7 @@ void loop() {
   }
 #endif
 #ifdef TEST_HANG  // bench build: 20 s after a software restart, loop() stops for 15 s: the watchdog must restart
-  // the node (rst=W in its hello) after 3 s. Once: the next boot is not a software restart.
+  // the node (rst=W in its hello) after 3 s, the guard after 0.5 s. Once: the next boot is not a software restart.
   if (esp_reset_reason() == ESP_RST_SW && millis() > 20000) while (millis() < 35000) {}
 #endif
   static uint8_t since;  // once a second
