@@ -44,14 +44,20 @@ holes had never seen the session it was judged on.
 
 | share of the driving time | particles (`grid` = 0) | grid |
 |---|---|---|
-| a bot would crawl, for want of a place (`conf` under 0.3, until 0.5) | 21.5 % | **6.2 %** |
-| the place told is more than 0.5 m wrong | 14.3 % | **5.6 %** |
-| ... and a bot would drive on it | 3.3 % | 3.0 % |
-| ... more than 1.5 m wrong, and a bot would drive on it | 0.97 % | **0.64 %** |
-| the lane told is the right one (else mostly: not known) | 68.7 % | **77.9 %** |
+| a bot would crawl, for want of a place (`conf` under 0.3, until 0.5) | 21.5 % | **6.4 %** |
+| the place told is more than 0.5 m wrong | 14.3 % | **5.4 %** |
+| ... and a bot would drive on it | 3.3 % | **2.9 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.97 % | **0.59 %** |
+| the lane told is the right one / the wrong one (else: not known) | 68.7 / 5.5 % | **80.0 / 2.0 %** |
+
+On its last evening alone (38 minutes of bots, the nodes' firmware of 2026-12-22): crawling 17.3 -> 4.0 %, more than 0.5 m wrong
+11.2 -> 4.6 %, more than 1.5 m wrong and driving 0.54 -> 0.19 %.
 
 At the CU's line, which owes nothing to either model, just before the car is told of its crossing and with its sensor heard
-(1587 crossings): more than 0.5 m wrong 19.5 % -> 10.6 %, crawling 22 % -> 8 %, wrong and driving 4.2 % -> 4.9 %.
+(1587 crossings): more than 0.5 m wrong 19.1 -> 10.1 %, crawling 22 -> 9 %, wrong and driving 4.0 -> 5.0 %.
+
+In a hole of the sensor (33 real ones of a second or so, bots): the speed told is 0.5 m/s wrong at its end instead of 2.3, the place
+0.7 m instead of 1.6.
 
 ## Install and run
 
