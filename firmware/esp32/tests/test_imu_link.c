@@ -55,6 +55,22 @@ int main(void)
     s = sample(1);
     s.t_us += 100000;
     assert(iml_pack(&tx2, p, 3, 30001, &s, 2) == 20);
+    /* the sensor stops answering for two packets: 22 and 23 say so, 24 is a sample again and brings nothing back */
+    iml_tx_t tx3 = {0};
+    iml_rx_t rx3[9] = {{0}};
+    s = sample(1);
+    n = iml_pack(&tx3, p, 3, 21, &s, 2);
+    assert(iml_unpack(rx3, p, n, out, &lost) == 1);
+    n = iml_blank(&tx3, p, 3, 22, 0x89ABCDEF);
+    const uint8_t blank[8] = {0xA5, 0xF3, 22, 0, 0xEF, 0xCD, 0xAB, 0x89};
+    assert(n == 8 && !memcmp(p, blank, 8));
+    assert(iml_unpack(rx3, p, n, out, &lost) == -1); /* a hub from before: nothing, and its count goes on */
+    assert(iml_unblank(rx3, p, n, out, &lost) && lost == 0 && out[0].node == 3 && out[0].seq == 22 && out[0].s.t_us == 0x89ABCDEF);
+    assert(!iml_unblank(rx3, p, n, out, &lost)); /* a repeat */
+    s = sample(4);
+    n = iml_pack(&tx3, p, 3, 24, &s, 2); /* (23 was sent and lost on the radio) */
+    assert(n == 20 && !iml_unblank(rx3, p, n, out, &lost));
+    assert(iml_unpack(rx3, p, n, out, &lost) == 1 && lost == 1 && out[0].seq == 24);
     puts("ok: imu_link");
     return 0;
 }

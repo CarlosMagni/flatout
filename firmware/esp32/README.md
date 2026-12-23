@@ -246,6 +246,10 @@ Design, figures and deployment order: `docs/superpowers/specs/2026-12-20-radio-t
 - New hub lines: `S,<session><seq>` before each `C,` line (its packet's numbers, for the merge), `J,<hex>` both ways
   (journal packets and their acks, relayed whole), `Q,<node>,<packets>,<recovered>,<lost>,<rssi>` every second per
   node heard. A RaceLab from before ignores them.
+- Since 2026-12-23, per packet of a car and from both hubs: `R,<node>,<seq>,<rssi>`, how strongly it was heard (dBm), after
+  its `I,` line; and `N,<node>,<seq>,<t_us>` in place of the `I,` line for a car that runs but whose sensor does not answer
+  (`imu_link.h`, "no measure"). A RaceLab from before ignores both; a hub from before counts such a number as lost. RaceLab
+  keeps them in the session's `radio.txt`, `R,` with the hub it is from (0 the hub, 1 the listener): `R,<hub>,<node>,<seq>,<rssi>`.
 
 ```bash
 make -C firmware/esp32 test                                    # the plain-C parts, and the cars' software I2C

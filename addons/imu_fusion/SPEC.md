@@ -37,6 +37,8 @@ Bluetooth directly (no receiver):
 
 - `I,<id>,<seq>,<t_us>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>` once per sample (same raw values), in order: a received
   packet's own, and before it those of the lost packets that it still carries;
+- `N,<id>,<seq>,<t_us>` in its place when the car runs and its sensor does not answer: that number has no sample;
+- `R,<id>,<seq>,<dBm>` how strongly packet `seq` was heard, after its line;
 - `H,<receiver_t_us>,<packets_last_s>,<lost_last_s>` once a second;
 - `#...` for comments (boot banner, errors). Unknown lines are ignored.
 

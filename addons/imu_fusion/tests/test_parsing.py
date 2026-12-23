@@ -13,7 +13,8 @@ def test_serial_line():
     s = parse_serial_line("I,3,65535,4294967295,-8192,0,8192,-65,655,32767", 1.5)
     assert s == RawSample(3, 65535, 4294967295, (-8192, 0, 8192), (-65, 655, 32767), 1.5)
     assert parse_health("H,123456,100,2") == {"t_us": 123456, "packets_s": 100, "lost_s": 2}
-    for junk in ("# boot", "H,1,2,3", "I,1,2,3", "I,1,2,3,4,5,6,7,8,x", "I,1,70000,5,0,0,0,0,0,0", "", "hello"):
+    for junk in ("# boot", "H,1,2,3", "I,1,2,3", "I,1,2,3,4,5,6,7,8,x", "I,1,70000,5,0,0,0,0,0,0", "", "hello",
+                 "N,3,65535,4294967295", "R,1,3,65535,-71"):  # a car whose sensor is silent, a signal: never a sample
         assert parse_serial_line(junk) is None
     assert parse_health("I,1,2,3,4,5,6,7,8,9") is None and parse_health("H,1,2") is None
 

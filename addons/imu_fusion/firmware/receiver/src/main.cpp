@@ -6,9 +6,11 @@
 //   J,<hex>    a journal packet of the CU node, whole (cu_journal.h: the crossings it keeps until acknowledged)
 //   I,...      an IMU sample of a car (SPEC §2), each once and in order, also those a later packet brought
 //              (imu_link.h)
+//   N,<node>,<seq>,<t_us>   a car that runs and whose sensor does not answer: that number has no sample (imu_link.h)
+//   R,<node>,<seq>,<rssi>   how strongly packet <seq> of a car was heard, in dBm: once per packet, after its I or N line
 //   H,...      health, every second (a listener: L,... with the same fields)
 //   Q,<node>,<packets>,<recovered>,<lost>,<rssi>   per node heard in the last second: its packets, the samples a
-//              later packet brought, those lost for good, its last signal in dBm (0: not known, the main hub)
+//              later packet brought, those lost for good, its last signal in dBm (0: not known)
 //   O,...      answers to update requests (below), #... comments
 // Lines from the host:
 //   C,<hex>    1..240 bytes for the CU (node 0), sent as one CU packet: whole frames per line, never half of one
@@ -61,7 +63,11 @@ static_assert(sizeof(Packet) == 20, "packet must be 20 bytes");
 // Single-producer (WiFi task) / single-consumer (loop) ring; if full, the packet is dropped
 // (and then shows up as a seq gap -> "lost"). The radio callback never waits on the USB.
 static const int RING = 128;
-static Packet ring[RING];
+struct Heard : Packet {
+  int8_t rssi;  // of the packet it came in; 0: not known, or a sample that a later packet brought
+  bool blank;   // no values: the car's sensor does not answer
+};
+static Heard ring[RING];
 static volatile uint32_t head = 0, tail = 0;
 
 // Each node's MAC, learnt from its packets: the update relay talks to it by id (0 = the CU, 1..8 = cars).
@@ -145,6 +151,8 @@ static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi)
   // a car's samples: this packet's, and before it those of the packets missed that it still carries (imu_link.h)
   iml_out_t out[IML_MAX_K + 1];
   int lost, k = iml_unpack(imu_rx, data, len, out, &lost);
+  const bool blank = k < 0 && iml_unblank(imu_rx, data, len, out, &lost);
+  if (blank) k = 1;
   if (k < 0) return;
   const int node = data[1] & 15;
   memcpy(node_mac[node], mac, 6);
@@ -155,7 +163,9 @@ static void onPacket(const uint8_t *mac, const uint8_t *data, int len, int rssi)
   q_rssi[node] = (int8_t)rssi;
   if (k > 1) q_rec[node] = q_rec[node] + (k - 1);
   for (int i = 0; i < k && head - tail < RING; i++) {
-    Packet &p = ring[head % RING];
+    Heard &p = ring[head % RING];
+    p.rssi = i == k - 1 ? (int8_t)rssi : 0;
+    p.blank = blank;
     p.magic = 0xA5;
     p.node = out[i].node;
     p.seq = out[i].seq;
@@ -185,7 +195,15 @@ static void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len
   onPacket(info->src_addr, data, len, info->rx_ctrl ? info->rx_ctrl->rssi : 0);
 }
 #else
-static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { onPacket(mac, data, len, 0); }
+// This SDK's ESP-NOW does not say how strong the packet was, but the data it hands over lies in the radio's own buffer, not
+// in a copy (read in libnet80211's ieee80211_recv_action_vendor_spec): after the 39 bytes of frame that onSniff
+// checks one by one, and the header the radio puts before every frame. Believed only if that header has this very frame's
+// length (its checksum, 4 bytes, included).
+static int rssiOf(const uint8_t *data, int len) {
+  const wifi_promiscuous_pkt_t *pkt = (const wifi_promiscuous_pkt_t *)(data - 39 - sizeof(wifi_pkt_rx_ctrl_t));
+  return pkt->payload[0] == 0xD0 && (int)pkt->rx_ctrl.sig_len == 39 + len + 4 ? pkt->rx_ctrl.rssi : 0;
+}
+static void onRecv(const uint8_t *mac, const uint8_t *data, int len) { onPacket(mac, data, len, rssiOf(data, len)); }
 #endif
 
 static int hexval(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
@@ -406,8 +424,7 @@ void loop() {
   for (;;) {
     flushCu();  // CU first, also between IMU lines
     if (tail == head) break;
-    Packet p;
-    memcpy(&p, &ring[tail % RING], sizeof p);
+    const Heard p = ring[tail % RING];
     tail = tail + 1;
     n++;
     if (seen[p.node]) {
@@ -416,9 +433,11 @@ void loop() {
     }
     seen[p.node] = true;
     last[p.node] = p.seq;
-    char line[96];
-    int k = snprintf(line, sizeof line, "I,%u,%u,%lu,%d,%d,%d,%d,%d,%d\n", p.node, p.seq, (unsigned long)p.t_us,
-                     p.a[0], p.a[1], p.a[2], p.g[0], p.g[1], p.g[2]);
+    char line[112];
+    int k = p.blank ? snprintf(line, sizeof line, "N,%u,%u,%lu\n", p.node, p.seq, (unsigned long)p.t_us)
+                    : snprintf(line, sizeof line, "I,%u,%u,%lu,%d,%d,%d,%d,%d,%d\n", p.node, p.seq, (unsigned long)p.t_us,
+                               p.a[0], p.a[1], p.a[2], p.g[0], p.g[1], p.g[2]);
+    if (p.rssi) k += snprintf(line + k, sizeof line - k, "R,%u,%u,%d\n", p.node, p.seq, p.rssi);
     if (Serial.availableForWrite() >= k) Serial.write((const uint8_t *)line, k);  // whole lines or none
   }
   if (millis() - tH >= 1000) {

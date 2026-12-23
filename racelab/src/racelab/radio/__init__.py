@@ -71,7 +71,7 @@ def espressif_ports() -> list[tuple[str, str]]:
 
 
 def signal_word(loss_pct: float | None) -> str | None:
-    """The link's quality from the losses of the IMU stream (the hub gives no RSSI): good / fair / poor."""
+    """The link's quality from the losses of the IMU stream (a hub from before 2026-12-23 gives no RSSI): good / fair / poor."""
     if loss_pct is None:
         return None
     return "good" if loss_pct < 2 else "fair" if loss_pct < 10 else "poor"
@@ -393,7 +393,10 @@ class Radio:
                 self.quality[hub, node] = {"packets_s": packets, "recovered_s": recovered, "lost_s": lost,
                                            "rssi": rssi or None, "at": now}
             return
-        if text.startswith("I,"):
+        if text.startswith("R,"):  # how strongly this hub heard one packet: for the recordings, with the hub it is from
+            self._forward(now, f"R,{hub},{text[2:]}")
+            return
+        if text.startswith(("I,", "N,")):  # a sample, or a number that has none: the car runs, its sensor does not answer
             f = text.split(",", 4)
             try:
                 node, seq, t_us = int(f[1]), int(f[2]), int(f[3])
@@ -415,6 +418,9 @@ class Radio:
             if text.startswith("#") and (m := re.search(r"channel (\d+)", text)):
                 self.channel = int(m.group(1))
             return
+        self._forward(now, text)
+
+    def _forward(self, now: float, text: str) -> None:
         if self.forward:
             with self.lock:
                 first = not self.lines

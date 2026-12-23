@@ -5,7 +5,11 @@
  *
  * Packet: the 20 bytes of SPEC.md §1 (0xA5, node, seq u16, t_us u32, accel 3 x i16, gyro 3 x i16, little-endian),
  * with k in the high half of the node byte (0: a packet as before, which every hub takes), then k x 14 bytes,
- * newest first: the sample of seq-1, seq-2...: dt u16 (how long before this packet's t_us, in us), its 6 values. */
+ * newest first: the sample of seq-1, seq-2...: dt u16 (how long before this packet's t_us, in us), its 6 values.
+ *
+ * "No measure" packet: the node runs and its sensor does not answer. Its first 8 bytes only, with 15 for k: the same
+ * numbering, the same clock, no values. The hub still hears that the car is there, and how strongly (iml_unblank). To
+ * a hub from before it is not an IMU packet at all: that number is a sample lost, never a car that stands still. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -16,6 +20,8 @@
 #define IML_EXTRA 14
 #define IML_MAX_K 3
 #define IML_MAX (IML_BASE + IML_MAX_K * IML_EXTRA)
+#define IML_BLANK 8
+#define IML_BLANK_K 15
 
 typedef struct { uint32_t t_us; int16_t v[6]; } iml_sample_t;     /* accel x y z, gyro x y z */
 typedef struct { iml_sample_t h[IML_MAX_K]; uint8_t n; } iml_tx_t; /* a node: its last samples, newest first */
@@ -30,17 +36,22 @@ static inline void iml_values(uint8_t *p, const int16_t *v)
     }
 }
 
+static inline void iml_head(uint8_t *out, uint8_t node, int k, uint16_t seq, uint32_t t_us)
+{
+    out[0] = IML_MAGIC;
+    out[1] = (uint8_t)(node | k << 4);
+    out[2] = (uint8_t)seq;
+    out[3] = (uint8_t)(seq >> 8);
+    for (int i = 0; i < 4; i++)
+        out[4 + i] = (uint8_t)(t_us >> (8 * i));
+}
+
 /* The packet of sample s (number seq) with up to k earlier ones, into out (IML_MAX bytes); returns its length. An
  * earlier sample more than 65 ms old (the node was not sending) is left out, with those before it. */
 static inline int iml_pack(iml_tx_t *tx, uint8_t *out, uint8_t node, uint16_t seq, const iml_sample_t *s, int k)
 {
     int n = 0;
-    out[0] = IML_MAGIC;
-    out[2] = (uint8_t)seq;
-    out[3] = (uint8_t)(seq >> 8);
-    for (int i = 0; i < 4; i++)
-        out[4 + i] = (uint8_t)(s->t_us >> (8 * i));
-    iml_values(out + 8, s->v);
+    iml_values(out + IML_BLANK, s->v);
     for (; n < k && n < tx->n && n < IML_MAX_K; n++) {
         uint32_t dt = s->t_us - tx->h[n].t_us;
         uint8_t *p = out + IML_BASE + IML_EXTRA * n;
@@ -50,12 +61,21 @@ static inline int iml_pack(iml_tx_t *tx, uint8_t *out, uint8_t node, uint16_t se
         p[1] = (uint8_t)(dt >> 8);
         iml_values(p + 2, tx->h[n].v);
     }
-    out[1] = (uint8_t)(node | n << 4);
+    iml_head(out, node, n, seq, s->t_us);
     memmove(tx->h + 1, tx->h, (IML_MAX_K - 1) * sizeof tx->h[0]);
     tx->h[0] = *s;
     if (tx->n < IML_MAX_K)
         tx->n++;
     return IML_BASE + IML_EXTRA * n;
+}
+
+/* The "no measure" packet number seq, into out; returns its length. The samples before it are forgotten: the next
+ * packet would give them numbers that are not theirs. */
+static inline int iml_blank(iml_tx_t *tx, uint8_t *out, uint8_t node, uint16_t seq, uint32_t t_us)
+{
+    iml_head(out, node, IML_BLANK_K, seq, t_us);
+    tx->n = 0;
+    return IML_BLANK;
 }
 
 static inline void iml_read(const uint8_t *p, int16_t *v)
@@ -102,4 +122,25 @@ static inline int iml_unpack(iml_rx_t *rx, const uint8_t *p, int len, iml_out_t 
     out[take].s.t_us = t_us;
     iml_read(p + 8, out[take].s.v);
     return take + 1;
+}
+
+/* Is it a "no measure" packet (not a repeat of one)? Its node, number and time into *out (no values); *lost and rx as in
+ * iml_unpack, to be called first: it answers -1 to these. */
+static inline bool iml_unblank(iml_rx_t *rx, const uint8_t *p, int len, iml_out_t *out, int *lost)
+{
+    *lost = 0;
+    if (len != IML_BLANK || p[0] != IML_MAGIC || p[1] >> 4 != IML_BLANK_K || (p[1] & 15) < 1 || (p[1] & 15) > 8)
+        return false;
+    out->node = p[1] & 15;
+    out->seq = (uint16_t)(p[2] | p[3] << 8);
+    out->s.t_us = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    iml_rx_t *r = &rx[out->node];
+    uint16_t d = (uint16_t)(out->seq - r->seq);
+    if (r->any && d == 0)
+        return false;
+    if (r->any && d < 1000)
+        *lost = d - 1;
+    r->seq = out->seq;
+    r->any = true;
+    return true;
 }
