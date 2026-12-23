@@ -763,3 +763,18 @@ def test_laps_with_a_stop_do_not_inflate_the_fuel_per_lap():
         p.on_lap(lap, 60000 if slow else 10000, False)
     assert p.status["fuel_per_lap"] == pytest.approx(0.5, abs=0.2)
     assert fuel == 5 and not p._pit_due(at(fuel, 8))  # a third of a tank at half a unit a lap: no stop wanted
+
+
+def test_a_slightly_shorter_lane_is_not_worth_a_change():
+    """The shorter path is the inside of the corners: only one clearly shorter is worth a change, before the clock says."""
+    from racelab_bots.brain import SHORTER_PCT
+
+    p = profile_from_dict(brain_profile({"policy": "fastest"}))
+    view = {"changers": [0.5], "s": 0.4, "length": 10.0, "forced": [], "zone": None, "lane": 0, "single_file": [], "moves": ["both"]}
+    ctx = types.SimpleNamespace(geometry={"finish": 0.0})
+    for shorter, best in ((SHORTER_PCT - 2, 0), (SHORTER_PCT + 2, 1)):
+        real, brain._stretch_lengths = brain._stretch_lengths, lambda *a, x=shorter: [1 + x / 100, 1.0]
+        try:
+            assert p._stretch_best(ctx, view) == best
+        finally:
+            brain._stretch_lengths = real

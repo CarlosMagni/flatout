@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 FUEL_FULL = 15  # the CU's tank scale (cars[].fuel)
 SWITCH_M = 1.0  # road a lane change takes (sim lane_switch_m)
 STRETCH_SAMPLES = 2  # clean timings per lane before a stretch is judged by the clock instead of the map
+# before that, a lane is worth a change when its path is this much shorter: it is the inside of the corners, so half of it
+# at most comes back as time, and a change costs its share. Real cars, 2026-12-21 and 22: 6 % shorter lost 0.1 s, 8 % won 0.2 s
+SHORTER_PCT = 7.0
 PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close pit entry
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
@@ -597,7 +600,7 @@ class BrainProfile:
 
     def _stretch_best(self, ctx: Context, view: dict[str, Any]) -> int | None:
         """`fastest`, per stretch: the lane to be on from the next lane changer to the next decision point (the
-        next changer, forced move or pit entry): the shorter path, or the one measured faster there once both
+        next changer, forced move or pit entry): the clearly shorter path, or the one measured faster there once both
         lanes have STRETCH_SAMPLES timings, with hysteresis towards the lane we will be on. None = no wish."""
         chg = view["changers"]
         if not chg:
@@ -609,14 +612,14 @@ class BrainProfile:
         end = min((u for u in stops if (u - at) % 1.0 > 1e-6), key=lambda u: (u - at) % 1.0, default=at)
         here = self._lane_at(view, ((at - s) % 1.0) * length)  # the lane we will be on at that changer
         times = [self._seg_times.get((round(at, 4), lane), []) for lane in (0, 1)]
+        margin = self.lane["hysteresis_pct"] / 100
         if all(len(t) >= STRETCH_SAMPLES for t in times):
             cost = [min(t) for t in times]
         else:
             lens = _stretch_lengths(ctx.geometry, at, end, self._finish(ctx))
             if lens is None:
                 return None
-            cost = lens
-        margin = self.lane["hysteresis_pct"] / 100
+            cost, margin = lens, max(margin, SHORTER_PCT / 100)
         other = 1 - here
         return other if cost[other] * (1 + margin) < cost[here] else here
 
