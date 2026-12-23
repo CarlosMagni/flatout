@@ -141,6 +141,7 @@ const LANE_POLICIES = ["keep", "fastest", "overtake", "alternate"];
 const PIT_POLICIES = ["off", "auto", "now"];
 // the three levels of the simple view: the pilot's `level` (0.5..1, scales every target speed; under 0.9 the bot
 // also gets human slips) and, for the MPC, its `risk` ("auto" = from its confidence and the race, or 0..1)
+const BOLD = ["mpc", "table"]; // the pilots that have a `risk`
 const LEVELS = { prudent: { level: 0.8, risk: 0 }, normal: { level: 1, risk: "auto" }, attack: { level: 1, risk: 1 } };
 const LOW_CONF = 0.6; // under it (a corner not met yet sits at 0.5, one clean pass brings 0.7) the bar says where it is not sure
 const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" };
@@ -274,7 +275,7 @@ function brainPanel(v, slot, current) {
   // ------------------------------------------------------------ the simple view
   const levelNow = () => {
     const p = v.pilot_params;
-    const mpc = v.pilot === "mpc";
+    const mpc = BOLD.includes(v.pilot);
     return Object.keys(LEVELS).find((k) => Math.abs((p.level ?? 1) - LEVELS[k].level) < 0.02 && (!mpc
       || (LEVELS[k].risk === "auto" ? (p.risk ?? "auto") === "auto" : typeof p.risk === "number" && Math.abs(p.risk - LEVELS[k].risk) < 0.05))) || "custom";
   };
@@ -286,7 +287,7 @@ function brainPanel(v, slot, current) {
   };
   const levelField = simpleChoice(t("bots.ai.level_title"), Object.keys(LEVELS).map((k) => [k, t(`bots.ai.lv.${k}`), t(`bots.ai.lv.${k}_hint`)]), (k) => {
     v.pilot_params.level = LEVELS[k].level;
-    if (v.pilot === "mpc") v.pilot_params.risk = LEVELS[k].risk;
+    if (BOLD.includes(v.pilot)) v.pilot_params.risk = LEVELS[k].risk;
     renderPilot();
   });
   const pitField = simpleChoice(t("bots.ai.pit_title"), [["off", t("bots.ai.pit.off")], ["auto", t("bots.ai.pit.auto")]], (x) => { v.pit.policy = x; renderRace(); paint(); });
@@ -366,7 +367,7 @@ function brainPanel(v, slot, current) {
       v.pilot_params.risk = x === "auto" ? "auto" : 0.5;
       renderPilot();
     });
-    const riskBox = v.pilot === "mpc" ? h("details", {}, h("summary", { text: t("bots.ai.risk.title") }),
+    const riskBox = BOLD.includes(v.pilot) ? h("details", {}, h("summary", { text: t("bots.ai.risk.title") }),
       h("div", { style: STACK }, field(t("bots.ai.risk.mode"), riskSel),
         manual ? number(v.pilot_params, { key: "risk", min: 0, max: 100, scale: 100 }, tOr("pilot.mpc.risk", "risk")) : null)) : null;
     if (riskBox && manual) riskBox.open = true;
