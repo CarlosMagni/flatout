@@ -20,7 +20,7 @@ class Tally:
     def __init__(self):
         self.q = {n: [] for n in RATES}  # per second: (packets heard, packets missed)
         self.dbm = {n: [] for n in RATES}
-        self.codes = {n: set() for n in RATES}
+        self.codes = {n: [] for n in RATES}  # the rate of each packet, as the receiver saw it
         self.csi = {n: 0 for n in RATES}
         self.asked = None  # what the receiver answered to P,1
 
@@ -34,7 +34,7 @@ class Tally:
             elif f[0] == "R" and int(f[1]) in RATES:
                 self.dbm[int(f[1])].append(int(f[3]))
                 if len(f) > 4:
-                    self.codes[int(f[1])].add(int(f[4]))
+                    self.codes[int(f[1])].append(int(f[4]))
             elif f[0] == "P":  # one board, two numbers: the rate tells which
                 for n, (_, code) in RATES.items():
                     self.csi[n] += int(f[4]) == code and any(bytes.fromhex(f[5]))
@@ -58,7 +58,8 @@ class Tally:
             if loss is None:
                 out.append(f"{name}: nothing heard")
                 continue
-            sent_so = "" if not self.codes[n] or self.codes[n] == {code} else f" (WRONG RATE on the air: codes {sorted(self.codes[n])})"
+            other = [c for c in self.codes[n] if c != code]  # (a packet still waiting when the rate changes: one now and then)
+            sent_so = f" (WRONG RATE on the air: codes {sorted(set(other))})" if len(other) > 0.05 * len(self.codes[n]) else ""
             dbm = f"{statistics.median(self.dbm[n]):.0f} dBm" if self.dbm[n] else "signal not known"
             out.append(f"{name}: {sum(h for h, _ in self.q[n])} packets heard, {loss[0]:.2f} % missed (+-{loss[1]:.2f}), {dbm}, "
                        f"channel measured {self.csi[n]} times{sent_so}")
@@ -81,7 +82,10 @@ def check():
     assert t.loss(7)[0] == 5 and t.loss(8)[0] == 2.5 and t.csi == {7: 0, 8: 30}
     assert "cars' rate: NO; at 6 Mbit/s: YES; 6 Mbit/s misses -2.50 %" in t.report() and "WRONG" not in t.report()
     t.line("R,8,31,-62,0")
-    assert "WRONG RATE" in t.report() and "nothing heard" in Tally().report()
+    assert "WRONG" not in t.report()
+    for i in range(10):
+        t.line("R,8,31,-62,0")
+    assert "WRONG RATE on the air: codes [0]" in t.report() and "nothing heard" in Tally().report()
     print("ok")
 
 
