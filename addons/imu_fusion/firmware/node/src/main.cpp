@@ -3,10 +3,10 @@
 // (imu_link.h): a packet lost on the radio costs nothing while one of the next ones gets through.
 // over ESP-NOW (broadcast, no pairing) and/or a BLE GATT notify characteristic.
 #include <Arduino.h>
-#include <Wire.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
 #include "config.h"
+#include "soft_i2c.h"
 
 #if TRANSPORT & TR_ESPNOW
 #include <esp_event.h>
@@ -75,44 +75,13 @@ static void loadId() {
 }
 
 // ---- MPU-6050, registers directly ----
-static bool mpuWrite(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(reg);
-  Wire.write(val);
-  return Wire.endTransmission() == 0;
-}
-
-// A power cut can restart the ESP in the middle of a byte the sensor was sending: the sensor then holds SDA low
-// and waits for clocks that never come, and no I2C start gets through. Clock SCL until it lets go (9 at most:
-// one byte and its ack), then a STOP.
-static void busRecover() {
-  pinMode(PIN_SDA, INPUT_PULLUP);
-  pinMode(PIN_SCL, OUTPUT_OPEN_DRAIN);
-  digitalWrite(PIN_SCL, HIGH);
-  for (int i = 0; i < 9 && !digitalRead(PIN_SDA); i++) {
-    digitalWrite(PIN_SCL, LOW);
-    delayMicroseconds(5);
-    digitalWrite(PIN_SCL, HIGH);
-    delayMicroseconds(5);
-  }
-  digitalWrite(PIN_SCL, LOW);  // STOP: SDA rises while SCL is high
-  pinMode(PIN_SDA, OUTPUT_OPEN_DRAIN);
-  digitalWrite(PIN_SDA, LOW);
-  delayMicroseconds(5);
-  digitalWrite(PIN_SCL, HIGH);
-  delayMicroseconds(5);
-  digitalWrite(PIN_SDA, HIGH);
-  delayMicroseconds(5);
-}
+static bool mpuWrite(uint8_t reg, uint8_t val) { return softWrite(MPU_ADDR, reg, val); }
 
 // reset: the chip's own reset first, 100 ms. Not at boot (every register we depend on is written below, whether
 // the chip just powered up or kept our settings through an ESP restart: 100 ms sooner on the air), only when a
 // running sensor stopped answering or lost its settings.
 static bool mpuInit(bool reset) {
-  Wire.end();
-  busRecover();
-  Wire.begin(PIN_SDA, PIN_SCL, 400000);
-  Wire.setTimeOut(5);  // ms: never hang the loop on a stuck bus
+  softBegin();
   if (reset) {
     if (!mpuWrite(0x6B, 0x80)) return false;
     delay(100);
@@ -128,20 +97,17 @@ static bool mpuInit(bool reset) {
 
 // The sensor lost its power and we did not (it then sleeps and answers every read with the same values)?
 static bool mpuAsleep() {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x6B);
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)1) != 1) return false;
-  return Wire.read() != 0x01;  // a read that fails is the failed reads' business (loop)
+  uint8_t v;
+  for (int i = 0; i < 2; i++)  // two answers: one disturbed bit must not cost a reset, 140 ms without a reading
+    if (!softRead(MPU_ADDR, 0x6B, &v, 1) || v == 0x01) return false;  // none: the failed reads' business (loop)
+  return true;
 }
 
-// 14-byte burst from 0x3B: ax ay az temp gx gy gz, big-endian. Fills car-frame a[3], g[3].
+// Burst from 0x3B: ax ay az temp gx gy gz, big-endian. Fills car-frame a[3], g[3]. False: no answer, or one that is not
+// to be believed (burstGood).
 static bool mpuRead(int16_t a[3], int16_t g[3]) {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x3B);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)14) != 14) return false;
-  uint8_t b[14];
-  for (auto &x : b) x = Wire.read();
+  uint8_t b[BURST];
+  if (!softRead(MPU_ADDR, 0x3B, b, BURST) || !burstGood(b)) return false;
   auto be = [&](int i) { return (int16_t)((b[i] << 8) | b[i + 1]); };
   const int16_t ca[3] = {be(0), be(2), be(4)}, cg[3] = {be(8), be(10), be(12)};
   static const int8_t axis[3] = CAR_AXIS, sign[3] = CAR_SIGN;
@@ -249,8 +215,8 @@ void setup() {
   esp_task_wdt_init(3, true);
   enableLoopWDT();
   loadId();
-  mpu_ok = mpuInit(false);   // first: the sensor wakes and its filters settle while the radio starts (5 ms each
-  TRACE(1);                  // at most if it does not answer: a node whose sensor is dead can still be updated)
+  mpu_ok = mpuInit(false);   // first: the sensor wakes and its filters settle while the radio starts (under 1 ms if it
+  TRACE(1);                  // does not answer: a node whose sensor is dead can still be updated)
   transportInit();
   TRACE(3);
   t_base = esp_random();
@@ -261,7 +227,7 @@ void loop() {
 #if TRANSPORT & TR_ESPNOW
   otaLoop();
 #endif
-  if (!mpu_ok) {  // no sensor answered at boot (still powering up?): try again 20 times a second, keep the radio
+  if (!mpu_ok) {  // no sensor took its settings (still powering up?): try again 20 times a second, keep the radio
     static uint32_t tryAt;  // side alive
     if (millis() - tryAt < 50) { delay(1); return; }
     tryAt = millis();
@@ -277,9 +243,10 @@ void loop() {
   static uint32_t t0 = 0;       // time of its first reading
   static uint8_t n = 0;         // readings summed
   static uint8_t reads = 0;     // read slots used (a failed read still uses one: packets stay at 100 Hz)
-  // Pace on micros(); spin the last part of the wait.
+  // Pace on micros(); spin the last part of the wait. delay(1) ends at the next tick, 1 ms at most: over 1100 us it
+  // cannot be late. (It was 1500: a read now keeps the CPU for about 450 us, the loop would hardly ever sleep.)
   int32_t wait = (int32_t)(next - micros());
-  if (wait > 1500) { delay(1); return; }
+  if (wait > 1100) { delay(1); return; }
   if (wait > 0) return;
   next += READ_PERIOD_US;
   if ((int32_t)(micros() - next) > 0) next = micros() + READ_PERIOD_US;  // fell behind: resync, don't burst
@@ -295,12 +262,13 @@ void loop() {
     tries = 0;
     TRACE(4);
   } else if (++fails == 10) {
-    // The sensor stopped answering: a knock on a wire, a dip of its supply, the bus stuck in the middle of a byte.
-    // Freeing the bus and writing the settings again should be enough (5 ms, then the 40 ms wake above; expected, not
-    // measured: every recovery recorded so far had the reset), so it is done after 10 reads; the chip's own reset
-    // (100 ms) only every 8th try. It was 250 reads, then the reset: the car
-    // drove blind for 1.03 s each time, 490 times in 105 minutes on the Porsche, 17 % of its driving (2026-12-21).
-    mpuInit(++tries % 8 == 0);
+    // The sensor stopped answering, or says nothing that can be believed: a knock on a wire, a dip of its supply. Each
+    // failed read has freed the bus and lasted under 1 ms, so these 10 are the 20 ms they are meant to be (with the
+    // chip's own I2C one read could block for 1 s and count as one: this was never reached). Writing the settings again
+    // should be enough (then the 40 ms wake above; expected, not measured: every recovery recorded so far had the
+    // reset); the chip's own reset (100 ms) only every 8th try. Settings that do not get through are written again
+    // above: a sensor half set, with another range, is never read.
+    mpu_ok = mpuInit(++tries % 8 == 0);
     fails = 0;
     n = reads = 0;  // the readings from before the hole are not averaged with those from after it
     return;
@@ -334,6 +302,6 @@ void loop() {
   static uint8_t since;  // once a second
   if (++since >= 100) {
     since = 0;
-    if (mpuAsleep()) mpuInit(true);
+    if (mpuAsleep()) mpu_ok = mpuInit(true);
   }
 }
