@@ -85,13 +85,13 @@ class _Counts:
         self.seq: int | None = None
         self.hist: deque[tuple[int, int]] = deque(maxlen=WINDOW)
 
-    def packet(self, seq: int) -> None:
+    def packet(self, seq: int, sample: bool = True) -> None:
         if self.seq is not None:
             gap = (seq - self.seq - 1) & 0xFFFF
             if gap < 1000:  # a huge "gap" is a node restart, not losses (the hub's rule)
                 self.lost += gap
         self.seq = seq
-        self.n += 1
+        self.n += sample
 
     def roll(self) -> None:
         self.hist.append((self.n, self.lost))
@@ -405,9 +405,10 @@ class Radio:
                 return
             if not self.merge.take(node, seq, t_us):
                 return  # the other hub's copy
+            sample = text[0] == "I"  # (the other kind is no loss, and no sample: a mute sensor shows 0 Hz)
             with self.lock:
-                self.streams.setdefault(node, _Counts()).packet(seq)
-                self.taken.setdefault((hub, node), _Counts()).n += 1
+                self.streams.setdefault(node, _Counts()).packet(seq, sample)
+                self.taken.setdefault((hub, node), _Counts()).n += sample
             self.heard(node, now)
         elif hub:
             if m := _L.match(text):

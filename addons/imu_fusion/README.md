@@ -219,8 +219,8 @@ blocked reads, the one with the most blocked reads (597) hung 36 times. So the s
 jumps ahead (8 to 176 s, 26 times in 2.3 h), 5 times in the half second before a hang. The guard only makes them short;
 the cure is more likely in the car (supply and ground of the ESP32, noise suppression on the motor).
 1. The standard image, on one car, the one with the most blocked reads. No second car before the first one has: driven 5
-   minutes with no hole of 1 s, about 100 packets/s, and no restart but its power cuts; shown the acceleration and the
-   gyro it had before, at rest; taken an update that starts from this image, and come back `state=valid`.
+   minutes with no hole of 1 s, about 100 samples/s (the `I,` lines: a mute sensor now sends as many `N,` ones, which must
+   stay a few per boot), and no restart but its power cuts; shown the acceleration and the gyro it had before, at rest; taken an update that starts from this image, and come back `state=valid`.
 2. `node_guard`, on no car before a spare ESP32-C3 with a sensor, USB at hand, has: run for over 60 s with the same boot
    count (`rst=`); come back by itself, `rst=W`, from a hang in the middle of a read (`PLATFORMIO_BUILD_FLAGS=-DTEST_HANG
    pio run -e node_guard`, then a restart over the radio: about 0.7 s of silence 20 s later); taken two updates that start

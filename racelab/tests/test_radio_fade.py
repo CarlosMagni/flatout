@@ -298,6 +298,7 @@ def test_the_listeners_lines_are_merged_with_the_hubs(tmp_path):
         assert sorted(got) == ["N,1,7,71000", "N,1,8,81000", "P,1,1,8,-61,11," + "0a" * 128, "R,0,1,7,-70",
                                "R,1,1,6,-61", "V,1,1,90000,41.5,12"]
         assert r.streams[1].lost == 0 and r.streams[1].seq == 8
+        assert r.streams[1].n + sum(n for n, _ in r.streams[1].hist) == 7  # the samples 0 to 6
 
         # the CU's packets: numbered by their S line, each taken once, never one older than the last taken
         r.cu_rx = rx = queue.Queue()
