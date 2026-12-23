@@ -191,6 +191,8 @@ before its regulator: 12 cuts by hand and rolling, every one restarted the node,
   system's start: nothing an update over the radio can change), 2 ms sensor, 47 ms radio, 12 ms to the first packet
   (the mean of 5 readings). A `-DBOOT_TRACE` build reports these times over the radio (`main.cpp`);
 - nothing read for 40 ms after the sensor wakes (its first values are wrong): the first packet is a good one;
+- never mute while it runs: when the sensor does not answer, "no measure" packets keep the pace (SPEC.md §1), so the hub still
+  hears the car and how strongly. Emulated only (2026-12-23): 107 a second while the sensor is gone, no gap in the numbers;
 - never stuck: the I2C is done in software (`firmware/node/src/soft_i2c.h`; the chip's own could block one read for
   1.02 s next to the motors, 961 times in 36 sessions), so a read that goes wrong costs 2 ms, frees the bus, and is
   refused if a disturbed clock spoiled it; the bus is also freed before every sensor init (a cut can leave the sensor

@@ -1,6 +1,7 @@
 // RaceLab IMU node: MPU-6050 read at 500 Hz, the mean of 5 readings in each 100 Hz 20-byte packet
 // (addons/imu_fusion/SPEC.md §1). Over ESP-NOW each packet also carries the IMU_REDUNDANCY samples before it
-// (imu_link.h): a packet lost on the radio costs nothing while one of the next ones gets through.
+// (imu_link.h): a packet lost on the radio costs nothing while one of the next ones gets through. While the sensor does not
+// answer, "no measure" packets take their place at the same pace: the car is still heard, and how strongly.
 // over ESP-NOW (broadcast, no pairing) and/or a BLE GATT notify characteristic.
 #include <Arduino.h>
 #include <Preferences.h>
@@ -234,22 +235,13 @@ static void transportInit() {
 #endif
 }
 
-// redundant: with the samples before it (the cars' stream; not the bench packets of BOOT_TRACE)
-static void transportSend(const Packet &p, bool redundant = true) {
+static uint32_t sent_at;  // micros() of the last packet of the cars' stream
+
 #if TRANSPORT & TR_ESPNOW
+static iml_tx_t history;  // the last samples sent, which the next packets carry again
+
+static void radioSend(const uint8_t *pkt, int len) {
   static const uint8_t bc[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-  static iml_tx_t history;
-  uint8_t pkt[IML_MAX];
-  int len = sizeof p;
-  if (redundant) {
-    iml_sample_t s;
-    s.t_us = p.t_us;
-    memcpy(s.v, p.a, sizeof p.a);
-    memcpy(s.v + 3, p.g, sizeof p.g);
-    len = iml_pack(&history, pkt, p.node, p.seq, &s, IMU_REDUNDANCY);
-  } else {
-    memcpy(pkt, &p, sizeof p);
-  }
   // queued, returns at once; a failure is just a lost sample, 3 s of nothing but failures is a radio that will
   // not send again: restart
   static uint16_t bad;
@@ -260,6 +252,36 @@ static void transportSend(const Packet &p, bool redundant = true) {
 #endif
     ESP.restart();
   }
+}
+#endif
+
+// The sensor does not answer: this number has no sample. Called as often as one likes, sent at the pace of the samples.
+static void noMeasure() {
+#if TRANSPORT & TR_ESPNOW
+  const uint32_t t = micros();
+  if (t - sent_at < 9000) return;
+  sent_at = t;
+  uint8_t pkt[IML_BLANK];
+  radioSend(pkt, iml_blank(&history, pkt, node_id, seq++, t_base + t));
+#endif
+}
+
+// redundant: with the samples before it (the cars' stream; not the bench packets of BOOT_TRACE)
+static void transportSend(const Packet &p, bool redundant = true) {
+#if TRANSPORT & TR_ESPNOW
+  uint8_t pkt[IML_MAX];
+  int len = sizeof p;
+  if (redundant) {
+    iml_sample_t s;
+    s.t_us = p.t_us;
+    memcpy(s.v, p.a, sizeof p.a);
+    memcpy(s.v + 3, p.g, sizeof p.g);
+    len = iml_pack(&history, pkt, p.node, p.seq, &s, IMU_REDUNDANCY);
+    sent_at = micros();
+  } else {
+    memcpy(pkt, &p, sizeof p);
+  }
+  radioSend(pkt, len);
 #endif
 #if TRANSPORT & TR_BLE
   if (bleUp) { bleChar->setValue((uint8_t *)&p, sizeof p); bleChar->notify(); }
@@ -293,6 +315,7 @@ void loop() {
   otaLoop();
 #endif
   if (!mpu_ok) {  // no sensor took its settings (still powering up?): try again 20 times a second, keep the radio
+    noMeasure();
     static uint32_t tryAt;  // side alive
     if (millis() - tryAt < 50) { delay(1); return; }
     tryAt = millis();
@@ -301,7 +324,7 @@ void loop() {
   }
   // A sensor that just woke up gives wrong values for ~30 ms (seen: the first 3 packets after its reset, gyro
   // hundreds of counts off): nothing is read before 40 ms. At boot the radio takes longer than that to start.
-  if (millis() - mpu_at < 40) { delay(1); return; }
+  if (millis() - mpu_at < 40) { noMeasure(); delay(1); return; }
   static uint32_t next = micros() + READ_PERIOD_US;
   static uint8_t fails = 0, tries = 0;  // reads in a row without an answer; re-inits in a row without a read
   static int32_t sa[3], sg[3];  // sums of the readings of the current packet
@@ -341,7 +364,7 @@ void loop() {
   if (++reads < READS_PER_PACKET) return;
   // 2. every 5 read slots: send the mean, stamped at the middle of the readings it averages
   reads = 0;
-  if (n == 0) return;
+  if (n == 0) { noMeasure(); return; }
   Packet p;
   p.magic = 0xA5;
   p.node = node_id;

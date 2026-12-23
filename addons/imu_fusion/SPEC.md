@@ -27,6 +27,9 @@ once, in order (`firmware/esp32/lib/imu_link/imu_link.h`; why: docs/superpowers/
 Axes on the car: x forward, y left, z up (the node firmware remaps the chip's axes with a
 compile-time setting; the add-on can flip signs per node).
 
+A car whose sensor does not answer sends its first 8 bytes only (high half of the node byte: 15), at the same pace: that number
+has no sample, but the car runs and is heard. Over ESP-NOW only. A power cut or a hung chip sends nothing.
+
 The same 20-byte struct is the value of a BLE GATT notify characteristic, for a node used over
 Bluetooth directly (no receiver):
 - service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`;
