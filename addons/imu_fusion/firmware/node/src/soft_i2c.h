@@ -159,6 +159,25 @@ static bool softRead(uint8_t dev, uint8_t reg, uint8_t *b, int n) {
   return false;
 }
 
+// Writes n registers {register, value}, then reads them all back: noise can change a value, or the register it goes to, and
+// the sensor acknowledges it all the same. What fails is done again, 2n tries in all; if one still says something else, the
+// whole once more. False: not sure of them. But a register that says the same other value both times is how this chip is
+// made: it is used as it is, for this must never silence a sensor.
+static bool softSet(uint8_t dev, const uint8_t (*set)[2], int n) {
+  int odd[2];  // the register that says something else (<< 8), and what it says
+  for (int &o : odd) {
+    int i = 0, tries = 2 * n;
+    uint8_t v = 0;
+    bool read = false;
+    while (i < n && tries--) i += softWrite(dev, set[i][0], set[i][1]);
+    if (i < n) return false;
+    for (i = 0, tries = 2 * n; i < n && tries--;) i += (read = softRead(dev, set[i][0], &v, 1)) && v == set[i][1];
+    if (i == n) return true;
+    o = read ? i << 8 | v : -1;
+  }
+  return odd[0] == odd[1] && odd[0] >= 0;
+}
+
 // Is a burst of BURST bytes from register 0x3B to be believed? Accelerometer, temperature (bytes 6 and 7), gyro, then
 // one byte more, 0x49: the sensor's own auxiliary bus, unused, always 0.
 // Noise that adds or hides one clock puts the sensor one bit out of step. It then takes our next acknowledge for a
@@ -166,14 +185,16 @@ static bool softRead(uint8_t dev, uint8_t reg, uint8_t *b, int n) {
 // it: 0xFFFF is 36.5 C, what a chip in a car may well have, and it says nothing of the gyro that comes after it.
 #define BURST 15
 static bool burstGood(const uint8_t *b) {
-  static bool ends;        // this chip's 0x49 has been seen: from then on 0xFF there means that it left the bus
+  static uint8_t left;     // readings that may still be refused for the 0xFF at their end
   static int16_t temp;     // the last one accepted, 340 per degree
   static uint8_t odd = 4;  // jumps refused in a row; 4: the next reading sets the reference, as at boot
   int same = 1;
   while (same < 14 && b[same] == b[0]) same++;
   if (same == 14 && (b[0] == 0xFF || b[0] == 0)) return false;  // nobody on the bus, or SDA held low
-  if (b[14] != 0xFF) ends = true;
-  else if (ends) return false;
+  // This chip has 0 there: 0xFF means that it left the bus. 50 in a row do not happen, even when noise spoils 3 readings out
+  // of 4: it is then a chip that has 0xFF there, and one disturbed reading had said 0. It must not be silenced for that.
+  if (b[14] == 0) left = 50;
+  else if (b[14] == 0xFF && left) { left--; return false; }
   int16_t t = (int16_t)(b[6] << 8 | b[7]);
   if ((t > temp + 340 || t < temp - 340) && odd < 4) {  // over 1 degree in 2 ms is a disturbed bit; 5 in a row are a
     odd++;                                              // real change, which must never silence the sensor

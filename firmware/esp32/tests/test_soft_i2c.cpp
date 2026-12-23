@@ -34,6 +34,8 @@ struct Abandoned {};                               // the ESP restarts in the mi
 // ---- the sensor ----
 static uint8_t regs[128];
 static bool present = true;
+static int own = -1, own_step;                     // a register that keeps its own value, + own_step at each write; -1: that it
+                                                   // does not acknowledge
 static int writes, broken;                         // registers written; I2C's minimum times not kept (datasheet, fast mode)
 static struct {
   enum { IDLE, RECEIVE, ACK, SEND } st;
@@ -50,7 +52,9 @@ static void sclFell() {
   if (s.st == s.RECEIVE && s.n == 8) {
     if (s.what == 0 && (s.sh >> 1 != MPU_ADDR || !present)) { s.st = s.IDLE; return; }
     if (s.what == 2) {
-      if (s.ptr < 0x3B || s.ptr > 0x60) { regs[s.ptr & 127] = s.sh; writes++; }  // the readings cannot be written
+      if (s.ptr == own && own_step < 0) { s.st = s.IDLE; return; }
+      if (s.ptr == own) regs[own] += own_step;
+      else if (s.ptr < 0x3B || s.ptr > 0x60) { regs[s.ptr & 127] = s.sh; writes++; }  // the readings cannot be written
       s.ptr++;
     }
     s.st = s.ACK;
@@ -281,6 +285,54 @@ static void all(int step) {  // step 1: everywhere; more: here and there
   report("restarted in the middle: the next read");
 }
 
+static const uint8_t wanted[][2] = {{0x6B, 0x01}, {0x6C, 0x00}, {0x1A, 0x02}, {0x19, 1}, {0x1B, 0x08}, {0x1C, 0x08}};
+static int unlike() {  // registers that do not hold what they were given
+  int k = 0;
+  for (auto &r : wanted) k += regs[r[0]] != r[1];
+  return k;
+}
+static bool setting() {
+  for (auto &r : wanted) if (r[0] != own) regs[r[0]] = 0x40;
+  cyc t = now;
+  bool ok = softSet(MPU_ADDR, wanted, 6);
+  double us = (double)(now - t) / 80;
+  if (us > longest) longest = us;
+  return ok;
+}
+static void settings() {  // softSet: never said good with another value in a register
+  quiet();
+  longest = 0;
+  CHECK(setting() && !unlike());
+  const cyc length = (cyc)(longest * 80);
+  printf("softSet: %.0f us", longest);
+  // the sensor alone sees a wire the other way round, for 1.2 to 20 us (a shift between the two grounds), at any moment
+  static const int widths[] = {96, 160, 240, 400, 1600};
+  for (int width : widths)
+    for (cyc at = 0; at < length; at += 211) {
+      quiet();
+      (at & 1 ? flip_scl : flip_sda) = {now + at, now + at + width};
+      CHECK(setting() && !unlike());
+    }
+  printf(", disturbed once %.0f us at most", longest);
+  longest = 0;
+  hold_scl = {now, ~0ull};
+  CHECK(!setting());
+  printf(", SCL held low %.0f us\n", longest);
+  quiet();
+  own = 0x19;  // a chip with a value of its own there: used as it is
+  regs[own] = 7;
+  CHECK(setting() && unlike() == 1);
+  own_step = 1;  // another one each time: that is noise, never sure
+  CHECK(!setting());
+  own_step = -1;  // a write that never gets through: those after it were not done
+  CHECK(!setting());
+  own = -1;
+  present = false;  // nobody: told at once, the boot does not wait (setup)
+  longest = 0;
+  CHECK(!setting() && longest < 1000);
+  present = true;
+}
+
 static void believed() {  // burstGood by itself
   uint8_t b[BURST];
   memcpy(b, bursts[0], BURST);
@@ -298,9 +350,12 @@ static void believed() {  // burstGood by itself
 }
 
 int main() {
-  uint8_t b[BURST];  // a chip that has 0xFF in 0x49 is read without the end mark; the others get it at their first read
+  uint8_t b[BURST];  // burstGood's end mark. A chip that has 0xFF in 0x49 is read at once, also after a disturbed bit there
   memcpy(b, bursts[0], BURST);
-  b[14] = 0xFF;
+  static const uint8_t ends[] = {0xFF, 0xFF, 0x7F, 0xFF, 0};
+  for (uint8_t v : ends) { b[14] = v; CHECK(burstGood(b)); }
+  b[14] = 0xFF;  // the others have said 0: refused, however dense the noise; but not for ever, in case it was the first chip
+  for (int i = 0; i < 50; i++) CHECK(!burstGood(b));
   CHECK(burstGood(b) && burstGood(b));
 
   now = 1000000;
@@ -316,6 +371,7 @@ int main() {
     printf("soft_i2c, SDA on GPIO%d, SCL on GPIO%d, %s\n", pin_sda, pin_scl, i & 1 ? "turning, 28 C" : "still, 36.4 C");
     all(i ? 23 : 3);  // all(1) for every place there is: 8 s
   }
+  settings();
   believed();
   puts(fails ? "FAILED: soft_i2c" : "ok: soft_i2c");
   return fails != 0;

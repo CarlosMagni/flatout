@@ -79,24 +79,24 @@ static void loadId() {
 }
 
 // ---- MPU-6050, registers directly ----
-static bool mpuWrite(uint8_t reg, uint8_t val) { return softWrite(MPU_ADDR, reg, val); }
-
 // reset: the chip's own reset first, 100 ms. Not at boot (every register we depend on is written below, whether
 // the chip just powered up or kept our settings through an ESP restart: 100 ms sooner on the air), only when a
 // running sensor stopped answering or lost its settings.
 static bool mpuInit(bool reset) {
   softBegin();
   if (reset) {
-    if (!mpuWrite(0x6B, 0x80)) return false;
+    if (!softWrite(MPU_ADDR, 0x6B, 0x80)) return false;
     delay(100);
   }
   mpu_at = millis();
-  return mpuWrite(0x6B, 0x01)     // wake, clock = gyro X PLL
-      && mpuWrite(0x6C, 0x00)     // no axis in standby
-      && mpuWrite(0x1A, 0x02)     // DLPF ~94 Hz accel / 98 Hz gyro: anti-aliasing for the 500 Hz reads
-      && mpuWrite(0x19, 1)        // sample rate 1 kHz / (1 + 1) = 500 Hz: the registers refresh as fast as we read
-      && mpuWrite(0x1B, 0x08)     // gyro  +-500 deg/s
-      && mpuWrite(0x1C, 0x08);    // accel +-4 g
+  static const uint8_t set[][2] = {
+      {0x6B, 0x01},   // wake, clock = gyro X PLL
+      {0x6C, 0x00},   // no axis in standby
+      {0x1A, 0x02},   // DLPF ~94 Hz accel / 98 Hz gyro: anti-aliasing for the 500 Hz reads
+      {0x19, 1},      // sample rate 1 kHz / (1 + 1) = 500 Hz: the registers refresh as fast as we read
+      {0x1B, 0x08},   // gyro  +-500 deg/s
+      {0x1C, 0x08}};  // accel +-4 g
+  return softSet(MPU_ADDR, set, sizeof set / sizeof *set);
 }
 
 // The sensor lost its power and we did not (it then sleeps and answers every read with the same values)?
@@ -130,11 +130,13 @@ static bool mpuRead(int16_t a[3], int16_t g[3]) {
 // The guard is that RTC watchdog, on all the time: its own clock, no interrupt, a system reset 0.5 s after the last
 // loop() whatever the CPU does. The crash handler leaves it as it is when it is already on. (Its clock is an RC, up to
 // 10 % fast: 0.45 s. The longest thing done under it is a sensor reset, 0.1 s.)
-// It must never cut a flash write: these are all in otaLoop() (the blocks of an update, the check of its image, the boot
-// slot, the car's number, the boot count), where it waits 10 s.
-// Nor keep a car from being updated over the radio: after 3 watchdog resets in a row it stays off, and the car does what
-// it did without it. 30 s of normal running, or a power cut, end the row. (Of the 317 hangs in the recorded sessions, 313
-// would have found it on.) A new image that it resets before the hub has confirmed it goes back to the one before.
+// It must never cut a flash write: outside an update these are all in otaLoop() (a new image confirmed, the car's number,
+// the boot count), where it waits 10 s.
+// Nor keep a car from being updated over the radio. An update switches it off, from its first packet to the next boot: the
+// one way back into a closed car must not depend on how this watchdog behaves. And after 3 watchdog resets in a row it stays
+// off, and the car does what it did without it. 30 s of normal running, or a power cut, end the row. (So the row alone would
+// not save an update: its transfer lasts longer than that. Of the 317 hangs in the recorded sessions, 313 would have found
+// the guard on.) A new image that it resets before the hub has confirmed it goes back to the one before.
 #define GUARD_KEY 0x47554152
 RTC_NOINIT_ATTR static uint32_t guard_key, guard_resets;  // RTC memory: a reset leaves it as it is, a power cut does not
 static bool guard_on;
@@ -158,11 +160,15 @@ static void guardedOtaLoop() {
   last = ms;
   if (guard_on) guardFeed(true);
   otaLoop();
+  if (guard_on && otaBusy()) {  // an update begins (nothing is written yet)
+    guardStop();
+    guard_on = false;
+  }
   if (guard_on && millis() - ms > 100) {  // a long flash write: the 0.5 s may be just about to end, and a feed takes a
     guardFeed(true);                      // few ticks to get there
     delay(2);
   }
-  if (guard_on) guardFeed(otaBusy());  // wide from one end of an update to the other: nothing may stop it halfway
+  if (guard_on) guardFeed(false);
   if (ms > 30000) guard_resets = 0;
 }
 #endif
@@ -326,7 +332,7 @@ void loop() {
     // chip's own I2C one read could block for 1 s and count as one: this was never reached). Writing the settings again
     // should be enough (then the 40 ms wake above; expected, not measured: every recovery recorded so far had the
     // reset); the chip's own reset (100 ms) only every 8th try. Settings that do not get through are written again
-    // above: a sensor half set, with another range, is never read.
+    // above, and so are those that do not read back (softSet): a sensor half set, with another range, is not read.
     mpu_ok = mpuInit(++tries % 8 == 0);
     fails = 0;
     n = reads = 0;  // the readings from before the hole are not averaged with those from after it
@@ -355,8 +361,12 @@ void loop() {
   }
 #endif
 #ifdef TEST_HANG  // bench build: 20 s after a software restart, loop() stops for 15 s: the watchdog must restart
-  // the node (rst=W in its hello) after 3 s, the guard after 0.5 s. Once: the next boot is not a software restart.
-  if (esp_reset_reason() == ESP_RST_SW && millis() > 20000) while (millis() < 35000) {}
+  // the node (rst=W in its hello) after 3 s, the guard after 0.5 s. Once: the next boot is not a software restart. It stops
+  // in the middle of a read, the worst moment: SCL, GPIO9, the boot strap, is low, and the sensor is sending.
+  if (esp_reset_reason() == ESP_RST_SW && millis() > 20000) {
+    if (softOpen(MPU_ADDR, 0x3B) && softStart()) softSend(MPU_ADDR << 1 | 1);
+    while (millis() < 35000) {}
+  }
 #endif
   static uint8_t since;  // once a second
   if (++since >= 100) {
