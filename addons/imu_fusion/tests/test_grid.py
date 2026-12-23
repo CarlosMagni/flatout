@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from imu_fusion.comeback import Comeback, heard
+from imu_fusion.comeback import PUSH, Comeback, drove, heard
 from imu_fusion.grid import FAR_M, GridLocator
 from imu_fusion.measure import Measurement
 
@@ -214,3 +214,58 @@ def test_the_line_crossed_while_the_sensor_was_stuck_leaves_the_rest_of_the_hole
     hub.emit(Measurement(0, t + 0.06, "restart", 1.02, 0.0, "imu", t + 1.03))
     assert car.loc.t == pytest.approx(t + 1.02, abs=0.001) and lag < 0.05
     assert 1.0 < car.loc.mean_s < 3.0 and abs(car.loc.mean_s - told) < 0.5  # 0.8 s at 2 to 3 m/s, and so it was told
+
+
+MOTOR = {"k": 0.25, "c": 0.5, "tau_acc": 0.35, "tau_coast": 0.4, "b0": 2.2, "b1": 2.0, "drag": 0.35, "min_move": 4, "latency_s": 0.05}
+
+
+def test_a_measured_motor_tells_the_speed_on_a_straight():
+    """Nothing but the forward acceleration speaks there, and it reads off: the motor, on the order given, sets it right."""
+    tm, goal, said = Map(), MOTOR["k"] * 8 + MOTOR["c"], {}  # 2.5 m/s, held
+    for known in (False, True):
+        g = GridLocator(tm, params(), s=16.0, sigma=0.1, v=goal)  # 4.8 m of straight
+        g.motor, g.order = (MOTOR, 8) if known else (None, None)
+        for i in range(31):  # 1.2 s of a sensor that reads 0.8 m/s² too much
+            g.step(i * 0.04, 0.0, 0.8)
+        said[known] = g.mean_v
+    assert said[False] > goal + 0.3 and abs(said[True] - goal) < 0.15
+
+
+def test_the_motor_is_heard_for_a_bot_whose_sheet_has_one_and_the_setting_takes_that_back():
+    w = World()
+    hub = hub_for(w)
+    run(hub, w, T=6.0)
+    car = hub.cars[0]
+
+    def order(throttle, sheet, on):
+        car.motor_sheet, hub.p.motor = sheet, on
+        car.set_throttle(throttle, car.imu_t - 1.0)
+        hub.emit(Measurement(0, car.loc.t + 0.05, "yaw", 0.0, 0.03, "imu"))
+        return car.loc.order if car.loc.motor else None
+
+    assert order(8, MOTOR, 1) == 8
+    assert order(8, MOTOR, 0) is order(8, None, 1) is order(None, MOTOR, 1) is None
+
+
+def test_no_car_gains_more_than_the_four_did_whatever_its_sheet_says():
+    """At throttle 15 and 2 m/s a sheet gives 6 to 7 m/s²: over a hole of 0.8 s a bot was taken 0.7 m too far, and braked too soon."""
+    far, v = drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, {**MOTOR, "k": 0.35})  # 1.4 to 2 m of straight
+    assert 2.0 + 0.4 * PUSH < v < 2.0 + 0.5 * PUSH + 0.01 and far < 1.6
+    assert drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, {**MOTOR, "k": 0.35, "push": math.inf})[1] > v + 0.4  # the setting at 0
+
+
+def test_a_long_hole_begins_with_a_cut_of_the_rail():
+    """The guard restarts a node that hung when its rail was cut: 0.1 s without power, then the motor pushes on (50 real holes)."""
+    told = {}
+    for on in (0, 1):
+        w = World()
+        hub = hub_for(w)
+        hub.p.motor = on
+        run(hub, w, T=6.0)
+        car, t = hub.cars[0], hub.cars[0].imu_t
+        s, car.x[1] = car.x[0], 2.2
+        car.set_throttle(8, t - 1.0)
+        for k in range(1, 15):
+            hub.tick(t + 0.05 * k)
+        told[on] = (car.x[0] - s) % hub.tm.L
+    assert 0.1 < told[0] - told[1] < 0.3

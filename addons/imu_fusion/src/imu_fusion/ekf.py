@@ -12,7 +12,7 @@ from collections import deque
 
 import numpy as np
 
-from .comeback import Comeback, drove, heard
+from .comeback import MOTOR, Comeback, _order, drove, heard
 from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
@@ -26,6 +26,7 @@ COMEBACK = Comeback()
 HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
 SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
 HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
+DEAD_S = 0.1  # s
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -126,6 +127,12 @@ class Car:
         elif self.lane_known:
             self._vote(1 - self.lane, v)
 
+    @property
+    def _motor(self) -> dict:
+        """The motor that takes it on in a hole."""
+        m = self.motor_sheet or MOTOR
+        return m if self.p.motor else {**m, "push": math.inf}
+
     def set_lane_request(self, pending: bool, t: float) -> None:
         if pending:
             self.armed_t = t
@@ -164,10 +171,14 @@ class Car:
                 silent = t - self.imu_t if self.imu_t is not None else math.inf
                 h = t - self.t if self.t is not None else 0.0
                 if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
+                    fresh = self._coast is None
                     s, v = self._coast or (self.x[0], self.x[1])
                     v1 = max(0.0, v - self.p.coast_decel * h) if silent > self.p.boot_s else v
                     self._coast = ((s + (v + v1) / 2 * h) % self.tm.L, v1)  # where it is if it had no power: told if it is off
-                    went, self.x[1] = drove(self.tm, h, self.t, self.x[0], self.x[1], self._orders, self.profile.v, self.motor_sheet)
+                    dead = min(DEAD_S, h) if fresh and self.p.motor and self.throttle is not None else 0.0
+                    v0, v1 = self.x[1], max(0.0, self.x[1] - self.p.coast_decel * dead)
+                    went, self.x[1] = drove(self.tm, h - dead, self.t + dead, self.x[0], v1, self._orders, self.profile.v, self._motor)
+                    went += (v0 + v1) / 2 * dead
                     self.x[0] = (self.x[0] + went) % self.tm.L
                     self.P[0, 0] += HOLE_DRIFT ** 2 * (silent ** 3 - max(0.0, silent - h) ** 3)
                 else:
@@ -386,6 +397,9 @@ class Car:
                 self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
             else:
                 self.loc.asked = None
+            tells = p.motor and self.motor_sheet and self.throttle is not None  # (the order that reached it in the middle of the step)
+            self.loc.motor = self.motor_sheet if tells else None
+            self.loc.order = _order(self._orders, m.t - 0.02 - self.motor_sheet["latency_s"]) if tells else None
             if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t),
                                                         still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:
@@ -437,7 +451,7 @@ class Car:
         if lo.t is None or dt < HOLE_S:
             return None
         return COMEBACK(heard(self.tm, dt, rebooted, lo.t, lo.mean_s, lo.mean_v, lo.past, [x[:2] for x in self._roll], self._orders,
-                              self.profile.v, self.motor_sheet))
+                              self.profile.v, self._motor))
 
     def _v_ref(self) -> np.ndarray | None:
         """For the locator, over a hole in the samples: how fast this driver goes there (a bot's laps are not his)."""
@@ -528,7 +542,7 @@ class Car:
             self.loc.fix(s_fix, tc, math.hypot(p.fix_sigma_m, self.x[1] * p.fix_jitter_s))
             if in_hole and self.located:  # from the line on, as it is told in a hole
                 since = max(0.0, self.t - tc)
-                self.x[0] = (s_fix + drove(self.tm, since, tc, s_fix, self.x[1], self._orders, self.profile.v, self.motor_sheet)[0]) % self.tm.L
+                self.x[0] = (s_fix + drove(self.tm, since, tc, s_fix, self.x[1], self._orders, self.profile.v, self._motor)[0]) % self.tm.L
                 self.P[0, 0] = m.sigma ** 2 + (HOLE_DRIFT * since ** 1.5) ** 2
             else:
                 self._located(self.t)
