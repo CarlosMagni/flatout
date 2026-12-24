@@ -150,7 +150,7 @@ class MPCProfile(CornersProfile):
     sigma: float = 0.05  # uncertainty on the grip ratio in the deslot probability
     smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
     follow_trust: float = 0.3  # a real car's TRUST_CUT (0.6 as before): the gap it is told is 0.27 m too long one time in ten (2026-12-22)
-    creep_more: int = 1  # notches a lost car with a sheet adds to the lowest throttle while it is slower than all corners hold; 0: as before
+    creep_more: int = 0  # notches a lost car with a sheet adds to the lowest throttle while it is slower than all corners hold (0: none; 1: 4 % further, a quarter more offs, simulated)
     blind_stop: int = 1  # 1: a car with a sensor and no place starts slowly, to the line at most, and stops when it loses it; 0: at the lap pace, for ever
 
     def __post_init__(self) -> None:

@@ -818,13 +818,13 @@ def test_the_lane_button_stays_down_past_the_changer_and_not_into_the_next_switc
     g = geo()
     length, at = g["length_m"][0], CHANGERS[0]
     # its speed; where the pit entry follows; where the button is still down, and up again 0.2 m further
-    for v, entry_m, down_m, lane in ((1.0, None, 0.5, {}), (3.0, None, 0.5, {}), (1.0, 0.84, 0.25, {}), (3.0, 0.84, -0.05, {}), (1.0, None, -0.05, {"past_m": 0})):
+    for v, entry_m, down_m, lane, told_pits in ((1.0, None, 0.5, {}, True), (3.0, None, 0.5, {}, True), (1.0, 0.84, 0.25, {}, True), (3.0, 0.84, -0.05, {}, True), (3.0, 0.84, -0.05, {}, False), (1.0, None, -0.05, {"past_m": 0}, True)):
         pit = {"policy": "off"} if entry_m is None else {"policy": "auto", "zone": [(at + entry_m / length) % 1.0, 0.95]}
         p = profile_from_dict(brain_profile({"policy": "overtake", **lane}, pit, pilot_params={"ramp_s": 0}))
 
         def told(m, t):
             s = at + m / length
-            p.output(Context(now=t, since_cross_s=None, laps=3, geometry=g, pit_lane=True, fuel_mode=True, fuel=15,
+            p.output(Context(now=t, since_cross_s=None, laps=3, geometry=g, pit_lane=told_pits, fuel_mode=True, fuel=15,
                              pos={"s": s % 1.0, "lane": 0, "v": v, "off": False, "age_ms": 0},
                              others=[{"slot": 2, "s": (s + 0.6 / length) % 1.0, "lane": 0, "v": 0.5, "off": False}]))
 

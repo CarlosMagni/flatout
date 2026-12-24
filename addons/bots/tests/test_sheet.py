@@ -178,6 +178,6 @@ def test_a_lost_car_told_slower_than_every_corner_holds_gets_a_notch_more():
         p.output(told(0.0))
         return p.output(told(0.05)), p._safe()
     lowest, safe = AUDI["min_move"], crawl(1.0)[1]
-    assert crawl(safe - 0.6)[0] == lowest + 1 and crawl(safe - 0.6, creep_more=0)[0] == lowest
-    assert crawl(safe - 0.1)[0] == lowest and crawl(safe + 0.1)[0] == 0
-    assert crawl(safe - 0.6, cap=lowest)[0] == lowest
+    assert crawl(safe - 0.6, creep_more=1)[0] == lowest + 1 and crawl(safe - 0.6)[0] == lowest
+    assert crawl(safe - 0.1, creep_more=1)[0] == lowest and crawl(safe + 0.1, creep_more=1)[0] == 0
+    assert crawl(safe - 0.6, creep_more=1, cap=lowest)[0] == lowest
