@@ -51,7 +51,8 @@ def test_it_brakes_for_a_corner_and_not_on_a_straight():
     assert entry.any() and (act[:, entry, SPEEDS - 1] == 0).all()  # 5.5 m/s into a corner: on the brake
     assert (act[:, :, 0] >= p.min_move).all()  # standing: it goes
     straight = ~inside & ~np.roll(inside, -40) & ~np.roll(inside, -20)  # nothing to brake for within 2 m
-    assert straight.any() and (act[:, straight, 20] >= 12).all()  # 1 m/s there: on it
+    gives = (p._sheet["k"] * act[:, straight, 20] + p._sheet["c"] - 1.0) / p._sheet["tau_acc"]
+    assert straight.any() and (gives >= 0.95 * table.PUSH).all()  # 1 m/s there: all the push the wheels have, and no more throttle than that takes
     assert set(np.unique(act)) <= {0, *range(int(p._sheet["min_move"]), 16)}  # only what drives the car
 
 
@@ -256,3 +257,11 @@ def test_a_corner_it_left_is_held_to_less_than_its_drivers_and_the_setting_is_ra
         BrainProfile(pilot="mpc").set_params({"as_held": 1})
     with pytest.raises(ValueError):
         TableProfile(as_held=2)
+
+
+def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    p._sent = [(-1.0, 15.0)]
+    _, v = p._go(p._geo, 0, 5.0, 0.5, 0.0, 0.5)
+    assert v <= 0.5 + 4.5 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)

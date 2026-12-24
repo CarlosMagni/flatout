@@ -36,6 +36,9 @@ LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), 
 # ... and counted again on drives rebuilt afterwards: 418 cars lost in 13923 corners, 2026-12-21 to 23. LEAVE was fitted on the speeds told
 # live then, 0.45 m/s under those the cars really entered at (median), so half the force: it brakes for corners that hold
 LEFT = ((0.0, 0.008), (8.0, 0.008), (10.0, 0.015), (13.0, 0.024), (16.0, 0.038), (20.0, 0.056), (25.0, 0.080), (30.0, 0.120), (40.0, 0.30))
+# m/s²: no car gains more than this, whatever its sheet says. Where the sheets give 6 and more, the four cars did 3.9 +- 0.2 (176
+# pushes on a straight, 2026-12-22 and 23): their wheels spin. Without it the pilot reckoned itself too far and braked too early
+PUSH = 4.5
 HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
 EXIT_M, EXIT_MAX = 0.5, 12  # in a corner and this far out of it, never more throttle: at 14-15 the rear goes (8 of 147 passes, 7 of 1762 below; 2026-12-22 and 23)
 MOST = 1.2  # a corner that was passed clean again and again is believed to hold up to this share of the usual speed
@@ -99,7 +102,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     # what one step does, for every place, throttle and speed: how far (in places), and the speed after it
     u = np.array([0, *range(max(1, math.ceil(motor["min_move"])), cap + 1)])
     goal = (motor["k"] * u + motor["c"])[:, None]
-    push = np.where(u[:, None] == 0, -(motor["b0"] + motor["b1"] * v), (goal - v) / np.where(goal > v, motor["tau_acc"], motor["tau_coast"]))
+    push = np.where(u[:, None] == 0, -(motor["b0"] + motor["b1"] * v), np.minimum((goal - v) / np.where(goal > v, motor["tau_acc"], motor["tau_coast"]), PUSH))
     after = np.clip(v + (push - motor["drag"] * bend[:, :, None, None] * v) * DT, 0, (SPEEDS - 1.001) * DV)  # [lane, place, throttle, speed]
     go = (v + after) / 2 * DT * stretch[:, :, None, None] / ds
     slow = go < 1  # not out of its place yet: the time it takes to be, at this pace
@@ -205,7 +208,7 @@ class TableProfile(FreeRoad):
             u = self._sent_at(t - m["latency_s"] - ORDER_S + 1e-3)
             j = int(((s / geo["length"] + geo["finish"]) % 1.0) * n) % n
             goal = m["k"] * u + m["c"]
-            a = -(m["b0"] + m["b1"] * v) if u < m["min_move"] else (goal - v) / (m["tau_acc"] if goal > v else m["tau_coast"])
+            a = -(m["b0"] + m["b1"] * v) if u < m["min_move"] else min((goal - v) / (m["tau_acc"] if goal > v else m["tau_coast"]), PUSH)
             after = max(0.0, v + (a - m["drag"] * abs(geo["lanes"][lane][j]) * v) * h)
             s, v, t = s + (v + after) / 2 * h / (1 - geo["offs"][lane][j] * geo["kappa"][j]), after, t + h
         return s, v
