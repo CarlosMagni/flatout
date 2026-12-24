@@ -32,8 +32,22 @@ typedef struct {
     uint32_t magic;                       /* IMAGE_MAGIC */
     uint32_t length;                      /* patched by make_image.py */
     uint32_t crc;                         /* patched by make_image.py */
-    char version[8];                      /* "8400", NUL padded */
+    char version[8];                      /* CU_VERSION, NUL padded */
 } image_header_t;
+
+/* Test image (make EXTRA_CFLAGS=-DTEST_REMAP7=1): the smallest trial of a car at address 6. Slot 5's words go out
+ * with address 6, the rest is version 8400's: an app that knows no 7th car drives it as its 6th. */
+#ifndef TEST_REMAP7
+#define TEST_REMAP7 0
+#endif
+
+/* Answer to `0` (V339: 5339; stock hw8: 8339): hardware 8, 400 > 339 so apps comparing only the firmware number
+ * see it as up to date. 8401: the `C` table has a 7th entry, car 7 (docs/bot-protocol.md). */
+#if TEST_REMAP7
+#define CU_VERSION "8400"
+#else
+#define CU_VERSION "8401"
+#endif
 
 #define IMAGE_CRC_OFFSET (APP_HEADER_OFFSET + 8u)   /* offset of .crc from APP_START */
 

@@ -134,6 +134,16 @@ static void cmd_j(const uint8_t *p)  /* programming word (§5.4); a = word | add
         cu.lane_timing = v;
 }
 
+/* n parameters, their checksum and `$`. Asked for the 7th entry of the throttle table only, V339 checks nothing:
+ * after six entries comes their checksum, and one that lost its `$` runs into the next frame. Neither is a throttle. */
+static bool whole(uint8_t n)
+{
+    uint8_t s = 0;
+    for (uint8_t i = 0; i < n; i++)
+        s = (uint8_t)(s + cu.rx_buf[i]);
+    return cu.rx_len == n + 2u && cu.rx_buf[n] == nib(s);
+}
+
 void serial_exec(uint32_t now)
 {
     uint8_t b[20], *p = cu.rx_buf, letter = cu.rx_letter;
@@ -172,8 +182,9 @@ void serial_exec(uint32_t now)
             cu.pending_key = (uint8_t)(p[0] - '0');
             break;
         case 'C':                    /* host throttle table, docs/bot-protocol.md */
-            for (uint8_t i = 0; i < 6; i++)
-                cu.ctl[i] = (uint8_t)((p[2 * i] - '0') | (p[2 * i + 1] == '1' ? 0x10 : 0));
+            for (uint8_t i = 0; i < 7; i++)
+                cu.ctl[i] = i == 6 && !whole(14) ? 0
+                          : (uint8_t)((p[2 * i] - '0') | (p[2 * i + 1] == '1' ? 0x10 : 0));
             cu.ctl_words = CTL_WORDS;
             break;
         case 'G':                    /* forces idle; GB: firmware update (V339's stream mode not ported) */
@@ -187,7 +198,8 @@ void serial_exec(uint32_t now)
         case 'J':
             cmd_j(p);
             break;
-        case 'E':                    /* "EA" + 6 chars: the C table through the Carrera BLE module, which
+        case 'E':                    /* "EA" + 7 chars (the last, car 7's, used to be a pad, '0'): the C table
+                                      * through the Carrera BLE module, which
                                       * relays only stock letters (E arrives as F blocks + E). It accepts F
                                       * blocks only once a bare G has opened its update stream, and hangs
                                       * (until a power cycle) on an F before that (bench 2026-12-14). One
@@ -197,8 +209,8 @@ void serial_exec(uint32_t now)
                                       * module relays only the E echo back: no reply (a status or a lap
                                       * event sent here would be lost) */
             if (p[0] == 'A') {
-                for (uint8_t i = 0; i < 6; i++)
-                    cu.ctl[i] = (uint8_t)((p[1 + i] - '0') & 0x3Fu);
+                for (uint8_t i = 0; i < 7; i++)
+                    cu.ctl[i] = i == 6 && !whole(8) ? 0 : (uint8_t)((p[1 + i] - '0') & 0x3Fu);
                 cu.ctl_words = CTL_WORDS;
             }
             break;

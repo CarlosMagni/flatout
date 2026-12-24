@@ -86,6 +86,7 @@ $(B)/full.bin: $(B)/boot.bin $(B)/app.bin
 test:
 	@mkdir -p $(B)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iinclude -Iapp $(filter-out app/main.c,$(wildcard app/*.c)) tests/test_app.c -o $(B)/test_app && $(B)/test_app
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DTEST_REMAP7=1 -Iinclude -Iapp $(filter-out app/main.c,$(wildcard app/*.c)) tests/test_app.c -o $(B)/test_remap7 && $(B)/test_remap7
 	@if [ -x ../../.venv/bin/python ]; then $(abspath ../../.venv/bin/python) tests/racelab_check.py $(B)/test_app; \
 	else echo "RaceLab check skipped (no ../../.venv)"; fi
 

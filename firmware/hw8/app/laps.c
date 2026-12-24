@@ -91,8 +91,9 @@ void rail_reply(uint8_t id, uint16_t bits)
         if ((cu.fuel_on || cu.fuel_real) && !(cu.penalty & bit))
             prog(5, a, 1, 1);
         break;
-    case 3:                          /* penalty if fast (V339 also sets a flag nobody reads) */
-        if (cu.slot[a].throttle < 11)
+    case 3:                          /* penalty if fast (V339 also sets a flag nobody reads). Never car 7, as before
+                                      * it had a throttle: only the fuel model lifts one, its laps would be lost */
+        if (a == 6 || cu.slot[a].throttle < 11)
             break;
         /* fall through */
     case 4:
