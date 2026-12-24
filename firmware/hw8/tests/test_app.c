@@ -709,18 +709,44 @@ static void test_code_to_6(int slot)    /* the clicks on address 6's word, as on
 
 static void test_car7_pit(void)         /* accessory replies after its word: address 6, as after the ACT word */
 {
-    boot_pit_adapter();
-    steps(12);                          /* the detection window is over */
-    int mark = pw_n;
-    for (int k = 0; k < 3; k++) {
-        ask("C000000000000?0");
-        if (k == 1)                     /* type 3 (a penalty from throttle 11 on), at the finish line */
-            reply_id = 8, reply_bits = 0x2000 | 3 << 2 | 1, reply_ready = true;
-        step();
+    static const uint8_t type[] = { 1, 3, 4 };   /* pit entry, penalty from throttle 11 on, penalty: at the finish line */
+    for (int n = 0; n < 3; n++) {
+        boot_pit_adapter();
+        steps(12);                      /* the detection window is over */
+        cu.fuel_on = 1;
+        int mark = pw_n;
+        for (int k = 0; k < 3; k++) {
+            ask("C000000000000?0");
+            if (k == 1)
+                reply_id = 8, reply_bits = (uint16_t)(0x2000 | type[n] << 2 | 1), reply_ready = true;
+            step();
+        }
+        CHECK(w_thr[6] == 15 && last_ack == 0x40 && cu.car[6].seen);
+        CHECK(cu.penalty == 0 && cu.slot[6].pit == 0);   /* nothing could end them */
+        CHECK(count_pw(mark, 10, 6, -1) == 0 && count_pw(mark, 5, 6, -1) == 0);
     }
-    CHECK(w_thr[6] == 15 && last_ack == 0x40 && cu.car[6].seen);
-    CHECK(cu.penalty == 0);             /* nothing could lift it: its laps would not count until the next start */
-    CHECK(count_pw(mark, 10, 6, -1) == 0 && count_pw(mark, 5, 6, -1) == 0);
+}
+
+static void test_car7_short(void)       /* a short circuit takes the host's radio with it: car 7 has a word all along */
+{
+    boot(true);
+    ask("C000000000000?0");
+    step();
+    fault = true;
+    word();
+    CHECK(!power);
+    int k = 0;
+    for (; k < 200 && !power; k++)
+        step();
+    CHECK(k > 60 && power);             /* ~7 s without the host */
+    CHECK(strcmp(word8(40), "0000000000000000000000000000000000000000") == 0);
+    steps(255);
+    CHECK(strcmp(word8(1), "-") == 0);
+    fault = true;                       /* nothing drives it: a short gives it no word */
+    word();
+    for (k = 0; k < 200 && !power; k++)
+        step();
+    CHECK(strcmp(word8(3), "---") == 0);
 }
 
 static void test_remap7(void)           /* TEST_REMAP7: slot 5 speaks as address 6, both ACT words stay */
@@ -859,6 +885,7 @@ int main(int argc, char **argv)
         test_car7_start();
         test_code_to_6(6);
         test_car7_pit();
+        test_car7_short();
     }
     test_stall();
     test_fault();
