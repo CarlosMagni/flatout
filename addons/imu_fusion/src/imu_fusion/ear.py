@@ -25,7 +25,7 @@ import numpy as np
 log = logging.getLogger(__name__)
 STEP_S, SLOTS = 0.05, 6  # one step of the network; the samples kept per step (100 Hz: 5, now and then 6)
 LATE_S = 0.03  # a step waits this long for its last samples: RaceLab hands the radio's lines over 20 ms after the first of a batch
-BEHIND_S = 1.0  # further behind than this (a computer that slept), the steps missed are skipped
+BEHIND_S = 5.0  # a loop that stood still for less than this makes up the steps it missed; for longer (a computer that slept), all starts again
 MOTOR = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag", "min_move", "latency_s")  # the motor part of a calibration sheet
 MOTOR_MID = np.array([0.25, 0.7, 0.35, 0.7, 3.0, 2.0, 0.35, 5.0, 0.05], np.float32)
 HUMAN = -0.2  # the throttle of a human's car, which nobody knows
@@ -108,6 +108,7 @@ class Ear:
         self._orders: deque[tuple[float, int | None]] = deque([(-math.inf, None)], maxlen=64)  # (sent at, throttle; None = a human's)
         self._asks: deque[tuple[float, bool]] = deque([(-math.inf, False)], maxlen=64)
         self._last = self._crossed = self._next = None
+        self._turn, self._late = -math.inf, False  # the last turn of the loop, and whether it came late
         self.t: float | None = None  # the time of its last answer ...
         self.s = self.v = self.near = 0.0  # ... the place (m), the speed, the chance that it is within 0.3 m of there
         self.lane1 = 0.5  # ... and the chance that it is on lane 1
@@ -128,10 +129,13 @@ class Ear:
             self._asks.append((t, pending))
 
     def listen(self, now: float) -> None:
-        """Every step that is due at `now`."""
+        """Every step that is due at `now`. A loop that stood still publishes first, then reads the lines that waited: the steps
+        it missed wait for its next turn, or they would hear a silence that there was not. One that is slow at every turn does not wait."""
+        late = now - self._turn > 2 * STEP_S
+        wait, self._late, self._turn = late and not self._late, late, now
         if self._next is None or now - self._next > BEHIND_S:
-            self._next = now
-        while self._next <= now - LATE_S:
+            self._next, self.h = now, self.model.start
+        while not wait and self._next <= now - LATE_S:
             self.h, p, self.v = self.model.step(self.heard(self._next), self.h)
             self.t, self._next = self._next, self._next + STEP_S
             self.lane1, q = float(p[1].sum()), p.sum(0)

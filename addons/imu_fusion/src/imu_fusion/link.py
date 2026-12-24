@@ -17,7 +17,7 @@ from racelab.client import Event, RaceLabClient, RaceLabError
 from . import params as params_mod
 from .hub import Hub
 from .physics import SCHEMA, decay, figures, merge, new_state, seed_state, summary
-from .sources import RaceLabSource
+from .sources import SAME_CLOCK_S, RaceLabSource
 
 log = logging.getLogger(__name__)
 ADDON = "imu"  # this add-on's plugin id (plugin.json): the garage shows its name and whether it runs
@@ -174,7 +174,7 @@ class Connector:
             def on_event(ev: Event) -> None:
                 if ev.name == "crossing" and "slot" in ev.data:
                     now = time.monotonic()
-                    t = ev.t if abs(ev.t - now) < 2.0 else now  # same machine, same clock; else arrival time
+                    t = ev.t if abs(ev.t - now) < SAME_CLOCK_S else now  # same machine, same clock; else arrival time
                     hub.crossing(ev.data["slot"], ev.data.get("sector", 1), t, ev.data.get("cu_ts"))
                 elif ev.name == "cu_lane" and "slot" in ev.data:
                     hub.cu_lane(ev.data["slot"], ev.data.get("sensor", 0))

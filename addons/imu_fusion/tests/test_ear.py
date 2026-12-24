@@ -2,15 +2,17 @@
 
 import json
 import math
+import time
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from imu_fusion.ear import (AGE, ASKED, BOOT, CAP, CAR, CROSSED, GAP, HEARD, HUMAN, LATE_S, MOTOR, ORDERS, SINCE, STEP_S, Ear, Model,
-                            find, track_print)
+from imu_fusion.ear import (AGE, ASKED, BEHIND_S, BOOT, CAP, CAR, CROSSED, GAP, HEARD, HUMAN, LATE_S, MOTOR, ORDERS, SINCE, STEP_S,
+                            Ear, Model, find, track_print)
 from imu_fusion.ekf import APART_S, LEAVE_S, PUT_BACK_CONF
 from imu_fusion.hub import Hub
+from imu_fusion.sources import RaceLabSource
 from imu_fusion.trackmap import TrackMap
 
 from .synth import World, run
@@ -98,6 +100,43 @@ def test_lines_handed_over_in_batches_and_a_slow_loop_are_heard_alike(tmp_path, 
     assert two.t == pytest.approx(3.0) and one.t == pytest.approx(two.t) and np.array_equal(one.h, two.h)
 
 
+def test_a_loop_that_stood_still_makes_up_its_steps_once_the_lines_that_waited_are_read(tmp_path, world):
+    """It publishes first, and only then are the lines taken from their queue (seen on the real programs, stopped for 0.9 to 4.5 s)."""
+    model, rng = weights(tmp_path / "a.npz", world.meta, seed=3), np.random.default_rng(2)
+    lines = [(1.0 + 0.01 * i, tuple(rng.normal(0, 3, 3)), tuple(rng.normal(0, 2, 3)), False) for i in range(900)]
+
+    def hear(stop, back, turns):
+        """Turns of 50 ms from 1 s on, none between `stop` and `back`."""
+        ear, given = Ear(model, "audi", 5.0), 0
+        for now in [t for t in 1.0 + 0.05 * np.arange(turns) + 0.031 if not stop < t < back]:
+            if now - 0.05 < back <= now:
+                ear.listen(now)  # ... with nothing new to hear
+                now += 0.005
+            while given < len(lines) and lines[given][0] < now:
+                ear.sample(*lines[given])
+                given += 1
+            ear.listen(now)
+        return ear
+    slow = Ear(model, "audi", 5.0)
+    slow.listen(1.0)
+    for now in 1.0 + 0.12 * np.arange(1, 20):  # a loop that is slow at every turn waits for nothing
+        slow.listen(now)
+        assert slow.t is not None and now - slow.t < LATE_S + STEP_S + 1e-6
+    never = hear(9.0, 9.0, 140)
+    for back in (3.4, 6.5):  # 1.4 s, 4.5 s
+        stood = hear(2.0, back, 140)
+        assert stood.t == pytest.approx(never.t) and np.array_equal(stood.h, never.h)
+    ear = hear(9.0, 9.0, 40)
+    ear.listen(ear._turn + BEHIND_S + 1.0)  # a computer that slept: what it remembers is of another time
+    assert not ear.h.any() and never.h.any()
+
+
+def test_the_hours_of_lines_read_late_are_kept():
+    now, source = time.monotonic(), RaceLabSource()
+    source.feed([[now - 4.0, "I,1"], [now + 50_000.0, "I,2"]])  # the same computer's clock, after a stall; another's
+    assert source.q.get_nowait()[0] == now - 4.0 and source.q.get_nowait()[0] == pytest.approx(now, abs=1.0)
+
+
 def test_the_weights_are_for_one_track_and_its_cars(tmp_path, world, caplog):
     model = weights(tmp_path / "home.npz", world.meta)
     (tmp_path / "a-broken-one.npz").write_bytes(b"not weights")
@@ -152,6 +191,34 @@ def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had
     assert p["off"] and p["v"] == grid["v"] and hub.tm.wrap((p["s"] - grid["s"]) * L) == pytest.approx(1.5, abs=0.01)
     car.ear.s = 0.0
     assert car.position(12.4 + APART_S + 3.0)["s"] == p["s"]
+
+
+def test_a_car_that_stands_is_where_the_surer_of_the_two_has_it(world):
+    """Nothing to hear for long, the ear forgets where it is; it once wandered by 7.6 m in 78 s at the side of the track."""
+    hub = hub_for(world)
+    run(hub, world, T=12.0)
+    car, L = hub.cars[0], hub.tm.L
+
+    def says(metres, conf, now, age=0.0):
+        car.ear = None
+        locator = car.position(now)
+        car.ear = SimpleNamespace(t=now - age, s=(locator["s"] * L + metres) % L, v=0.4, conf=conf, lane=1)
+        return car.position(now), locator
+    p, locator = says(3.0, 0.9, 12.0, age=0.9)
+    assert p == locator  # the loop stood still: the ear's last word is of 0.9 s ago
+    car.shake, car.level_known = 0.05, True  # (its chip is level, though no sheet says so)
+    p, locator = says(3.0, 0.1, 12.0)
+    assert p == {**locator, "v": 0.0} and locator["conf"] > 0.6
+    p, _ = says(0.4, 0.99, 12.0)  # surer than the locator: the ear's, and it does not move
+    assert p["conf"] == 0.99 and p["v"] == 0.0 and hub.tm.wrap((p["s"] - locator["s"]) * L) == pytest.approx(0.4, abs=0.01)
+    p, locator = says(3.0, 0.1, 12.6)  # silent since: the locator's still, with its speed (2 of 36 went off by their motor, 2026-12-21 to 23)
+    assert not p["off"] and p == locator and p["v"] > 0.0
+    p, locator = says(3.0, 0.1, 14.0)
+    assert p["off"] and p == locator  # ... and when it is told off, not 3 m from where it stands
+    car.shake = 1.0
+    p, locator = says(3.0, 0.5, 12.0)
+    assert p == locator  # it goes: the ear does not know yet from where
+    assert says(0.4, 0.99, 12.0)[0]["conf"] == 0.99 and says(0.4, 0.5, 12.0)[0]["conf"] == 0.5  # once it was the surer, it is believed
 
 
 def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):

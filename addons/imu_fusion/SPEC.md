@@ -181,6 +181,13 @@ motor of the car; no place, no speed, no lane, no map.
   lane, the speed and the confidence that are published;
 - a step waits 30 ms for its last samples (RaceLab hands the radio's lines over in batches of 20 ms); what is published is carried on
   from the step to now by the accelerometer's own samples, as the locator's is;
+- a car that stands has nothing to hear, and the ear forgets where it is (sure 0.9 to 0.1 in seconds; an Audi put 7.6 m away in 78 s,
+  2026-12-23). The surer of the two is published, and it does not move. When the car goes again, or falls silent there, the locator
+  is published until the ear is the surer: 79 cars sure of their place, made to stand 20 s more, 0.3 s after they went: 54 would have
+  crawled and 27 were over 0.5 m wrong by the ear, 0 and 5 this way (replayed);
+- a loop that stood still makes up the steps it missed, at its second turn: on the real programs, stopped for 0.9 to 4.5 s, the first
+  one comes before the lines that waited are read, and is left to the locator. These lines keep the hours they came in at
+  (`SAME_CLOCK_S`). Over 5 s behind, the delay of that second turn included (0.5 s after a stop of 4.5 s), the ear starts from nothing;
 - its confidence is the chance it gives to the 0.6 m around the place it tells, put on the locator's scale so that both are sure
   as often (`conf` in the file); a lane is told from the least chance `lane` on;
 - it and the locator over 1 m apart for over 2 s: one of them is lost, `conf` is 0.25 at most;

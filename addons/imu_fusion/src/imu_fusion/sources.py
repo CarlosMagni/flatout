@@ -23,6 +23,7 @@ MAGIC = 0xA5
 STRUCT = struct.Struct("<BBHI3h3h")  # 20 bytes, SPEC §1
 BLE_CHAR = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 BLE_PREFIX = "racelab-imu-"
+SAME_CLOCK_S = 10.0  # RaceLab's hours within this of ours: the same machine's clock. They are kept, however late they are read
 
 
 class SourceUnavailable(Exception):
@@ -134,7 +135,7 @@ class RaceLabSource:
         now = time.monotonic()
         for rx, line in lines:
             try:
-                self.q.put_nowait((rx if isinstance(rx, (int, float)) and abs(rx - now) < 2.0 else now, str(line)))
+                self.q.put_nowait((rx if isinstance(rx, (int, float)) and abs(rx - now) < SAME_CLOCK_S else now, str(line)))
             except asyncio.QueueFull:
                 return  # nobody reads them: drop
 

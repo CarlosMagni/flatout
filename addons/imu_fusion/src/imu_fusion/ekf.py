@@ -82,6 +82,7 @@ class Car:
         self.ear: Ear | None = None
         self._apart = 0.0  # m from the locator's place to the ear's, when the car was last heard
         self._apart_t: float | None = None  # since when they are over APART_M apart
+        self._stood = False  # it stands, or stood and the ear was not the surer of the two since
         self._motor_v: tuple[float, float] | None = None  # (t, m/s): a bot's speed by its motor on the orders it was sent
         self._slow_t: float | None = None  # since when the ear is far under it, the car being fast
         self._leave_t = -math.inf  # the locator is published until then
@@ -620,14 +621,26 @@ class Car:
         if out["off"]:  # where the locator stopped it, from where the ear had it
             out["s"], self._motor_v = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5), None
             return
-        ahead, lane = min(max(now - e.t, 0.0), 0.2), e.lane
+        ahead, lane = max(now - e.t, 0.0), e.lane
+        if ahead > 0.2:  # the loop stood still: its last word is old, the next one comes with the next turn (Ear.listen)
+            return
         standing = self.shake < self.p.still_vib_ms2 and self.imu_active(now)
         v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
         s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
         if self._too_slow(now, s, v, out["v"]):
             self._apart = 0.0
             return
-        self._apart, conf = self.tm.wrap(s - s_loc), min(e.conf, self._silent_trust(now))
+        conf = min(e.conf, self._silent_trust(now))
+        # standing, there is nothing to hear: the ear's memory melts (sure 0.9 -> 0.1 in seconds), the locator's does not. When it goes
+        # again, the ear needs a second or two to know where it is; and in a silence that starts there, the locator has it stand or go
+        # by the orders it is sent
+        self._stood = standing or self._stood and out["conf"] > conf
+        if self._stood and out["conf"] > conf:
+            self._apart = 0.0
+            if standing:
+                out["v"] = 0.0
+            return
+        self._apart = self.tm.wrap(s - s_loc)
         if abs(self._apart) < APART_M:
             self._apart_t = None
         elif self._apart_t is None:
