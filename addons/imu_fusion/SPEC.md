@@ -193,7 +193,9 @@ motor of the car; no place, no speed, no lane, no map.
 - it and the locator over 1 m apart for over 2 s: one of them is lost, `conf` is 0.25 at most;
 - a fast car heard as a slow one is left to the locator: the motor of its sheet, on the orders it was sent, says over 3 m/s, the ear
   0.8 less for 0.1 s, and the locator is nearer the motor (a power cut, that the motor does not know of, is not that). For a second
-  each time, and for good after five times in a minute: then this network does not suit this car.
+  each time, and for good after five times in a minute: then this network does not suit this car. Not in a silence of the sensor: the
+  locator then only repeats the motor, and full throttle is where the chips fall silent (2026-12-23: 18 of 31 times, one Audi left to
+  the locator for good). Of the times that remain, the ear was the nearer to the truth in all 9 that could be judged that day.
 
 What a network of this kind leans on is not always what one would think. The first one, taught on real sessions alone, knew a car's
 speed by how much its sensor shook (roll and pitch: 0.15 rad/s at a crawl, 0.9 at 4 m/s): right on every real car, and 1.5 m/s

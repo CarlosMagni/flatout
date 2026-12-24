@@ -230,12 +230,12 @@ def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
     grid = car.position(12.0)
     by_locator = [grid["v"]]
 
-    def told(says, throttle, t0, seconds):
-        """The speeds published while the ear says `says` and the bot sends `throttle`."""
+    def told(says, throttle, t0, seconds, silent=0.0):
+        """Whose speed is published while the ear says `says`, the bot sends `throttle` and the last sample is `silent` s old."""
         out = []
         for k in range(round(seconds / 0.05)):
             now = t0 + 0.05 * k
-            car.imu_t = now  # (still heard)
+            car.imu_t = now - silent
             car.set_throttle(throttle, now)
             car.ear = SimpleNamespace(t=now, s=grid["s"] * L, v=says, conf=0.8, lane=None, order=lambda *_: None)
             car.x[1] = by_locator[0]
@@ -251,6 +251,8 @@ def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
     assert not after[0] and after[-1] and after.index(True) == pytest.approx(LEAVE_S / 0.05, abs=2)
     assert all(told(1.0, 5, 26.5, 2.0)[8:])  # 0.9 m/s under the motor, but no fast car: the ear knows better (its power is cut)
     assert all(told(1.0, None, 30.0, 1.0))  # a human's throttle is not known
+    told(4.4, 14, 32.0, 2.0)
+    assert all(told(2.5, 14, 34.0, 1.0, silent=0.4))  # in a silence the locator says what that motor does: still the motor alone
     for k in range(5):
         told(2.5, 14, 40.0 + 5 * k, 1.5), told(4.4, 14, 41.5 + 5 * k, 3.5)
     assert not any(told(4.4, 14, 65.0, 3.0)) and car._leave_t == math.inf  # every lap: this car stays with the locator

@@ -660,7 +660,8 @@ class Car:
         t, by_motor = self._motor_v if self._motor_v is not None and 0.0 <= now - self._motor_v[0] < 1.0 else (now, v)
         by_motor = drove(self.tm, now - t, t, s, by_motor, self._orders, self.profile.v, self.motor_sheet)[1]
         self._motor_v = now, by_motor
-        if by_motor > FAST_V and by_motor - v > SLOWER and v_loc - v > ALSO and v > 1.0:  # (under that it is off, or held)
+        # in a hole of the samples the locator has no word of its own: it goes by that motor (advance), which knows of no power cut
+        if self.imu_active(now) and by_motor > FAST_V and by_motor - v > SLOWER and v_loc - v > ALSO and v > 1.0:  # (else off, or held)
             self._slow_t = now if self._slow_t is None else self._slow_t
             if now - self._slow_t >= SLOW_S - 1e-6 and self._leave_t < math.inf:
                 if now >= self._leave_t:
