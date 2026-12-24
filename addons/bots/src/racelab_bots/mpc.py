@@ -150,6 +150,7 @@ class MPCProfile(CornersProfile):
     sigma: float = 0.05  # uncertainty on the grip ratio in the deslot probability
     smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
     follow_trust: float = 0.3  # a real car's TRUST_CUT (0.6 as before): the gap it is told is 0.27 m too long one time in ten (2026-12-22)
+    creep_more: int = 1  # notches a lost car with a sheet adds to the lowest throttle while it is slower than all corners hold; 0: as before
     blind_stop: int = 1  # 1: a car with a sensor and no place starts slowly, to the line at most, and stops when it loses it; 0: at the lap pace, for ever
 
     def __post_init__(self) -> None:
@@ -605,6 +606,13 @@ class MPCProfile(CornersProfile):
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
                           unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
+
+    def _creep(self, v: float, last: float) -> float:
+        """The lowest throttle takes it to 0.8 m/s in a turn, where 1.2 holds everywhere: lost, the bots of 2026-12-22 and 23
+        drove 0.2 m/s and more under that speed two thirds of the time. Its speed is told well even then (0.2 m/s off, median 0)."""
+        u = super()._creep(v, last)
+        more = min(self.creep_more, round((self._safe() - v) / self._sheet["k"])) if u and self._sheet is not None else 0
+        return min(u + max(0, more), max(u, math.floor(self.cap * self.level)))
 
     def _blind(self, ctx: Context, base: float) -> float:
         """A car with a sensor is found within a few metres of driving. Until then it goes no faster than it takes to roll:

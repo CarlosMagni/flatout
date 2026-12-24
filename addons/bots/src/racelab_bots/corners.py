@@ -691,15 +691,18 @@ class CornersProfile(TargetLapProfile):
         self._place_lost = _conf(pos.get("conf")) < (FOUND_CONF if self._place_lost else MIN_CONF)
         return self._place_lost
 
+    def _safe(self) -> float:
+        """A speed (m/s) every corner of the track holds in either lane: for a car that does not know where it is."""
+        keys = [(lane, c) for lane in (0, 1) for c in range(len(self._spans))]
+        safe = min((self._ref(k) * self._eff(k) for k in keys if self._ref(k)), default=V_MAX)
+        return max(1.2 * (self.switch_speed + self._sw_more), LOST_SHARE * self.level * safe)
+
     def _creep(self, v: float, last: float) -> float:
         """The throttle of a car that does not know where it is: the lowest that drives, lifted over a speed every
         corner of the track holds in either lane. Slow enough for what comes, fast enough to reach a curve and be found.
         The lift is a dab, never two orders in a row (`last`: the one before): 0 is the full brake (6 m/s²), held until
         the speed is read lower it stops the car, on a switch piece's dead spot now and then."""
-        keys = [(lane, c) for lane in (0, 1) for c in range(len(self._spans))]
-        safe = min((self._ref(k) * self._eff(k) for k in keys if self._ref(k)), default=V_MAX)
-        safe = max(1.2 * (self.switch_speed + self._sw_more), LOST_SHARE * self.level * safe)
-        return float(moving(1, self.min_move, rising=True)) if v < safe or not last else 0.0
+        return float(moving(1, self.min_move, rising=True)) if v < self._safe() or not last else 0.0
 
     def _model(self, v: float, u: float, h: float) -> float:
         vss = self._vm * u / 15 if u >= self.min_move else 0.0  # under the threshold the motor does not drive

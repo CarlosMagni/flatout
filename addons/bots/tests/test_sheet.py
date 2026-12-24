@@ -26,7 +26,7 @@ LEARNT = {"motor": {"vmax": 3.1, "lat": 0.3, "sxy": 2.3, "sxx": 3.2}, "car_key":
 
 
 def pilot(sections=None, **kw) -> MPCProfile:
-    p = MPCProfile(a_lat=10, cap=15, **kw)
+    p = MPCProfile(**{"a_lat": 10, "cap": 15, **kw})
     p.real_car(True)
     p.import_learned({"held_at": [], **LEARNT})  # (the manager's order: what was learnt, then the garage's sections)
     p.car_sections(sections or {})
@@ -169,3 +169,15 @@ def test_a_car_with_a_sensor_and_no_place_rolls_slowly_to_the_line_and_stops_aft
         for k in range(200):
             drive(q, k / 20, 0.0)
         assert drive(q, 10.0, 0.0) == q.start > MIN_MOVE and q.why is None
+
+
+def test_a_lost_car_told_slower_than_every_corner_holds_gets_a_notch_more():
+    def crawl(v, **kw):
+        p = pilot(SHEET, ramp_s=0, **kw)
+        told = lambda t: Context(now=t, since_cross_s=None, laps=1, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": v, "off": False, "age_ms": 0, "conf": 0.1})  # noqa: E731
+        p.output(told(0.0))
+        return p.output(told(0.05)), p._safe()
+    lowest, safe = AUDI["min_move"], crawl(1.0)[1]
+    assert crawl(safe - 0.6)[0] == lowest + 1 and crawl(safe - 0.6, creep_more=0)[0] == lowest
+    assert crawl(safe - 0.1)[0] == lowest and crawl(safe + 0.1)[0] == 0
+    assert crawl(safe - 0.6, cap=lowest)[0] == lowest
