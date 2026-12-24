@@ -321,7 +321,7 @@ class RaceLabApp:
             # the layout in use was assembled: the virtual CU drives on that plan
             self.sim = Simulator(self.cfg.sim, track=Track(plan=self._layout_plan, grip=self.cfg.sim.grip) if self._layout_plan else None)
             for slot, saved in self.cfg.car_settings.items():  # the cars keep what was programmed
-                if slot.isdigit() and int(slot) < len(self.sim.cars):
+                if slot.isdigit() and int(slot) < (4 if self.cfg.sim.eight else len(self.sim.cars)):
                     for key, attr in (("speed", "speed"), ("brake", "brake"), ("fuel", "tank")):
                         if key in saved:
                             setattr(self.sim.cars[int(slot)], attr, saved[key])
@@ -418,6 +418,7 @@ class RaceLabApp:
         self._build_interface()  # on a real CU only
         if self.sim is not None:
             self.sim.bot_images = self.firmware_lib.bot_line_digests()
+        self._follow_eight()
         self._bots_link_changed()
         self.link.trace = bool(self._raw_listeners)
         self.link.trace_polls = self.console_polls or self.debug.on  # the full debug log keeps every frame
@@ -528,6 +529,7 @@ class RaceLabApp:
             self.link_info.update(state=msg.state, version=msg.version, error=msg.error, bot_module=msg.bot_module,
                                   eight=msg.eight)
             self._sync_bots_info()
+            self._follow_eight()
             if msg.device:
                 self.link_info["device"] = msg.device
             if self.interface is not None:
@@ -565,6 +567,19 @@ class RaceLabApp:
             data = msg.data.decode("latin-1")
             poll = data == "?" if msg.direction == "tx" else data.startswith("?:")
             self._broadcast({"type": "raw", "dir": msg.direction, "data": data, "t": msg.host_t, "poll": poll}, raw=True)
+
+    def _follow_eight(self) -> None:
+        """Drivers 7 and 8 are ordinary ones while the CU drives eight cars, else its Ghost and Pace car."""
+        on = bool(self.link_info["eight"])
+        if not self.cfg.use_eight(on):
+            return
+        self.engine.set_drivers(self.cfg.drivers)
+        if on:
+            self._log("warn", "The CU drives eight cars: no stock car 5, 6 or 7 on the track, no ghost, no pace car", "eight_on")
+        elif self.link_info["eight"] is False:
+            self._log("info", "The CU is back to ordinary cars: 7 and 8 are its Ghost and Pace car again", "eight_off")
+        # the pages read the drivers again
+        self._event("connection", {"transport": self.link_info["transport"], "device": self.link_info["device"]})
 
     def _link_log(self, msg: LinkState) -> None:
         if msg.state == "connected":
@@ -755,7 +770,7 @@ class RaceLabApp:
                 car["controller"] = "human"
         model = {d.slot: d.car for d in self.cfg.drivers}
         for car in snap["cars"]:  # the CU settings last programmed (0..15), None = never
-            saved = self.cfg.car_settings.get(str(car["slot"]), {})
+            saved = self.cfg.car_settings.get(str(car["slot"]), {}) if car["slot"] < self.cfg.stock_cars else {}
             car["settings"] = {k: saved.get(k) for k in CAR_WORDS}
             car["car"] = model.get(car["slot"]) or ""  # the garage car on the slot (drivers config)
         snap["connectors"] = self.connectors()
@@ -996,6 +1011,23 @@ class RaceLabApp:
             raise OpError(f"unknown button: {button}")
         self.link.press(BUTTONS[button])
 
+    async def _op_eight(self, args, client):
+        """The CU's eight-car mode (`on`), on a CU that has one (`state.link.eight` is not null); it keeps it. Cars 5 to 8
+        are then ours, and drivers 7 and 8 ordinary ones."""
+        on = bool(args.get("on"))
+        if self.link_info["state"] != "connected" or self.link_info["eight"] is None:
+            raise OpError("no CU that drives eight cars (firmware 8402 or more)")
+        self._check_relink("switching the CU to eight cars or back")
+        if self.hwtest.busy:
+            raise OpError("a hardware test is running")
+        for _ in range(3):  # over the radio a word can be lost; the same one twice changes nothing
+            self.link.seteight(on)
+            for _ in range(20):
+                if self.link_info["eight"] is on:  # its status says so
+                    return on
+                await asyncio.sleep(0.05)
+        raise OpError("the CU did not switch")
+
     # drivers
     def _op_drivers(self, args, client):
         if self.engine.state not in IDLE_STATES:
@@ -1015,7 +1047,7 @@ class RaceLabApp:
                 raise OpError("color: #rrggbb format expected")
         self.engine.set_drivers(self.cfg.drivers)
         for d in self.cfg.drivers:
-            if d.slot < 6 and d.name not in DEFAULT_NAMES:
+            if (d.slot < 6 or self.cfg.eight) and d.name not in DEFAULT_NAMES:
                 self._remember_driver(d.name, d.color, d.car)
         self._save()
         self._sync_driven_by()
@@ -1409,8 +1441,8 @@ class RaceLabApp:
         if self.engine.state not in IDLE_STATES:
             raise OpError("car setup is not possible during a session")
         slot = int(args["slot"])
-        if slot not in range(6):
-            raise OpError("car: slot 1..6")
+        if slot not in range(self.cfg.stock_cars):
+            raise OpError(f"car: slot 1..{self.cfg.stock_cars}")
         done = []
         for key, word in CAR_WORDS.items():
             if key in args and args[key] is not None:
@@ -1454,7 +1486,7 @@ class RaceLabApp:
             self.link.press(button)
             await asyncio.sleep(LIVE_PRESS_GAP_S)
         self.link.press(BUTTONS["start"])  # validate + transmit to the car on the track
-        if "slot" in args and int(args["slot"]) in range(6):  # which car is on the track: the level (1..10) kept on the 0..15 scale
+        if "slot" in args and int(args["slot"]) in range(self.cfg.stock_cars):  # which car is on the track: the level (1..10) kept on the 0..15 scale
             self._remember_car(int(args["slot"]), field, round((level - 1) * 15 / (LIVE_LEVELS - 1)))
         self._log("info", f"Live program: {field} {current} -> {level} ({steps} steps + START)", "live_program",
                   field=field, current=current, target=level, steps=steps)
@@ -2027,6 +2059,7 @@ class RaceLabApp:
         "race.resume": _op_resume,
         "race.stop": _op_stop,
         "cu.press": _op_press,
+        "cu.eight": _op_eight,
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
         "garage.list": lambda self, a, c: self.garage_list(),

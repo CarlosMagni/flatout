@@ -5,7 +5,8 @@ Three layers, the last one wins:
 2. the TOML file (`--config`, else `./racelab.toml`, else
    `~/.racelab/racelab.toml`), see `racelab.example.toml`;
 3. the settings changed from the UI (`<data_dir>/settings.json`: drivers,
-   session settings, bot profiles, saved drivers, track layout).
+   session settings, bot profiles, saved drivers, track layout; `eight-cars.json`:
+   drivers 7 and 8 while the CU drives eight cars).
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ DEFAULT_COLORS = [
     "#828282",  # pace car
 ]
 DRIVEN_BY = ("human", "bot")
-DEFAULT_NAMES = [f"Driver {i}" for i in range(1, 7)] + ["Ghost", "Pace car"]
+DEFAULT_NAMES = [f"Driver {i}" for i in range(1, 7)] + ["Ghost", "Pace car", "Driver 7", "Driver 8"]  # by slot, then eight_drivers
 
 
 @dataclass
@@ -178,6 +179,12 @@ def default_drivers() -> list[DriverConfig]:
     ]
 
 
+def eight_drivers() -> list[DriverConfig]:
+    """Drivers 7 and 8 while the CU drives eight cars, in place of its Ghost and Pace car. Nobody holds them at first:
+    no controller reaches these cars, and the computer takes one only when asked."""
+    return [DriverConfig(slot=6, name="Driver 7", color=DEFAULT_COLORS[6]), DriverConfig(slot=7, name="Driver 8", color="#2bb3c0")]
+
+
 @dataclass
 class Config:
     app: AppConfig = field(default_factory=AppConfig)
@@ -189,6 +196,8 @@ class Config:
     api: ApiConfig = field(default_factory=ApiConfig)
     sim: SimConfig = field(default_factory=SimConfig)
     drivers: list[DriverConfig] = field(default_factory=default_drivers)
+    eight: bool = False  # the CU drives eight cars: `drivers` ends with eight_drivers, `spare` has the Ghost and the Pace car
+    spare: list[DriverConfig] = field(default_factory=eight_drivers)
     bots: dict[str, Any] = field(default_factory=dict)  # profiles per slot ("0".."5")
     # saved drivers ({name, color, car}): who can be put on a controller, kept when not racing
     roster: list[dict[str, str]] = field(default_factory=list)
@@ -217,6 +226,19 @@ class Config:
     @property
     def data_path(self) -> Path:
         return Path(os.path.expanduser(self.app.data_dir))
+
+    @property
+    def stock_cars(self) -> int:
+        """How many cars take the speed, brake and tank levels the CU gives: ours, from 5 on while it drives eight, do not."""
+        return 4 if self.eight else 6
+
+    def use_eight(self, on: bool) -> bool:
+        """Drivers 7 and 8 as the CU has these cars. True if that changed them."""
+        if on == self.eight:
+            return False
+        self.eight = on
+        self.drivers[6:], self.spare = self.spare, self.drivers[6:]
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         d = dataclasses.asdict(self)
@@ -261,17 +283,21 @@ def _merge_section(obj: Any, values: dict[str, Any], where: str) -> None:
         setattr(obj, key, value)
 
 
+def _merge_drivers(drivers: list[DriverConfig], value: Any, last_bot: int) -> None:
+    by_slot = {d.slot: d for d in drivers}
+    for item in value:
+        slot = int(item.get("slot", -1))
+        if slot not in by_slot:
+            raise ConfigError(f"[[drivers]] invalid slot: {slot}")
+        if item.get("driven_by", "human") not in DRIVEN_BY or (item.get("driven_by") == "bot" and slot > last_bot):
+            raise ConfigError(f"drivers.{slot}: driven_by is human, or bot on slots 0..{last_bot}")
+        _merge_section(by_slot[slot], item, f"drivers.{slot}")
+
+
 def _merge(cfg: Config, data: dict[str, Any]) -> None:
     for key, value in data.items():
         if key == "drivers":
-            by_slot = {d.slot: d for d in cfg.drivers}
-            for item in value:
-                slot = int(item.get("slot", -1))
-                if slot not in by_slot:
-                    raise ConfigError(f"[[drivers]] invalid slot: {slot}")
-                if item.get("driven_by", "human") not in DRIVEN_BY or (item.get("driven_by") == "bot" and slot >= 6):
-                    raise ConfigError(f"drivers.{slot}: driven_by is human, or bot on slots 0..5")
-                _merge_section(by_slot[slot], item, f"drivers.{slot}")
+            _merge_drivers(cfg.drivers, value, 5)
         elif key == "bots":
             cfg.bots.update({str(k): v for k, v in value.items()})
         elif key == "roster":
@@ -418,6 +444,11 @@ def load_config(path: str | None = None, *, overrides: bool = True,
                 _merge(cfg, json.loads(settings.read_text(encoding="utf-8")))
             except (ValueError, ConfigError) as e:
                 logger.warning("settings.json ignored (%s)", e)
+        if (eight := cfg.data_path / "eight-cars.json").is_file():
+            try:
+                _merge_drivers(cfg.spare, json.loads(eight.read_text(encoding="utf-8"))["drivers"], 7)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:  # ConfigError is a ValueError
+                logger.warning("eight-cars.json ignored (%s)", e)
     validate(cfg)
     return cfg
 
@@ -440,6 +471,12 @@ def save_overrides(cfg: Config) -> Path:
         "layout_rules": cfg.layout_rules,
         "plugins_on": cfg.plugins_on,
     }
+    if cfg.eight:
+        # this file keeps the Ghost and the Pace car, for when the CU is switched back and for a RaceLab from before
+        # the eight cars. That one refuses the whole file for a "bot" there or for a key it does not know: drivers 7 and
+        # 8 are in a file of their own, which it never opens
+        data["drivers"][6:] = [dataclasses.asdict(d) | {"driven_by": "human"} for d in cfg.spare]
+        _write_json(cfg.data_path / "eight-cars.json", {"drivers": [dataclasses.asdict(d) for d in cfg.drivers[6:]]})
     sim_default = SimConfig()
     sim = {k: getattr(cfg.sim, k) for k in SIM_KNOBS if getattr(cfg.sim, k) != getattr(sim_default, k)}
     if sim:
@@ -452,8 +489,11 @@ def save_overrides(cfg: Config) -> Path:
         data["connection_choice"] = cfg.connection_choice
     if cfg.mode_choice:
         data["mode_choice"] = cfg.mode_choice
-    cfg.data_path.mkdir(parents=True, exist_ok=True)
-    path = cfg.data_path / "settings.json"
+    return _write_json(cfg.data_path / "settings.json", data)
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)

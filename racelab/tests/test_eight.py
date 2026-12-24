@@ -3,13 +3,16 @@ others."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from carreralib import ControlUnit, protocol
 
 from racelab.__main__ import build_config, parse_args
-from racelab.config import Config, ConfigError, validate
+from racelab.config import Config, ConfigError, load_config, validate
 from racelab.events import LinkState
 
+from .test_api import make_config, op, run, started, stopped, wait_until
 from .test_bots import snap
 from .test_car7 import managed, pair, slots_told
 from .test_engine import Harness
@@ -258,3 +261,133 @@ def test_no_false_start_for_cars_7_and_8():
         sim.step(0.05)
         assert sim.phase == phase and sim.cars[slot].throttle == 0
 
+
+# ------------------------------------------------------------ the whole app on it
+
+def config(tmp_path, eight=False):
+    cfg = make_config(tmp_path)
+    cfg.sim.firmware, cfg.sim.eight, cfg.sim.time_scale = "8402", eight, 2.0  # faster, the C table would expire between two frames
+    return cfg
+
+
+def rows(app):
+    return [(d.name, d.enabled, d.driven_by) for d in app.cfg.drivers[6:]]
+
+
+GHOSTS = [("Fantôme", False, "human"), ("Pace car", False, "human")]
+
+
+def test_the_switch_changes_drivers_7_and_8_and_gives_them_back(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path))
+        told = []
+        app.subscribe(lambda msg: told.append(msg.get("name")))
+        try:
+            assert app.link_info["eight"] is False and app.link_info["bot_slots"] == 7
+            await op(client, "drivers.update", drivers=[{"slot": 6, "name": "Fantôme"}])
+            assert rows(app) == GHOSTS
+            keys = set(json.loads((tmp_path / "settings.json").read_text()))
+            await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "bot"}])
+            await op(client, "bot.take", slot=0, driver="manual")
+            assert (await op(client, "cu.eight", on=True))["ok"]
+            assert app.bots.slots[0].driver == "manual"                 # a person's car stays theirs
+            assert app.link_info["eight"] is True and app.link_info["bot_slots"] == 8 and "connection" in told
+            assert rows(app) == [("Driver 7", True, "human"), ("Driver 8", True, "human")]
+            meta = await (await client.get("/api/meta")).json()
+            assert [d["name"] for d in meta["drivers"][6:]] == ["Driver 7", "Driver 8"] and meta["roster"] == []
+            r = await op(client, "drivers.update", drivers=[{"slot": 7, "name": "Zoé", "driven_by": "bot"}])
+            assert r["ok"] and app.bots.slots[7].driver == "profile" and [p["name"] for p in app.cfg.roster] == ["Zoé"]
+
+            # what is saved: nothing a RaceLab from before the eight cars would refuse, nor lose
+            saved = json.loads((tmp_path / "settings.json").read_text())
+            assert [(d["name"], d["enabled"], d["driven_by"]) for d in saved["drivers"][6:]] == GHOSTS
+            assert set(saved) == keys
+
+            # not in the middle of a session
+            await op(client, "race.setup", settings={"type": "practice"})
+            await op(client, "race.start")
+            r = await op(client, "cu.eight", on=False)
+            assert r["ok"] is False and "session" in r["error"] and app.sim.cfg.eight
+            await op(client, "race.stop")
+
+            assert (await op(client, "cu.eight", on=False))["ok"]
+            assert rows(app) == GHOSTS and app.link_info["bot_slots"] == 7 and app.bots.slots[7].driver is None
+            app.sim.throw_switch(True)                                  # by the CU's own menu
+            assert await wait_until(lambda: rows(app)[1] == ("Zoé", True, "bot") and app.bots.slots[7].driver == "profile")
+            await op(client, "cu.connect", transport="none")            # no CU
+            assert rows(app) == GHOSTS and app.link_info["eight"] is None
+            app.cfg.sim.firmware, app.cfg.sim.eight = "339", False      # another one
+            await op(client, "cu.connect", transport="sim")
+            assert await wait_until(lambda: app.link_info["state"] == "connected") and app.link_info["eight"] is None
+            assert (await op(client, "cu.eight", on=True))["ok"] is False
+        finally:
+            await stopped(app, client)
+
+        # RaceLab started again, the CU still in the mode: who drives them was kept
+        cfg, kept = config(tmp_path, eight=True), load_config(None, data_dir=str(tmp_path))
+        cfg.drivers, cfg.spare = kept.drivers, kept.spare
+        app, client = await started(cfg)
+        try:
+            assert await wait_until(lambda: app.bots.slots[7].driver == "profile")
+            assert rows(app) == [("Driver 7", True, "human"), ("Zoé", True, "bot")]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_a_race_of_eight_on_the_virtual_cu(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path, eight=True))
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            await op(client, "drivers.update", drivers=[{"slot": s, "driven_by": "bot"} for s in range(8)])
+            for s in range(8):
+                app.bots.set_profile(s, {"kind": "constant", "value": 7, "ramp_s": 0})
+            await op(client, "race.setup", settings={"type": "practice"})  # no start lights: a driver left off is never timed
+            await op(client, "race.start")
+            assert await wait_until(lambda: len({lap["slot"] for lap in app.engine.laps()}) == 8, 20)
+            assert app.sim.ignore_mask == 0
+            await op(client, "estop")
+            assert await wait_until(lambda: [app.sim.host_throttle(s) for s in range(8)] == [0] * 8)
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_a_page_that_closes_lets_go_of_car_8(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path, eight=True))
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            await op(client, "drivers.update", drivers=[{"slot": 7, "driven_by": "bot"}])
+            await op(client, "bot.take", slot=7, driver="manual")
+            ws = await client.ws_connect("/ws")
+            await ws.send_json({"id": 1, "op": "bot.throttle", "slot": 7, "value": 9})
+            assert await wait_until(lambda: app.sim.host_throttle(7) == 9, 1.0)
+            await ws.close()
+            assert await wait_until(lambda: app.sim.host_throttle(7) == 0, 1.0)  # before the dead man's 1.5 s
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_the_cu_s_levels_do_not_reach_the_flashed_cars(tmp_path):
+    async def main():
+        cfg = config(tmp_path, eight=True)
+        cfg.car_settings = {"3": {"speed": 4}, "4": {"speed": 4}}       # car 5's: of the Carrera car that had this number
+        app, client = await started(cfg)
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            assert (await op(client, "car.program", slot=3, speed=5))["ok"]
+            r = await op(client, "car.program", slot=4, speed=5)
+            assert r["ok"] is False and "1..4" in r["error"]
+            assert await wait_until(lambda: app.sim.cars[3].speed == 5) and app.sim.cars[4].speed == 15
+            speeds = {c["slot"]: c["settings"]["speed"] for c in app.snapshot()["cars"]}
+            assert speeds[3] == 5 and speeds[4] is None
+        finally:
+            await stopped(app, client)
+
+    run(main())
