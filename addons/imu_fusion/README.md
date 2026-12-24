@@ -59,6 +59,20 @@ At the CU's line, which owes nothing to either model, just before the car is tol
 In a hole of the sensor (33 real ones of a second or so, bots): the speed told is 0.5 m/s wrong at its end instead of 2.3, the place
 0.7 m instead of 1.6.
 
+A bot's motor is a sensor too (`motor` = 1; 0: as until 2026-12-23, even while the cars drive). On a straight nothing else tells the
+speed: 0.5 m/s too much out of a corner, or out of a hole, stayed until the next corner, and the bot braked a metre too soon. On the
+order it was sent, a measured motor (the car's calibration sheet) gives the acceleration that is felt at one speed only. The speed also
+stops growing at 4.5 m/s², whatever the sheet says, and a hole that lasts begins with 0.1 s without power. A human's throttle is not
+known: his car is told exactly as before. Tuned on the evening of 2026-12-22 and one session of the 23rd, judged on another (a bot, 25
+laps with a hole every 3 s, as fed live):
+
+| share of the driving time, or metres | `motor` = 0 | `motor` = 1 |
+|---|---|---|
+| the place told is more than 0.5 m wrong | 7.3 % | **2.8 %** |
+| ... and a bot would drive on it | 4.6 % | **2.1 %** |
+| at the end of the longest straight, the place is wrong by (median, nine times in ten under) | +0.42, 1.19 m | **+0.22, 0.48 m** |
+| `conf` under 0.7 | 11.1 % | **7.3 %** |
+
 ## Install and run
 
 ```bash

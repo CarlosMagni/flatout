@@ -26,7 +26,10 @@ COMEBACK = Comeback()
 HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
 SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
 HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700 holes, 2026-12-21 and 22)
-DEAD_S = 0.1  # s
+# a hole that lasts (over imu_active_s) is seldom a car without power: its node hung as the rail was cut, and its guard starts it again
+# 0.7 to 0.9 s later. A bot's motor went without for 0.1 s of it, then pushed on (the likeliest of 15 such holes, 2026-12-22 evening and
+# 23, and of 8 others since; coasting all along is excluded). At the end of a hole it was told 0.38 +- 0.09 m too far, now 0.10 (50 holes)
+DEAD_S = 0.1
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 
 
@@ -129,7 +132,7 @@ class Car:
 
     @property
     def _motor(self) -> dict:
-        """The motor that takes it on in a hole."""
+        """What takes it on in a hole: its own motor (its sheet), else a mean one."""
         m = self.motor_sheet or MOTOR
         return m if self.p.motor else {**m, "push": math.inf}
 
@@ -397,8 +400,8 @@ class Car:
                 self.loc.asked = self.armed_t is not None and m.t - self.armed_t < p.lane_armed_hold_s
             else:
                 self.loc.asked = None
-            tells = p.motor and self.motor_sheet and self.throttle is not None  # (the order that reached it in the middle of the step)
-            self.loc.motor = self.motor_sheet if tells else None
+            tells = p.motor and self.motor_sheet and self.throttle is not None
+            self.loc.motor = self.motor_sheet if tells else None  # the order: the one that reached it in the middle of the step
             self.loc.order = _order(self._orders, m.t - 0.02 - self.motor_sheet["latency_s"]) if tells else None
             if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t),
                                                         still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):

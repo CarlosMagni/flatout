@@ -23,8 +23,8 @@ import numpy as np
 AHEAD_M = (0.0, 0.4, 0.8, 1.2, 1.8, 2.6)
 # a car whose motor was not measured: the mean of four that were (the `motor` part of a sheet, docs/calibration.md)
 MOTOR = {"k": 0.35, "c": 0.3, "tau_acc": 0.36, "tau_coast": 0.33, "b0": 2.7, "b1": 2.0, "drag": 0.39, "min_move": 4, "latency_s": 0.05}
-# m/s²: a car never gains more than that, whatever its sheet says. The sheets were measured under throttle 11 or so: at 12 to 15 they
-# give 5 to 7, the four cars did 3.7 to 4.6 (780 half tenths of a second, 2026-12-21 to 23)
+# m/s²: no car gains more than this, whatever its sheet says. Where the sheets give 6 and more (7.2 on average, throttle 12 or so) the
+# four cars did 3.9 +- 0.2 (176 pushes on a straight, 2026-12-22 evening and 23)
 PUSH = 4.5
 
 
