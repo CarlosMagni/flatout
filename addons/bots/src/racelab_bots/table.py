@@ -38,6 +38,9 @@ LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), 
 LEFT = ((0.0, 0.008), (8.0, 0.008), (10.0, 0.015), (13.0, 0.024), (16.0, 0.038), (20.0, 0.056), (25.0, 0.080), (30.0, 0.120), (40.0, 0.30))
 HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
 EXIT_M, EXIT_MAX = 0.5, 12  # in a corner and this far out of it, never more throttle: at 14-15 the rear goes (8 of 147 passes, 7 of 1762 below; 2026-12-22 and 23)
+# the rail is cut 0.3 to 0.8 m after a changer. A bot that braked there under 1.8 m/s stayed on it, without power, 26 times in 441; with
+# some throttle, 5 in 1134 (bots, 2026-12-21 to 23): the chance of it per metre braked in there
+CUT_M, CUT_V, CUT_RISK = (0.3, 0.8), 1.8, 0.12
 MOST = 1.2  # a corner that was passed clean again and again is believed to hold up to this share of the usual speed
 CORNER_K = 1.0  # 1/m: the road bends by more than this in a corner (less: a narrowing, a bend taken flat out)
 # from a careful driver (risk 0) to a bold one (risk 1): what an off costs (s), how unsure its speed (m/s) and place (m) are, and
@@ -68,10 +71,10 @@ def bound(geo: dict[str, Any], held: tuple, force: np.ndarray, before_m: float) 
 
 
 def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int, price: float, v_unsure: float, s_unsure: float,
-          force: np.ndarray, laps: int = 3, held: np.ndarray | None = None, as_held: float = 0.0) -> np.ndarray:
+          force: np.ndarray, laps: int = 3, held: np.ndarray | None = None, as_held: float = 0.0, cuts: tuple = ()) -> np.ndarray:
     """throttle[lane, place, speed]. `force`: per lane and place, how much stronger than measured the corner's sideways force counts.
     `held`: per lane and place, the fastest it may ever go there (NaN: no such bound); a corner with one is entered at the risk
-    counted on real drives (LEFT) as far as `as_held` says, 0 to 1."""
+    counted on real drives (LEFT) as far as `as_held` says, 0 to 1. `cuts`: the changers (fraction of the road), after which the rail is cut."""
     n, ds, v = geo["n"], geo["ds"], np.arange(SPEEDS) * DV
     road, bend = np.asarray(geo["kappa"]), np.abs(np.array(geo["lanes"]))
     stretch = 1 / (1 - np.array(geo["offs"]) * road)  # metres of the road's middle per metre of slot
@@ -102,6 +105,10 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     push = np.where(u[:, None] == 0, -(motor["b0"] + motor["b1"] * v), np.minimum((goal - v) / np.where(goal > v, motor["tau_acc"], motor["tau_coast"]), motor.get("push_max") or PUSH_MAX))
     after = np.clip(v + (push - motor["drag"] * bend[:, :, None, None] * v) * DT, 0, (SPEEDS - 1.001) * DV)  # [lane, place, throttle, speed]
     go = (v + after) / 2 * DT * stretch[:, :, None, None] / ds
+    dead = np.zeros(n, bool)
+    for at in cuts:
+        dead[[int(at * n + m / ds) % n for m in np.arange(CUT_M[0], CUT_M[1], ds)]] = True
+    stuck = np.where((u[:, None] == 0) & (v < CUT_V), go * ds * CUT_RISK * (price + 1.0), 0.0) * dead[None, :, None, None]
     slow = go < 1  # not out of its place yet: the time it takes to be, at this pace
     lasts = np.where(slow, DT / np.maximum(go, 1e-3), DT) + np.where(go > 1e-3, 0.0, 1e3)
     speed = np.where(slow, np.clip(v + (after - v) / np.maximum(go, 1e-3), 0, (SPEEDS - 1.001) * DV), after) / DV
@@ -122,7 +129,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
             rest, met = left[to.get((lane, j), lane)], sums[lane]
             then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
             offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
-            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0)
+            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + stuck[lane, j]
             best = cost.argmin(0)
             left[lane, x] = cost[best, col]
             if x < n:
@@ -137,12 +144,15 @@ class TableProfile(FreeRoad):
 
     # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
     as_held: float = 0.0
+    cut_care: float = 1.0  # 1: it does not brake to a stop on the rail's cuts after the changers; 0: as before
 
     _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields
 
     def __post_init__(self) -> None:
         if isinstance(self.as_held, bool) or not isinstance(self.as_held, (int, float)) or not 0 <= self.as_held <= 1:
             raise ValueError("as_held: number between 0 and 1 expected")
+        if isinstance(self.cut_care, bool) or not isinstance(self.cut_care, (int, float)) or not 0 <= self.cut_care <= 1:
+            raise ValueError("cut_care: 0 or 1 expected")
         super().__post_init__()
         self._gas = self._gas_key = self._gas_job = None  # the table in use, what it was made for, what is being made
         self._own = None  # (time, place m, speed): its own reckoning
@@ -161,7 +171,8 @@ class TableProfile(FreeRoad):
         return (geo["n"], round(geo["length"], 3), round(float(np.abs(np.array(geo["lanes"])).sum()), 3), merges,
                 (*(round(float(self._sheet[k]), 4) for k in KEYS), self._sheet.get("push_max") or PUSH_MAX), max(0, min(15, math.floor(self.cap * self.level))),
                 tuple(round(a + (b - a) * risk, 3) for a, b in zip(CAREFUL, BOLD)), tuple(map(tuple, share)),
-                (round(self.as_held, 2), self._sheet_held) if self.as_held and abs(geo["length"] - self._sheet_length) < 0.05 else (0.0, ()))
+                (round(self.as_held, 2), self._sheet_held) if self.as_held and abs(geo["length"] - self._sheet_length) < 0.05 else (0.0, ()),
+                tuple(float(c) % 1.0 for c in (self._ctx.geometry or {}).get("changers") or ()) if self.cut_care else ())
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         if self._sheet is None:
@@ -188,7 +199,7 @@ class TableProfile(FreeRoad):
             price, v_unsure, s_unsure, harder = key[6]
             as_held, held = key[8]
             held = bound(geo, held, force, s_unsure) if held else None
-            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder, held=held, as_held=as_held)
+            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder, held=held, as_held=as_held, cuts=key[9])
             while len(_made) > 15:
                 _made.pop(next(iter(_made)))
             _made[key] = table

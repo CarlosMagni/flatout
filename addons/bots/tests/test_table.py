@@ -280,3 +280,17 @@ def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
     p._sent = [(-1.0, 15.0)]
     _, v = p._go(p._geo, 0, 5.0, 0.5, 0.0, 0.5)
     assert v <= 0.5 + 4.0 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)
+
+
+def test_it_keeps_some_throttle_on_the_cut_after_a_changer():
+    """A bot that brakes on the rail's cut at low speed stays there: 26 times in 441, 5 in 1134 with some throttle."""
+    zeros = []
+    for care in (0, 1):
+        p = pilot(cut_care=care)
+        drive(p, 0.0, 0.3)
+        g = p._geo
+        dead = [int(c * g["n"] + m / g["ds"]) % g["n"] for c in GEO["changers"] for m in np.arange(*table.CUT_M, g["ds"])]
+        slow = slice(int(0.9 / table.DV), int(table.CUT_V / table.DV) - 1)
+        zeros.append(((p._gas[:, dead, slow] == 0).sum(), (p._gas == 0).sum()))
+    assert zeros[0][0] > 0 and zeros[1][0] < 0.5 * zeros[0][0]  # ... there
+    assert zeros[1][1] > 0.8 * zeros[0][1]  # and it still brakes for its corners
