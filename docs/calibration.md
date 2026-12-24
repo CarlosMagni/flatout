@@ -39,7 +39,7 @@ Garage section `calibration` of a car (`garage.section`), owned by the add-on `i
 - `k u + c` is the speed (m/s) a throttle `u` goes to on a straight, reached in `tau_acc` (s) when that is faster,
   `tau_coast` when slower. Under `min_move` the car brakes: `b0 + b1 v` (m/s²). A curve slows it by `drag` x curvature x v.
   `breakaway`: the throttle a standing car needs. `latency_s`: from the order to the acceleration.
-- `push_max` (m/s², optional; without it: no ceiling): the most the car gains, whatever `k`, `c` and `tau_acc` say: past that the wheels
+- `push_max` (m/s², optional; without it: 4.0): the most the car gains, whatever `k`, `c` and `tau_acc` say: past that the wheels
   slip. At throttle 12 to 15 and 2 m/s those give 6 to 8, the four cars did 4.0 (3.8 to 4.1, 140 pushes, 2026-12-22 evening and 23).
   `motor_fit.py` does not measure it: a new motor part has to be given it again.
 - `held`: per corner and lane, every 5 cm from `from_m` (m after the finish line), the fastest a bot may go there (`as_held` of the

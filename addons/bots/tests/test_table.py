@@ -52,7 +52,7 @@ def test_it_brakes_for_a_corner_and_not_on_a_straight():
     assert (act[:, :, 0] >= p.min_move).all()  # standing: it goes
     straight = ~inside & ~np.roll(inside, -40) & ~np.roll(inside, -20)  # nothing to brake for within 2 m
     gives = (p._sheet["k"] * act[:, straight, 20] + p._sheet["c"] - 1.0) / p._sheet["tau_acc"]
-    assert straight.any() and (gives >= 0.95 * table.PUSH).all()  # 1 m/s there: all the push the wheels have, and no more throttle than that takes
+    assert straight.any() and (gives >= 0.95 * table.PUSH_MAX).all()  # 1 m/s there: all the push the wheels have, and no more throttle than that takes
     assert set(np.unique(act)) <= {0, *range(int(p._sheet["min_move"]), 16)}  # only what drives the car
 
 
@@ -264,4 +264,4 @@ def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
     drive(p, 0.0, 0.3)
     p._sent = [(-1.0, 15.0)]
     _, v = p._go(p._geo, 0, 5.0, 0.5, 0.0, 0.5)
-    assert v <= 0.5 + 4.5 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)
+    assert v <= 0.5 + 4.0 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)

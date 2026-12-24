@@ -11,6 +11,9 @@ SECTION, SCHEMA = "calibration", 1
 # worse than one that is told "to calibrate"
 MOTOR = {"k": (0.02, 1.5), "c": (-3.0, 6.0), "tau_acc": (0.05, 5.0), "tau_coast": (0.05, 20.0), "b0": (0.1, 15.0),
          "b1": (0.0, 10.0), "drag": (0.0, 3.0), "min_move": (1, 10), "latency_s": (0.0, 0.5)}
+# m/s²: the most a car gains when its sheet has no `push_max`: past that the wheels slip, whatever `k`, `c` and `tau_acc` say (they give 6
+# to 8 at throttle 12 to 15 and 2 m/s; the four cars did 3.8 to 4.1, 140 pushes, 2026-12-22 evening and 23)
+PUSH_MAX = 4.0
 SENSOR = {"z_offset": (-10.0, 10.0), "radius_offset": (-0.15, 0.15)}
 CORNER_STEP_M = 0.05  # between two speeds of a corner of the sheet
 

@@ -259,12 +259,12 @@ def test_the_motor_is_heard_for_a_bot_whose_sheet_has_one_and_the_setting_takes_
 
 
 def test_a_car_gains_no_more_than_its_wheels_hold():
-    """At throttle 15 and 2 m/s a sheet gives 6 to 7 m/s², a car does 4 (`push_max`, measured); a sheet without it is believed."""
+    """At throttle 15 and 2 m/s a sheet gives 6 to 7 m/s², a car does 4 (`push_max`, measured), and so does one whose sheet does not say."""
     end = lambda m: drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, m)  # noqa: E731  (a straight)
     strong = {**MOTOR, "k": 0.35}
-    (far, v), (free, fast) = end({**strong, "push_max": 4.0}), end(strong)
+    (far, v), (free, fast) = end({**strong, "push_max": 4.0}), end({**strong, "push_max": 20.0})
     assert 3.8 < v < 4.01 and far < free - 0.1 and fast > v + 0.6
-    assert end(None)[1] < 4.01  # a car whose motor was never measured
+    assert end(strong) == (far, v) and end(None)[1] < 4.01  # a sheet that does not say, a car whose motor was never measured
 
 
 def test_a_long_hole_begins_with_a_cut_of_the_rail():
