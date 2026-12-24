@@ -378,7 +378,8 @@ can change it (the status reports it, `cu.fuel_mode`). `SESSION_TYPES`: metadata
   ]
 }
 ```
-`flag`: `green` | `red` (pause) | `checkered` (finishing/finished) | `none`.
+`flag`: `green` | `red` (pause) | `checkered` (finishing/finished) | `none`. `fuel`: `null` before the CU's
+first status, and for a car it counts none for (slots 6 and 7; from 4 on while it drives eight cars).
 `gap_*` to the leader, `interval_*` to the car ahead (ms if on the same lap,
 otherwise laps).
 
@@ -410,7 +411,7 @@ One JSON file per session in `<data_dir>/sessions/`, written at `end()`
 
 ## 5. Bots (`racelab/bots/`)
 
-`BotManager`: 6 controllers (slots 0..5), and car 7 (slot 6) on a CU whose `C` table drives it
+`BotManager`: 6 controllers (slots 0..5), and cars 7 and 8 (slots 6, 7) on a CU whose `C` table drives them
 (`LinkState.bot_slots`, [bot-protocol.md](bot-protocol.md)). A slot is either human (no
 `B`), or a bot with a driver: `manual` (UI slider; Manual), `profile` (local
 autopilot; Auto), `api` (external agent; AI). Safety:

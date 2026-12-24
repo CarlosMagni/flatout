@@ -183,7 +183,8 @@ class RaceLabApp:
             # the controller interface (racelab/drive/), when one drives the bots instead of the CU
             "interface": None, "interface_kind": None, "interface_device": None, "interface_error": None,
             "interface_info": {}, "bot_source": cfg.connection.bot_source,
-            "bot_slots": 6,  # slots the bots can take: 7 where the CU's C table drives car 7 too
+            "bot_slots": 6,  # slots the bots can take: 7 where the CU's C table drives car 7 too, 8 in its eight-car mode
+            "eight": None,  # that mode; None: this CU has none
         }
         self._cu_bots: tuple[bool | None, str | None, int] = (None, None, 6)  # what the CU link itself offers
 
@@ -262,7 +263,7 @@ class RaceLabApp:
         transport, device, opener = self._make_opener()
         self.link_info.update(
             state="idle" if opener is None else "connecting", transport=transport, device=device,
-            version=None, bots_supported=None, bot_transport=None, bot_module=None, error=None,
+            version=None, bots_supported=None, bot_transport=None, bot_module=None, error=None, eight=None,
             rtt_ms=None)
         self._cu_bots = (None, None, 6)
         if opener is None:
@@ -303,7 +304,8 @@ class RaceLabApp:
 
     def _bots_link_changed(self) -> None:
         self.bots.on_link(LinkState(self.link_info["state"], self.link_info["transport"] or "none",
-                                    bots_supported=self.link_info["bots_supported"], bot_slots=self.link_info["bot_slots"]))
+                                    bots_supported=self.link_info["bots_supported"], bot_slots=self.link_info["bot_slots"],
+                                    eight=self.link_info["eight"]))
         self._apply_mode()
         self._sync_driven_by()
 
@@ -523,7 +525,8 @@ class RaceLabApp:
         elif isinstance(msg, LinkState):
             prev = self.link_info["state"]
             self._cu_bots = (msg.bots_supported, msg.bot_transport, msg.bot_slots)
-            self.link_info.update(state=msg.state, version=msg.version, error=msg.error, bot_module=msg.bot_module)
+            self.link_info.update(state=msg.state, version=msg.version, error=msg.error, bot_module=msg.bot_module,
+                                  eight=msg.eight)
             self._sync_bots_info()
             if msg.device:
                 self.link_info["device"] = msg.device

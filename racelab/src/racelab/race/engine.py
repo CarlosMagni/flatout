@@ -24,6 +24,7 @@ from ..config import DEFAULT_COLORS, DEFAULT_NAMES, DriverConfig, RaceConfig
 from ..events import (
     BUTTON_PACE,
     BUTTON_START,
+    EIGHT_CARS,
     FUEL_MODE,
     LAP_COUNTER_MODE,
     PIT_LANE_MODE,
@@ -500,11 +501,14 @@ class RaceEngine:
 
     def _track_fuel_and_pits(self, msg: StatusMsg) -> None:
         low = self._race_cfg.fuel_low
+        tanks = 4 if msg.display == EIGHT_CARS else 6
         for slot, (fuel, pit) in enumerate(zip(msg.fuel, msg.pit)):
+            if slot >= tanks:
+                fuel = None  # the CU counts none for this car: its 0 is no empty tank
             known = slot in self._cars
             before = self._fuel[slot]
             self._fuel[slot] = fuel
-            if known and self._mode & FUEL_MODE and before is not None and before > low >= fuel:
+            if known and self._mode & FUEL_MODE and None not in (before, fuel) and before > low >= fuel:
                 self._emit("fuel_low", {"slot": slot, "fuel": fuel})
             if pit != self._pit[slot]:
                 self._pit[slot] = pit

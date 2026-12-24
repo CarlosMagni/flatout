@@ -1,4 +1,4 @@
-"""Software driver manager: 6 slots, each human or bot, and car 7 on a CU that drives it (LinkState.bot_slots).
+"""Software driver manager: 6 slots, each human or bot, and cars 7 and 8 on a CU that drives them (LinkState.bot_slots).
 
 A bot slot has a driver:
 - `manual`  : the UI slider (like a controller);
@@ -70,6 +70,7 @@ class BotManager:
         self._clock = clock
         self.slots = [BotSlot(i) for i in C_SLOTS]
         self.bot_slots = len(BOT_SLOTS)  # how many of them the CU in use drives
+        self.eight = False  # it is in its eight-car mode
         self._kept: dict[str, Any] = {}  # saved profiles no installed kind reads (an extension missing): kept as is
         self.enabled = True  # False in classic mode: no B is emitted
         self.estopped = False
@@ -235,8 +236,8 @@ class BotManager:
             self._reconnected = True
         self.link_state = st.state
         self.bots_supported = st.bots_supported
-        self.bot_slots = st.bot_slots
-        for s in self.slots[self.bot_slots:]:  # car 7, on a CU that does not drive it: nothing to hand back
+        self.bot_slots, self.eight = st.bot_slots, bool(st.eight)
+        for s in self.slots[self.bot_slots:]:  # cars 7 and 8, on a CU that does not drive them: nothing to hand back
             s.driver = s.agent = s.output = None
 
     def outage(self) -> None:
@@ -478,8 +479,9 @@ class BotManager:
             self._link.set_bot(s.slot, value)
 
     def _has_tank(self, slot: int) -> bool:
-        """The CU counts fuel for the cars of the 6 controllers: for car 7 it always says 0."""
-        return self._fuel_mode and slot in BOT_SLOTS
+        """The CU counts fuel for the cars of the 6 controllers (car 7: it always says 0), of the first 4 when it
+        drives eight."""
+        return self._fuel_mode and slot < (4 if self.eight else 6)
 
     def _fuel_empty(self, slot: int) -> bool:
         return self._has_tank(slot) and self._cars.get(slot, {}).get("fuel") == 0
@@ -512,7 +514,7 @@ class BotManager:
     def load_profiles(self, data: dict[str, Any]) -> None:
         for key, value in data.items():
             try:
-                self.slots[C_SLOTS.index(int(key))].profile = profile_from_dict(value)  # car 7's too: no CU known yet
+                self.slots[C_SLOTS.index(int(key))].profile = profile_from_dict(value)  # cars 7 and 8 too: no CU known yet
             except (ValueError, TypeError) as e:
                 logger.warning("profile of slot %s ignored: %s", key, e)
                 self._kept[str(key)] = value  # saved back untouched: it works again once the extension is back

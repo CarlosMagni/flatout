@@ -14,6 +14,7 @@ FUEL_MODE = 0x1
 REAL_MODE = 0x2
 PIT_LANE_MODE = 0x4
 LAP_COUNTER_MODE = 0x8
+EIGHT_CARS = 9  # its `display` field while the CU drives eight cars (LinkState.eight)
 
 # CU buttons (T command)
 BUTTON_PACE = 1
@@ -24,7 +25,7 @@ BUTTON_FUEL = 7
 BUTTON_CODE = 8
 
 BOT_SLOTS = range(6)  # addresses drivable by the B command (firmware v1)
-C_SLOTS = range(7)  # by the C table: the last, car 7, only on a CU that has it (LinkState.bot_slots)
+C_SLOTS = range(8)  # by the C table: cars 7 and 8 only on a CU that has them (LinkState.bot_slots)
 ALL_SLOTS = range(8)  # 0-5 controllers, 6 ghost (autonomous car), 7 pace car
 
 
@@ -36,7 +37,7 @@ class StatusMsg:
     start: int  # raw start phase (see lights_for_phase)
     mode: int  # bits FUEL_MODE | REAL_MODE | PIT_LANE_MODE | LAP_COUNTER_MODE
     pit: tuple[bool, ...]  # 8 booleans "in the pit lane"
-    display: int  # 6 or 8 drivers
+    display: int  # 6 or 8 drivers, or EIGHT_CARS
     host_t: float
 
 
@@ -75,7 +76,8 @@ class LinkState:
     bot_transport: str | None = None  # "C" (stock controller table) | "B" (bot module) | None
     bot_module: bool | None = None  # the bot firmware module answers B
     error_code: str | None = None  # "no_version": the CU answers but gives no version (stuck in update mode?)
-    bot_slots: int = 6  # how many slots the bots can take on this CU: 7 (car 7 too) from version 8401 on
+    bot_slots: int = 6  # how many slots the bots can take on this CU: 7 from version 8401 on, 8 in its eight-car mode
+    eight: bool | None = None  # the CU's eight-car mode (8402 on); None: it has none
 
 
 @dataclass(frozen=True)

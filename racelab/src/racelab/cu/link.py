@@ -33,6 +33,7 @@ from ..drive.model import BotModel
 from ..events import (
     BOT_SLOTS,
     C_SLOTS,
+    EIGHT_CARS,
     BotSent,
     FirmwareProgress,
     LinkState,
@@ -163,6 +164,8 @@ class CULink:
         self.bots_supported: bool | None = None  # software drivers available (C or B)
         self.bot_transport: str | None = None  # "C" | "E" (C through the BLE module) | "B" | None
         self.bot_module: bool | None = None  # the bot firmware module answers B
+        self._heard: int | None = None  # the last status's display byte...
+        self._display: int | None = None  # ...as taken into account (`eight`), kept through a lost link
         self.trace = False  # raw frames to the console (excluding polls)
         self.trace_polls = False
 
@@ -269,9 +272,17 @@ class CULink:
         return self._bots.holds
 
     @property
+    def eight(self) -> bool | None:
+        """The CU's eight-car mode, as its last status said; None: it has none (before 8402)."""
+        return self._display == EIGHT_CARS if ControlUnit.ctl_slots(self.version) == 8 else None
+
+    @property
     def bot_slots(self) -> int:
-        """How many slots the bots can take: 7, car 7 too, where the CU's C table drives it."""
-        return ControlUnit.ctl_slots(self.version) if self.bot_transport in ("C", "E") else len(BOT_SLOTS)
+        """How many slots the bots can take: more than 6 where the CU's C table drives car 7 (8401), and car 8
+        (eight-car mode; an 8402 out of it is an 8401)."""
+        if self.bot_transport not in ("C", "E"):
+            return len(BOT_SLOTS)
+        return 8 if self.eight else min(7, ControlUnit.ctl_slots(self.version))
 
     def bot_targets(self) -> list[int | None]:
         return self._bots.targets()
@@ -299,6 +310,16 @@ class CULink:
 
     def setlap(self, lap: int) -> None:
         self._queue(self._low, f"lap={lap}", lambda cu: cu.setlap(lap % 256))
+
+    def seteight(self, on: bool) -> None:
+        """Throw the CU's eight-car switch; its next status says it (`eight`)."""
+        self._queue(self._high, f"eight={on}", lambda cu: cu.seteight(on))
+
+    def setnumber(self, car: int, forget: int | None = None) -> None:
+        """The flashed car without a number becomes car `car` (5..8); first, car `forget` forgets its own."""
+        if forget is not None:
+            self._queue(self._high, f"car {forget} forgets", lambda cu: cu.clrnumber(forget))
+        self._queue(self._high, f"you are car {car}", lambda cu: cu.setnumber(car))
 
     def setword(self, word: int, address: int, value: int, repeat: int = 1,
                 on_done: Callable[[object, Exception | None], None] | None = None) -> None:
@@ -358,7 +379,7 @@ class CULink:
         self.state = state
         self._emit(LinkState(state, self._transport, self._device, self.version,
                              self.bots_supported, error, self.bot_transport, self.bot_module, error_code,
-                             self.bot_slots))
+                             self.bot_slots, self.eight))
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -539,6 +560,10 @@ class CULink:
         self._set_state("connected")
 
     def _service(self, cu: RaceControlUnit) -> None:
+        was, self._display = self.eight, self._heard  # here only: a status may come in while a C frame is on its way
+        if self.eight != was:  # the switch was thrown, by whoever
+            self._bots.set_slots(self.bot_slots)
+            self._set_state("connected")
         # radio: the reply to a request that got none may still be on its way, and the next request of the same
         # letter would take it for its own (then every reply for the one before). So while a letter is in doubt
         # (RaceControlUnit.doubt), no new request of it:
@@ -885,6 +910,7 @@ class CULink:
         now = time.monotonic() if seen is None else seen
         self._stats["rx"] += 1
         if isinstance(msg, ControlUnit.Status):
+            self._heard = msg.display
             self._emit(StatusMsg(tuple(msg.fuel), msg.start, msg.mode, tuple(msg.pit),
                                  msg.display, now))
         elif isinstance(msg, ControlUnit.Timer):

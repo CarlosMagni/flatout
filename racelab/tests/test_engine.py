@@ -56,7 +56,7 @@ class Harness:
     def configure(self, **settings) -> None:
         self.engine.configure(SessionSettings(**settings))
 
-    def status(self, phase: int = 0, *, at: float | None = None, fuel=None, pit=None, mode=FUEL_MODE | PIT_LANE_MODE):
+    def status(self, phase: int = 0, *, at: float | None = None, fuel=None, pit=None, mode=FUEL_MODE | PIT_LANE_MODE, display=6):
         if at is not None:
             self.now = at
         self.engine.on_status(
@@ -65,7 +65,7 @@ class Harness:
                 start=phase,
                 mode=mode,
                 pit=tuple(pit or (False,) * 8),
-                display=6,
+                display=display,
                 host_t=self.now,
             )
         )

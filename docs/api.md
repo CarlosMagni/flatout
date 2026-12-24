@@ -161,7 +161,8 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
   "link": {"state": "connected", "transport": "ble", "version": "5339",
            "bots_supported": true,   // software drivers available on this CU
            "bot_transport": "C",     // "C" (stock CU) | "B" (bot firmware module) | "I" (controller interface) | null
-           "bot_slots": 6,           // how many slots the bots can take, and entries in `bots`: 7 (slot 6 = car 7) on our hardware 8 firmware 8401 and up
+           "bot_slots": 6,           // how many slots the bots can take, and entries in `bots`: 7 (slot 6 = car 7) on our hardware 8 firmware 8401 and up, 8 in its eight-car mode
+           "eight": null,            // the CU's eight-car mode (8402 and up): true | false | null (it has none)
            "interface": null,        // controller interface: "connecting" | "connected" | "lost" | null (none, or virtual CU)
            "interface_kind": null, "interface_device": null, "interface_error": null,
            "interface_info": {},     // the device's last report, key=value (docs/controller-interface.md)

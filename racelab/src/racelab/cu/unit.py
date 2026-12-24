@@ -81,7 +81,7 @@ class RaceControlUnit(ControlUnit):
         self._response_timeout = self._conn.timeout = seconds
 
     def setctl(self, throttles, lanes=(), *, stream=False):
-        """`C` frame: host values for controllers 0..5, and car 7 on a CU that has it (carreralib ctl_frame).
+        """`C` frame: host values for controllers 0..5, and cars 7 and 8 on a CU that has them (carreralib ctl_frame).
 
         `stream`: the same table for firmware/hw8 through the Carrera BLE module, which drops `C`
         (it relays only the stock letters): an `F` block "A" + one char per address, then `E`, which
@@ -100,9 +100,9 @@ class RaceControlUnit(ControlUnit):
     def stream_frame(throttles, lanes=()):
         """firmware/hw8's compact C table (app/protocol.c, case 'E'): "A", then per address '0' +
         value (throttle 0..15, + 16 lane button down, + 32 host-held throttle 0, like C's 'P'; '0'
-        alone: no host value); without car 7, a pad: 8 bytes, under the module's 12-byte F limit."""
-        if len(throttles) not in (6, 7):
-            raise ValueError("the table needs 6 values (addresses 0..5), or 7")
+        alone: no host value); without car 7, a pad: 8 bytes, 9 with car 8, under the module's 12-byte F limit."""
+        if not 6 <= len(throttles) <= 8:
+            raise ValueError("the table needs 6 values (addresses 0..5), 7 or 8")
         data = bytearray(b"A")
         for address, value in enumerate(throttles):
             if value is None:
