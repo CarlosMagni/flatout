@@ -123,6 +123,8 @@ class Params:
     # reboots in that range): at 1.0 a car that drove on was told off for an instant, and its bot started carefully again.
     # With every node updated (that hole is then 20 ms) it can go back to 1.0 ...
     off_silence_s: float = 1.1
+    mute_line: int = 1                # a hand-driven car the CU sees cross the line after its last sample drives, its sensor alone is silent:
+                                      # it is not off; 0: only if it had been silent for off_silence_s at the line, as until 2026-12-23
     silent_forget_s: float = 10.0     # the confidence of a silent car's place falls to 0 over this long: after that it
                                       # was most likely picked up or moved, and nobody should wait behind it
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there

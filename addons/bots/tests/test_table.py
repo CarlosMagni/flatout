@@ -93,6 +93,21 @@ def test_a_car_ahead_a_lost_place_and_a_car_without_a_sheet_are_the_mpc_pilots(m
     assert len(asked) == 2
 
 
+def test_a_car_off_on_the_other_side_of_the_track_leaves_it_the_throttle(monkeypatch):
+    """Any car off, anywhere on the track, gave the throttle to the MPC pilot: 12 % of the table's laps on 2026-12-23."""
+    asked = []
+    monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: asked.append(1) or 5.0)
+    length = GEO["length_m"][0]
+    off = lambda gap: [{"slot": 1, "s": (0.3 + gap / length) % 1.0, "lane": 1, "v": 0.0, "off": True, "conf": 0.9}]  # noqa: E731
+    p, old, bare = pilot(), pilot(far_off=0), TableProfile(a_lat=10, ramp_s=0)
+    bare.real_car(True)  # (no sheet: no table, and nothing to work out a braking distance from)
+    for k, (v, gap, table_drives) in enumerate(((3.0, length / 2, True), (3.0, 4.0, True), (3.0, 2.0, False), (1.0, 2.0, True), (3.0, -0.5, False), (3.0, -1.5, True))):
+        for q, mine in ((p, table_drives), (old, False), (bare, False)):
+            asked.clear()
+            drive(q, 1.0 + k, 0.3, v=v, others=off(gap))
+            assert bool(asked) != mine and not q._warned, (v, gap)
+
+
 def test_until_its_table_is_made_the_mpc_pilot_drives(monkeypatch):
     monkeypatch.setattr(table, "WAIT", False)
     held, asked = [], []

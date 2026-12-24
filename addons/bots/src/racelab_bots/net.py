@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from .mpc import MPCProfile
+from .mpc import CAR_M, ORDER_S, MPCProfile
 
 WEIGHTS = Path(__file__).with_name("net.json")
 DT, TICKS = 0.05, 4  # s: the bots' tick; ticks from a position's time to the first effect of an order given on it
@@ -32,6 +32,7 @@ KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag")
 MID = np.array([0.25, 0.7, 0.35, 0.7, 3.0, 2.0, 0.35])
 FREE_GRIP, V_TOP = 11.0, 6.0  # m/s² where no corner is, m/s
 PRICE_S = (14.0, 2.0)  # s: what an off costs to a careful driver (risk 0), to a bold one (risk 1)
+HAND_M = 0.4  # m kept over what it needs to slow down, for the MPC pilot to take over (FreeRoad._clear)
 
 
 def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
@@ -51,6 +52,7 @@ class FreeRoad(MPCProfile):
     (`_taught`); behind a car, by a wreck and when its place is lost it stays the MPC pilot."""
 
     trial: int = 0  # 1: lap by lap, drawn by lot, this pilot or the MPC pilot; tools/trial.py says which is worth more
+    far_off: int = 1  # 1: a car that went off takes the throttle from it only once it is near enough to matter; 0: anywhere on the track
 
     rate_step = 15  # it does not go through the MPC's slower squeeze of the trigger
     arm = None  # who drives this lap of a trial, `kind` or "mpc" (the snapshot's `brain.arm`, kept in the recordings)
@@ -74,7 +76,8 @@ class FreeRoad(MPCProfile):
         mine = self.arm != "mpc" and self._taught(geo)
         if lead is not None:
             self._lead_t = now
-        follow = bool(slow) or now - self._lead_t < 1.0  # a car ahead that is not seen for a moment is still there
+        wreck = any(not (mine and self.far_off and self._clear(z, s0, v0, unsure, geo["length"])) for z in slow)
+        follow = wreck or now - self._lead_t < 1.0  # a car ahead that is not seen for a moment is still there
         self.rate_step = (type(self) if mine and not follow else MPCProfile).rate_step
         if not mine or follow:
             self._left()
@@ -82,6 +85,14 @@ class FreeRoad(MPCProfile):
         self._mu = self._keep = None
         self._brake_now = False
         return self._think(geo, now)
+
+    def _clear(self, zone: tuple[float, float, float], s: float, v: float, unsure: float, length: float) -> bool:
+        """The slow zone (start m, length m, speed) of a car that went off is still far: from `v` there is room to brake to its speed."""
+        if (s - zone[0]) % length < zone[1]:
+            return False  # in it
+        brake = lambda u: u * u / (2 * (self._sheet["b0"] + self._sheet["b1"] * u / 2))  # noqa: E731  (m from this speed to a stop)
+        need = v * (self._sheet["latency_s"] + ORDER_S + DT) + max(0.0, brake(v) - brake(zone[2])) + CAR_M + HAND_M + unsure
+        return (zone[0] - s) % length > need
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         raise NotImplementedError

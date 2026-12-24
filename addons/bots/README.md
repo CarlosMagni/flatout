@@ -47,7 +47,13 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   rolling crawls on at 0.5 m/s. Every profile sends 0 or at least `min_move` (5; 0 = no threshold, the simulator);
   the MPC's motor model and plans know it.
 - **A lane button must be down while the car is over the changer.** The brain's request is held until its switch
-  point is passed (`lane_held`, `BotModel.hold_lane`), not pressed for 0.12 s two metres before.
+  point is passed (`lane_held`, `BotModel.hold_lane`), not pressed for 0.12 s two metres before. And 0.6 m further
+  (`lane.past_m`): the place told runs up to 0.5 m ahead of the car. Of 300 requests of 2026-12-22, 151 in 170 changed
+  lane when the button was let go once the car had really passed the changer's mark, 18 in 130 before it.
+- **No place at all: slowly, to the line at most.** A car with a sensor (its calibration sheet) has no place until it
+  has driven a few metres; the line places it 0.2 s after it at the latest (39 times in 39). Until then it only rolls;
+  over the line and still no place, or a place lost for a second, its tracking is off or mute: it stops and says so
+  (`blind_stop`, 0 = the lap pace, blind).
 - **Switch pieces have a dead spot.** The MPC carries at least `switch_speed` (1 m/s) over lane changers,
   narrowings and pit entries: a lower bound in its plan next to the corners' upper ones. A car that goes silent at
   a crawl on one stalled there: `brain.pilot_why` = `pilot.why.stalled_switch` (push it), no crash is learnt.
