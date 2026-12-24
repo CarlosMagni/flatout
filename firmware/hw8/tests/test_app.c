@@ -71,6 +71,11 @@ static bool unarmed;
 static uint16_t senses[2];
 bool hal_track_armed(void) { return !unarmed; }
 void hal_track_senses(uint16_t raw[2]) { raw[0] = senses[0], raw[1] = senses[1]; }
+static uint16_t light[5], cut[3];
+static bool eight;
+void hal_track_cut(uint16_t v[3]) { memcpy(v, cut, sizeof cut); }
+void hal_sensor_light(uint16_t v[5]) { memcpy(v, light, sizeof light); }
+void hal_sensor_eight(bool on) { eight = on; }
 bool hal_track_fault(void) { return fault; }
 void hal_track_fault_clear(void) { fault = false; }
 void hal_controllers_read(controller_input_t out[6]) { memcpy(out, ctl, sizeof ctl); }
@@ -97,6 +102,7 @@ static int pw_n;
 static uint8_t w_thr[8], w_sw[8], w_ta[8];   /* last controller / pace word per address */
 static uint16_t last_act, last_ack;
 static rail_word_t last8;               /* the second ACT word, or car 7's in its place */
+static rail_word_t last[10];            /* the last word of each place */
 static int watch = -1, thr3;            /* trace of one address's SW, '-' = track power off */
 static char trace[256];
 static int trace_n, other_thr;
@@ -104,6 +110,9 @@ static int trace_n, other_thr;
 static void record(const rail_word_t *w)
 {
     uint16_t b = w->bits;
+    last[w->id] = *w;
+    if (w->id == 9 && w->nbits == 9)
+        return;                         /* car 8: address 6 too, only its place tells (last[9]) */
     if (w->id == 8)
         last8 = *w;
     if (w->id < 6 || w->id == 7 || (w->id == 8 && w->nbits == 9)) {
@@ -208,7 +217,7 @@ static void boot_pit_adapter(void)      /* power-up with the pit lane adapter an
 
 /* ---- tests ---- */
 
-#define VERSION_REPLY (TEST_REMAP7 ? "08400<$" : "08401=$")
+#define VERSION_REPLY (TEST_REMAP7 ? "08400<$" : "08402>$")
 #define ADDR(slot) (TEST_REMAP7 && (slot) == 5 ? 6 : (slot))   /* the address a slot's word carries */
 
 static void test_words(void)            /* worked examples of docs/v339-physical.md §3.4 */
@@ -251,7 +260,9 @@ static void test_serial(void)
 {
     boot(true);
     CHECK(strcmp(ask("0"), VERSION_REPLY) == 0);
-    CHECK(strcmp(ask("I"), "II9$") == 0);
+    static const uint16_t l[5] = { 11, 0x123, 256, 259, 0xABC }, c[3] = { 2, 0xFED, 674 };
+    memcpy(light, l, sizeof l), memcpy(cut, c, sizeof c);
+    CHECK(strcmp(ask("I"), "II;00" "321" "001" "301" "<;:" "200" "=>?" "2:2" ":$") == 0);   /* 3 nibbles each, low first */
     CHECK(strcmp(ask("Z"), "#") == 0);
     CHECK(strcmp(ask("E123"), "E") == 0);
     CHECK(strcmp(ask("?"), "?:000000000000800" "2$") == 0 && strlen(tx) == 19);
@@ -642,10 +653,14 @@ static void test_car7(void)
     CHECK(strcmp(word8(3), "fff") == 0 && last_act == 0x0A);   /* the first ACT word: cars 1-6 and their parity only */
     ask("C000000000000");               /* six entries hand it back */
     CHECK(strcmp(word8(12), "0000000000--") == 0 && w_thr[3] == 9);
-    CHECK(strcmp(ask("C000000000000?000"), "C") == 0 && cu.ctl[6] == 0);   /* eight entries: dropped */
+    CHECK(strcmp(ask("C000000000000?0?0"), "C$") == 0 && strcmp(word8(2), "ff") == 0 && last[9].nbits == 7);   /* the 8th: */
+    ask("C000000000000");
     rx = "\"C0080000000008\"?$";        /* six entries whose `$` was lost, then a poll: as long as seven */
     word();
     CHECK(cu.rx_len == 16 && cu.ctl[1] == 8 && cu.ctl[6] == 0);
+    rx = "\"C0500000000005\"T22$";      /* or START: as long as eight, and even the checksum fits */
+    word();
+    CHECK(cu.ctl[6] == 0 && cu.ctl[7] == 0);
 
     ask("EA0000007");                   /* through the BLE module */
     CHECK(strcmp(word8(2), "77") == 0);
@@ -747,6 +762,341 @@ static void test_car7_short(void)       /* a short circuit takes the host's radi
     for (k = 0; k < 200 && !power; k++)
         step();
     CHECK(strcmp(word8(3), "---") == 0);
+}
+
+/* ---- eight driven cars (docs/eight-cars.md) ---- */
+
+static const char *said(int id)         /* that place's last word: address SW throttle TA; '-' = ACT, 'a' = acknowledge */
+{
+    static char s[16];
+    uint16_t b = last[id].bits;
+    if (last[id].nbits != 9)
+        return last[id].nbits == 7 ? "-" : "a";
+    snprintf(s, sizeof s, "%d %d %d %d", (b & 1) << 2 | (b & 2) | (b >> 2 & 1), b >> 3 & 1,
+             (b >> 7 & 1) | (b >> 5 & 2) | (b >> 3 & 4) | (b >> 1 & 8), b >> 8 & 1);
+    return s;
+}
+
+static const char *ours(void)           /* cars 5, 6, 7, 8 */
+{
+    static const uint8_t place[4] = { 4, 5, 8, 9 };
+    static char s[64];
+    int n = 0;
+    for (int i = 0; i < 4; i++)
+        n += snprintf(s + n, sizeof s - (size_t)n, i ? ", %s" : "%s", said(place[i]));
+    return s;
+}
+#define OURS(want) CHECK(strcmp(ours(), want) == 0)
+#define HELD "4 1 0 0, 5 0 0 0, 6 1 0 0, 6 1 0 0"
+
+static void eight_cars(bool pit)        /* powered up, the switch on, the detection window over */
+{
+    if (pit)
+        boot_pit_adapter();
+    else
+        boot(true);
+    ask("J6?11");
+    steps(12);
+    CHECK(cu.cfg.car_count == 9);
+}
+
+static void test_eight_switch(void)
+{
+    boot(true);
+    int mark = pw_n;
+    CHECK(strcmp(ask("J6?11"), "J$") == 0);
+    steps(3);
+    CHECK(ask("?")[14] == '9' && eight && flash[16] == 9 && cu.state == 5 && count_pw(mark, 22, -1, -1) == 0);
+    rx = "\"J6?010$";                   /* off, its checksum wrong: not taken */
+    word();
+    steps(2);
+    CHECK(cu.cfg.car_count == 9 && count_pw(mark, 22, -1, -1) == 0);
+    boot(false);
+    CHECK(cu.cfg.car_count == 9);
+    ask("J6?01");
+    steps(2);
+    CHECK(cu.cfg.car_count == 8 && flash[16] == 8 && !eight);
+    ask("J6?21");
+    CHECK(cu.cfg.car_count == 8);       /* 1 or 0 only */
+    cu.cfg.car_count = 6;
+    ask("J6?01");
+    CHECK(cu.cfg.car_count == 6);       /* off already: the 6-car display stays */
+
+    boot(true);                         /* without the app: BRAKE held at power-up */
+    buttons = BTN_BRAKE;
+    cu_init();
+    while (cu.state != 3)
+        step();
+    buttons = 0;
+    steps(2);
+    static const uint8_t lit[3] = { LAMP(1) | LAMP(2) | LAMP(3), LAMP(1), LAMP(1) | LAMP(2) }, count[3] = { 9, 6, 8 };
+    for (int k = 0; k < 7; k++) {
+        press(BTN_BRAKE);
+        CHECK(cu.cfg.car_count == count[k % 3] && lamps == lit[k % 3] && flash[16] == 8);
+    }
+    press(BTN_START);
+    steps(25);
+    CHECK(cu.state == 5 && flash[16] == 9);
+    buttons = BTN_PACE;                 /* a factory reset ends it */
+    cu_init();
+    while (cu.state != 8)
+        step();
+    buttons = 0;
+    steps(25);
+    CHECK(flash[16] == 8 && !eight);
+
+    /* what an 8401 in use has stored: nothing moved, nothing written */
+    static const uint8_t old[SETTINGS_SIZE] = { 0x20, 0x3E, 0x98, 0x0F, 0x20, 0x3E, 0x20, 0x3E, 0x20, 0x3E, 0x44, 0x07,
+                                                0, 3, 8, 2, 6, 1, 0, 0x7E };
+    memcpy(flash, old, sizeof old);
+    int writes = flash_writes;
+    boot(false);
+    CHECK(cu.cfg.capacity[0] == 15904 && cu.cfg.capacity[1] == 3992 && cu.cfg.capacity[5] == 1860 && cu.cfg.sound == 0);
+    CHECK(cu.cfg.speed_level == 3 && cu.cfg.brake_level == 8 && cu.cfg.sensor_sector == 2 && cu.cfg.car_count == 6);
+    CHECK(cu.cfg.no_auto_off == 1 && cu.cfg.prog_enable == 0 && flash_writes == writes && !eight);
+}
+
+static void test_eight_words(void)      /* the table of the document */
+{
+    eight_cars(false);
+    switches = SW_FUEL_ON;
+    ctl[1].lane = true;
+    ask("C00000000" "51:1<1?1");        /* 5, 10, 12, 15, the four buttons down */
+    steps(3);
+    OURS("4 1 5 1, 5 0 10 1, 6 1 12 1, 6 1 15 1");
+    CHECK(strcmp(said(0), "0 1 0 1") == 0 && strcmp(said(1), "1 0 0 1") == 0);   /* SW the button, TA the fuel switch */
+    CHECK((last[7].bits & 15) == 7 && last[7].bits >> 8 == 1);
+    CHECK(last[9].gap_us == 6600 && last[9].listen == 1);
+    ask("C00000000" "50:0<0?0");
+    steps(2);
+    OURS("4 1 5 0, 5 0 10 0, 6 1 12 0, 6 1 15 0");
+    ask("EA0000001G");                  /* through the BLE module: car 7 at 1, car 8 at 7 with its button */
+    steps(2);
+    OURS("4 1 0 0, 5 0 0 0, 6 1 1 0, 6 1 7 1");
+    rx = "\"C000000000000P0P0<\"?$";    /* its `$` lost, run into a poll: the table stays */
+    word();
+    steps(2);
+    OURS("4 1 0 0, 5 0 0 0, 6 1 1 0, 6 1 7 1");
+    ask("C000000000000");               /* handed back: 10 words at 0, then the two ACT words */
+    steps(10);
+    OURS(HELD);
+    steps(2);
+    OURS("4 1 0 0, 5 0 0 0, -, -");
+    ctl[4].throttle = 9, ctl[4].lane = ctl[5].lane = true, ctl[5].throttle = 2;   /* Carrera controllers coded 5 and 6 */
+    steps(2);
+    OURS("4 1 9 1, 5 0 2 1, -, -");
+    CHECK(last_act == 0x30);
+}
+
+static void beacons(const char *want)   /* the idle programming words: their address, '*' for the sign to our cars */
+{
+    char s[32];
+    int n = 0;
+    while (n < (int)strlen(want)) {
+        do word(); while (loaded.id != 6);
+        CHECK((loaded.bits >> 4 & 31) == 4);
+        s[n++] = loaded.bits == (7 << 9 | 4 << 4 | 8) ? '*' : (char)('0' + (loaded.bits >> 9));
+    }
+    s[n] = 0;
+    CHECK(strcmp(s, want) == 0);
+}
+
+static void test_eight_beacon(void)
+{
+    eight_cars(false);
+    while (cu.idle_addr != 1)
+        word();
+    beacons("12345*012345*012345");
+    ask("J6?01");                       /* off just before the next one */
+    beacons("012345012345");
+}
+
+static void test_eight_held(void)       /* start lights, false start, short circuit: 0, button hidden, SW as ever */
+{
+    eight_cars(false);
+    press(BTN_START);
+    ask("C00000000" "P1P1?1?1");
+    steps(2);
+    int mark = pw_n;
+    for (int k = 0; k < 100; k++) {
+        buttons = k == 3 ? BTN_START : 0;
+        ask(k < 20 ? "C00000000" "P1P1?1?1" : "C00000000" "?1P1?1?1");   /* car 5 goes at the first light */
+        step();
+        OURS(HELD);
+    }
+    CHECK(phase() == 9 && count_pw(mark, 11, 4, 1) == 1);   /* a stock car's false start, but for its jump at throttle 3 */
+    ask("G1");                          /* left without START: its mark goes too */
+    cu.cars_held = 0;
+    steps(2);
+    CHECK(cu.state == 5 && cu.slot[4].status == 0);
+
+    eight_cars(false);
+    press(BTN_START);
+    buttons = BTN_START;
+    step();
+    buttons = 0;
+    while (phase() != 7) {
+        ask("C00000000" "P0P0?0?0");    /* cars 7 and 8 may wait on the trigger */
+        step();
+    }
+    ask("C00000000" "60?1?0?0");
+    steps(2);
+    OURS("4 1 6 0, 5 0 15 1, 6 1 15 0, 6 1 15 0");
+
+    fault = true;
+    word();
+    int held = 0;
+    for (int k = 0; k < 110; k++) {
+        ask("C00000000" "?1?1?1?1");
+        step();
+        if (cu.cars_held && power && ++held > 1)
+            OURS(HELD);
+        else
+            CHECK(last[4].bits & 8 && !(last[5].bits & 8) && last[8].bits & 8 && last[9].bits & 8);
+    }
+    CHECK(held > 5);
+    OURS("4 1 15 1, 5 0 15 1, 6 1 15 1, 6 1 15 1");
+}
+
+static void test_eight_code(void)       /* CODE is for cars 1-4, and address 5 is released from the key to 5 s after */
+{
+    char f[] = "C00000000P1P1P1P1", want[256];
+    code_trace(3, 2, want);
+    eight_cars(false);
+    press(BTN_CODE);
+    CHECK(strcmp(said(5), "5 1 0 0") == 0);
+    press(BTN_CODE);
+    ask(f);
+    steps(8);
+    CHECK(cu.state == 11);              /* the buttons of 5-8 pick nobody */
+    OURS("4 1 0 0, 5 1 0 0, 6 1 0 0, 6 1 0 0");
+    uint32_t click = 0;
+    watch = 3, trace_n = 0;
+    f[7] = 'P', f[8] = '1';
+    ask(f);
+    for (int k = 0; k < 200; k++) {
+        uint8_t was = w_sw[3];
+        step();
+        if (w_sw[3] > was)
+            click = now_ms;
+        if (cu.state != 5 || now_ms - click < 4950)
+            CHECK(strcmp(said(5), "5 1 0 0") == 0);
+        else if (now_ms - click > 5150)
+            CHECK(strcmp(said(5), "5 0 0 0") == 0);
+    }
+    watch = -1;
+    while (trace[trace_n - 1] == '1')
+        trace_n--;
+    trace[trace_n] = 0;
+    CHECK(strcmp(trace, want) == 0);    /* the clicks of the car coded: as ever */
+    press(BTN_CODE);
+    press(BTN_PACE);                    /* given up: 5 s too */
+    steps(60);
+    CHECK(strcmp(said(5), "5 1 0 0") == 0);
+    steps(10);
+    CHECK(strcmp(said(5), "5 0 0 0") == 0);
+}
+
+static void test_eight_ack(void)        /* accessories that answer all the time leave car 8 one word in two */
+{
+    for (int driven = 0; driven < 2; driven++) {
+        char s[13];
+        eight_cars(false);
+        for (int k = 0; k < 12; k++) {
+            ask(driven ? "C00000000" "00006040" : "C00000000" "00006000");
+            do word(); while (loaded.id != 0);
+            s[k] = *said(9);
+            reply_id = 1, reply_bits = 0x2008, reply_ready = true;
+            step();
+        }
+        s[12] = 0;
+        CHECK(strcmp(s, driven ? "-a6a6a6a6a6a" : "-aaaaaaaaaaa") == 0 && last_ack == 2);
+        steps(4);
+        CHECK(*said(9) == (driven ? '6' : '-') && cu.ack == 0);   /* the mask that waited has gone too */
+    }
+}
+
+static void test_eight_fuel(void)       /* no tank, no pit stop, no penalty: and nothing about them on the rails */
+{
+    boot_pit_adapter();
+    steps(12);
+    ctl[4].throttle = 15;
+    for (int k = 0; k < 1200 && cu.slot[4].fuel; k++)
+        step();
+    CHECK(cu.slot[4].fuel == 0);
+    cu.penalty = 0xF0, cu.slot[5].pit = 1;   /* car 5 dry, all four with a penalty: then the switch */
+    ask("J6?11");
+    steps(2);
+    CHECK(cu.penalty == 0 && cu.slot[5].pit == 0 && w_thr[4] == 15);
+    int mark = pw_n;
+    steps(1200);
+    CHECK(w_thr[4] == 15 && strncmp(ask("?") + 6, ">>>>", 4) == 0);
+    ctl[4].throttle = 0;
+    ask("J6091");                       /* the CU refuels at the start */
+    press(BTN_START), steps(3);         /* armed, the lane button chooses the fuel; ESC */
+    ctl[3].lane = ctl[4].lane = true;
+    steps(3);
+    ctl[3].lane = ctl[4].lane = false;
+    press(BTN_PACE), steps(3);
+    press(BTN_START), steps(3);         /* armed, a false start, START again, ESC */
+    press(BTN_START), steps(3);
+    ctl[4].throttle = 5, steps(20), ctl[4].throttle = 0;
+    CHECK(phase() == 9);
+    press(BTN_START), steps(3);
+    CHECK(cu.slot[3].tank == 14 && count_pw(mark, 10, 3, 6) == 1);
+    press(BTN_PACE), steps(3);
+    press(BTN_SPEED);                   /* the speed key: levels are not for our cars */
+    press(BTN_START), steps(40);
+    CHECK(cu.state == 5 && cu.slot[4].fuel && cu.slot[4].status == 0);
+    for (int a = 4; a < 8; a++)
+        CHECK(count_pw(mark, 0, a, -1) == 0 && count_pw(mark, 5, a, -1) == 0 && count_pw(mark, 10, a, -1) == 0);
+    CHECK(count_pw(mark, 0, 3, 15) == 2 && count_pw(mark, 5, 3, 1) == 3);   /* a stock car: armed twice, START again */
+    for (int a = 4; a < 8; a++) {       /* events, ranks and tower as any car */
+        sensor = (sensor_event_t){ (uint8_t)a, 0, now_ms }, sensor_ready = true;
+        steps(2);
+    }
+    CHECK(cu.ev_n == 4 && cu.car[7].seen && count_pw(mark, 6, 7, -1));
+}
+
+static void test_eight_reports(void)    /* an accessory saw one of our lights: the car's if it is the only one driven */
+{
+    static const struct { const char *c; int id, car; } r[] = {
+        { "C00000000" "00005000", 4, 6 }, { "C00000000" "00005000", 5, 6 }, { "C80808080" "0000P000", 5, 6 },
+        { "C00000000" "000000P0", 4, 7 }, { "C00000000" "00P00000", 4, 5 }, { "C00000000" "10000000", 5, 4 },
+        { "C00000000" "00005050", 4, -1 }, { "C00000000" "P0005000", 5, -1 }, { "C80808080" "00000000", 4, -1 },
+        { "C00000000" "00005000", 8, -1 }, { "C00000000" "00000050", 9, -1 }, { "C00000000" "00005000", 2, 2 } };
+    for (unsigned i = 0; i < sizeof r / sizeof r[0]; i++) {
+        eight_cars(true);
+        ask("=10");
+        ask(r[i].c);
+        steps(2);
+        ask("C000000000000");           /* it was driven since the clock's reset: that is enough */
+        steps(20);
+        int id = r[i].id;
+        do word(); while (loaded.id != id);
+        word();
+        uint32_t end = cu.word_end[id] - cu.clock0;
+        reply_id = (uint8_t)id, reply_bits = 0x2000 | 9 << 5 | 1 << 2 | 2, reply_ready = true;   /* pit entry, sector 2, 9 ms */
+        steps(3);
+        CHECK(last_ack == 1u << (id > 7 ? id - 2 : id));
+        event_t e = { 0, 0, 0 };
+        CHECK(event_pop(&e) == (r[i].car >= 0) && cu.ev_n == 0);
+        CHECK(r[i].car < 0 || (e.car == r[i].car && e.sector == 1 && e.time == end - 9));
+        CHECK(!cu.slot[4].pit && !cu.slot[5].pit && !cu.slot[6].pit);
+    }
+    eight_cars(false);
+    ask("C00000000" "50500000");
+    steps(2);
+    ask("C000000000000");
+    ask("=10");                         /* another race, car 6 alone, on a Carrera controller */
+    ctl[5].throttle = 5, steps(2), ctl[5].throttle = 0;
+    reply_id = 4, reply_bits = 0x2002, reply_ready = true;
+    steps(3);
+    CHECK(cu.ev_n == 1 && cu.events[cu.ev_rd].car == 5);
+    ask("=10");                         /* detected before the clock's reset, named after: not an event at 1193 hours */
+    sensor = (sensor_event_t){ 6, 0, cu.clock0 - 6 }, sensor_ready = true;
+    steps(2);
+    CHECK(cu.ev_n == 0 && !cu.car[6].seen);
 }
 
 static void test_remap7(void)           /* TEST_REMAP7: slot 5 speaks as address 6, both ACT words stay */
@@ -855,6 +1205,8 @@ static void frames(void)                /* for tests/racelab_check.py */
     sensor = (sensor_event_t){ 2, 0, cu.clock0 + 226287 }, sensor_ready = true;
     steps(2);
     printf("%s\n", ask("?"));
+    eight_cars(false);
+    printf("%s\n", ask("?"));
 }
 
 int main(int argc, char **argv)
@@ -886,6 +1238,14 @@ int main(int argc, char **argv)
         test_code_to_6(6);
         test_car7_pit();
         test_car7_short();
+        test_eight_switch();
+        test_eight_words();
+        test_eight_beacon();
+        test_eight_held();
+        test_eight_code();
+        test_eight_ack();
+        test_eight_fuel();
+        test_eight_reports();
     }
     test_stall();
     test_fault();

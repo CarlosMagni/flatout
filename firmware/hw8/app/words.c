@@ -55,9 +55,14 @@ static uint16_t prog_slot(void)
             cu.prog_tail = (uint8_t)((t + 1u) & 31u);
         return w;
     }
-    /* nothing queued: word 4 = status nibble of one address per cycle, round robin 0..5 */
+    /* nothing queued: word 4 = status nibble of one address per cycle, round robin 0..5, then with eight driven cars
+     * the word that tells ours so: on a CU without it they are ordinary cars */
     uint8_t n = cu.idle_addr;
-    cu.idle_addr = n == 5 ? 0 : (uint8_t)(n + 1u);
+    if (n > (EIGHT ? 6 : 5))
+        n = 0;
+    cu.idle_addr = (uint8_t)(n + 1u);
+    if (n == 6)
+        return 7u << 9 | 4u << 4 | 8u;
     uint8_t v = cu.slot[n].status & (cu.pit_adapter && cu.fuel_real ? 0x0Fu : 0x08u);
     return (uint16_t)(n << 9 | 4u << 4 | v);
 }
@@ -144,20 +149,34 @@ static void idle_step(void)          /* once per cycle, after word 3 (§2.7) */
 
 /* ---- controller and pace words ---- */
 
-static uint16_t compose(uint8_t a)   /* 9 bits, wire order A2 A1 A0 SW G3 G2 G1 G0 TA (§4.7) */
+static uint16_t word9(uint8_t a, uint8_t sw, uint8_t thr, uint8_t ta)   /* wire order A2 A1 A0 SW G3 G2 G1 G0 TA (§4.7) */
 {
-    const slot_t *s = &cu.slot[a];
-    uint8_t thr = cu.cars_held ? s->throttle_alt : s->throttle;
-    uint8_t sw = cu.cars_held ? s->sw_alt : s->sw;
-    uint16_t w = (cu.fuel_on || cu.fuel_real) && !cu.pit_adapter;   /* TA: the cars count fuel */
+    uint16_t w = ta;
     for (uint8_t i = 0; i < 4; i++)
         w = (uint16_t)(w << 1 | (thr >> i & 1u));
     w = (uint16_t)(w << 1 | (sw & 1u));
-    if (TEST_REMAP7 && a == 5)
-        a = 6;
     for (uint8_t i = 0; i < 3; i++)
         w = (uint16_t)(w << 1 | (a >> i & 1u));
     return w;
+}
+
+/* A car with our program: its driver's button goes in TA. SW is for the changers, that read it under the light the car
+ * shows, and never moves, held or not (stock cars take clicks at any address for a coding): address 4, the light of a
+ * button up, goes straight on, address 5 changes lane. Made here: in the slot, the CODE key would pick address 5. */
+static uint16_t ours(uint8_t a, uint8_t sw, uint8_t thr)
+{
+    if (cu.cars_held)
+        sw = 1, thr = 0;
+    return word9(a, a != 5 || cu.calm, thr, !sw);
+}
+
+static uint16_t compose(uint8_t a)
+{
+    const slot_t *s = &cu.slot[a];
+    if (EIGHT && a >= 4 && a <= 6)
+        return ours(a, s->sw, s->throttle);
+    return word9(TEST_REMAP7 && a == 5 ? 6 : a, cu.cars_held ? s->sw_alt : s->sw, cu.cars_held ? s->throttle_alt : s->throttle,
+                 (cu.fuel_on || cu.fuel_real) && !cu.pit_adapter);   /* TA: the cars count fuel */
 }
 
 /* the fuel model, once per cycle per address, skipped while cars_held (§4.3) */
@@ -167,6 +186,12 @@ static void fuel(uint8_t i, uint8_t *thr, uint8_t *sw)
     uint8_t bit = (uint8_t)(1u << i);
     uint16_t t = s->fuel, cap = cu.cfg.capacity[i];
 
+    if (i >= STOCK) {                /* cars 5-8 run without: full, no pit stop, no penalty, whatever the slot had before */
+        s->fuel = (uint16_t)(cap - 1u);
+        s->pit = s->status = 0;
+        cu.penalty &= 0x0Fu;
+        return;
+    }
     if (s->pit == 1) {               /* pit lane: the exit is seen from the throttle */
         if ((cu.penalty & bit) && *thr == 0) {
             cu.penalty &= (uint8_t)~bit;
@@ -253,6 +278,8 @@ static uint16_t controller(uint8_t i)   /* §4.2 */
         idle_reload();
         edge = sw == 0 && s->sw;
     }
+    if (sw == 0 || thr || cu.ctl[i])
+        cu.used |= (uint8_t)(1u << i);
     s->press_edge = edge;
     if (cu.ctl_words && --cu.ctl_words == 0)
         zero(cu.ctl, sizeof cu.ctl);
@@ -263,25 +290,29 @@ static uint16_t controller(uint8_t i)   /* §4.2 */
     return compose(i);
 }
 
-/* Car 7 (address 6), once per cycle: true = its word goes out in the place of the second ACT word, which only repeats
- * what the cars' own words have said. The 7th `C` entry alone drives it: no controller, no fuel model, no false start.
+/* Cars 7 and 8 (i = 6, 7), once per cycle: true = its word goes out in the place of an ACT word, which only repeats
+ * what the cars' own words have said. Its `C` entry alone drives it: no controller, no fuel model, no false start.
  * It has a word while its entry is set, then CAR7_STOP more at throttle 0: no controller takes over after the host, and
  * a car whose words just stop could keep its last throttle. Also while it is being coded or the rails are off (a short
  * circuit), and 19 s more: a host on the rails' radio node loses power with them and needs a few seconds to come back,
  * while cars 1-6 have their word as soon as the power is. */
-static bool car7(void)
+static bool extra(uint8_t i)
 {
-    slot_t *s = &cu.slot[6];
-    s->throttle = cu.ctl[6] & 15u;
-    s->sw = !(cu.ctl[6] & 0x10u);       /* also without an entry: 0 is "pressed", Code would pick car 7 */
-    if (cu.ctl[6])
-        cu.car7 = CAR7_STOP;
-    else if ((cu.target == 6 && cu.state >= 12 && cu.state <= 22) || (cu.car7 && cu.rail_off))
-        cu.car7 = 0xFF;
-    else if (cu.car7)
-        cu.car7--;
-    else
+    uint8_t c = cu.ctl[i], *left = &cu.left[i - 6u];
+    if (i == 6) {                       /* not car 8: slot 7 is the pace word's */
+        cu.slot[6].throttle = c & 15u;
+        cu.slot[6].sw = !(c & 0x10u);   /* also without an entry: 0 is "pressed", Code would pick car 7 */
+    }
+    if (c) {
+        *left = CAR7_STOP;
+        cu.used |= (uint8_t)(1u << i);
+    } else if ((i == 6 && cu.target == 6 && cu.state >= 12 && cu.state <= 22) || (*left && cu.rail_off)) {
+        *left = 0xFF;
+    } else if (*left) {
+        --*left;
+    } else {
         return false;
+    }
     return !TEST_REMAP7;
 }
 
@@ -290,6 +321,7 @@ static bool car7(void)
 static rail_word_t build(uint8_t id)
 {
     rail_word_t w = { 0, 9, id, 6600, 0 };
+    bool car8 = id == 9 && EIGHT && extra(7);
     if (id < 6) {
         w.bits = controller(id);
     } else if (id == 7) {               /* pace car: bit 3 toggles, 4 normally, 7 while out */
@@ -297,17 +329,23 @@ static rail_word_t build(uint8_t id)
         p->throttle = (uint8_t)((p->throttle & 8u ? 0u : 8u) | (cu.state == 23 ? 7u : 4u));
         w.bits = compose(7);
         sm_step();                      /* the state machine runs once per cycle, here */
+        if (cu.state >= 11 && cu.state <= 21)   /* CODE: a stock car that counts its clicks must not see address 5 go down */
+            cu.calm = CALM;
+        else if (cu.calm)
+            cu.calm--;
     } else if (id == 6) {
         w.bits = prog_slot();
         w.nbits = 12;
         w.gap_us = 6300;
-    } else if (id == 8 && car7()) {
+    } else if (id == 8 && extra(6)) {
         w.bits = compose(6);
-    } else if (id == 9 && cu.ack) {     /* acknowledge of the accessory replies (§4.6) */
-        w.bits = cu.ack;
+    } else if (id == 9 && cu.ack && !(car8 && cu.acked)) {   /* acknowledge of the accessory replies (§4.6), never twice */
+        w.bits = cu.ack;                                     /* in a row over car 8: it would stop */
         w.nbits = 8;
         w.gap_us = 6700;
         cu.ack = 0;
+    } else if (car8) {                  /* address 6 as car 7: its place, right after the pace word, tells them apart */
+        w.bits = ours(6, !(cu.ctl[7] & 0x10u), cu.ctl[7] & 15u);
     } else {                            /* active controllers 0..5 (throttle only) + parity */
         uint8_t acc = 0, cnt = 0;
         for (int n = 5; n >= 0; n--) {
@@ -319,6 +357,8 @@ static rail_word_t build(uint8_t id)
         w.nbits = 7;
         w.gap_us = 6800;
     }
+    if (id == 9)
+        cu.acked = w.nbits == 8;
     if ((id < 6 || id > 7) && !cu.rail_off)
         w.listen = cu.timed_replies ? 2 : 1;
     return w;
@@ -337,6 +377,7 @@ static void word_step(uint32_t end_ms, uint32_t now)
     cu.loaded = next;
     hal_rail_load(&w);
     settings_flush();                   /* the flash write fits best at the start of a gap */
+    hal_sensor_eight(EIGHT);            /* told at every word: nothing to forget where the setting changes */
     if (hal_track_fault()) {            /* the driver cut the rails: lamp countdown, then power */
         hal_track_fault_clear();
         track(false);

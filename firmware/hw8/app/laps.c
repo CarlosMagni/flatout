@@ -5,6 +5,7 @@
 void car_table_reset(void)           /* timestamps count from here (power-up, arming without host, `=`) */
 {
     cu.clock0 = hal_millis();
+    cu.used = 0;
     for (uint8_t i = 0; i < 8; i++) {
         car_t *c = &cu.car[i];
         c->laps = 0;
@@ -47,6 +48,8 @@ bool event_pop(event_t *e)
 void lap_sensor(const sensor_event_t *e)
 {
     uint32_t t = e->ms - cu.clock0;
+    if (EIGHT && t >= 0xFFFFFF00u)   /* seen just before the clock went back to 0, named just after */
+        return;
     if (cu.state == 2) {             /* sector setting: the sensor takes the sector being set */
         if (cu.timed_replies) {
             cu.cfg.sensor_sector = cu.seq_step;
@@ -85,9 +88,18 @@ void rail_reply(uint8_t id, uint16_t bits)
             beep(4, 6);
         return;
     }
+    if (EIGHT && a > 3) {            /* a light our four cars share: the time is that of the one driven, if it is alone,
+                                      * else nobody's (a guess costs laps). No pit stop, no penalty. 6, 7: a ghost */
+        uint8_t u = cu.used >> 4;
+        if (a > 5 || !u || (u & (u - 1u)))
+            return;
+        for (a = 4; !(u & 1u); u >>= 1)
+            a++;
+        bits &= (uint16_t)~(7u << 2);
+    }
     /* car 7 while the app drives it: only the fuel model ends a pit stop or lifts a penalty, and it has none (its laps
      * would not count until the next start) */
-    switch (a == 6 && cu.car7 ? 0u : bits >> 2 & 7u) {
+    switch (a == 6 && cu.left[0] ? 0u : bits >> 2 & 7u) {
     case 1:                          /* pit lane entry */
         cu.slot[a].pit = 1;
         if ((cu.fuel_on || cu.fuel_real) && !(cu.penalty & bit))
