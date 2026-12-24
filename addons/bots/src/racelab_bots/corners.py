@@ -616,12 +616,14 @@ class CornersProfile(TargetLapProfile):
         if value is not None:
             self._driven = (ctx.now, value)
         else:
-            value = base
-            # the lap-average pace is usually too hot for a corner: right after losing the positions, hold
-            # at most the last driven throttle (the car may be in a corner) instead of jumping to it
-            if self._driven is not None and ctx.now - self._driven[0] <= FALLBACK_HOLD_S:
-                value = min(value, self._driven[1])
+            value = self._blind(ctx, base)
         return max(0.0, min(math.floor(self.cap), value, 15.0))  # output() rounds: stay on a whole notch
+
+    def _blind(self, ctx: Context, base: float) -> float:
+        """No place told: the lap pace (`base`). It is usually too hot for a corner: right after losing the positions, hold
+        at most the last driven throttle (the car may be in a corner) instead of jumping to it."""
+        held = self._driven is not None and ctx.now - self._driven[0] <= FALLBACK_HOLD_S
+        return min(base, self._driven[1]) if held else base
 
     def _tick_con(self, now: float, constrained: bool) -> None:
         """Account the time since the last tick as constrained or free: for the lap and the corner pass."""
@@ -689,15 +691,18 @@ class CornersProfile(TargetLapProfile):
         self._place_lost = _conf(pos.get("conf")) < (FOUND_CONF if self._place_lost else MIN_CONF)
         return self._place_lost
 
+    def _safe(self) -> float:
+        """A speed (m/s) every corner of the track holds in either lane: for a car that does not know where it is."""
+        keys = [(lane, c) for lane in (0, 1) for c in range(len(self._spans))]
+        safe = min((self._ref(k) * self._eff(k) for k in keys if self._ref(k)), default=V_MAX)
+        return max(1.2 * (self.switch_speed + self._sw_more), LOST_SHARE * self.level * safe)
+
     def _creep(self, v: float, last: float) -> float:
         """The throttle of a car that does not know where it is: the lowest that drives, lifted over a speed every
         corner of the track holds in either lane. Slow enough for what comes, fast enough to reach a curve and be found.
         The lift is a dab, never two orders in a row (`last`: the one before): 0 is the full brake (6 m/s²), held until
         the speed is read lower it stops the car, on a switch piece's dead spot now and then."""
-        keys = [(lane, c) for lane in (0, 1) for c in range(len(self._spans))]
-        safe = min((self._ref(k) * self._eff(k) for k in keys if self._ref(k)), default=V_MAX)
-        safe = max(1.2 * (self.switch_speed + self._sw_more), LOST_SHARE * self.level * safe)
-        return float(moving(1, self.min_move, rising=True)) if v < safe or not last else 0.0
+        return float(moving(1, self.min_move, rising=True)) if v < self._safe() or not last else 0.0
 
     def _model(self, v: float, u: float, h: float) -> float:
         vss = self._vm * u / 15 if u >= self.min_move else 0.0  # under the threshold the motor does not drive

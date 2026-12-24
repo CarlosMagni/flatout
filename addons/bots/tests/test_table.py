@@ -93,6 +93,21 @@ def test_a_car_ahead_a_lost_place_and_a_car_without_a_sheet_are_the_mpc_pilots(m
     assert len(asked) == 2
 
 
+def test_a_car_off_on_the_other_side_of_the_track_leaves_it_the_throttle(monkeypatch):
+    """Any car off, anywhere on the track, gave the throttle to the MPC pilot: 12 % of the table's laps on 2026-12-23."""
+    asked = []
+    monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: asked.append(1) or 5.0)
+    length = GEO["length_m"][0]
+    off = lambda gap: [{"slot": 1, "s": (0.3 + gap / length) % 1.0, "lane": 1, "v": 0.0, "off": True, "conf": 0.9}]  # noqa: E731
+    p, old, bare = pilot(), pilot(far_off=0), TableProfile(a_lat=10, ramp_s=0)
+    bare.real_car(True)  # (no sheet: no table, and nothing to work out a braking distance from)
+    for k, (v, gap, table_drives) in enumerate(((3.0, length / 2, True), (3.0, 4.0, True), (3.0, 2.0, False), (1.0, 2.0, True), (3.0, -0.5, False), (3.0, -1.5, True))):
+        for q, mine in ((p, table_drives), (old, False), (bare, False)):
+            asked.clear()
+            drive(q, 1.0 + k, 0.3, v=v, others=off(gap))
+            assert bool(asked) != mine and not q._warned, (v, gap)
+
+
 def test_until_its_table_is_made_the_mpc_pilot_drives(monkeypatch):
     monkeypatch.setattr(table, "WAIT", False)
     held, asked = [], []
@@ -265,3 +280,17 @@ def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
     p._sent = [(-1.0, 15.0)]
     _, v = p._go(p._geo, 0, 5.0, 0.5, 0.0, 0.5)
     assert v <= 0.5 + 4.0 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)
+
+
+def test_it_keeps_some_throttle_on_the_cut_after_a_changer():
+    """A bot that brakes on the rail's cut at low speed stays there: 26 times in 441, 5 in 1134 with some throttle."""
+    zeros = []
+    for care in (0, 1):
+        p = pilot(cut_care=care)
+        drive(p, 0.0, 0.3)
+        g = p._geo
+        dead = [int(c * g["n"] + m / g["ds"]) % g["n"] for c in GEO["changers"] for m in np.arange(*table.CUT_M, g["ds"])]
+        slow = slice(int(0.9 / table.DV), int(table.CUT_V / table.DV) - 1)
+        zeros.append(((p._gas[:, dead, slow] == 0).sum(), (p._gas == 0).sum()))
+    assert zeros[0][0] > 0 and zeros[1][0] < 0.5 * zeros[0][0]  # ... there
+    assert zeros[1][1] > 0.8 * zeros[0][1]  # and it still brakes for its corners
