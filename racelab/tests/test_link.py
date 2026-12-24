@@ -29,6 +29,7 @@ class FakeCU:
         self.g_misses = g_misses  # `GB` frames lost before one is answered (hw8 recovery)
         self.version = version
         self.display = 6  # its status's display byte; 9: it drives eight cars
+        self.diag: bytes | None = b"II9"  # its answer to `I`; None: silence
         self.ctl = ctl  # the CU (and its adapter) accepts the C table
         self.frames: list[bytes] = []
         self.times: list[float] = []  # when each frame arrived (monotonic), parallel to `frames`
@@ -95,6 +96,8 @@ class FakeConnection(Connection):
                 self.reply = protocol.pack("cYIYC", b"?", adr + 1, ts, sector)
             else:
                 self.reply = protocol.pack("cc8YYYBYC", b"?", b":", *[9] * 8, 0, 5, 0, self.cu.display)
+        elif letter == b"I":
+            self.reply = self.cu.diag
         elif letter == b"J" and buf[1:3] == b"6?":  # word 22, address 7: the eight-car switch of an 8402
             self.cu.display = 9 if buf[3:4] == b"1" else 8
             self.reply = b"J"

@@ -71,7 +71,7 @@ class Simulator:
                         self.cars, cfg.car_length_m if cfg.contacts else 0.0)
                         for slot in cfg.humans}
         self._edges = random.Random(cfg.seed)  # what the line's sensor adds to a light's blinks
-        self.passage: tuple[int, int, int, int, int] | None = None  # the last one: address, blinks, middle, longest, shortest (us)
+        self.passage: tuple[int, ...] | None = None  # the last one: address, sensor (lane), blinks, middle, longest, shortest (us)
         self.throw_switch(cfg.eight)
         # "firmware" state (see docs/bot-protocol.md)
         self.bot_mask = 0  # bit addr = slot in bot mode
@@ -402,7 +402,7 @@ class Simulator:
         us = sorted(round(light + self._edges.uniform(-2, 2)) for _ in range(seen - 1))
         middle = us[len(us) // 2]
         address = (middle + 32) // 64 - 1
-        self.passage = address, seen, middle, us[-1], us[0]
+        self.passage = address, car.lane, seen, middle, us[-1], us[0]
         if not self.cfg.eight or address < 4:
             return address
         return 4 + min(3, max(0, round((64 * (address + 1) - middle) / 8))) if address < 6 else None  # the nearest name
@@ -463,6 +463,10 @@ class Simulator:
             return protocol.pack("c4sC", b"0", self.cfg.firmware.rjust(4, "5").encode())
         if letter == b"?":
             return self._poll()
+        if letter == b"I" and len(self.cars) == 8:  # the last light at the line; never a power cut here
+            address, sensor, *light = self.passage or (0,) * 6
+            numbers = address | sensor << 3, *light, 0, 0, 0
+            return protocol.pack("cc24YC", b"I", b"I", *(n >> shift & 15 for n in numbers for shift in (0, 4, 8)))
         if letter == b"B":
             return self._cmd_bot(frame)
         if letter == b"C" and (self.hw8 or self.cfg.firmware in ("338", "339")):  # C appeared in V338

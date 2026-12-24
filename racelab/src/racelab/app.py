@@ -40,6 +40,7 @@ from .events import (
     BotSent,
     FirmwareProgress,
     LinkState,
+    CuDiag,
     CuLane,
     LinkStats,
     InterfaceState,
@@ -521,6 +522,10 @@ class RaceLabApp:
             self.engine.on_timer(msg)
         elif isinstance(msg, CuLane):
             self._event("cu_lane", {"slot": msg.address, "sensor": msg.sensor})
+        elif isinstance(msg, CuDiag):
+            if self._recording:
+                self.recorder.record("cu_diag", msg.data, msg.host_t)
+            self._event("cu_diag", msg.data)
         elif isinstance(msg, FirmwareProgress):
             self.fw.on_progress(msg)
         elif isinstance(msg, LinkState):

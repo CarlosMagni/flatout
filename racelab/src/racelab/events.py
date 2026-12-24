@@ -54,6 +54,15 @@ class CuLane:
 
 
 @dataclass(frozen=True)
+class CuDiag:
+    """What the CU measured of the last car at its line and of its last power cut (`I`, our hw8 firmware from 8402 on;
+    cu/unit.py parse_diag), asked once after a crossing: how long the line sees a light, what the rails carry."""
+
+    data: dict
+    host_t: float
+
+
+@dataclass(frozen=True)
 class TimerMsg:
     """Finish-line crossing (sector 1) or Check Lane crossing (sectors 2-3)."""
 

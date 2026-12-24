@@ -395,7 +395,12 @@ starts it.
 
 `crossing` (raw line crossing, `cu_ts` in ms on the CU clock), `cu_lane` (`{slot, sensor}`: which finish-line
 sensor, 0 = A or 1 = B, one per lane, saw that car at its last crossing; our hardware 8 firmware only, once per
-crossing, up to ~2 s after it), `lap`,
+crossing, up to ~2 s after it), `cu_diag` (our firmware 8402 and up, not over Bluetooth: what its line measured of the
+last light, asked once no other crossing waits: `{slot, address, sensor, blinks, middle_us, high_us, low_us, cut}`; `slot`
+the last car told at the line, `address` the one its light reads as, `blinks` how many were seen, then the middle,
+longest and shortest of the eight after the first; `cut` the last cut of the short-circuit protection, `{rule: limit |
+hard_limit | collapse, peak_a, ms}`, or null; also in the recorded session), `same_number` (`{slot, ms}`: two cars have
+the number of this slot, see [architecture.md](architecture.md)), `lap`,
 `session`, `phase`, `episode_end` / `episode_reset` (`training` session),
 `bots_reset` (reconnection: throttle set back to 0), `agent_lost`
 (disconnection, or `reason: "estop"`), `estop`.

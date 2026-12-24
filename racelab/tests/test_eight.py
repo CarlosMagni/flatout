@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 from carreralib import ControlUnit, protocol
 
 from racelab.__main__ import build_config, parse_args
+from racelab.cu.unit import parse_diag
 from racelab.config import Config, ConfigError, load_config, validate
-from racelab.events import LinkState
+from racelab.events import CuDiag, LinkState
 
 from .test_api import make_config, op, run, started, stopped, wait_until
 from .test_bots import snap
@@ -121,6 +123,46 @@ def test_the_bluetooth_module_carries_eight(make_link):  # noqa: F811
     link.set_bot(7, 7)
     assert wait_for(lambda: cu.lines and cu.lines[-1] == b"A00000007")
     assert max(map(len, cu.lines)) == 9                                 # the module takes 12
+
+
+DIAG = b"II" b"<00" b"700" b"831" b"831" b"431" b"000000000"                # address 4 on B, 7 blinks, 312 (308 to 312) us
+
+
+def test_what_the_line_saw_is_asked_after_a_crossing(make_link):  # noqa: F811
+    cu = fake()
+    cu.diag = DIAG + bytes([0x30 | sum(DIAG[1:]) & 15])
+    link, events = make_link(cu, bot_transport="auto")
+    link.set_bot(0, 5)
+    assert wait_for(lambda: slots_told(events) == 8)
+    time.sleep(0.1)
+    assert not [f for f in cu.frames if f == b"I"]
+    cu.timers += [(3, 5000, 1), (5, 5040, 1), (6, 5060, 2)]             # two cars at the line, one at a Check Lane
+    assert wait_for(lambda: [e for e in events if isinstance(e, CuDiag)])
+    time.sleep(0.1)
+    (diag,) = [e.data for e in events if isinstance(e, CuDiag)]         # once, when no crossing waits any more
+    assert diag == {"slot": 5, "address": 4, "sensor": 1, "blinks": 7, "middle_us": 312, "high_us": 312, "low_us": 308, "cut": None}
+    assert [f for f in cu.frames if f == b"I"] == [b"I"]
+
+
+def test_a_cu_that_says_nothing_of_it_costs_nothing(make_link):  # noqa: F811
+    for version, diag, asked in ((b"8402", None, 3), (b"8402", b"", 3), (b"8402", b"II9", 3), (b"8401", None, 0)):
+        cu = fake(version=version)
+        cu.diag = diag                                                  # silent, refused, the letter alone
+        link, events = make_link(cu, bot_transport="auto")
+        for n in range(3):
+            cu.timers.append((4, 5000 + 3000 * n, 1))
+            time.sleep(0.25)
+        assert [f for f in cu.frames if f == b"I"] == [b"I"] * asked
+        assert link.state == "connected" and cu.opens == 1 and not [e for e in events if isinstance(e, CuDiag)]
+        link.stop()
+
+
+def test_the_numbers_of_a_power_cut():
+    body = b"I" + b"500" + b"600" + b"041" + b"241" + b">31" + b"200" + b"0?0" + b"832"
+    frame = b"I" + body + bytes([0x30 | sum(body) & 15])
+    assert parse_diag(frame) == {"address": 5, "sensor": 0, "blinks": 6, "middle_us": 320, "high_us": 322, "low_us": 318,
+                                 "cut": {"rule": "hard_limit", "peak_a": round(240 * 0.03545, 2), "ms": 5680}}
+    assert parse_diag(frame[:-1] + bytes([frame[-1] ^ 1])) is None and parse_diag(b"II9") is None
 
 
 # ------------------------------------------------------------ the bot manager
@@ -383,6 +425,13 @@ def test_a_race_of_eight_on_the_virtual_cu(tmp_path):
             assert app.sim.ignore_mask == 0
             await op(client, "estop")
             assert await wait_until(lambda: [app.sim.host_throttle(s) for s in range(8)] == [0] * 8)
+            await op(client, "race.stop")
+            # what the line saw of each is in the recorded session: the two shared lights, 8 us from one number to the next
+            session = await (await client.get(f"/api/sessions/{app.recorder.list()[0]['id']}")).json()
+            seen = [e["data"] for e in session["events"] if e["name"] == "cu_diag"]
+            assert all(d["blinks"] >= 2 and d["cut"] is None for d in seen)
+            light = [64, 128, 192, 256, 320, 312, 304, 296]             # (two cars at once: the last one told, its light or the other's)
+            assert len({d["slot"] for d in seen if abs(d["middle_us"] - light[d["slot"]]) <= 2 and d["address"] == min(d["slot"], 4)}) >= 6
         finally:
             await stopped(app, client)
 

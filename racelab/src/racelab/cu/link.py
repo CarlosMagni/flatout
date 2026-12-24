@@ -37,6 +37,7 @@ from ..events import (
     BotSent,
     FirmwareProgress,
     LinkState,
+    CuDiag,
     CuLane,
     LinkStats,
     RawFrame,
@@ -45,7 +46,7 @@ from ..events import (
 )
 from .bench import C_PROBES, Bench
 from .firmware import HW8_APP_START, custom_hw8, hmf_first_address
-from .unit import FORBIDDEN_LETTERS, CommandRejected, Parsed, RaceControlUnit, parse_message
+from .unit import FORBIDDEN_LETTERS, CommandRejected, Parsed, RaceControlUnit, parse_diag, parse_message
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,7 @@ class CULink:
         self._stats = {"rx": 0, "tx": 0, "bot": 0, "lost": 0}
         self._sense_nib: list[int | None] = [None] * 6  # see _raw
         self._lane_wait: set[int] = set()  # cars that crossed the line since their lane nibble last came (_raw)
+        self._passed: int | None = None  # the last car told at the line, until the CU is asked what it saw (_ask_diag)
         self._rtt: float | None = None
         self._cu: RaceControlUnit | None = None  # the open connection's
         self._radio = transport == "radio"
@@ -604,6 +606,18 @@ class CULink:
                 self._bench_end()
         if msg is not None:
             self._dispatch(msg)
+        if self._passed is not None and isinstance(msg, ControlUnit.Status) and not (self._high or self._low):
+            self._ask_diag(cu)  # no other crossing, no command waits
+
+    def _ask_diag(self, cu: RaceControlUnit) -> None:
+        """What the CU measured of the car that has just crossed (`I`), once: a reply that is lost is not asked again."""
+        slot, self._passed = self._passed, None
+        try:
+            data = parse_diag(cu.request(b"I"))
+        except CommandRejected:
+            return
+        if data is not None:
+            self._emit(CuDiag({"slot": slot, **data}, time.monotonic()))
 
     def _service_bots(self, cu: RaceControlUnit) -> None:
         now = time.monotonic()
@@ -917,6 +931,8 @@ class CULink:
             self._emit(TimerMsg(msg.address, msg.timestamp, msg.sector, now))
             if msg.sector == 1:
                 self._lane_wait.add(msg.address)
+                if ControlUnit.ctl_slots(self.version) == 8 and self._transport != "ble":  # what the module makes of `I`: unknown
+                    self._passed = msg.address
 
     def _raw(self, direction: str, data: bytes) -> None:
         if direction == "tx":

@@ -53,6 +53,28 @@ def parse_message(res: bytes) -> Parsed | None:
     return None
 
 
+CUT_RULES = (None, "limit", "hard_limit", "collapse")
+
+
+def parse_diag(res: bytes) -> dict | None:
+    """The answer to `I` of our hw8 firmware, 8402 on (docs/protocol.md): 8 numbers of 3 nibbles, low first. None: another
+    answer (V339 and 8401 send the letter alone)."""
+    if len(res) != 27:
+        return None
+    try:
+        nibbles = protocol.unpack("2x24YC", res)
+    except protocol.ChecksumError:
+        return None
+    n = [a | b << 4 | c << 8 for a, b, c in zip(nibbles[::3], nibbles[1::3], nibbles[2::3])]
+    return {
+        # the light the line saw last: the address it reads as (4 and 5 are the lights cars 5 to 8 share), the sensor
+        # (0 = A, 1 = B), how many blinks; the middle, longest and shortest of the eight after the first, in us
+        "address": n[0] & 7, "sensor": n[0] >> 3 & 1, "blinks": n[1], "middle_us": n[2], "high_us": n[3], "low_us": n[4],
+        # the last cut of the short-circuit protection; the current is uncalibrated, as LinkStats.track_a
+        "cut": {"rule": CUT_RULES[n[5]], "peak_a": round(n[6] * 0.03545, 2), "ms": n[7] * 10} if n[5] in (1, 2, 3) else None,
+    }
+
+
 class RaceControlUnit(ControlUnit):
     """carreralib ControlUnit + tolerant requests + bot commands."""
 
