@@ -85,6 +85,12 @@ The trajectories it is judged on were rebuilt from the same sensors. At the CU's
 as each other so far (125 crossings: 4 more than 0.5 m wrong for both). On fast laps it had never heard either (humans, under 10 s, with the
 orders a bot would have sent), over 3 m/s: 1.1 % of the places wrong, the speed right to 0.02 m/s on average.
 
+The next day it had not heard either (2026-12-23: 157 laps of bots and humans, 22 minutes, more silences of the sensors): over 0.5 m
+wrong 12.8 % of the time by the locator, 7.8 % with the network; a bot would drive on it 6.5 and 3.0 %; crawl 12.0 and 11.4 %; the
+lane right 77 and 86 %, wrong 2.0 and 3.4 %. Four fifths of that is won in the silences of the sensors and the 3 s after them (55 % of
+the driving that day); during those of half a second that the cars' new firmware leaves: 49 and 22 % wrong. At the line, 125 crossings:
+16 and 11 wrong, too few to tell them apart. Over 3 m/s the network alone hears one car, the Audi, 0.3 m/s too slow, on both days.
+
 ## Install and run
 
 ```bash
