@@ -197,7 +197,7 @@ motor of the car; no place, no speed, no lane, no map.
   locator then only repeats the motor, and full throttle is where the chips fall silent (2026-12-23: 18 of 31 times, one Audi left to
   the locator for good). Of the times that remain, the ear was the nearer to the truth in all 9 that could be judged that day.
 
-With `ear` = 2 the two are published in one (`GridLocator.with_ear`), at each publication:
+With `ear` = 2 (the default) the two are published in one (`GridLocator.with_ear`), at each publication:
 
 - the grid's chance of every slot and 5 cm of the centre line (in a hole of the samples: spread by how unsure the metres driven since are)
   and the network's, brought to the same instant;
@@ -208,8 +208,8 @@ With `ear` = 2 the two are published in one (`GridLocator.with_ear`), at each pu
   both are sure (`conf` over 0.5) of places over 1 m apart, `conf` is 0.25 at most: the place told was wrong 58 % of the time then;
 - the speed is that of the grid's hypotheses at that place; for a human's car, whose motor the grid cannot hear, the network's;
 - nothing goes back into the grid: a network sure and wrong takes no place away from it. Off, standing: the locator alone, as above.
-- `ear` = 3 (the default): the same, but a bot whose motor the grid hears (`motor`, its sheet, its orders) keeps the grid's place, speed and
-  `conf`; only its lane is read on the two. The network of 2026-12-23 had learnt neither those bots nor their nodes' new firmware.
+- `ear` = 3: the same, but a bot whose motor the grid hears (`motor`, its sheet, its orders) keeps the grid's place, speed and `conf`; only
+  its lane is read on the two. For a network that never heard such bots: the grid knows their motor, it does not.
 
 What a network of this kind leans on is not always what one would think. The first one, taught on real sessions alone, knew a car's
 speed by how much its sensor shook (roll and pitch: 0.15 rad/s at a crawl, 0.9 at 4 m/s): right on every real car, and 1.5 m/s
