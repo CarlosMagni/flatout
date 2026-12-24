@@ -161,6 +161,38 @@ def test_the_race_shows_no_tank_for_them():
     assert [h.car(i)["fuel"] for i in range(8)] == [9] * 4 + [None] * 4 and not h.named("fuel_low")
 
 
+def test_one_number_twice_at_the_line_is_two_cars():
+    h = Harness(8)
+    h.status(0, at=0.0, display=9)
+    h.cross(6, 10_000)
+    h.cross(6, 10_300)                                                  # one car seen twice: the CU itself counts it once
+    h.cross(5, 10_900)
+    h.cross(6, 12_400)
+    assert not h.named("same_number")
+    h.cross(6, 13_600)                                                  # free driving: no session needed
+    assert h.named("same_number") == [{"slot": 6, "ms": 1200}]
+    h.cross(6, 22_000)
+    h.cross(6, 23_300)                                                  # the next lap: said once in 30 s
+    h.cross(7, 24_000)
+    h.cross(7, 25_000)                                                  # another number: at once
+    assert [d["slot"] for d in h.named("same_number")] == [6, 7]
+    h.configure(type="practice")
+    h.cross(6, 60_000)
+    h.cross(6, 61_000)                                                  # put down on the grid by hand
+    assert len(h.named("same_number")) == 2
+    h.plain_start(62.0)
+    h.cross(6, 70_000)
+    h.cross(6, 71_000)
+    assert h.named("same_number")[2:] == [{"slot": 6, "ms": 1000}] and h.car(6)["laps"] == 0
+    # a stock car's number, and any other mode: nothing said
+    h.cross(3, 80_000)
+    h.cross(3, 81_000)
+    h.status(0, at=81.0, display=8)
+    h.cross(4, 82_000)
+    h.cross(4, 83_000)
+    assert len(h.named("same_number")) == 3
+
+
 # ------------------------------------------------------------ the virtual CU
 
 def eight(**kw):
@@ -350,6 +382,25 @@ def test_a_race_of_eight_on_the_virtual_cu(tmp_path):
             assert app.sim.ignore_mask == 0
             await op(client, "estop")
             assert await wait_until(lambda: [app.sim.host_throttle(s) for s in range(8)] == [0] * 8)
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_two_cars_given_the_same_number_are_told(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path, eight=True))
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            await op(client, "drivers.update", drivers=[{"slot": 7, "driven_by": "bot"}])
+            app.bots.set_profile(7, {"kind": "constant", "value": 7, "ramp_s": 0})
+            app.sim.cars[6].number = 8                                  # car 7 was told "you are car 8" by mistake
+            await op(client, "race.setup", settings={"type": "practice"})
+            await op(client, "race.start")                              # both leave the hand on one trigger, 0.25 m apart
+            app.sim.cars[6].s -= 3.0
+            assert await wait_until(lambda: any(e.get("key") == "same_number" for e in app.log), 15)
+            assert next(e for e in app.log if e.get("key") == "same_number")["params"]["car"] == 8
         finally:
             await stopped(app, client)
 

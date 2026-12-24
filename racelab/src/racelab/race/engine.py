@@ -46,6 +46,8 @@ RECENT_LAPS = 5
 ARMED_WAIT_S = 0.8  # phase 1 persisting: 2nd press (countdown)
 NO_REACTION_S = 1.5  # phase 0 persisting after a press: the CU did not react
 MIN_REPRESS_S = 2.0  # at most one re-press every 2 s
+TWINS_MS = (501, 2000)  # one number twice at the line, this far apart: two cars have it (closer: one car seen twice, for the CU too)
+TWINS_EVERY_S = 30.0  # said again at most this often
 FALSE_START = (8, 9)  # CU phases of a false start: its lights blink until Start is pressed
 # (10, 11: the short-circuit show of a hardware-8 CU, track power cut for a few seconds)
 
@@ -146,6 +148,8 @@ class RaceEngine:
         self._seen.append(key)
         if not 0 <= msg.address < 8 or msg.sector not in (1, 2, 3):
             return
+        if msg.sector == 1 and msg.address >= 4 and self._display == EIGHT_CARS and self.state in ("idle", "running", "finishing"):
+            self._check_twins(msg)
         if self.state == "running":
             self._check_deadline(msg.host_t)  # a pass after the deadline must not depend on the tick
         if self.state == "idle" and msg.sector == 1:
@@ -310,6 +314,7 @@ class RaceEngine:
 
     def _reset_session(self) -> None:
         self._free: dict[int, dict[str, Any]] = {}  # free driving between sessions (_free_lap)
+        self._crossed: dict[int, tuple[int, float | None]] = {}  # last CU timestamp of a flashed car, when it was said (_check_twins)
         self._id: str | None = None
         self._cars = {slot: _Car(slot) for slot, d in self._drivers.items() if d.enabled}
         self._laps: list[dict[str, Any]] = []
@@ -526,6 +531,16 @@ class RaceEngine:
         else:
             self._last_cu += _signed_delta(ts, self._last_cu % MOD32)
         return self._last_cu
+
+    def _check_twins(self, msg: TimerMsg) -> None:
+        """Two flashed cars that were given the same number follow one trigger and mix their laps: nothing else shows it.
+        Not on the grid nor after the end, where a car put down by hand may pass the sensor more than once."""
+        last, said = self._crossed.get(msg.address, (None, None))
+        ms = 0 if last is None else _signed_delta(msg.timestamp, last)
+        if TWINS_MS[0] <= ms < TWINS_MS[1] and (said is None or msg.host_t - said >= TWINS_EVERY_S):
+            said = msg.host_t
+            self._emit("same_number", {"slot": msg.address, "ms": ms})
+        self._crossed[msg.address] = msg.timestamp, said
 
     def _free_lap(self, msg: TimerMsg) -> None:
         """Free driving (no session): laps and times per car from its CU timestamps, nothing recorded."""

@@ -1,6 +1,6 @@
 // Shell: router, top bar, keyboard shortcuts.
 import { h, setText, toggle } from "./dom.js";
-import { t, translateStatic } from "./i18n.js";
+import { logText, t, translateStatic } from "./i18n.js";
 import { connect, onEvent, onState, refreshMeta, request, store } from "./store.js";
 import { estopButton, noteEstop, run, toast } from "./ui/components.js";
 import { RaceView } from "./views/race.js";
@@ -198,6 +198,7 @@ onEvent("connection", async () => {
 });
 onEvent("offline", () => toast(t("toast.offline"), "error"));
 onEvent("false_start", () => toast(t("state.false_start"), "error", 5000));
+onEvent("log", (entry) => { if (entry.key === "same_number") toast(logText(entry), "error", 12000); }); // two cars, one number
 window.addEventListener("hashchange", route);
 
 // shutdown requested from System: end screen, no more reconnecting

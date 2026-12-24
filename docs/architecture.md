@@ -352,6 +352,7 @@ can change it (the status reports it, `cu.fuel_mode`). `SESSION_TYPES`: metadata
 | `session` | `{state, prev, type, title}` |
 | `phase` | `{phase, lights, blink}` |
 | `false_start` | `{}` |
+| `same_number` | `{slot, ms}`: in eight-car mode, a number from 5 to 8 crossed the line twice, `ms` (501 to 1999) apart: two cars have it (every 30 s at most for a number; not on the grid nor after the end) |
 | `crossing` | `{slot, sector, cu_ts}` |
 | `lap` | `{slot, lap, ms, neutralized, personal_best, session_best, position}` |
 | `sector` | `{slot, sector, ms}` |

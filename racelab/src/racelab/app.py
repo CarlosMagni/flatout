@@ -623,6 +623,10 @@ class RaceLabApp:
         elif name == "short_circuit":
             self._log("warn", f"Short circuit: the CU cut the track (phase {data['phase']})", "short_circuit",
                       phase=data["phase"])
+        elif name == "same_number":
+            self._log("warn", f"Two cars have number {data['slot'] + 1}: it crossed the line twice in {data['ms'] / 1000:.1f} s. "
+                      "Take one off the track, or give it another number (System)", "same_number",
+                      car=data["slot"] + 1, s=f"{data['ms'] / 1000:.1f}")
         elif name == "finish" and data.get("position") == 1:
             self._log("info", f"Winner: {self._name(data['slot'])}", "winner",
                       name=self._name(data["slot"]), slot=data["slot"])
