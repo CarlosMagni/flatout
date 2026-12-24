@@ -265,16 +265,18 @@ static uint16_t controller(uint8_t i)   /* §4.2 */
 
 /* Car 7 (address 6), once per cycle: true = its word goes out in the place of the second ACT word, which only repeats
  * what the cars' own words have said. The 7th `C` entry alone drives it: no controller, no fuel model, no false start.
- * It has a word while its entry is set and while it is being coded (Code cuts the rails' power, so a host fed by them
- * is gone and its table expired before the last clicks), then CAR7_STOP more at throttle 0: no controller takes over
- * after the host, and a car whose words just stop could keep its last throttle. */
+ * It has a word while its entry is set, then CAR7_STOP more at throttle 0: no controller takes over after the host, and
+ * a car whose words just stop could keep its last throttle. Also while it is being coded, and 19 s more: Code cuts the
+ * rails' power, so a host on their radio node is gone before the last clicks and needs a few seconds to come back. */
 static bool car7(void)
 {
     slot_t *s = &cu.slot[6];
     s->throttle = cu.ctl[6] & 15u;
     s->sw = !(cu.ctl[6] & 0x10u);       /* also without an entry: 0 is "pressed", Code would pick car 7 */
-    if (cu.ctl[6] || (cu.target == 6 && cu.state >= 12 && cu.state <= 22))
+    if (cu.ctl[6])
         cu.car7 = CAR7_STOP;
+    else if (cu.target == 6 && cu.state >= 12 && cu.state <= 22)
+        cu.car7 = 0xFF;
     else if (cu.car7)
         cu.car7--;
     else

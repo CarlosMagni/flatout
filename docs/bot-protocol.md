@@ -70,7 +70,8 @@ C <t0><l0> … <t5><l5> <t6><l6> <checksum>
   start-light hold and expiry are the others'; the CU has no fuel, no pit stop and no false start for it.
 - When its entry goes (handed back, six pairs, expiry) the CU still sends it throttle 0 for 10 cycles, because no
   controller takes over; then the ACT word is back and the rails are the stock ones.
-- The CODE key codes the car on the track to address 6 when the lane button pressed is car 7's.
+- The CODE key codes the car on the track to address 6 when the lane button pressed is car 7's. It keeps its word (at
+  throttle 0) for 19 s after that: the Code sequence cuts the rails' power, and with it a host on their radio node.
 - The CU checks the checksum of the seventh pair's frame (it checks no other): wrong, car 7 is not driven.
 
 Whether a Carrera car follows a word at address 6 (the ghost car's) is not known yet.

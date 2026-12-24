@@ -700,6 +700,11 @@ static void test_code_to_6(int slot)    /* the clicks on address 6's word, as on
         code_trace(slot, n, b);
         CHECK(strcmp(a, b) == 0 && strlen(a) == 12 + 11u * (unsigned)n);
     }
+    if (slot != 6)
+        return;
+    CHECK(strcmp(word8(40), "0000000000000000000000000000000000000000") == 0);   /* 3 s, until the radio is back */
+    steps(255);
+    CHECK(strcmp(word8(1), "-") == 0);
 }
 
 static void test_car7_pit(void)         /* accessory replies after its word: address 6, as after the ACT word */

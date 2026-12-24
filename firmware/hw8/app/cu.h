@@ -101,7 +101,7 @@ typedef struct {
     uint8_t prog_rep[32];
     uint8_t prog_head, prog_tail, idle_addr;
     uint8_t ctl[7], ctl_words;       /* `C` table (7th entry: car 7, address 6) and its countdown */
-    uint8_t car7;                    /* CAR7_STOP countdown (words.c) */
+    uint8_t car7;                    /* cycles car 7 still has a word for (words.c) */
     uint8_t ack;                     /* reply acknowledge mask, word 9 */
     uint8_t loaded;                  /* id of the word given to the driver */
     uint32_t word_end[10];           /* clock at the end of each word, for reply times */
