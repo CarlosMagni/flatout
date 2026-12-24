@@ -93,6 +93,8 @@ class ControlUnit:
 
     """
 
+    _version = None  # the CU's last answer to `0`
+
     def __init__(self, device, **kwargs):
         if isinstance(device, connection.Connection):
             self.__connection = device
@@ -179,11 +181,12 @@ class ControlUnit:
 
     @staticmethod
     def ctl_frame(throttles, lanes=()):
-        """Build a `C` frame: controller values for addresses 0..5, all at once.
+        """Build a `C` frame: controller values for addresses 0..5, all at once
+        (and 6, car 7, as a 7th value: only for a CU that `ctl_slots` gives 7).
 
         Stock CU firmware V339 reads this table *instead of* each physical
         controller, so everything downstream (fuel, start-light hold, false
-        start detection) treats the values like a human's. `throttles` has 6
+        start detection) treats the values like a human's. `throttles` has 6 or 7
         items: ``None`` leaves the address on its physical controller, 0..15
         drives it from the host (0 holds the car stopped). `lanes` lists the
         addresses whose lane-change button is pressed.
@@ -193,8 +196,8 @@ class ControlUnit:
         host-held throttle of 0 is sent as ``P`` (0x20 after the ``0``
         offset: a bit the firmware ignores, keeping the value non-zero).
         """
-        if len(throttles) != 6:
-            raise ValueError("C needs 6 values (addresses 0..5)")
+        if len(throttles) not in (6, 7):
+            raise ValueError("C needs 6 values (addresses 0..5), or 7")
         data = bytearray()
         for address, value in enumerate(throttles):
             if value is None:
@@ -214,7 +217,18 @@ class ControlUnit:
         addresses back to their controllers): resend at least every 500 ms
         while the host drives a car.
         """
+        self._checkctl(throttles)
         return self.request(self.ctl_frame(throttles, lanes))
+
+    @staticmethod
+    def ctl_slots(version):
+        """How many addresses the `C` table of a CU answering `version` drives:
+        7 from 8401 on (this project's hardware 8 firmware), else 6."""
+        return 7 if version and version.isdigit() and int(version) >= 8401 else 6
+
+    def _checkctl(self, throttles):
+        if len(throttles) > 6 and self.ctl_slots(self._version or self.version()) < 7:
+            raise ValueError("C with 7 values: this CU does not answer 8401 or more")
 
     def setbot(self, address, value):
         """Set the throttle of software driver `address` (0..15).
@@ -283,7 +297,8 @@ class ControlUnit:
         """Retrieve the CU version as a string."""
         res = self.request(b"0")
         if res:
-            return protocol.unpack("x4sC", res)[0].decode()
+            self._version = protocol.unpack("x4sC", res)[0].decode()
+            return self._version
         else:
             return None  # TODO: raise here?
 
