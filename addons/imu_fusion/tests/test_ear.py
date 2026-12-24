@@ -161,6 +161,7 @@ def test_the_weights_are_for_one_track_and_its_cars(tmp_path, world, caplog):
 def test_what_the_ear_says_is_published_where_the_car_is_now(tmp_path, world):
     weights(tmp_path / "home.npz", world.meta, place=20, lane=1, speed=1.5)
     hub = Hub(hub_for(world).p, weights=tmp_path)
+    hub.p.ear = 1
     hub.set_map(world.meta)
     hub.use_sheets({"Audi": SHEET})
     hub.physics.use_drivers([{"slot": 0, "car": "Audi"}])
@@ -219,6 +220,11 @@ def test_with_the_setting_at_2_both_are_published_in_one(world):
     assert 0.05 < away(says(0.4)) < 0.4 and says(0.4)["conf"] > 0.7
     assert says(L / 2)["conf"] == PUT_BACK_CONF  # each sure of its own place: neither is believed
     assert says(0.4, now=12.0)["s"] == says(0.4, now=12.0)["s"]  # asked twice, it says the same
+    hub.p.ear = 3
+    assert away(says(0.4)) > 0.05  # the same ...
+    car.loc.motor = {}
+    assert says(0.4) == {**grid, "lane": 1} and says(0.4, lane=0)["lane"] == 0  # ... but where the grid hears the motor, its place stays
+    car.loc.motor = None
     hub.p.ear = 1
     assert away(says(0.4)) == pytest.approx(0.4, abs=0.01)  # the ear alone, at once
     hub.p.ear, car.shake = 2, 0.05
@@ -231,6 +237,7 @@ def test_with_the_setting_at_2_both_are_published_in_one(world):
 
 def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had_it(world):
     hub = hub_for(world)
+    hub.p.ear = 1
     run(hub, world, T=12.0)
     car, L = hub.cars[0], hub.tm.L
     grid = car.position(12.0)
@@ -253,6 +260,7 @@ def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had
 def test_a_car_that_stands_is_where_the_surer_of_the_two_has_it(world):
     """Nothing to hear for long, the ear forgets where it is; it once wandered by 7.6 m in 78 s at the side of the track."""
     hub = hub_for(world)
+    hub.p.ear = 1
     run(hub, world, T=12.0)
     car, L = hub.cars[0], hub.tm.L
 
@@ -281,6 +289,7 @@ def test_a_car_that_stands_is_where_the_surer_of_the_two_has_it(world):
 def test_a_fast_car_heard_as_a_slow_one_is_left_to_the_locator(world):
     """Its motor, on the orders it was sent, says 4 m/s: the ear is wrong. A power cut the motor knows nothing of is not that."""
     hub = hub_for(world)
+    hub.p.ear = 1
     run(hub, world, T=12.0)
     car, L = hub.cars[0], hub.tm.L
     car.motor_sheet = {"k": 0.3, "c": 0.4, "tau_acc": 0.3, "tau_coast": 0.3, "b0": 2.5, "b1": 2.0, "drag": 0.0, "min_move": 3, "latency_s": 0.05}
