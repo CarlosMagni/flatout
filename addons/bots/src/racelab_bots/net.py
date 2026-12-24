@@ -32,7 +32,7 @@ KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag")
 MID = np.array([0.25, 0.7, 0.35, 0.7, 3.0, 2.0, 0.35])
 FREE_GRIP, V_TOP = 11.0, 6.0  # m/s² where no corner is, m/s
 PRICE_S = (14.0, 2.0)  # s: what an off costs to a careful driver (risk 0), to a bold one (risk 1)
-HAND_M = 0.4  # m kept over what it needs to slow down, for the MPC pilot to take over (FreeRoad._clear)
+HAND_M = 1.5  # m kept over what it needs to slow down, for the MPC pilot to take over (FreeRoad._clear): the place told of a car off is that much too far one time in eight
 
 
 def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:

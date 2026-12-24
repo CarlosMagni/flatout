@@ -427,7 +427,7 @@ class BrainProfile:
         if self._asked is not None and view is not None:
             i, d0 = self._asked
             here = -1.0 if i >= len(points) else (view["s"] - points[i][0]) % 1.0 * view["length"]  # m since its switch point (nearly a lap: before it)
-            after = min(((p - points[i][0]) % 1.0 * view["length"] for j, (p, _) in enumerate(points) if j != i), default=99.0) if here >= 0 else 0.0
+            after = min(((p - points[i][0]) % 1.0 * view["length"] for j, (p, _) in enumerate(self._points(view, True)) if j != i), default=99.0) if here >= 0 else 0.0  # (its pit entry is there whatever the CU says)
             past = 0.0 if pit_want else max(0.0, min(self.lane["past_m"], after - NEXT_M - LET_GO_S * view["v"]))  # (a pit entry has to be asked for in time)
             if here < 0 or past < here < view["length"] - d0 - REARM_M:
                 self._asked = None  # passed: its next pass may be asked

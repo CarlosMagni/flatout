@@ -99,7 +99,7 @@ def test_a_car_off_on_the_other_side_of_the_track_leaves_it_the_throttle(monkeyp
     off = lambda gap: [{"slot": 1, "s": (0.3 + gap / length) % 1.0, "lane": 1, "v": 0.0, "off": True, "conf": 0.9}]  # noqa: E731
     p, old, bare = pilot(), pilot(far_off=0), TableProfile(a_lat=10, ramp_s=0)
     bare.real_car(True)  # (no sheet: no table, and nothing to work out a braking distance from)
-    for k, (v, gap, table_drives) in enumerate(((3.0, length / 2, True), (3.0, 4.0, True), (3.0, 2.0, False), (1.0, 2.0, True), (3.0, -0.5, False), (3.0, -1.5, True))):
+    for k, (v, gap, table_drives) in enumerate(((3.0, length / 2, True), (3.0, 5.5, True), (3.0, 3.0, False), (1.0, 3.5, True), (3.0, -0.5, False), (3.0, -1.5, True))):
         for q, mine in ((p, table_drives), (old, False), (bare, False)):
             asked.clear()
             drive(q, 1.0 + k, 0.3, v=v, others=off(gap))
