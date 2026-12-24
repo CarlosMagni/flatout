@@ -41,6 +41,16 @@ def test_bad_settings_a_sensor_on_two_cars_and_a_broken_image_are_said(tmp_path)
     assert not ok and "settings.json" in text
 
 
+def test_a_network_of_another_track_is_said(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"drivers": [{"slot": 0, "name": "J", "car": "A"}]}))
+    cfg = ready.check_settings(tmp_path)[2]
+    assert ready.check_network(tmp_path, cfg)[0]  # none: the grid alone, nothing to say no to
+    (tmp_path / "addons" / "imu_fusion").mkdir(parents=True)
+    (tmp_path / "addons" / "imu_fusion" / "w.npz").write_bytes(b"x")
+    ok, text = ready.check_network(tmp_path, cfg)
+    assert not ok and "w.npz" in text
+
+
 @pytest.mark.skipif(shutil.which("lsof") is None, reason="no lsof")
 def test_a_held_port_names_its_process():
     with socket.socket() as s:

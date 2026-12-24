@@ -2,7 +2,7 @@
 """Ready to drive? One line per point, exit code 0 or 1, in under 90 s. Changes nothing of yours.
 
 The checkout (clean, equal to origin/main as last fetched), the ports of a forgotten RaceLab, the settings, the
-garage and its sensors, the newest car node image; then a simulated RaceLab on a copy of the data folder, on other
+garage and its sensors, the network of the places, the newest car node image; then a simulated RaceLab on a copy of the data folder, on other
 ports, with its add-ons and the bots, until every bot has done one whole lap. No serial port is opened, nothing is killed
 that this program did not start.
 
@@ -174,6 +174,28 @@ def check_garage(data: Path, cfg) -> tuple[bool, str]:
             bad.append(f"extension IMU : capteur {node} ({car}) donné à la place {imu + 1}, pas {d['slot'] + 1}")
         said.append(f"{node}={car}")
     return not bad, " ; ".join(bad) or f"{len(names)} voitures, capteurs {', '.join(said)}"
+
+
+def check_network(data: Path, cfg) -> tuple[bool, str]:
+    """The IMU add-on's network of the places (ear.py), if there is one, was taught on the track in use and on every car.
+    The simulated run cannot tell: its map is its own, where no network ever speaks."""
+    from imu_fusion import ear
+    from imu_fusion.trackmap import TrackMap
+    from racelab.app import RaceLabApp
+    from racelab.assembler import LayoutStore
+
+    folder = data / "addons" / "imu_fusion"
+    files = sorted(p.name for p in folder.glob("*.npz"))
+    if not files:
+        return True, "aucun réseau appris : la grille dit la place à elle seule"
+    app = SimpleNamespace(layouts=LayoutStore(data / "layouts"), cfg=cfg, _log=lambda *a, **k: None)
+    geo = RaceLabApp._assembled_geometry(app)[1]
+    model = ear.find(folder, TrackMap(geo)) if geo else None
+    if model is None:
+        return False, f"réseau d'un autre circuit que « {cfg.layout} » ou illisible, la grille serait seule : {', '.join(files)}"
+    unknown = [car for car in cars_of(cfg).values() if car.casefold() not in model.cars]
+    text = f"{model.path.name}, appris sur ce circuit" + (f", mais pas avec : {', '.join(unknown)}" if unknown else "")
+    return True, text + (f" ({len(files)} fichiers, celui-ci sert)" if len(files) > 1 else "")
 
 
 def check_images(data: Path, root: Path = ROOT) -> tuple[bool, str]:
@@ -353,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     say("réglages", ok, text)
     if cfg is not None:
         say("garage", *check_garage(data, cfg))
+        say("réseau", *check_network(data, cfg))
     say("image", *check_images(data))
     if cfg is not None and cars_of(cfg):
         say("essai", *check_sim(data, cfg, DEADLINE_S - CLOSE_S - (time.monotonic() - t0)))
