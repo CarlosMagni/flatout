@@ -110,6 +110,7 @@ class Ear:
         self._last = self._crossed = self._next = None
         self._turn, self._late = -math.inf, False  # the last turn of the loop, and whether it came late
         self.t: float | None = None  # the time of its last answer ...
+        self.p: np.ndarray | None = None  # ... the chance of every [lane, place] (its bins, from the finish line on) ...
         self.s = self.v = self.near = 0.0  # ... the place (m), the speed, the chance that it is within 0.3 m of there
         self.lane1 = 0.5  # ... and the chance that it is on lane 1
 
@@ -137,6 +138,7 @@ class Ear:
             self._next, self.h = now, self.model.start
         while not wait and self._next <= now - LATE_S:
             self.h, p, self.v = self.model.step(self.heard(self._next), self.h)
+            self.p = p
             self.t, self._next = self._next, self._next + STEP_S
             self.lane1, q = float(p[1].sum()), p.sum(0)
             i = int(q.argmax())

@@ -11,12 +11,14 @@ import pytest
 from imu_fusion.ear import (AGE, ASKED, BEHIND_S, BOOT, CAP, CAR, CROSSED, GAP, HEARD, HUMAN, LATE_S, MOTOR, ORDERS, SINCE, STEP_S,
                             Ear, Model, find, track_print)
 from imu_fusion.ekf import APART_S, LEAVE_S, PUT_BACK_CONF
+from imu_fusion.grid import GridLocator
 from imu_fusion.hub import Hub
 from imu_fusion.sources import RaceLabSource
 from imu_fusion.trackmap import TrackMap
 
 from .synth import World, run
 from .test_estimator import hub_for
+from .test_locator import Map, params
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 HIDDEN, BINS = 4, 32
@@ -170,6 +172,61 @@ def test_what_the_ear_says_is_published_where_the_car_is_now(tmp_path, world):
     hub.p.ear = 0
     q = next(q for q in hub.tick(now) if q["slot"] == 0)
     assert abs(hub.tm.wrap(q["s"] * L - float(car.x[0]))) < 0.2 and q["conf"] > 0.6  # the locator's again
+
+
+def lump(bins, L, s, lane, wide=0.1):
+    """The chances of an ear sure of one place: [slot, bin]"""
+    d = ((np.arange(bins) + 0.5) / bins * L - s + L / 2) % L - L / 2
+    p = np.zeros((2, bins))
+    p[lane] = np.exp(-0.5 * (d / wide) ** 2)
+    return p / p.sum()
+
+
+def test_the_grid_and_the_ear_in_one():
+    grid = GridLocator(Map(), params(), s=6.0, sigma=0.1, v=2.0)  # it knows the place, not the slot
+    n, L, before = grid.road.bins, grid.L, grid.P.copy()
+    s, sigma, lane1, v = grid.with_ear(lump(n, L, 6.0, 1), 0.0)
+    assert abs(s - 6.0) < 0.05 and sigma < 0.3 and lane1 > 0.95 and v == pytest.approx(grid.mean_v, abs=0.05)
+    assert 6.05 < grid.with_ear(lump(n, L, 6.3, 0), 0.0)[0] < 6.3 and grid.with_ear(lump(n, L, 6.3, 0), 0.0)[2] < 0.05
+    alone = grid.with_ear(np.full((2, n), 0.5 / n), 0.0)  # an ear that knows nothing takes nothing away (a car that stood long, a start)
+    assert abs(alone[0] - 6.0) < 0.05 and alone[1] < 0.3 and 0.3 < alone[2] < 0.7
+    lost = GridLocator(Map(), params())
+    s, sigma, lane1, _ = lost.with_ear(lump(n, L, 9.0, 0), 0.0)  # ... nor does a grid that knows nothing
+    assert lost.sigma_s > 1.0 and abs(s - 9.0) < 0.05 and sigma < 0.3 and lane1 < 0.05
+    s, sigma, _, _ = grid.with_ear(lump(n, L, 7.0, 1), 1.0)  # in a hole the grid has drifted by a metre or so: the ear's word counts more
+    assert abs(s - 7.0) < 0.2 and sigma < 0.6
+    assert np.array_equal(grid.P, before)
+
+
+def test_with_the_setting_at_2_both_are_published_in_one(world):
+    hub = hub_for(world)
+    run(hub, world, T=12.0)
+    car, L, hub.p.ear = hub.cars[0], hub.tm.L, 2
+    car.level_known = True  # (its chip is level, though no sheet says so)
+    grid = car.position(12.0)
+
+    def says(metres, now=12.0, v=1.0, lane=1):
+        s = (grid["s"] * L + metres) % L
+        car.ear = SimpleNamespace(t=now, s=s, v=v, p=lump(BINS, L, s, lane), lane=lane, conf=0.9, model=SimpleNamespace(lane_from=0.8),
+                                  order=lambda *_: None)
+        return car.position(now)
+    away = lambda p: hub.tm.wrap((p["s"] - grid["s"]) * L)  # noqa: E731
+    p = says(0.0)
+    assert abs(away(p)) < 0.1 and p["conf"] > 0.7 and p["lane"] == 1
+    assert p["v"] == 1.0  # a human's car: the ear's speed ...
+    car.set_throttle(6, 0.0)
+    assert says(0.0)["v"] == pytest.approx(grid["v"], abs=0.1)  # ... a bot's: the locator's
+    assert 0.05 < away(says(0.4)) < 0.4 and says(0.4)["conf"] > 0.7
+    assert says(L / 2)["conf"] == PUT_BACK_CONF  # each sure of its own place: neither is believed
+    assert says(0.4, now=12.0)["s"] == says(0.4, now=12.0)["s"]  # asked twice, it says the same
+    hub.p.ear = 1
+    assert away(says(0.4)) == pytest.approx(0.4, abs=0.01)  # the ear alone, at once
+    hub.p.ear, car.shake = 2, 0.05
+    assert says(0.4) == grid  # it stands: the locator's
+    car.shake = 1.0
+    d, off = away(says(0.4)), says(L / 2, now=14.0)
+    car.ear = None
+    assert off["off"] and hub.tm.wrap((off["s"] - car.position(14.0)["s"]) * L) == pytest.approx(d, abs=0.01)  # it stays where it was told
 
 
 def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had_it(world):

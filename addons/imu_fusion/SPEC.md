@@ -166,7 +166,7 @@ falls as that gets wrong: 0.9 t^1.5 m after t seconds.
 How well: the table in README.md. The rebuilt trajectories it is judged on are the same model run forwards and backwards in
 time over the whole recording; they find 98.6 % of the line crossings hidden from them to better than 0.5 m.
 
-### The ear (ear.py): a network taught on this track, when there is one; `ear` = 0 for the locator alone
+### The ear (ear.py): a network taught on this track, when there is one; `ear` = 0 for the locator alone, 2 for the two in one
 
 The locator is only as good as its model of the car and of its sensor: in the longest straight of the home track it told the cars
 0.1 to 0.3 m too far on and 0.2 to 0.4 m/s too fast. A recurrent network (53 numbers heard each 50 ms, 192 of memory) was taught on
@@ -196,6 +196,18 @@ motor of the car; no place, no speed, no lane, no map.
   each time, and for good after five times in a minute: then this network does not suit this car. Not in a silence of the sensor: the
   locator then only repeats the motor, and full throttle is where the chips fall silent (2026-12-23: 18 of 31 times, one Audi left to
   the locator for good). Of the times that remain, the ear was the nearer to the truth in all 9 that could be judged that day.
+
+With `ear` = 2 the two are published in one (`GridLocator.with_ear`), at each publication:
+
+- the grid's chance of every slot and 5 cm of the centre line (in a hole of the samples: spread by how unsure the metres driven since are)
+  and the network's, brought to the same instant;
+- their geometric mean. The powers add up to 1: the two heard the same samples, and their errors go together (correlation 0.5), so their
+  product would count the same evidence twice. Each has its power by what it knows, the information of its distribution over "anywhere";
+  at equal knowledge the network has 0.7. One that knows nothing (a car that stood long, a start) thus leaves the other as it is;
+- the place, the lane and the spread are read on it as on the grid. The spread is told 1.25 times wider, for the errors in common. Where
+  both are sure (`conf` over 0.5) of places over 1 m apart, `conf` is 0.25 at most: the place told was wrong 58 % of the time then;
+- the speed is that of the grid's hypotheses at that place; for a human's car, whose motor the grid cannot hear, the network's;
+- nothing goes back into the grid: a network sure and wrong takes no place away from it. Off, standing: the locator alone, as above.
 
 What a network of this kind leans on is not always what one would think. The first one, taught on real sessions alone, knew a car's
 speed by how much its sensor shook (roll and pitch: 0.15 rad/s at a crawl, 0.9 at 4 m/s): right on every real car, and 1.5 m/s
