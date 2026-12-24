@@ -9,7 +9,7 @@ with these rules; they only differ in how a frame reaches the CU or the device:
   they are lifted; an E-STOP also goes out before anything else;
 - a lane press waits for a frame like any change, then the button is held `LANE_PRESS_S` from the
   frame that carries it, longer than one rail cycle (~75 ms);
-- a `C` frame (6 controller values and the lane buttons) goes out at once when it changes, at least
+- a `C` frame (6 controller values, 7 on a CU that drives car 7, and the lane buttons) goes out at once when it changes, at least
   `min_gap_s` after the last one, else every `heartbeat_s` while a bot is driven: the CU, and the
   devices that follow its protocol, hand every slot back ~750 ms after the last frame;
 - the first frame after a (re)connection, whatever was asked before, has the app's bots at 0.
@@ -34,7 +34,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from ..config import SafetyConfig
-from ..events import BOT_SLOTS
+from ..events import C_SLOTS
 
 LANE_PRESS_S = 0.12  # a lane press held at least one rail cycle (~75 ms), counted from its frame
 FEED_MAX_S = 1.0  # the app sets the targets every tick (20 Hz): silent this long (stalled loop) -> throttle 0
@@ -42,7 +42,7 @@ HB_PAUSE_MAX_S = 3.0  # hard ceiling of the hand-back test's heartbeat pause (it
 
 
 class Frame(NamedTuple):
-    """What to put on the wire: the 6 controller values and the lane buttons held."""
+    """What to put on the wire: the controller values and the lane buttons held."""
 
     values: tuple[int | None, ...]  # per slot: None = its controller drives, else a throttle 0..15
     lanes: frozenset[int]
@@ -52,11 +52,11 @@ class Frame(NamedTuple):
         """(slot, value, lane held) of what this frame changes, for the session recording. A slot
         that stays on its controller is left out."""
         prev, out = self.prev, []
-        for slot in BOT_SLOTS:
+        for slot, value in enumerate(self.values):
             lane = slot in self.lanes
-            if prev is None or prev[0][slot] != self.values[slot] or (slot in prev[1]) != lane:
-                if self.values[slot] is not None or (prev is not None and prev[0][slot] is not None):
-                    out.append((slot, self.values[slot], lane))
+            if prev is None or prev[0][slot] != value or (slot in prev[1]) != lane:
+                if value is not None or (prev is not None and prev[0][slot] is not None):
+                    out.append((slot, value, lane))
         return out
 
 
@@ -68,11 +68,12 @@ class BotModel:
         self.min_gap_s = min_gap_s
         self._wake = wake or (lambda: None)
         self._lock = threading.Lock()
-        self._target: list[int | None] = [None] * 6  # None = handed back to the controller
+        self.slots = 6  # values in a frame (set_slots)
+        self._target: list[int | None] = [None] * len(C_SLOTS)  # None = handed back to the controller
         self._holds: set[str] = set()  # "estop", "reconnect": throttle forced to 0
         self._urgent = False  # an E-STOP is waiting to go out
         self._presses: set[int] = set()  # lane presses waiting for a frame to carry them
-        self._lane_until = [0.0] * 6  # lane button held until (monotonic), from the frame that carried it
+        self._lane_until = [0.0] * len(C_SLOTS)  # lane button held until (monotonic), from the frame that carried it
         self._held: set[int] = set()  # slots whose lane button is kept down (hold_lane)
         self._hb_pause_until = 0.0  # hand-back test: no idle heartbeat until then, 0 = off
         self._last: tuple | None = None  # (values, lanes) of the last frame sent; None = device state unknown
@@ -84,7 +85,7 @@ class BotModel:
 
     def set_bot(self, slot: int, value: int | None) -> None:
         """Desired throttle of the slot (0..15), or None to hand control back to the controller."""
-        if slot not in BOT_SLOTS:
+        if slot not in range(self.slots):
             raise ValueError("invalid bot slot")
         if value is not None:
             value = max(0, min(int(value), self._safety.max_throttle))
@@ -96,7 +97,7 @@ class BotModel:
         self._wake()
 
     def lane(self, slot: int) -> None:
-        if slot not in BOT_SLOTS:
+        if slot not in range(self.slots):
             raise ValueError("invalid bot slot")
         with self._lock:
             if self._target[slot] is not None:
@@ -106,7 +107,7 @@ class BotModel:
     def hold_lane(self, slot: int, on: bool) -> None:
         """Keep the slot's lane button down (`on`) after a press, until told otherwise: a changer only acts while
         the car is over its sensor, which may be seconds after the press. Released with the slot's throttle."""
-        if slot not in BOT_SLOTS:
+        if slot not in range(self.slots):
             raise ValueError("invalid bot slot")
         with self._lock:
             changed = (slot in self._held) != bool(on)
@@ -138,7 +139,7 @@ class BotModel:
 
     def targets(self) -> list[int | None]:
         with self._lock:
-            return list(self._target)
+            return self._target[:self.slots]
 
     def hold_at_zero(self) -> None:
         """The cars can no longer be watched (CU link or device lost): throttle 0, and a "reconnect"
@@ -153,7 +154,7 @@ class BotModel:
         bot is left to hold."""
         with self._lock:
             self._presses.clear()
-            self._target = [None] * 6
+            self._target = [None] * len(C_SLOTS)
             self._holds.discard("reconnect")
 
     def pause_heartbeat(self, seconds: float) -> None:
@@ -176,18 +177,24 @@ class BotModel:
 
     # ------------------------------------------------------------ the transport's side
 
+    def set_slots(self, n: int) -> None:
+        """How many slots the device drives: 6, or 7 on a CU that drives car 7. Nobody drives the others."""
+        with self._lock:
+            self.slots = n
+            self._target[n:] = [None] * (len(C_SLOTS) - n)
+
     def take(self) -> tuple[bool, set[int], list[int | None]]:
         """For a transport that sends one command per slot: (E-STOP waiting, lane presses, targets),
         the first two cleared, all three as of the same instant."""
         with self._lock:
             urgent, self._urgent = self._urgent, False
             presses, self._presses = self._presses, set()
-            return urgent, presses, list(self._target)
+            return urgent, presses, self._target[:self.slots]
 
     def forget(self) -> None:
         """The device was (re)opened: its state is unknown, the next frame has the bots at 0."""
         with self._lock:
-            self._last, self._lane_until, self._hb_pause_until = None, [0.0] * 6, 0.0
+            self._last, self._lane_until, self._hb_pause_until = None, [0.0] * len(C_SLOTS), 0.0
             self._presses.clear()  # a press from before the outage must not fire after it
 
     def frame(self, now: float, *, probe: bool = False, force: bool = False) -> Frame | None:
@@ -205,9 +212,9 @@ class BotModel:
                 self._fed, self._fed_seen = False, now
             elif now - self._fed_seen > FEED_MAX_S and any(self._target):
                 self._zero_targets()  # the app stopped driving (loop stalled, crashed): stop, never coast
-            values = tuple(self._target)
-            self._presses = {s for s in self._presses if values[s] is not None}  # handed back meanwhile: gone
-            lanes = frozenset(s for s in BOT_SLOTS
+            values = tuple(self._target[:self.slots])
+            self._presses = {s for s in self._presses if self._target[s] is not None}  # handed back meanwhile: gone
+            lanes = frozenset(s for s in range(self.slots)
                               if values[s] is not None and (s in self._presses or self._lane_until[s] > now
                                                             or s in self._held))
             last, gap = self._last, now - self._sent_at
@@ -233,14 +240,14 @@ class BotModel:
         """On exit: every slot handed back, or the bots held at 0 (`[safety] release_on_exit`)."""
         with self._lock:
             if self._safety.release_on_exit:
-                values = (None,) * 6
+                values = (None,) * self.slots
             else:
-                values = tuple(None if v is None else 0 for v in self._target)
+                values = tuple(None if v is None else 0 for v in self._target[:self.slots])
             return Frame(values, frozenset(), self._last)
 
     def _zero_targets(self) -> None:
         """Lock held by the caller."""
         self._hb_pause_until = 0.0  # E-STOP, link loss, pause expiry: the heartbeat is back
-        for slot in BOT_SLOTS:
+        for slot in C_SLOTS:
             if self._target[slot] is not None:
                 self._target[slot] = 0

@@ -32,6 +32,7 @@ from ..config import ConnectionConfig, SafetyConfig
 from ..drive.model import BotModel
 from ..events import (
     BOT_SLOTS,
+    C_SLOTS,
     BotSent,
     FirmwareProgress,
     LinkState,
@@ -147,9 +148,9 @@ class CULink:
         self._bots = BotModel(safety, heartbeat_s=min(safety.heartbeat_ms / 1000,
                                                       RADIO_CTL_HEARTBEAT_S if transport == "radio" else CTL_HEARTBEAT_S),
                               min_gap_s=safety.min_bot_interval_ms / 1000, wake=self._wake.set)
-        self._sent: list[object] = [_UNKNOWN] * 6  # int | None | _UNKNOWN
-        self._sent_at = [0.0] * 6
-        self._last_known: list[int | None] = [None] * 6  # last throttle actually acknowledged
+        self._sent: list[object] = [_UNKNOWN] * len(C_SLOTS)  # int | None | _UNKNOWN
+        self._sent_at = [0.0] * len(C_SLOTS)
+        self._last_known: list[int | None] = [None] * len(C_SLOTS)  # last throttle actually acknowledged
         self._bench: Bench | None = None
 
         self._high: deque[_Command] = deque()
@@ -267,6 +268,11 @@ class CULink:
     def holds(self) -> frozenset[str]:
         return self._bots.holds
 
+    @property
+    def bot_slots(self) -> int:
+        """How many slots the bots can take: 7, car 7 too, where the CU's C table drives it."""
+        return ControlUnit.ctl_slots(self.version) if self.bot_transport in ("C", "E") else len(BOT_SLOTS)
+
     def bot_targets(self) -> list[int | None]:
         return self._bots.targets()
 
@@ -351,7 +357,8 @@ class CULink:
     def _set_state(self, state: str, error: str | None = None, error_code: str | None = None) -> None:
         self.state = state
         self._emit(LinkState(state, self._transport, self._device, self.version,
-                             self.bots_supported, error, self.bot_transport, self.bot_module, error_code))
+                             self.bots_supported, error, self.bot_transport, self.bot_module, error_code,
+                             self.bot_slots))
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -391,7 +398,7 @@ class CULink:
                     pause = min(pause, RADIO_RECONNECT_S)
                 self._bots.hold_at_zero()  # throttle 0 and hold until the app takes control again
                 with self._lock:
-                    self._sent = [_UNKNOWN] * 6
+                    self._sent = [_UNKNOWN] * len(C_SLOTS)
                 self._set_state("lost", str(e), getattr(e, "code", None))
             except Exception:
                 logger.exception("unexpected error in the CU link")
@@ -483,6 +490,7 @@ class CULink:
             self.bot_module = module
             self.bot_transport = transport
             self.bots_supported = transport is not None
+        self._bots.set_slots(self.bot_slots)
         self._bots.forget()
         target = self._bots.targets()
         if transport in ("C", "E"):
@@ -506,10 +514,11 @@ class CULink:
                 with self._lock:
                     self.bot_transport = transport
                     self.bots_supported = transport is not None
+                self._bots.set_slots(self.bot_slots)
             else:
                 self._bots.sent(frame, time.monotonic())
-                for slot in BOT_SLOTS:
-                    self._mark_sent(slot, frame.values[slot])
+                for slot, value in enumerate(frame.values):
+                    self._mark_sent(slot, value)
                 if module and not self._ever_connected and self._safety.release_all_on_connect:
                     for slot in BOT_SLOTS:  # a previous B session may have left the module active
                         cu.botrelease(slot)
@@ -624,7 +633,7 @@ class CULink:
         return table if ctl else ("B" if module else None)
 
     def _service_ctl(self, cu: RaceControlUnit, force: bool = False, same_as: tuple | None = None) -> bool:
-        """Software drivers through the stock C table: one frame for the 6 controllers. True if one went out.
+        """Software drivers through the C table: one frame for every slot. True if one went out.
         `force`: now, changed or not. `same_as`: only if it is still that (values, lanes), sent again."""
         now = time.monotonic()
         bench = self._bench
@@ -645,7 +654,8 @@ class CULink:
             with self._lock:
                 self.bot_transport = "B" if self.bot_module else None
                 self.bots_supported = self.bot_transport is not None
-                self._sent = [_UNKNOWN] * 6
+                self._sent = [_UNKNOWN] * len(C_SLOTS)
+            self._bots.set_slots(self.bot_slots)
             self._set_state("connected", "C command rejected by the CU")
             return False
         self._ctl_refusals = 0
@@ -655,9 +665,9 @@ class CULink:
         if bench is not None and cu.last_rtt is not None:
             bench.c.append(cu.last_rtt)
         self._stats["bot"] += 1
-        for slot in BOT_SLOTS:
-            if frame.values[slot] is not None or frame.prev is None or frame.prev[0][slot] is not None:
-                self._mark_sent(slot, frame.values[slot])
+        for slot, value in enumerate(frame.values):
+            if value is not None or frame.prev is None or frame.prev[0][slot] is not None:
+                self._mark_sent(slot, value)
         for slot, value, lane in frame.changes():
             self._emit(BotSent(slot, value, lane=lane, host_t=time.monotonic()))
         return True
@@ -787,8 +797,8 @@ class CULink:
             cu.firmware_mode = False
             with self._lock:
                 self._job = None
-                self._sent = [None] * 6  # the CU restarts without bots (or stays in bootloader)
-                self._last_known = [None] * 6
+                self._sent = [None] * len(C_SLOTS)  # the CU restarts without bots (or stays in bootloader)
+                self._last_known = [None] * len(C_SLOTS)
         self.version, self.bots_supported = None, None
         self.bot_transport, self.bot_module = None, None
         raise FirmwareFlashed()

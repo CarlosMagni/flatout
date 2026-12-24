@@ -1,4 +1,4 @@
-"""Software driver manager: 6 slots, each human or bot.
+"""Software driver manager: 6 slots, each human or bot, and car 7 on a CU that drives it (LinkState.bot_slots).
 
 A bot slot has a driver:
 - `manual`  : the UI slider (like a controller);
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..config import SafetyConfig
-from ..events import BOT_SLOTS, LinkState
+from ..events import BOT_SLOTS, C_SLOTS, LinkState
 from .cardata import CarWatch, merge_held
 from .learned import LearnedStore
 from .profiles import POS_MAX_AGE_MS, Context, Profile, _conf, _in_zones, _unit_length, default_profile, profile_from_dict
@@ -68,7 +68,8 @@ class BotManager:
         self._safety = safety
         self._on_event = on_event
         self._clock = clock
-        self.slots = [BotSlot(i) for i in BOT_SLOTS]
+        self.slots = [BotSlot(i) for i in C_SLOTS]
+        self.bot_slots = len(BOT_SLOTS)  # how many of them the CU in use drives
         self._kept: dict[str, Any] = {}  # saved profiles no installed kind reads (an extension missing): kept as is
         self.enabled = True  # False in classic mode: no B is emitted
         self.estopped = False
@@ -234,6 +235,9 @@ class BotManager:
             self._reconnected = True
         self.link_state = st.state
         self.bots_supported = st.bots_supported
+        self.bot_slots = st.bot_slots
+        for s in self.slots[self.bot_slots:]:  # car 7, on a CU that does not drive it: nothing to hand back
+            s.driver = s.agent = s.output = None
 
     def outage(self) -> None:
         """The way to the cars came back after an outage outside the CU link (a controller interface):
@@ -243,7 +247,7 @@ class BotManager:
     def on_engine_event(self, name: str, data: dict[str, Any]) -> None:
         if name == "lap":
             s = self._slot_or_none(data["slot"])
-            if s is not None and s.driver is None:
+            if s is not None and s.driver is None and s.slot in BOT_SLOTS:  # nobody holds car 7: a ghost's laps
                 self._keep_held(s.slot)  # a human's lap: what it showed of the car is kept for its bots
             if s is not None and s.driver == "profile":
                 # empty tank: the car crawls, this lap teaches the profile nothing
@@ -383,7 +387,7 @@ class BotManager:
                       laps=car.get("laps", 0), rival_lap_ms=rival_ms,
                       pos=next((c for c in fresh if c["slot"] == s.slot), None), geometry=self._geometry,
                       fuel=car.get("fuel"), in_pit=self._in_pit(s.slot),
-                      fuel_mode=self._fuel_mode, pit_lane=bool(self._cu.get("pit_lane")),
+                      fuel_mode=self._has_tank(s.slot), pit_lane=bool(self._cu.get("pit_lane")),
                       slot=s.slot, position=car.get("position"), settings=car.get("settings"),
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
                       # the pit lane is another road: a car refuelling there is nobody's obstacle on the track,
@@ -473,15 +477,19 @@ class BotManager:
             s.output = value
             self._link.set_bot(s.slot, value)
 
+    def _has_tank(self, slot: int) -> bool:
+        """The CU counts fuel for the cars of the 6 controllers: for car 7 it always says 0."""
+        return self._fuel_mode and slot in BOT_SLOTS
+
     def _fuel_empty(self, slot: int) -> bool:
-        return self._fuel_mode and self._cars.get(slot, {}).get("fuel") == 0
+        return self._has_tank(slot) and self._cars.get(slot, {}).get("fuel") == 0
 
     # ------------------------------------------------------------ reading
 
     def snapshot(self, applied: list[int | None] | None = None) -> list[dict[str, Any]]:
         now = self._clock()
         out = []
-        for s in self.slots:
+        for s in self.slots[:self.bot_slots]:
             out.append({
                 "slot": s.slot,
                 "active": s.driver is not None,
@@ -504,7 +512,7 @@ class BotManager:
     def load_profiles(self, data: dict[str, Any]) -> None:
         for key, value in data.items():
             try:
-                self._slot(int(key)).profile = profile_from_dict(value)
+                self.slots[C_SLOTS.index(int(key))].profile = profile_from_dict(value)  # car 7's too: no CU known yet
             except (ValueError, TypeError) as e:
                 logger.warning("profile of slot %s ignored: %s", key, e)
                 self._kept[str(key)] = value  # saved back untouched: it works again once the extension is back
@@ -528,12 +536,12 @@ class BotManager:
             raise ValueError("the CU firmware does not support the B command")
 
     def _slot(self, slot: int) -> BotSlot:
-        if not isinstance(slot, int) or slot not in BOT_SLOTS:
-            raise ValueError("invalid bot slot (0..5)")
+        if not isinstance(slot, int) or slot not in range(self.bot_slots):
+            raise ValueError(f"invalid bot slot (0..{self.bot_slots - 1})")
         return self.slots[slot]
 
     def _slot_or_none(self, slot: int) -> BotSlot | None:
-        return self.slots[slot] if slot in BOT_SLOTS else None
+        return self.slots[slot] if slot in range(self.bot_slots) else None
 
 
 def _clamp(value: Any) -> int:

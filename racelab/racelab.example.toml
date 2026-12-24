@@ -61,7 +61,7 @@ state_hz = 10            # default rate of the broadcast state (an agent can ask
 
 [sim]                    # virtual CU (racelab --sim)
 bot_firmware = true      # false = stock firmware: bots through the C command, no B module
-firmware = "339"         # version the virtual CU reports; "337" = an older CU without bots
+firmware = "339"         # version the virtual CU reports; "337" = an older CU without bots, "8401" = our hardware 8 one: 7 cars
 humans = [1, 2]          # slots held by simulated "human" drivers
 latency_ms = 12
 jitter_ms = 6

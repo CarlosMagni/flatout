@@ -50,7 +50,7 @@ is `hello.client`),
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
-| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
+| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6, and 7 on a CU that drives car 7, `state.link.bot_slots`; that one is not kept across restarts): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
 | `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}`. A section an add-on declares (`garage_sections`) and has not written yet is there with `rev: null`, `summary: null` and its add-on's `source` |
 | `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) and its section heads |
@@ -161,6 +161,7 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
   "link": {"state": "connected", "transport": "ble", "version": "5339",
            "bots_supported": true,   // software drivers available on this CU
            "bot_transport": "C",     // "C" (stock CU) | "B" (bot firmware module) | "I" (controller interface) | null
+           "bot_slots": 6,           // how many slots the bots can take, and entries in `bots`: 7 (slot 6 = car 7) on our hardware 8 firmware 8401 and up
            "interface": null,        // controller interface: "connecting" | "connected" | "lost" | null (none, or virtual CU)
            "interface_kind": null, "interface_device": null, "interface_error": null,
            "interface_info": {},     // the device's last report, key=value (docs/controller-interface.md)

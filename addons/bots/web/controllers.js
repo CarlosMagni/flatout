@@ -4,7 +4,7 @@
 // (input.js, app.js).
 import { IDLE_STATES, h, setText } from "/ui/js/dom.js";
 import { t } from "/ui/js/i18n.js";
-import { botsUnavailable } from "/ui/js/store.js";
+import { botSlots, botsUnavailable } from "/ui/js/store.js";
 import { Choice, Segmented, Toggle, toast } from "/ui/js/ui/components.js";
 import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "/ui/js/input.js";
 
@@ -45,9 +45,12 @@ class Controllers {
     const p = this.list[i];
 
     const enable = Toggle(!!p.enabled, (on) => { p.enabled = on; save(); this.refreshPlayer(i); }, t("bots.ctl.player", { n: i + 1 }));
-    const slotSel = Choice(Array.from({ length: 6 }, (_, n) => ({ value: n, label: String(n + 1) })),
-      { label: t("garage.car"), onChange: (x) => { p.slot = Number(x); save(); } });
-    slotSel.value = p.slot;
+    const slotSel = Choice([], { label: t("garage.car"), onChange: (x) => { p.slot = Number(x); save(); } });
+    const paintSlots = () => {
+      slotSel.setOptions(Array.from({ length: botSlots() }, (_, n) => ({ value: n, label: String(n + 1) })));
+      slotSel.value = p.slot;
+    };
+    paintSlots();
     const typeSeg = Segmented([
       { value: "keyboard", label: t("bots.ctl.keyboard") },
       { value: "gamepad", label: t("bots.ctl.gamepad") },
@@ -121,7 +124,7 @@ class Controllers {
     const el = h("section.ctl-player", {},
       h("div.ctl-head", {}, enable.el, h("span.ctl-name", { text: t("bots.ctl.player", { n: i + 1 }) }), h("span.ctl-label", { text: t("garage.car") }), slotSel.el, typeSeg.el),
       body);
-    return { el, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, detectBtn, axisOut, padSel, typeSeg, kmSeg, downRow };
+    return { el, paintSlots, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, detectBtn, axisOut, padSel, typeSeg, kmSeg, downRow };
   }
 
   refreshPlayer(i) {
@@ -207,7 +210,7 @@ class Controllers {
     const advanced = state.mode === "advanced";
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
     const padsSig = padList().map((g) => g.id).join("|");
-    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
+    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}|${botSlots()}`;
     if (sig === this.sig) return;
     this.sig = sig;
 
@@ -218,6 +221,7 @@ class Controllers {
     if (!drivable) setText(this.ctlNote, why ? t("mode.advanced_unavailable", { why }) : t("bots.ctl.offline"));
     this.ctlPlayers.forEach((ui, i) => {
       ui.el.classList.toggle("locked", !drivable);
+      ui.paintSlots();
       if (padsSig !== this._padsSig) this.paintPads(i);
       if (ui.detectBtn) setText(ui.detectBtn, hub.detect?.player === i ? t("bots.ctl.detect_wait") : t("bots.ctl.detect"));
       setText(ui.axisOut, `${t("bots.ctl.axis", { n: this.list[i].axis })}  (${Number(this.list[i].rest).toFixed(2)})`);

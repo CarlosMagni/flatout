@@ -36,6 +36,7 @@ from .events import (
     BUTTON_PACE,
     BUTTON_SPEED,
     BUTTON_START,
+    C_SLOTS,
     BotSent,
     FirmwareProgress,
     LinkState,
@@ -182,8 +183,9 @@ class RaceLabApp:
             # the controller interface (racelab/drive/), when one drives the bots instead of the CU
             "interface": None, "interface_kind": None, "interface_device": None, "interface_error": None,
             "interface_info": {}, "bot_source": cfg.connection.bot_source,
+            "bot_slots": 6,  # slots the bots can take: 7 where the CU's C table drives car 7 too
         }
-        self._cu_bots: tuple[bool | None, str | None] = (None, None)  # what the CU link itself offers
+        self._cu_bots: tuple[bool | None, str | None, int] = (None, None, 6)  # what the CU link itself offers
 
         self._link_gen = 0
         self._iface_gen = 0
@@ -262,7 +264,7 @@ class RaceLabApp:
             state="idle" if opener is None else "connecting", transport=transport, device=device,
             version=None, bots_supported=None, bot_transport=None, bot_module=None, error=None,
             rtt_ms=None)
-        self._cu_bots = (None, None)
+        self._cu_bots = (None, None, 6)
         if opener is None:
             self.link = _IdleLink()
             return
@@ -295,13 +297,13 @@ class RaceLabApp:
     def _sync_bots_info(self) -> None:
         """Bots available, and how: through the controller interface when one is set, else the CU's own."""
         if self.interface is not None:
-            self.link_info.update(bots_supported=True, bot_transport="I")
+            self.link_info.update(bots_supported=True, bot_transport="I", bot_slots=6)
         else:
-            self.link_info.update(bots_supported=self._cu_bots[0], bot_transport=self._cu_bots[1])
+            self.link_info.update(zip(("bots_supported", "bot_transport", "bot_slots"), self._cu_bots))
 
     def _bots_link_changed(self) -> None:
         self.bots.on_link(LinkState(self.link_info["state"], self.link_info["transport"] or "none",
-                                    bots_supported=self.link_info["bots_supported"]))
+                                    bots_supported=self.link_info["bots_supported"], bot_slots=self.link_info["bot_slots"]))
         self._apply_mode()
         self._sync_driven_by()
 
@@ -520,14 +522,14 @@ class RaceLabApp:
             self.fw.on_progress(msg)
         elif isinstance(msg, LinkState):
             prev = self.link_info["state"]
-            self._cu_bots = (msg.bots_supported, msg.bot_transport)
+            self._cu_bots = (msg.bots_supported, msg.bot_transport, msg.bot_slots)
             self.link_info.update(state=msg.state, version=msg.version, error=msg.error, bot_module=msg.bot_module)
             self._sync_bots_info()
             if msg.device:
                 self.link_info["device"] = msg.device
             if self.interface is not None:
                 self.interface.on_cu_link(msg.state)  # the CU lost: the race is blind, throttle 0 and hold
-                msg = dataclasses.replace(msg, bots_supported=True, bot_transport="I")
+                msg = dataclasses.replace(msg, bots_supported=True, bot_transport="I", bot_slots=6)
             self.bots.on_link(msg)
             self._apply_mode()
             self._sync_driven_by()
@@ -999,9 +1001,9 @@ class RaceLabApp:
         by_slot = {d.slot: d for d in self.cfg.drivers}
         for item in args["drivers"]:
             d = by_slot[int(item["slot"])]
-            who = item.get("driven_by", d.driven_by)
-            if who not in DRIVEN_BY or (who == "bot" and d.slot >= 6):
-                raise OpError("driven_by: human, or bot on slots 1..6")
+            who = item.get("driven_by", "human")
+            if who not in DRIVEN_BY or (who == "bot" and d.slot >= self.link_info["bot_slots"]):
+                raise OpError(f"driven_by: human, or bot on slots 1..{self.link_info['bot_slots']}")
             for key in ("name", "color", "enabled", "car", "driven_by"):
                 if key in item:
                     setattr(d, key, item[key])
@@ -1017,9 +1019,11 @@ class RaceLabApp:
         return [dataclasses.asdict(d) for d in self.cfg.drivers]
 
     def driven_by(self, slot: int) -> str:
-        """Who drives the slot, as in effect: the saved choice in advanced mode, always a human in classic."""
+        """Who drives the slot, as in effect: the saved choice in advanced mode, always a human in classic
+        (and on car 7 when the CU does not drive it)."""
         d = next((d for d in self.cfg.drivers if d.slot == slot), None)
-        return "bot" if d and d.driven_by == "bot" and self.mode == "advanced" else "human"
+        return ("bot" if d and d.driven_by == "bot" and self.mode == "advanced" and slot < self.link_info["bot_slots"]
+                else "human")
 
     def _sync_driven_by(self) -> None:
         """The bot manager follows `driven_by` (the one setting): a bot slot is taken with its saved profile,
@@ -1027,7 +1031,7 @@ class RaceLabApp:
         update or a hardware test, which drive the slots themselves."""
         if self.mode != "advanced" or self.link_info["state"] != "connected" or self.fw.busy or self.hwtest.busy:
             return
-        for d in self.cfg.drivers[:6]:
+        for d in self.cfg.drivers[:self.link_info["bot_slots"]]:
             driven = self.bots.slots[d.slot].driver is not None
             want = d.driven_by == "bot" and d.enabled  # a disabled driver is not timed: no bot there
             try:
@@ -1297,7 +1301,7 @@ class RaceLabApp:
 
     def _require_bot(self, slot: int) -> None:
         """A car is the computer's only when its slot is set to "bot" (`drivers.update driven_by`)."""
-        if slot in range(6) and self.driven_by(slot) != "bot":
+        if slot in range(self.link_info["bot_slots"]) and self.driven_by(slot) != "bot":
             raise OpError(f"slot {slot + 1} is driven by a human: set it to bot first "
                           "(drivers.update driven_by, or Session → Drivers)", "slot_human", car=slot + 1)
 
@@ -1330,7 +1334,7 @@ class RaceLabApp:
 
     def _op_episode_reset(self, args, client):
         slot = int(args["slot"])
-        owner = self.bots.slots[slot].agent if slot in range(6) else None
+        owner = self.bots.slots[slot].agent if slot in C_SLOTS else None
         if owner not in (None, client):
             raise OpError(f"slot {slot} driven by agent {owner}")
         return self.engine.reset_episode(slot)

@@ -264,6 +264,15 @@ stops); with the bot module (`v339-bot.5`), about 1 s after the last command the
 bot cars are held at throttle 0. Still: keep a hand near the track's power
 supply during the first tests.
 
+### A 7th car (our hardware 8 firmware, 8401 and up)
+
+With that firmware the bots can also take slot 7, which stays the CU's Ghost on any other CU: switch it on and to
+**Bot** in Session → Drivers, then it has its card on the Race page like the six others (computer, on screen, keyboard
+or gamepad, program), with the lane button and STOP. No controller reaches it, and the CU counts no fuel for it. The
+car must first be coded to it: alone on the track, CODE on the CU, then **Lane** on card 7. Whether a Carrera car
+then follows is not known yet: it may take itself for a ghost and drive on its own, and **STOP does not stop a
+ghost** (cut the track's power).
+
 ## Before the first real test: the bench
 
 Before racing against bots on a real track — and after every firmware flash —

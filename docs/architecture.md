@@ -410,7 +410,8 @@ One JSON file per session in `<data_dir>/sessions/`, written at `end()`
 
 ## 5. Bots (`racelab/bots/`)
 
-`BotManager`: 6 controllers (slots 0..5). A slot is either human (no
+`BotManager`: 6 controllers (slots 0..5), and car 7 (slot 6) on a CU whose `C` table drives it
+(`LinkState.bot_slots`, [bot-protocol.md](bot-protocol.md)). A slot is either human (no
 `B`), or a bot with a driver: `manual` (UI slider; Manual), `profile` (local
 autopilot; Auto), `api` (external agent; AI). Safety:
 

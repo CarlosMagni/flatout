@@ -24,6 +24,7 @@ BUTTON_FUEL = 7
 BUTTON_CODE = 8
 
 BOT_SLOTS = range(6)  # addresses drivable by the B command (firmware v1)
+C_SLOTS = range(7)  # by the C table: the last, car 7, only on a CU that has it (LinkState.bot_slots)
 ALL_SLOTS = range(8)  # 0-5 controllers, 6 ghost (autonomous car), 7 pace car
 
 
@@ -74,6 +75,7 @@ class LinkState:
     bot_transport: str | None = None  # "C" (stock controller table) | "B" (bot module) | None
     bot_module: bool | None = None  # the bot firmware module answers B
     error_code: str | None = None  # "no_version": the CU answers but gives no version (stuck in update mode?)
+    bot_slots: int = 6  # how many slots the bots can take on this CU: 7 (car 7 too) from version 8401 on
 
 
 @dataclass(frozen=True)

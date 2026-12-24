@@ -26,12 +26,10 @@ export function botsPanel() {
     if (!advanced) return;
     off.disabled = !idle;
     off.title = idle ? t("bots.panel.off_title") : t("mode.busy");
-    if (!cards.length) {
-      for (const bot of state.bots) {
-        const card = new BotCard(bot.slot);
-        cards.push(card);
-        grid.append(card.el);
-      }
+    for (const bot of state.bots.slice(cards.length)) {
+      const card = new BotCard(bot.slot);
+      cards.push(card);
+      grid.append(card.el);
     }
     let text = "";
     const usable = link.bots_supported !== false;
@@ -42,6 +40,8 @@ export function botsPanel() {
     setText(note, text);
     for (const card of cards) {
       const bot = state.bots[card.slot];
+      toggle(card.el, "hidden", !bot);  // car 7, once on a CU that does not drive it
+      if (!bot) { card.stopKeepalive(); continue; }
       const car = state.cars.find((c) => c.slot === card.slot) || store.meta?.drivers?.[card.slot];
       card.update(bot, car, state, usable);
     }
@@ -148,7 +148,7 @@ class BotCard {
 
     let note;
     if (!driver && !enabled) note = [h("span.faint", { text: t("bots.disabled") })];
-    else if (!driver) note = [h("span.faint", { text: t("bots.controller_in_charge") })];
+    else if (!driver) note = [h("span.faint", { text: t(this.slot < 6 ? "bots.controller_in_charge" : "bots.car7_undriven") })];
     else if (bot.gate) note = [h("span.chip.caution", { text: GATE_LABEL[bot.gate] || bot.gate })];
     else if (bot.fuel_empty) note = [h("span.chip.stop", { text: t("bots.tank_empty") }), h("div.faint", { text: t("bots.tank_hint"), style: { marginTop: "4px" } })];
     else if (driver === "profile") {
