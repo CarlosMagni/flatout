@@ -72,6 +72,10 @@ CRASH_RISK_CUT, CRASH_RELAX_S = 0.15, 8.0  # auto risk: boldness cut after a cra
 FOLLOW_HELD_M = 2.0  # a leader this close, not slower than us by much: we are held back, not driving freely
 FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, not approached
 CAR_M = 0.2  # a 1:24 car's length: gaps are between centres
+# the rail is cut 0.3 to 0.8 m after a changer. A bot under 1.8 m/s whose last order before it was 0, the brake, stayed there without power
+# 18 times in 201; with some throttle, 6 times in 1319. An order sent 0.5 s sooner or later makes no difference (bots, 2026-12-21 to 23).
+# So a slow car gets the lowest throttle that drives from the changer to the end of the cut, but close behind another one
+CUT_END_M, CUT_V, CUT_GAP_M = 0.8, 1.8, 1.0
 FOLLOW_M, FOLLOW_S = 0.4, 0.15  # safe gap: car length + 0.4 m + 0.15 s of closing speed (the throttle lags)
 TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT (a real car: `follow_trust`)
 ZONE_LOOK_M = 1.5  # a single-file zone this close ahead already counts as "in it"
@@ -151,6 +155,7 @@ class MPCProfile(CornersProfile):
     smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
     follow_trust: float = 0.3  # a real car's TRUST_CUT (0.6 as before): the gap it is told is 0.27 m too long one time in ten (2026-12-22)
     creep_more: int = 0  # notches a lost car with a sheet adds to the lowest throttle while it is slower than all corners hold (0: none; 1: 4 % further, a quarter more offs, simulated)
+    cut_care: float = 1.0  # 1: a slow car with a sheet is never sent a 0 that reaches it on a changer or on the cut of the rail after it (0: as before)
     blind_stop: int = 1  # 1: a car with a sensor and no place starts slowly, to the line at most, and stops when it loses it; 0: at the lap pace, for ever
 
     def __post_init__(self) -> None:
@@ -168,6 +173,8 @@ class MPCProfile(CornersProfile):
                 raise ValueError(f"{name}: integer between {lo} and {hi} expected")
         if self.elite >= self.samples:
             raise ValueError("elite: fewer than samples expected")
+        if self.cut_care not in (0, 1):
+            raise ValueError("cut_care: 0 or 1 expected")
 
     # ------------------------------------------------------------ state
 
@@ -604,8 +611,16 @@ class MPCProfile(CornersProfile):
         s_now = fi * ds + (v_then + v) / 2 * dt + self._bo
         self.risk_now = self.risk if self.risk != "auto" else self._auto_risk(ctx, geo, lane, s)
         self._track_pace(ctx, geo)
-        return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
-                          unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
+        u = self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
+                       unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
+        if u == 0 and self.cut_care and self._sheet is not None and v >= START_V and (lead is None or lead[0] > CUT_GAP_M):
+            to, then, h = s_now, v, self._lat / 3
+            for i in range(3):  # where the car is when this order reaches it, and its speed: what was sent before is still on its way
+                after = float(self._dyn(np.float64(then), self._sent_at(ctx.now - self._lat + (i + 0.5) * h), float(self._kd[lane][int(fi) % n]), h))
+                to, then = to + (then + after) / 2 * h, after
+            if then < CUT_V and any((to - c * geo["length"]) % geo["length"] < CUT_END_M for c in geometry.get("changers") or ()):
+                return float(min(moving(1, self.min_move, rising=True), math.floor(self.cap * self.level)))
+        return u
 
     def _creep(self, v: float, last: float) -> float:
         """The lowest throttle takes it to 0.8 m/s in a turn, where 1.2 holds everywhere: lost, the bots of 2026-12-22 and 23

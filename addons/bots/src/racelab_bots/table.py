@@ -25,6 +25,7 @@ import numpy as np
 from racelab.bots.profiles import pos_sigma
 from racelab.calibration import CORNER_STEP_M, PUSH_MAX, corners
 
+from .mpc import CUT_END_M, CUT_V
 from .net import FreeRoad
 
 logger = logging.getLogger(__name__)
@@ -40,9 +41,6 @@ HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it 
 # in a corner and this far out of it, never more throttle. Cars lost by the bots per 100 s spent there, by the highest throttle of the last
 # half second (2026-12-22 and 23): 0.4 at 7 and less, 3 +- 1 at 8 and 9 (11 cars), 14 +- 3 from 10 to 12 (27 cars), 17 +- 7 over
 EXIT_M, EXIT_MAX = 0.5, 9
-# the rail is cut 0.3 to 0.8 m after a changer. A bot that braked there under 1.8 m/s stayed on it, without power, 26 times in 441; with
-# some throttle, 5 in 1134 (bots, 2026-12-21 to 23): the chance of it per metre braked in there
-CUT_M, CUT_V, CUT_RISK = (0.3, 0.8), 1.8, 0.12
 # the chance per second that the rear goes, in a corner or up to REAR_M after it: exp of this, times 1, the push that the throttle asks for
 # (m/s², by the sheet, whatever the tyres then give), the sideways force (m/s²) and the speed (m/s). Fitted on the 32 times it went there,
 # 2026-12-22 and 23. LEAVE, which looks at the entry only, expected 9 of the 20 of the 23rd
@@ -114,10 +112,10 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     push = np.where(u[:, None] == 0, -(motor["b0"] + motor["b1"] * v), np.minimum((goal - v) / np.where(goal > v, motor["tau_acc"], motor["tau_coast"]), motor.get("push_max") or PUSH_MAX))
     after = np.clip(v + (push - motor["drag"] * bend[:, :, None, None] * v) * DT, 0, (SPEEDS - 1.001) * DV)  # [lane, place, throttle, speed]
     go = (v + after) / 2 * DT * stretch[:, :, None, None] / ds
-    dead = np.zeros(n, bool)
+    dead = np.zeros(n, bool)  # from a changer to the end of the cut after it: no 0 for a slow car (mpc.CUT_END_M)
     for at in cuts:
-        dead[[int(at * n + m / ds) % n for m in np.arange(CUT_M[0], CUT_M[1], ds)]] = True
-    stuck = np.where((u[:, None] == 0) & (v < CUT_V), go * ds * CUT_RISK * (price + 1.0), 0.0) * dead[None, :, None, None]
+        dead[[int(at * n + m / ds) % n for m in np.arange(0, CUT_END_M, ds)]] = True
+    stuck = np.where(dead[:, None, None] & (u[:, None] == 0) & (v < CUT_V), 1e6, 0.0)
     slow = go < 1  # not out of its place yet: the time it takes to be, at this pace
     lasts = np.where(slow, DT / np.maximum(go, 1e-3), DT) + np.where(go > 1e-3, 0.0, 1e3)
     speed = np.where(slow, np.clip(v + (after - v) / np.maximum(go, 1e-3), 0, (SPEEDS - 1.001) * DV), after) / DV
@@ -145,7 +143,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
             rest, met = left[to.get((lane, j), lane)], sums[lane]
             then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
             offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
-            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + stuck[lane, j] + spin[lane, j]
+            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + stuck[j] + spin[lane, j]
             best = cost.argmin(0)
             left[lane, x] = cost[best, col]
             if x < n:
@@ -160,7 +158,6 @@ class TableProfile(FreeRoad):
 
     # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
     as_held: float = 0.0
-    cut_care: float = 1.0  # 1: it does not brake to a stop on the rail's cuts after the changers; 0: as before
     rear_care: float = 1.0  # 1: it weighs the chance that the rear goes as it pushes out of a corner; 0: as before
 
     _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields
@@ -168,9 +165,8 @@ class TableProfile(FreeRoad):
     def __post_init__(self) -> None:
         if isinstance(self.as_held, bool) or not isinstance(self.as_held, (int, float)) or not 0 <= self.as_held <= 1:
             raise ValueError("as_held: number between 0 and 1 expected")
-        for name in ("cut_care", "rear_care"):
-            if getattr(self, name) not in (0, 1):
-                raise ValueError(f"{name}: 0 or 1 expected")
+        if self.rear_care not in (0, 1):
+            raise ValueError("rear_care: 0 or 1 expected")
         super().__post_init__()
         self._gas = self._gas_key = self._gas_job = None  # the table in use, what it was made for, what is being made
         self._own = None  # (time, place m, speed): its own reckoning

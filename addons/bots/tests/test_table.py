@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from racelab.bots.profiles import Context
+from racelab.bots.profiles import Context, curvature, moving
 from racelab_bots import table
 from racelab_bots.brain import BrainProfile
-from racelab_bots.mpc import MPCProfile
+from racelab_bots.mpc import CUT_END_M, CUT_V, MPCProfile
 from racelab_bots.table import SPEEDS, TableProfile
 from test_corners import GEO
 from test_sheet import SHEET
@@ -283,18 +283,38 @@ def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
     assert v <= 0.5 + 4.0 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)
 
 
-def test_it_keeps_some_throttle_on_the_cut_after_a_changer():
-    """A bot that brakes on the rail's cut at low speed stays there: 26 times in 441, 5 in 1134 with some throttle."""
+def test_its_table_never_brakes_a_slow_car_on_a_changer_nor_on_the_cut_after_it():
     zeros = []
     for care in (0, 1):
         p = pilot(cut_care=care)
         drive(p, 0.0, 0.3)
         g = p._geo
-        dead = [int(c * g["n"] + m / g["ds"]) % g["n"] for c in GEO["changers"] for m in np.arange(*table.CUT_M, g["ds"])]
-        slow = slice(int(0.9 / table.DV), int(table.CUT_V / table.DV) - 1)
-        zeros.append(((p._gas[:, dead, slow] == 0).sum(), (p._gas == 0).sum()))
-    assert zeros[0][0] > 0 and zeros[1][0] < 0.5 * zeros[0][0]  # ... there
+        dead = [int(c * g["n"] + m / g["ds"]) % g["n"] for c in GEO["changers"] for m in np.arange(0, CUT_END_M, g["ds"])]
+        zeros.append(((p._gas[:, dead, :int(CUT_V / table.DV)] == 0).sum(), (p._gas == 0).sum()))
+    assert zeros[0][0] > 0 and zeros[1][0] == 0  # ... there
     assert zeros[1][1] > 0.8 * zeros[0][1]  # and it still brakes for its corners
+
+
+@pytest.mark.parametrize("kind", (TableProfile, MPCProfile))
+def test_a_slow_car_is_not_sent_a_zero_that_reaches_it_on_a_changer_or_on_the_cut_after_it(kind, monkeypatch):
+    """Whoever wants to brake: the table, the MPC pilot, or the table by a doubtful place."""
+    monkeypatch.setattr(kind, "_plan", lambda self, *a, **k: 0.0)
+
+    def order(after_m, v, ahead_m=None, sent=4.0, **kw):
+        p = pilot(kind, **kw)
+        at = lambda m: (GEO["changers"][0] - GEO["finish"] + m / curvature(GEO)["length"]) % 1.0  # noqa: E731
+        p._sent = [(-1.0, sent)]
+        here = after_m - v * p._lat  # about where the car is now for the order to reach it `after_m` past the changer
+        others = [] if ahead_m is None else [{"slot": 3, "s": at(here + ahead_m), "v": 0.0, "lane": 0, "off": False, "age_ms": 0, "conf": 1.0}]
+        return drive(p, 0.0, at(here), v=v, others=others)
+
+    low = moving(1, pilot(kind).min_move, rising=True)
+    assert order(0.1, 1.4) == order(0.6, 1.4) == low
+    assert order(-0.3, 1.4) == order(1.0, 1.4) == 0  # before it, and once past the cut: it may brake
+    assert order(0.4, 2.2) == 0  # fast enough to roll over it ...
+    assert order(0.4, 2.2, sent=0.0) == low  # ... but not after the braking that is already on its way
+    assert order(0.4, 1.4, ahead_m=0.6) == 0 and order(0.4, 1.4, ahead_m=2.0) == low  # not into the car ahead
+    assert order(0.4, 1.4, cut_care=0) == 0  # as before
 
 
 def test_it_pushes_less_out_of_a_corner_where_the_rear_goes():
