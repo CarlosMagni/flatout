@@ -73,6 +73,38 @@ power. A human's throttle is not known: his car is told exactly as before. Tuned
 | at the end of the longest straight, the place is too far by (median, nine times in ten under) | 0.43, 1.03 m | 0.30, 0.73 m | **0.21, 0.65 m** |
 | `conf` under 0.7 | 12.8 % | 9.3 % | **9.2 %** |
 
+### A network taught on your track (`ear.py`, `ear` = 0 to do without)
+
+On a track and with cars it was taught, a recurrent network that hears the raw samples says where a car is, how fast, on which
+lane, and how sure that is; the locator runs next to it and keeps all the rest (off, put back, standing). Its weights are not in
+this repository, they know one track: a file in `<RaceLab data>/addons/imu_fusion/*.npz`, found by the track's print when the map
+is loaded (SPEC.md). Without one, nothing changes.
+
+The add-on itself, fed again with an evening the network had never heard (4 cars, 29 minutes driven by bots, 2026-12-22), lines and
+loop as late as they are live, judged at the moment each position is published:
+
+| share of the driving time | locator (grid) | with the network |
+|---|---|---|
+| a bot would crawl, for want of a place | **5.0 %** | 6.3 % |
+| the place told is more than 0.5 m wrong | 6.4 % | **3.7 %** |
+| ... and a bot would drive on it | 4.4 % | **1.6 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.05 %** |
+| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **92.1 / 1.7 %** |
+| error of the speed told, on average | 0.23 m/s | **0.18 m/s** |
+
+It was set to doubt a little more than the locator does: in a simulated chain of the same cars at racing speed, crawling cost less than
+the offs it saved.
+
+The trajectories it is judged on were rebuilt from the same sensors. At the CU's line, which owes them nothing, the two are as good
+as each other so far (125 crossings: 4 more than 0.5 m wrong for both). On fast laps it had never heard either (humans, under 10 s, with the
+orders a bot would have sent), over 3 m/s: 1.1 % of the places wrong, the speed right to 0.02 m/s on average.
+
+The next day it had not heard either (2026-12-23: 157 laps of bots and humans, 22 minutes, more silences of the sensors): over 0.5 m
+wrong 12.8 % of the time by the locator, 7.8 % with the network; a bot would drive on it 6.5 and 3.0 %; crawl 12.0 and 11.4 %; the
+lane right 77 and 86 %, wrong 2.0 and 3.4 %. Four fifths of that is won in the silences of the sensors and the 3 s after them (55 % of
+the driving that day); during those of half a second that the cars' new firmware leaves: 49 and 22 % wrong. At the line, 125 crossings:
+16 and 11 wrong, too few to tell them apart. Over 3 m/s the network alone hears one car, the Audi, 0.3 m/s too slow, on both days.
+
 ## Install and run
 
 ```bash

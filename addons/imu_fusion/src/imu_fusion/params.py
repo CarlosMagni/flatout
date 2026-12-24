@@ -57,6 +57,7 @@ class Params:
     grid: int = 1                     # the exact filter of grid.py says where an IMU car is; 0: the particles of locator.py, as until 2026-12-22
     motor: int = 1                    # a bot's motor (its sheet) tells its speed on a straight and what it did in a hole of the samples;
                                       # 0: as until 2026-12-23. Read at every sample: it can be turned while the cars drive
+    ear: int = 1                      # a track and a car it was taught (ear.py): the network says where the car is; 0: the locator alone
     tow_m: float = 0.12               # the guide tows the body, whose rear axle is this far behind it (trackmap.towed)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)
