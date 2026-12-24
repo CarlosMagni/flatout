@@ -10,6 +10,7 @@ import pytest
 
 from racelab.bots.profiles import Context
 from racelab_bots import table
+from racelab_bots.brain import BrainProfile
 from racelab_bots.mpc import MPCProfile
 from racelab_bots.table import SPEEDS, TableProfile
 from test_corners import GEO
@@ -50,7 +51,8 @@ def test_it_brakes_for_a_corner_and_not_on_a_straight():
     assert entry.any() and (act[:, entry, SPEEDS - 1] == 0).all()  # 5.5 m/s into a corner: on the brake
     assert (act[:, :, 0] >= p.min_move).all()  # standing: it goes
     straight = ~inside & ~np.roll(inside, -40) & ~np.roll(inside, -20)  # nothing to brake for within 2 m
-    assert straight.any() and (act[:, straight, 20] >= 12).all()  # 1 m/s there: on it
+    gives = (p._sheet["k"] * act[:, straight, 20] + p._sheet["c"] - 1.0) / p._sheet["tau_acc"]
+    assert straight.any() and (gives >= 0.95 * table.PUSH).all()  # 1 m/s there: all the push the wheels have, and no more throttle than that takes
     assert set(np.unique(act)) <= {0, *range(int(p._sheet["min_move"]), 16)}  # only what drives the car
 
 
@@ -163,3 +165,103 @@ def test_a_crash_told_late_is_put_on_the_corner_it_left_not_on_the_one_its_place
     p.output(Context(now=3.6, since_cross_s=None, laps=0, geometry=GEO, others=[],
                      pos={"s": beyond % 1, "lane": 0, "v": 0.9, "off": True, "why": "crash", "age_ms": 0, "conf": 0.9}))
     assert {c for _, c in p._ncrash} == {corner}
+
+
+def held_sheet(p, grip, **corners_):
+    """The sheet with what drivers held: `grip` m/s² of sideways force, all along every corner of both lanes."""
+    g, inside, held = p._geo, corners(p), []
+    for lane in (0, 1):
+        for j in np.flatnonzero(inside & ~np.roll(inside, 1)):
+            span = [i % g["n"] for i in range(j, j + g["n"])]
+            span = span[:next(k for k, i in enumerate(span) if not inside[i])]
+            v = [round(min(5.0, float(np.sqrt(grip / abs(g["lanes"][lane][i])))), 3) for i in span]
+            held.append({"lane": lane, "from_m": round((j / g["n"] - g["finish"]) % 1 * g["length"], 3), "v": v})
+    data = {**SHEET["calibration"]["data"], "corners": {"length_m": g["length"], "held": held, **corners_}}
+    return {"calibration": {**SHEET["calibration"], "data": data}}
+
+
+def along(p, lane):
+    """The speed at each place (0: jumped over) of a car that follows the table, no noise and no delay."""
+    g, s, v, out = p._geo, 0.0, 1.0, np.zeros(p._geo["n"])
+    for k in range(1200):
+        j = int(((s / g["length"] + g["finish"]) % 1) * g["n"]) % g["n"]
+        out[j] = v if k > 300 else 0.0
+        p._sent = [(-9.0, float(p._gas[lane, j, round(v / table.DV)]))]
+        s, v = p._go(g, lane, s, v, 0.0, table.DT)
+    return out
+
+
+def test_it_takes_the_corners_as_its_drivers_held_them_and_never_faster():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    sheet, inside = held_sheet(p, 9.0), corners(p)
+    entry = inside & ~np.roll(inside, 1) | np.roll(inside, -1) & ~inside
+    enters = {}
+    for as_held in (0.0, 0.5, 1.0):
+        q = pilot(as_held=as_held)
+        q.car_sections(sheet)
+        drive(q, 0.0, 0.3)
+        v = np.array([along(q, lane) for lane in (0, 1)])
+        enters[as_held] = v[:, entry][v[:, entry] > 0].mean()
+        if as_held == 0:
+            assert (q._gas == p._gas).all()  # as before, to the notch
+        else:
+            top = np.sqrt(9.0 / np.maximum(np.abs(np.array(q._geo["lanes"])), 0.3))
+            assert (v[:, inside] <= top[:, inside] + 0.05).all()
+    assert enters[0.0] + 0.05 < enters[0.5] < enters[1.0] - 0.05
+    # its place is not sure to 0.1 m: the bound of a corner starts that much before it, and falls that much sooner in it
+    first = int(np.flatnonzero(inside & ~np.roll(inside, 1))[0])
+    near, exact = (table.bound(p._geo, q._sheet_held, np.ones((2, p._geo["n"])), m)[0] for m in (0.1, 0.0))
+    assert np.isnan(exact[first - 1]) and near[first - 2] == exact[first] and (near[inside] <= exact[inside]).all()
+
+
+def test_where_nobody_knows_what_was_held_it_drives_as_before():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    for sheet in (SHEET, held_sheet(p, 9.0, length_m=p._geo["length"] + 1), held_sheet(p, 9.0, held=[])):  # no part, another track, no corner
+        q = pilot(as_held=1)
+        q.car_sections(sheet)
+        drive(q, 0.0, 0.3)
+        assert (q._gas == p._gas).all()
+    sheet = held_sheet(p, 9.0)
+    sheet["calibration"]["data"]["corners"]["held"] = [h for h in sheet["calibration"]["data"]["corners"]["held"] if h["lane"] == 0]
+    q = pilot(as_held=1)
+    q.car_sections(sheet)
+    drive(q, 0.0, 0.3)
+    far = ~corners(q) & ~np.roll(corners(q), 1)
+    assert (q._gas[1][far] <= p._gas[1][far]).all() and not (q._gas[0] == p._gas[0]).all()
+
+
+def test_a_corner_it_left_is_held_to_less_than_its_drivers_and_the_setting_is_raised_live():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    brain = BrainProfile(pilot="table", pilot_params={"cap": 15, "ramp_s": 0, "risk": 0.5})
+    m = brain._model
+    m.real_car(True)
+    brain.car_sections(held_sheet(p, 9.0))
+    drive(m, 0.0, 0.3)
+    before = m._gas
+    assert brain.set_params({"as_held": 1}) == {"as_held": 1.0} and brain.to_dict()["pilot_params"]["as_held"] == 1.0
+    drive(m, 0.1, 0.3)
+    assert not (m._gas == before).all()
+    c = int(m._near_np[np.flatnonzero(corners(m))[0]])
+    there, free = m._near_np == c, along(m, 0)
+    m._f[(0, c)], m._conf[(0, c)] = 0.8, 1.0
+    drive(m, 0.2, 0.3)
+    slower = along(m, 0)
+    assert slower[there & corners(m)].max() < 0.9 * free[there & corners(m)].max()
+    for bad in (2, -0.1, True, "auto"):
+        with pytest.raises(ValueError):
+            brain.set_params({"as_held": bad})
+    with pytest.raises(ValueError):
+        BrainProfile(pilot="mpc").set_params({"as_held": 1})
+    with pytest.raises(ValueError):
+        TableProfile(as_held=2)
+
+
+def test_its_own_reckoning_never_gains_speed_faster_than_real_wheels_do():
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    p._sent = [(-1.0, 15.0)]
+    _, v = p._go(p._geo, 0, 5.0, 0.5, 0.0, 0.5)
+    assert v <= 0.5 + 4.5 * 0.5 + 1e-6  # (its sheet alone says 3.4 m/s)

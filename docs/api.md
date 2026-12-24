@@ -70,7 +70,7 @@ is `hello.client`),
 | `bot.lane` | `slot` | one-shot lane change |
 | `bot.profile` | `slot`, `profile: {kind, …}` | *(bots plugin)* autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
 | `bot.brain` | `slot`, `request: pit\|lane` | *(bots plugin)* race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
-| `bot.params` | `slot`, `params: {risk?, level?}` | *(bots plugin)* race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed) and the MPC's `risk` (`"auto"`, the default, or 0..1); everything learned is kept, unknown keys are refused |
+| `bot.params` | `slot`, `params: {risk?, level?, as_held?}` | *(bots plugin)* race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed), the MPC's `risk` (`"auto"`, the default, or 0..1) and the table pilot's `as_held` (0, the default, corners as before, to 1, as the car's drivers held them by its sheet); everything learned is kept, unknown keys are refused |
 | `bot.learned` | `slot` | what is stored for the slot's layout and car (`stored`, the file's content, or null) and what the profile holds now (`live`); needs the manager's `store`, `layout` and `car_of` wired (see [learning](#what-a-bot-learns)) |
 | `bot.forget` | `slot` | wipes the stored learning of the slot's layout and car, and what the profile learned: `{removed}` |
 | `estop` / `estop.clear` | | emergency stop: throttle 0 on every bot |

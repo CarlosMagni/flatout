@@ -36,4 +36,12 @@ def test_a_part_with_one_wrong_value_is_refused_and_the_other_kept(bad):
 
 @pytest.mark.parametrize("none", [None, {}, {"calibration": None}, {"calibration": {"data": {}}}, {"calibration": {"data": {**DATA, "schema": 9}}}, []])
 def test_no_sheet(none):
-    assert C.motor(none) is None and C.sensor(none) is None
+    assert C.motor(none) is None and C.sensor(none) is None and C.corners(none) is None
+
+
+def test_the_corners_part_is_read_whole_or_not_at_all():
+    held = {"lane": 1, "from_m": 1.88, "v": [2.1, 1.9], "n": 40}
+    read = lambda **change: C.corners({"calibration": {"data": {**DATA, "corners": {"length_m": 19.5, "held": [held, {**held, **change}]}}}})  # noqa: E731
+    assert read()["held"] == [held, held]
+    for bad in ({"lane": 2}, {"from_m": 20.0}, {"v": []}, {"v": [2.1, None]}, {"v": [2.1, 9.0]}, {"v": 2.1}):
+        assert read(**bad) is None

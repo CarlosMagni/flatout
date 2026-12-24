@@ -331,7 +331,8 @@ class BrainProfile:
         """Live parameters (`bot.params`): applied in place, everything learned is kept.
 
         Known: `risk` (the MPC pilot's boldness: a number 0..1, or "auto" to let the pilot choose from
-        its confidence and the race) and `level` (0.5..1: scales every target speed). Unknown keys and
+        its confidence and the race), `level` (0.5..1: scales every target speed) and `as_held` (the table pilot's:
+        0 = corners as before .. 1 = as the car's drivers held them). Unknown keys and
         invalid values are refused (the caller — the RL strategist — must see a mistake, not a silent no-op)."""
         if not isinstance(params, dict):
             raise ValueError("params: object expected")
@@ -347,6 +348,12 @@ class BrainProfile:
                 if value != "auto" and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1):
                     raise ValueError("risk: 'auto' or a number between 0 and 1 expected")
                 self._model.risk = value if value == "auto" else float(value)
+            elif key == "as_held":
+                if not hasattr(self._model, "as_held"):
+                    raise ValueError(f"pilot {self.pilot} has no live as_held")
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                    raise ValueError("as_held: number between 0 and 1 expected")
+                self._model.as_held = float(value)
             else:
                 raise ValueError(f"unknown live parameter: {key}")
             self.pilot_params[key] = getattr(self._model, key)

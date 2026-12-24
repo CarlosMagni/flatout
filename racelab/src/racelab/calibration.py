@@ -12,6 +12,7 @@ SECTION, SCHEMA = "calibration", 1
 MOTOR = {"k": (0.02, 1.5), "c": (-3.0, 6.0), "tau_acc": (0.05, 5.0), "tau_coast": (0.05, 20.0), "b0": (0.1, 15.0),
          "b1": (0.0, 10.0), "drag": (0.0, 3.0), "min_move": (1, 10), "latency_s": (0.0, 0.5)}
 SENSOR = {"z_offset": (-10.0, 10.0), "radius_offset": (-0.15, 0.15)}
+CORNER_STEP_M = 0.05  # between two speeds of a corner of the sheet
 
 
 def _num(x: Any, lo: float, hi: float) -> bool:
@@ -44,6 +45,19 @@ def sensor(sections: Any) -> dict[str, Any] | None:
     if abs(math.sqrt(sum(x * x for x in up)) - 1.0) > 0.02 or not isinstance(signs, list) or len(signs) != 6 or any(x not in (1, -1) for x in signs):
         return None
     return s
+
+
+def corners(sections: Any) -> dict[str, Any] | None:
+    """The corners part: on one track (`length_m`), per corner and lane, the speeds this car's drivers held there again and
+    again, every CORNER_STEP_M from `from_m` (m after the finish line). None: not measured, or one of them not believable."""
+    c = _data(sections).get("corners")
+    if not isinstance(c, dict) or not _num(c.get("length_m"), 1, 500) or not isinstance(c.get("held"), list):
+        return None
+    for h in c["held"]:
+        if not isinstance(h, dict) or h.get("lane") not in (0, 1) or not _num(h.get("from_m"), 0, c["length_m"]) or (
+                not isinstance(h.get("v"), list) or not h["v"] or any(not _num(v, 0.3, 6.0) for v in h["v"])):
+            return None
+    return c
 
 
 def summary(data: dict[str, Any]) -> dict[str, Any]:
