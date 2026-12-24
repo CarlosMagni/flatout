@@ -70,6 +70,8 @@ python3 -m venv .venv
 
 Before a session, `python tools/ready.py` answers "ready to drive" or says what is missing, in under 90 s.
 It changes nothing: it checks the checkout, the ports, settings, garage and car image, then simulates on a copy.
+`python tools/rehearse.py` plays the radio packets of a recorded session into the real RaceLab, nothing plugged in: what the
+virtual CU never runs (the IMU add-on's locators, the pilots that need a car's sheet) runs there. Do both before a session.
 Before a commit, `python tools/check.py` runs the test suites at once (`--changed`: only what your changes touch).
 
 ## Safety
