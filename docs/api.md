@@ -255,6 +255,7 @@ planner**, a **pit planner** and a small arbiter ([`racelab_bots/brain.py`](../a
           "gap_m": 0.8,         // overtake: a slower car ahead in our lane, closer than this
           "clear_m": 0.4,       // a change needs the target lane free this far around the car
           "hysteresis_pct": 2.0, // fastest: the other lane must be this much faster (shorter path, or the clock's best clean timings, per stretch)
+          "merge_s": 0.4,       // fastest, overtake: seconds a lane that ends in the other is held to cost (the car's power drops as it crosses the rail; 0: ignore)
           "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25},  // request timing, see below
  "pit": {"policy": "auto",      // off | auto | now
          "reserve_laps": 2.0,   // auto: pit when the fuel left after the next lap < reserve × fuel per lap

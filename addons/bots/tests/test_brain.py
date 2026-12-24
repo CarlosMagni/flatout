@@ -765,6 +765,22 @@ def test_laps_with_a_stop_do_not_inflate_the_fuel_per_lap():
     assert fuel == 5 and not p._pit_due(at(fuel, 8))  # a third of a tank at half a unit a lap: no stop wanted
 
 
+def test_a_lane_that_ends_in_the_other_must_be_worth_the_crossing():
+    """10 % shorter, but it ends in the other: the car crosses a rail there and goes silent every other time."""
+    view = {"changers": [0.5], "s": 0.4, "length": 10.0, "forced": [(0.8, {1: 0})], "zone": None, "lane": 0, "single_file": [], "moves": ["both"]}
+    ctx = types.SimpleNamespace(geometry={"finish": 0.0})
+    real, brain._stretch_lengths = brain._stretch_lengths, lambda *a: [2.94, 2.63]
+    try:
+        for merge_s, here, best in ((0.0, 0, 1), (0.4, 0, 0), (0.4, 1, 0)):
+            p = profile_from_dict(brain_profile({"policy": "fastest", "merge_s": merge_s}))
+            assert p._stretch_best(ctx, {**view, "lane": here}) == best
+            for lane, s in ((0, 1.62), (1, 1.50)):  # ... and once the clock knows both
+                p._seg_times[(0.5, lane)] = [s, s]
+            assert p._stretch_best(ctx, {**view, "lane": here}) == best
+    finally:
+        brain._stretch_lengths = real
+
+
 def test_a_slightly_shorter_lane_is_not_worth_a_change():
     """The shorter path is the inside of the corners: only one clearly shorter is worth a change, before the clock says."""
     from racelab_bots.brain import SHORTER_PCT

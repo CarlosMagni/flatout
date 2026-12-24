@@ -42,6 +42,7 @@ STRETCH_SAMPLES = 2  # clean timings per lane before a stretch is judged by the 
 # before that, a lane is worth a change when its path is this much shorter: it is the inside of the corners, so half of it
 # at most comes back as time, and a change costs its share. Real cars, 2026-12-21 and 22: 6 % shorter lost 0.1 s, 8 % won 0.2 s
 SHORTER_PCT = 7.0
+TWISTY_MPS = 1.7  # what turns `merge_s` into metres while the lanes are compared by their length: the pace between two corners
 PIT_EASE_M = 5.0  # ease off this far before the switch point ahead of a close pit entry
 PIT_AFTER_M = 0.05  # a pit request may follow the previous switch point this closely
 REARM_M = 0.3  # a changer / pit entry counts as passed once this far behind the car (position jitter)
@@ -61,6 +62,10 @@ PIT_POLICIES = ("off", "auto", "now")
 LANE_DEFAULTS: dict[str, Any] = {
     "policy": "keep", "every": 1, "gap_m": 0.8, "clear_m": 0.4, "hysteresis_pct": 2.0,
     "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25,
+    # s that a lane which ends in the other is held to cost. There the car crosses the other lane's rail, and its power drops: the
+    # BMW's node went silent on 79 of 177 passes at 7.1 m on the lane that ends, 21 of 214 on the other (2026-12-21 to 23), and a
+    # car that was silent brakes too early for the next corner. 0: only the length and the clock count, as before
+    "merge_s": 0.4,
 }
 PIT_DEFAULTS: dict[str, Any] = {
     "policy": "auto", "reserve_laps": 2.0, "last_laps": 1, "min_laps": 5, "throttle": 5,
@@ -69,7 +74,7 @@ PIT_DEFAULTS: dict[str, Any] = {
 LIMITS = {  # key: (low, high, whole number)
     "every": (1, 50, True), "gap_m": (0.1, 5, False), "clear_m": (0, 2, False),
     "hysteresis_pct": (0, 20, False), "d_min_m": (0, 2, False), "d_max_m": (0.2, 10, False),
-    "latency_s": (0, 1, False), "reserve_laps": (0, 10, False), "last_laps": (0, 20, True),
+    "latency_s": (0, 1, False), "merge_s": (0, 3, False), "reserve_laps": (0, 10, False), "last_laps": (0, 20, True),
     "min_laps": (0, 100, True), "throttle": (1, 15, True), "max_stop_s": (1, 60, False),
 }
 
@@ -612,14 +617,16 @@ class BrainProfile:
         end = min((u for u in stops if (u - at) % 1.0 > 1e-6), key=lambda u: (u - at) % 1.0, default=at)
         here = self._lane_at(view, ((at - s) % 1.0) * length)  # the lane we will be on at that changer
         times = [self._seg_times.get((round(at, 4), lane), []) for lane in (0, 1)]
-        margin = self.lane["hysteresis_pct"] / 100
+        margin, per_s = self.lane["hysteresis_pct"] / 100, 1.0
         if all(len(t) >= STRETCH_SAMPLES for t in times):
             cost = [min(t) for t in times]
         else:
             lens = _stretch_lengths(ctx.geometry, at, end, self._finish(ctx))
             if lens is None:
                 return None
-            cost, margin = lens, max(margin, SHORTER_PCT / 100)
+            cost, margin, per_s = list(lens), max(margin, SHORTER_PCT / 100), TWISTY_MPS
+        for ending in next((moved for u, moved in view["forced"] if u == end), ()):
+            cost[ending] += self.lane["merge_s"] * per_s
         other = 1 - here
         return other if cost[other] * (1 + margin) < cost[here] else here
 
