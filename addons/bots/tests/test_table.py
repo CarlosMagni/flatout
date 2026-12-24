@@ -44,7 +44,7 @@ def corners(p):
 
 
 def test_it_brakes_for_a_corner_and_not_on_a_straight():
-    p = pilot()
+    p = pilot(rear_care=0)
     drive(p, 0.0, 0.3)
     act, inside = p._gas, corners(p)
     entry = inside & ~np.roll(inside, 1)
@@ -139,7 +139,8 @@ def test_a_speed_that_jumps_moves_its_own_reckoning_little():
 def test_it_goes_round_sooner_than_the_mpc_pilot():
     laps = {}
     for kind in (MPCProfile, TableProfile):
-        r = [C.run(GEO, pilot(kind), car=C.Car.of_sheet(pilot()._sheet, leave=True), laps=8, seed=seed).summary() for seed in (1, 2)]
+        how = {"rear_care": 0} if kind is TableProfile else {}  # (a simulated car whose rear never goes)
+        r = [C.run(GEO, pilot(kind, **how), car=C.Car.of_sheet(pilot()._sheet, leave=True), laps=8, seed=seed).summary() for seed in (1, 2)]
         laps[kind] = np.mean([x["late_median_s"] for x in r])
     assert laps[TableProfile] < laps[MPCProfile]  # (0.3 s less before it squeezed the trigger: a car that slides loses more)
 
@@ -294,3 +295,19 @@ def test_it_keeps_some_throttle_on_the_cut_after_a_changer():
         zeros.append(((p._gas[:, dead, slow] == 0).sum(), (p._gas == 0).sum()))
     assert zeros[0][0] > 0 and zeros[1][0] < 0.5 * zeros[0][0]  # ... there
     assert zeros[1][1] > 0.8 * zeros[0][1]  # and it still brakes for its corners
+
+
+def test_it_pushes_less_out_of_a_corner_where_the_rear_goes():
+    got = []
+    for care in (0, 1):
+        p = pilot(rear_care=care)
+        drive(p, 0.0, 0.3)
+        inside = corners(p)
+        out = np.zeros_like(inside)
+        for k in range(1, int(0.8 / p._geo["ds"])):
+            out |= np.roll(inside, k)
+        out &= ~inside
+        fast = slice(int(1.6 / table.DV), int(2.6 / table.DV))
+        got.append((p._gas[:, out, fast].mean(), p._gas[:, ~(out | inside), fast].mean()))
+    assert got[1][0] < got[0][0] - 1  # just out of the corner
+    assert got[1][1] > got[0][1] - 1  # not on the straights
