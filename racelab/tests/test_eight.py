@@ -3,6 +3,7 @@ others."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -382,6 +383,39 @@ def test_a_race_of_eight_on_the_virtual_cu(tmp_path):
             assert app.sim.ignore_mask == 0
             await op(client, "estop")
             assert await wait_until(lambda: [app.sim.host_throttle(s) for s in range(8)] == [0] * 8)
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
+def test_a_number_is_given_to_the_car_that_has_none(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path, eight=True))
+
+        def numbers():
+            return [c.number for c in app.sim.cars[4:]]
+
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            for bad in ({"number": 4}, {"number": 9}, {"number": "seven"}, {}, {"number": 7, "was": 3}):
+                assert (await op(client, "car.number", **bad))["ok"] is False
+            assert (await op(client, "car.number", number=5.0))["ok"]   # they all have one: nobody listens
+            assert await wait_until(lambda: app.link.queue_length() == 0)
+            await asyncio.sleep(0.1)
+            app.sim.cars[7].number = None                               # just out of the workshop
+            assert (await op(client, "car.number", number=8))["ok"]
+            assert await wait_until(lambda: numbers() == [5, 6, 7, 8])
+            app.sim.cars[6].number = None
+            app.sim.cars[7].number = 7
+            assert (await op(client, "car.number", number=8, was=7))["ok"]   # the forget word first: it takes it, and so
+            assert await wait_until(lambda: numbers() == [5, 6, 8, 8])       # does the other one without: one car at a time
+            await op(client, "race.setup", settings={"type": "practice"})
+            await op(client, "race.start")
+            assert "session" in (await op(client, "car.number", number=6))["error"]
+            await op(client, "race.stop")
+            await op(client, "cu.eight", on=False)
+            assert "eight cars first" in (await op(client, "car.number", number=6))["error"]
         finally:
             await stopped(app, client)
 

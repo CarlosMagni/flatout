@@ -1032,6 +1032,19 @@ class RaceLabApp:
                 await asyncio.sleep(0.05)
         raise OpError("the CU did not switch")
 
+    def _op_number(self, args, client):
+        """Give `number` (5..8) to the flashed car on the track that has none, in the CU's eight-car mode. A car that has one
+        does not listen: `was`, its number, makes it forget it first. The car alone shows whether it took it."""
+        number, was = int(args["number"]), args.get("was") and int(args["was"])
+        if number not in range(5, 9) or was not in (None, *range(5, 9)):
+            raise OpError("number: 5..8; was: the car's present number, or none")
+        if self.link_info["state"] != "connected" or not self.link_info["eight"]:
+            raise OpError("switch the CU to eight cars first")
+        self._check_relink("giving a car a number")
+        self.link.setnumber(number, was)
+        self._log("info", f"Number {number} sent to the car on the track" + (f" that was {was}" if was else ""),
+                  "number_sent" + ("_was" if was else ""), number=number, was=was)
+
     # drivers
     def _op_drivers(self, args, client):
         if self.engine.state not in IDLE_STATES:
@@ -2064,6 +2077,7 @@ class RaceLabApp:
         "race.stop": _op_stop,
         "cu.press": _op_press,
         "cu.eight": _op_eight,
+        "car.number": _op_number,
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
         "garage.list": lambda self, a, c: self.garage_list(),

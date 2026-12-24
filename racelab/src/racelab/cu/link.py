@@ -318,8 +318,8 @@ class CULink:
     def setnumber(self, car: int, forget: int | None = None) -> None:
         """The flashed car without a number becomes car `car` (5..8); first, car `forget` forgets its own."""
         if forget is not None:
-            self._queue(self._high, f"car {forget} forgets", lambda cu: cu.clrnumber(forget))
-        self._queue(self._high, f"you are car {car}", lambda cu: cu.setnumber(car))
+            self._queue(self._high, f"car {forget} forgets", lambda cu: self._again(lambda: cu.clrnumber(forget)))
+        self._queue(self._high, f"you are car {car}", lambda cu: self._again(lambda: cu.setnumber(car)))
 
     def setword(self, word: int, address: int, value: int, repeat: int = 1,
                 on_done: Callable[[object, Exception | None], None] | None = None) -> None:
