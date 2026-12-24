@@ -102,7 +102,6 @@ STAND_PEN, CRAWL_V = 40.0, 0.8
 # a car with a sensor (its calibration sheet) and no place at all: the line places it, 0.2 s after it at the latest (39 times in 39,
 # 2026-12-21 to 23). A time from the start would not do: 17 cars of 37 were put on the track after it, 6 to 467 s after
 BLIND_S, BLIND_TELL_S = 1.0, 3.0  # s with no place, after the line or after having had one: it stops; s without a place before it is said
-BLIND_AGAIN_S = 8.0  # ... and this long after it lost it, it rolls once more, as at a start: a tracking that starts again places no car that stands
 DRIFT_S, DRIFT_TAU_S = 0.5, 20.0  # the check of a sheet's motor: over stretches this long, forgotten over this time ...
 DRIFT_MIN = 3.0  # ... told from about 5 s of driving on (the sum of the squares of the speeds the throttle gave)
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
@@ -634,16 +633,13 @@ class MPCProfile(CornersProfile):
         """A car with a sensor is found within a few metres of driving. Until then it goes no faster than it takes to roll:
         at the lap pace, 4 of the 7 real starts away from the line left the track within 3 s. Past the line and still no place, or
         no place any more, its tracking is off or mute: it stops, and says so. A place, a new session or an E-STOP starts it
-        again, and so does the place of another car: the tracking is back, it has to roll to be found. With no other car to tell
-        it, one that lost its place tries that once by itself, BLIND_AGAIN_S later: every bot stood for good otherwise."""
+        again, and so does the place of another car: the tracking is back, it has to roll to be found."""
         value = super()._blind(ctx, base)
         if self._sheet is None or not self.blind_stop:
             return value
         self._blind_t = ctx.now if self._blind_t is None else self._blind_t
-        if self._placed and ctx.now - self._blind_t > BLIND_AGAIN_S:
-            self._placed, self._blind_t = False, ctx.now
         blind = ctx.now - self._blind_t
-        if not ctx.others and (self._placed and blind > BLIND_S or ctx.since_cross_s is not None and BLIND_S < ctx.since_cross_s < blind):
+        if self._placed and not ctx.others and blind > BLIND_S or ctx.since_cross_s is not None and BLIND_S < ctx.since_cross_s < blind:
             self.why = "pilot.why.no_tracking"
             return 0.0
         if blind > BLIND_TELL_S:

@@ -171,21 +171,6 @@ def test_a_car_with_a_sensor_and_no_place_rolls_slowly_to_the_line_and_stops_aft
         assert drive(q, 10.0, 0.0) == q.start > MIN_MOVE and q.why is None
 
 
-def test_the_tracking_starts_again_and_the_bots_do_not_stand_for_good():
-    """It forgot every car, and places none that stands: with no car driven by hand, all the bots waited for ever for a place."""
-    p, there = pilot(SHEET), {"s": 0.3, "lane": 0, "v": 1.0, "off": False, "age_ms": 0, "conf": 0.9}
-    sent = {}
-    for k in range(1200):  # told for 1 s, then nothing; it crosses the line at 20 s
-        t = k / 20
-        sent[t] = p.output(Context(now=t, since_cross_s=None if t < 20 else t - 20, laps=0, geometry=GEO, pos=there if t < 1 else None))
-    orders = lambda a, b: {u for t, u in sent.items() if a <= t < b}  # noqa: E731
-    assert orders(2.1, 8.9) == {0}
-    assert orders(9.1, 21.0) == {AUDI["breakaway"]}  # once more, as at a start: slowly, to the line at most ...
-    assert orders(21.1, 60.0) == {0} and p.why == "pilot.why.no_tracking"  # ... where a tracking that runs would have placed it
-    other = {**there, "slot": 1}
-    assert p.output(Context(now=61.0, since_cross_s=41.0, laps=0, geometry=GEO, others=[other])) == AUDI["breakaway"]  # it does run
-
-
 def test_a_lost_car_told_slower_than_every_corner_holds_gets_a_notch_more():
     def crawl(v, **kw):
         p = pilot(SHEET, ramp_s=0, **kw)
