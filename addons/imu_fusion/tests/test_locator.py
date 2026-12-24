@@ -1,6 +1,7 @@
 """The particle filter that says where an IMU car is (locator.py): found from the curves alone, found again after
 a crash, a silent car stands still, the CU's clock restart, a rebooted node."""
 
+import json
 import math
 
 import numpy as np
@@ -220,6 +221,8 @@ def test_a_car_whose_sensor_dies_just_before_the_line_drives_on(world):
             late = t + 0.2 + 1.1 * hub.p.overdue_laps * (car.lap_s or hub.tm.L / car.profile.mean())
             hub.tick(late)
             assert not told[-1]["off"] and car.position(late)["off"] and car.position(late)["conf"] == 0.0
+            car.lap_s = None  # its first pass: how long a lap takes is worked out from its samples
+            json.dumps([car.position(t + 0.3), car.position(late), car.info(late)])  # (a numpy bool: RaceLab was sent no place any more, of any car)
 
 
 def test_a_car_with_no_imu_whose_crossing_is_overdue_stops_and_is_not_trusted(world):

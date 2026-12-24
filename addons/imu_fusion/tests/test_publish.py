@@ -3,6 +3,7 @@
 import asyncio
 import time
 
+import numpy as np
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -79,6 +80,31 @@ def test_connector_publishes_positions_and_the_card():
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)  # its socket closed, or close() waits 10 s
+            await server.close()
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_a_fault_of_its_own_does_not_end_the_positions_for_good(caplog):
+    """On 2026-12-24 one value that JSON refuses ended the task that publishes, its page still saying "connected"."""
+    async def main():
+        fake = FakeRaceLab(World().meta)
+        app = web.Application()
+        app.router.add_get("/ws", fake.ws)
+        server = TestServer(app)
+        await server.start_server()
+        hub, told = Hub(Params()), lambda: sum(o["op"] == "track.positions" for o in fake.ops)
+        conn, tick, bad = Connector(hub, f"http://127.0.0.1:{server.port}", "http://127.0.0.1:8140/"), hub.tick, [np.bool_(True)]
+        hub.tick = lambda now: [{**p, "off": bad.pop() if bad else False} for p in tick(now)]
+        task = asyncio.create_task(conn.run())
+        try:
+            for _ in range(200):
+                if told() > 3:
+                    break
+                await asyncio.sleep(0.05)
+            assert not bad and told() > 3 and conn.state == "connected" and "not JSON serializable" in caplog.text
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
             await server.close()
     asyncio.run(asyncio.wait_for(main(), 20))
 

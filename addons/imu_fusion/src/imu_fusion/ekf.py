@@ -520,7 +520,7 @@ class Car:
         if (self.loc is not None and not self.mute) or self.abs_t is None or self.seen.get("camera", -1e9) > now - 2.0:
             return False
         lap = self.lap_s if self.lap_s is not None else self.tm.L / max(self.profile.mean(), 0.2)
-        return now - self.abs_t > self.p.overdue_laps * lap
+        return bool(now - self.abs_t > self.p.overdue_laps * lap)  # (the profile learns numpy's numbers: JSON refuses their bool)
 
     def _lock(self, s: float, sigma: float, t: float) -> None:
         self.x[0], self.P[0, 0], self.locked = s, sigma ** 2, True
