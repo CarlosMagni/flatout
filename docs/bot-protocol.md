@@ -91,7 +91,7 @@ send a frame well within 750 ms, even if nothing changed (RaceLab: every 300 ms,
 | human (not a bot) | `00` |
 | bot, throttle 0 | `P0` |
 | bot, throttle *n* (1-15) | `'0'`+*n*, then `0` |
-| lane change | `1` as the lane character for one frame (RaceLab holds it 120 ms, then sends the frame again without it) |
+| lane change | `1` as the lane character: 120 ms for a press, or in every frame as long as the button is held (a changer reads it while the car passes) |
 | hand back | `00` |
 
 Examples (without framing):

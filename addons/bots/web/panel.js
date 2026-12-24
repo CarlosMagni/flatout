@@ -5,6 +5,7 @@ import { t, tOr } from "/ui/js/i18n.js";
 import { botsUnavailable, profileLabel as profileKindLabel, request, store } from "/ui/js/store.js";
 import { Fader, Segmented, Spark, Toggle, confirmModal, run, setBots, toast } from "/ui/js/ui/components.js";
 import { hub } from "/ui/js/input.js";
+import { inputIcon, inputName } from "./controllers.js";
 import { openProfileDrawer } from "./drawer.js";
 
 // software drivers ("bots"): shown while the bots plugin is on and a CU is chosen
@@ -16,7 +17,8 @@ export function botsPanel() {
     title: t("bots.panel.off_title"), onclick: () => setBots(false).catch(() => {}),
   }, t("bots.panel.off"));
   const el = h("section.bots", {},
-    h("div.bots-head", {}, h("h2", { text: t("bots.panel.title") }), note, h("span.spacer"), off), grid);
+    h("div.bots-head", {}, h("h2", { text: t("bots.panel.title") }), note, h("span.spacer"),
+      h("a.btn.sm", { href: "#/settings" }, t("bots.ctl.open")), off), grid);
 
   function update(state) {
     const link = state.link;
@@ -82,7 +84,7 @@ class BotCard {
     this.gasLabel = h("small");
     this.gas = h("div.gas", {}, this.gasValue, this.gasLabel);
     this.note = h("div.bot-note");
-    this.padChip = h("span.pad-chip", { hidden: true });
+    this.padChip = h("span.pad-chip", { hidden: true, role: "img" });
     this.lane = h("button.btn.sm", { title: t("bots.lane_title"), onclick: () => run("bot.lane", { slot }).catch(() => {}) }, t("bot.lane"));
     this.unlock = h("button.btn.sm.unlock", { title: t("bots.unlock_title"), onclick: () => this.toggleUnlock() }, t("bots.unlock_off"));
     this.gear = h("button.btn.sm", { title: t("bots.settings_title"), onclick: () => this.openProfile() }, t("bot.settings"));
@@ -102,9 +104,13 @@ class BotCard {
     this.carno.style.color = inkOn(color);
     setText(this.carno, this.slot + 1);
     setText(this.name, car?.name || t("bots.slot", { n: this.slot + 1 }));
-    const mapped = hub.playerFor(this.slot);
-    this.padChip.hidden = !mapped;
-    if (mapped) setText(this.padChip, mapped.type === "gamepad" ? "\ud83c\udfae" : "\u2328\ufe0f");
+    const player = hub.playerFor(this.slot)?.input ?? null; // the pad or the keyboard that has this car
+    if (player !== this.player) {
+      this.player = player;
+      this.padChip.hidden = !player;
+      this.padChip.replaceChildren(...(player ? [inputIcon(player)] : []));
+      if (player) this.padChip.title = inputName(player);
+    }
     const who = this.name.textContent;
     this.el.setAttribute("aria-label", who);
     this.fader.el.setAttribute("aria-label", t("bots.fader_aria", { name: who }));
@@ -167,7 +173,8 @@ class BotCard {
       }
     }
     else if (driver === "api") note = [h("span", { text: bot.agent ? t("bots.agent", { name: bot.agent }) : t("bots.agent_waiting") })];
-    else note = [h("span.faint", { text: bot.requested !== bot.throttle ? t("bots.requested", { n: bot.requested }) : t(HOVER.matches ? "bots.keyboard_hint" : "bots.slide_hint") })];
+    else note = [h("span.faint", { text: bot.requested !== bot.throttle ? t("bots.requested", { n: bot.requested })
+      : player ? inputName(player) : t(HOVER.matches ? "bots.keyboard_hint" : "bots.slide_hint") })];
     if (bot.lane_pending) note.push(h("div.chip.info", { text: t("bots.lane_requested"), style: { marginTop: "4px" } }));
     const sig = note.map((n) => n.outerHTML).join("");
     if (sig !== this.noteSig) { this.noteSig = sig; this.note.replaceChildren(...note); }
