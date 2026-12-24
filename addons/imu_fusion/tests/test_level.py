@@ -120,3 +120,10 @@ def test_the_sheet_says_which_car_a_node_is_in():
     hub.use_sheets({"Audi": SHEET, "Broken": {"schema": 1, "sensor": {"node": 2}}})
     hub.physics.set_state({"cars": [{"slot": 0, "car": "BMW"}, {"slot": 3, "car": "audi"}]})
     assert hub.slot_of(1) == 3 and hub.slot_of(2) == 1 and hub.sheet_of(2) is None
+    hub.use_sheets({"Audi": SHEET, "BMW": {"schema": 1, "sensor": {**SHEET["sensor"], "node": 4}}})
+    hub.p.node_slots = {"1": 0, "4": 3}
+    assert hub.slot_of(1) == 3 and hub.slot_of(4) == 0
+    hub.physics.car_of = {0: "Audi"}  # the Audi took the BMW's slot; the BMW stays on the rails, its sensor speaks, nobody drives it
+    assert hub.slot_of(1) == 0
+    hub.p.node_slots["4"] = 0
+    assert hub.slot_of(4) is None and hub.physics.car_of.pop(0) and hub.slot_of(4) == 0  # (not known who drives: the setting)
