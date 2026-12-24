@@ -26,7 +26,7 @@ def test_a_whole_sheet_is_read():
     assert C.summary({"schema": 1, "sensor": DATA["sensor"]}) == {"sensor": "2026-12-22", "motor": None}
 
 
-@pytest.mark.parametrize("bad", [{"motor__k": None}, {"motor__b0": 0.0}, {"motor__tau_acc": float("nan")}, {"motor__breakaway": 99},
+@pytest.mark.parametrize("bad", [{"motor__k": None}, {"motor__b0": 0.0}, {"motor__tau_acc": float("nan")}, {"motor__breakaway": 99}, {"motor__push_max": 0},
                                  {"sensor__up": [0, 0, 2]}, {"sensor__up": [0, 0, -1]}, {"sensor__signs": [1, 0, 1, 1, 1, 1]},
                                  {"sensor__node": None}, {"sensor__z_offset": "x"}])
 def test_a_part_with_one_wrong_value_is_refused_and_the_other_kept(bad):

@@ -22,18 +22,17 @@ import numpy as np
 
 AHEAD_M = (0.0, 0.4, 0.8, 1.2, 1.8, 2.6)
 # a car whose motor was not measured: the mean of four that were (the `motor` part of a sheet, docs/calibration.md)
-MOTOR = {"k": 0.35, "c": 0.3, "tau_acc": 0.36, "tau_coast": 0.33, "b0": 2.7, "b1": 2.0, "drag": 0.39, "min_move": 4, "latency_s": 0.05}
-# m/s²: no car gains more than this, whatever its sheet says. Where the sheets give 6 and more (7.2 on average, throttle 12 or so) the
-# four cars did 3.9 +- 0.2 (176 pushes on a straight, 2026-12-22 evening and 23)
-PUSH = 4.5
+MOTOR = {"k": 0.35, "c": 0.3, "tau_acc": 0.36, "tau_coast": 0.33, "b0": 2.7, "b1": 2.0, "drag": 0.39, "min_move": 4, "latency_s": 0.05,
+         "push_max": 4.0}
 
 
 def pull(m: dict[str, float], u: float, v):
-    """The acceleration (m/s²) a motor gives on a straight at the speed `v` (a number or an array), on the order `u`."""
+    """The acceleration (m/s²) a motor gives on a straight at the speed `v` (a number or an array), on the order `u`. Its wheels hold no
+    more than `push_max`, whatever the rest of the sheet says (a sheet without it: no ceiling)."""
     if u < m["min_move"]:
         return -(m["b0"] + m["b1"] * v)
     goal = m["k"] * u + m["c"]
-    return np.where(goal > v, np.minimum((goal - v) / m["tau_acc"], m.get("push", PUSH)), (goal - v) / m["tau_coast"])
+    return np.where(goal > v, np.minimum((goal - v) / m["tau_acc"], m.get("push_max", math.inf)), (goal - v) / m["tau_coast"])
 
 
 def _order(orders: Sequence[tuple[float, float | None]], t: float) -> float | None:

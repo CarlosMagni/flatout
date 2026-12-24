@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from imu_fusion.comeback import PUSH, Comeback, drove, heard
+from imu_fusion.comeback import Comeback, drove, heard
 from imu_fusion.grid import FAR_M, GridLocator
 from imu_fusion.measure import Measurement
 
@@ -258,11 +258,13 @@ def test_the_motor_is_heard_for_a_bot_whose_sheet_has_one_and_the_setting_takes_
     assert order(8, MOTOR, 0) is order(8, None, 1) is order(None, MOTOR, 1) is None
 
 
-def test_no_car_gains_more_than_the_four_did_whatever_its_sheet_says():
-    """At throttle 15 and 2 m/s a sheet gives 6 to 7 m/s²: over a hole of 0.8 s a bot was taken 0.7 m too far, and braked too soon."""
-    far, v = drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, {**MOTOR, "k": 0.35})  # 1.4 to 2 m of straight
-    assert 2.0 + 0.4 * PUSH < v < 2.0 + 0.5 * PUSH + 0.01 and far < 1.6
-    assert drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, {**MOTOR, "k": 0.35, "push": math.inf})[1] > v + 0.4  # the setting at 0
+def test_a_car_gains_no_more_than_its_wheels_hold():
+    """At throttle 15 and 2 m/s a sheet gives 6 to 7 m/s², a car does 4 (`push_max`, measured); a sheet without it is believed."""
+    end = lambda m: drove(Map(), 0.5, 10.0, 16.0, 2.0, [(0.0, 15)], PACE, m)  # noqa: E731  (a straight)
+    strong = {**MOTOR, "k": 0.35}
+    (far, v), (free, fast) = end({**strong, "push_max": 4.0}), end(strong)
+    assert 3.8 < v < 4.01 and far < free - 0.1 and fast > v + 0.6
+    assert end(None)[1] < 4.01  # a car whose motor was never measured
 
 
 def test_a_long_hole_begins_with_a_cut_of_the_rail():

@@ -134,7 +134,7 @@ class Car:
     def _motor(self) -> dict:
         """What takes it on in a hole: its own motor (its sheet), else a mean one."""
         m = self.motor_sheet or MOTOR
-        return m if self.p.motor else {**m, "push": math.inf}
+        return m if self.p.motor else {**m, "push_max": math.inf}
 
     def set_lane_request(self, pending: bool, t: float) -> None:
         if pending:
