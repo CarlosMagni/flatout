@@ -450,6 +450,7 @@ class Car:
             elif self.loc is not None:
                 if not self.replaying:
                     self.loc.pos(m.value, m.sigma)
+                    self._apart = 0.0
                 self._located(m.t)
             else:
                 return self._update(name, self.tm.wrap(m.value - self.x[0]), [1, 0, 0], m.sigma ** 2, gate)
@@ -569,6 +570,7 @@ class Car:
                 self.blind, self.loc = True, None  # it crosses the line with no sample: it drives without its IMU
             elif self.silent_t is None or (self.abs_t is not None and self.silent_t < self.abs_t):
                 self.blind = False
+        self._apart = 0.0  # seen here: the locator is told, and what the ear had said against it counts no more (a car that stands is told by it)
         if self.loc is not None and not self.replaying:
             in_hole = self.loc.t is not None and tc > self.loc.t + 0.1
             self.loc.fix(s_fix, tc, math.hypot(p.fix_sigma_m, self.x[1] * p.fix_jitter_s))
@@ -658,8 +660,10 @@ class Car:
         v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
         s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
         if self.p.ear >= 2 and isinstance(self.loc, GridLocator):
-            if not standing:  # (nothing to hear: the ear forgets where it is, the locator does not)
-                self._both(out, s_loc, self.tm.wrap(s - e.s), v, now)
+            if standing:  # nothing to hear: the ear forgets where it is, the locator does not. It stays where both had it as it stopped
+                out["s"] = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5)  # (by the locator alone it jumped, up to 2 m, and back as it went)
+                return
+            self._both(out, s_loc, self.tm.wrap(s - e.s), v, now)
             self._apart = self.tm.wrap(out["s"] * self.tm.L - s_loc)
             return
         if self._too_slow(now, s, v, out["v"]):
