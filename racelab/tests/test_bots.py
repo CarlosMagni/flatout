@@ -400,8 +400,10 @@ def test_the_lane_button_of_a_person_driving_is_down_as_long_as_they_hold_it(env
     assert not tick() and bots.snapshot()[0]["manual_by"] is None
     again()
     bots.estop()
+    drive(9, True)                                   # a page that does not know yet: not kept for after
+    assert not tick()
     bots.clear_estop()
-    assert not tick()                                # not down again by itself after STOP
+    assert not tick() and link.sent[0] == 0          # nor down again by itself after STOP
     again()
     bots.release(0)
     bots.take(0, "manual")

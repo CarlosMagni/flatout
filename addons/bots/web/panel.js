@@ -116,8 +116,9 @@ class BotCard {
     const isBot = state.driven_by?.[this.slot] === "bot";
     const locked = !IDLE_STATES.has(state.session?.state); // the setting is locked while a session runs
     this.seg.set(driver || "profile");
-    // left manual (another mode, car off, bots off): stop the slider's resend at once, nothing more goes out
-    if (driver !== "manual") { this.stopKeepalive(); this.held = 0; this.queued = null; }
+    // left manual (another mode, car off, bots off), STOP or a lost link (which leave it at 0 afterwards): stop the
+    // slider's resend at once, nothing more goes out
+    if (driver !== "manual" || state.estop || !connected) { this.stopKeepalive(); this.held = 0; this.queued = null; }
     toggle(this.seg.el, "dim-off", !driver);
     this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || !isBot));
     const enabled = car?.enabled !== false;

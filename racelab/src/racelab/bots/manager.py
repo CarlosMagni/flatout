@@ -137,7 +137,10 @@ class BotManager:
         s = self._slot(slot)
         if s.driver != "manual":
             raise ValueError("the slot is not under manual control")
-        s.manual = _clamp(value)
+        value = _clamp(value)
+        if self.estopped:
+            value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the STOP
+        s.manual = value
         s.manual_t, s.manual_by = self._clock(), client
         pressed, s.manual_lane = lane and not s.manual_lane, lane
         self._push(s)
