@@ -69,7 +69,9 @@ class Model:
         self.lane_from = float(self.about["lane"])
         self.start = np.zeros(self.w["gru.weight_hh"].shape[1], np.float32)
         self.bins = self.w["place.bias"].size // 2
-        self.step(np.zeros(HEARD, np.float32), self.start)  # weights of another shape fail here, not on the track
+        self.step(np.zeros(HEARD, np.float32), self.start)  # weights of another shape fail here, not on the track ...
+        if not all(np.isfinite(x).all() for x in self.w.values()):  # ... and so does a teaching that diverged: one car nowhere, and RaceLab
+            raise ValueError("a weight that is not a number")  # refuses the places of all
 
     def step(self, x: np.ndarray, h: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
         """-> (its memory, the chance of every [lane, place], the speed)"""

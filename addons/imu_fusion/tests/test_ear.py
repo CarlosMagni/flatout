@@ -143,6 +143,9 @@ def test_the_weights_are_for_one_track_and_its_cars(tmp_path, world, caplog):
     model = weights(tmp_path / "home.npz", world.meta)
     (tmp_path / "a-broken-one.npz").write_bytes(b"not weights")
     assert find(tmp_path, TrackMap(world.meta)).path == model.path and "a-broken-one" in caplog.text
+    model.w["place.bias"][3] = math.nan
+    np.savez(tmp_path / "a-diverged-one.npz", about=json.dumps(model.about), **model.w)
+    assert find(tmp_path, TrackMap(world.meta)).path == model.path and "a-diverged-one" in caplog.text
     longer = World(pieces=[{"piece": "cu-connecting-section"}, {"piece": "straight"}, *[{"piece": "curve-r1-60", "turn": "left"}] * 3,
                            {"piece": "straight"}, {"piece": "straight"}, *[{"piece": "curve-r1-60", "turn": "left"}] * 3])
     assert find(tmp_path, TrackMap(longer.meta)) is None and find(tmp_path / "nowhere", TrackMap(world.meta)) is None
