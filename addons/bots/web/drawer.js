@@ -341,7 +341,9 @@ function brainPanel(v, slot, current) {
       label: p.available ? tOr(p.label_key, p.label) : t("brain.pilot_unavailable", { name: tOr(p.label_key, p.label) }),
     })), v.pilot, (name) => {
       v.pilot = name;
-      v.pilot_params = { ...(pilots.find((p) => p.name === name)?.defaults || {}) };
+      // another pilot keeps what was set for this car and means the same to it (the throttle cap, the boldness...)
+      const known = pilots.find((p) => p.name === name)?.defaults || {};
+      v.pilot_params = { ...known, ...Object.fromEntries(Object.entries(v.pilot_params).filter(([k]) => k in known)) };
       renderPilot();
       paint();
     });

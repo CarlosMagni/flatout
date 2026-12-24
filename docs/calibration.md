@@ -43,7 +43,7 @@ Garage section `calibration` of a car (`garage.section`), owned by the add-on `i
   slip. At throttle 12 to 15 and 2 m/s those give 6 to 8, the four cars did 4.0 (3.8 to 4.1, 140 pushes, 2026-12-22 evening and 23).
   `motor_fit.py` does not measure it: a new motor part has to be given it again.
 - `held`: per corner and lane, every 5 cm from `from_m` (m after the finish line), the fastest a bot may go there (`as_held` of the
-  "table" pilot): the highest speed that ten clean passes of people reached at that very place, and at which the car was lost one
+  "table" pilot, 1 unless it is set lower): the highest speed that ten clean passes of people reached at that very place, and at which the car was lost one
   time in twenty at most, out of 20 clean passes in two sessions at least. A corner that is missing is driven as before. Another
   track (`length_m`) is another sheet: ignored.
 - `error_ms`: the root mean square error (m/s) of the speed predicted 0.5 s ahead on recordings it was not fitted on.

@@ -158,7 +158,7 @@ class TableProfile(FreeRoad):
     kind = "table"
 
     # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
-    as_held: float = 0.0
+    as_held: float = 1.0
     rear_care: float = 1.0  # 1: it weighs the chance that the rear goes as it pushes out of a corner; 0: as before
 
     _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields

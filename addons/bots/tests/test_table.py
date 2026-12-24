@@ -251,7 +251,8 @@ def test_where_nobody_knows_what_was_held_it_drives_as_before():
 def test_a_corner_it_left_is_held_to_less_than_its_drivers_and_the_setting_is_raised_live():
     p = pilot()
     drive(p, 0.0, 0.3)
-    brain = BrainProfile(pilot="table", pilot_params={"cap": 15, "ramp_s": 0, "risk": 0.5})
+    assert BrainProfile(pilot="table").to_dict()["pilot_params"]["as_held"] == 1.0  # (chosen anew in its panel: as the car's drivers)
+    brain = BrainProfile(pilot="table", pilot_params={"cap": 15, "ramp_s": 0, "risk": 0.5, "as_held": 0})
     m = brain._model
     m.real_car(True)
     brain.car_sections(held_sheet(p, 9.0))
