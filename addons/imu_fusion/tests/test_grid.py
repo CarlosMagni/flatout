@@ -231,6 +231,17 @@ def test_a_measured_motor_tells_the_speed_on_a_straight():
     assert said[False] > goal + 0.3 and abs(said[True] - goal) < 0.15
 
 
+def test_a_blocked_car_is_not_told_as_driving_because_its_throttle_is_on():
+    """No acceleration on throttle 8 is a car at its top speed, or one that stands against something: it stays where it was."""
+    for v, low, high in ((0.0, 0.0, 0.3), (2.5, 2.3, 2.7)):
+        g = GridLocator(Map(), params(), s=16.0, sigma=0.1, v=v)
+        g._times((g.speeds < 0.1 if v == 0 else g.speeds > 1.0)[:, None])  # it stands; it drives
+        g.motor, g.order = MOTOR, 8
+        for i in range(26):
+            g.step(i * 0.04, 0.0, 0.1 * (-1) ** i)  # it shakes: not dead quiet
+        assert low <= g.mean_v < high
+
+
 def test_the_motor_is_heard_for_a_bot_whose_sheet_has_one_and_the_setting_takes_that_back():
     w = World()
     hub = hub_for(w)

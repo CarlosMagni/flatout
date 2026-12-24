@@ -247,9 +247,10 @@ class GridLocator:
             e += ((F(a) - F(yaw * abs(yaw)) * self.road.radius) ** 2 * F(1 / (g["aysig"] ** 2 + (g["ayrel"] * a) ** 2)))[:, None]
         like = np.exp(-0.5 * e) + F(g["floor"])
         if self.motor and self.order is not None:  # its motor, on this order, gives this acceleration at one speed only
-            a = pull(self.motor, self.order, self.speeds)
-            a = np.where(self.speeds > 0.05, a, np.maximum(a, 0.0)) - self.motor["drag"] * abs(yaw)
-            like *= (np.exp(-0.5 * ((ax - a) / g["pull"]) ** 2) + g["knock"]).astype(F)[:, None]
+            v, a = self.speeds, pull(self.motor, self.order, self.speeds)
+            a = np.where(v > 0.05, a, np.maximum(a, 0.0)) - self.motor["drag"] * abs(yaw)  # (a car that stands does not brake ...
+            miss = np.where(v < 0.15, np.minimum(np.abs(ax - a), abs(ax)), np.abs(ax - a))  # ... and may be blocked, its throttle on)
+            like *= (np.exp(-0.5 * (miss / g["pull"]) ** 2) + g["knock"]).astype(F)[:, None]
         w = min(1.0, dt / g["tau"])  # samples closer than tau are not independent
         self.P *= like if w == 1.0 else like ** F(w)
         self._norm()
