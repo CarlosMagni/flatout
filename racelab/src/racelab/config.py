@@ -128,6 +128,7 @@ SIM_PRESETS: dict[str, dict[str, Any]] = {
 class SimConfig:
     bot_firmware: bool = True  # False = simulate the stock firmware (no B command)
     firmware: str = "339"  # firmware version the virtual CU reports (C table from 338 on; "8401" = ours, car 7 too)
+    eight: bool = False  # firmware "8402": its eight-car mode, with cars 5 to 8 ours too
     humans: list[int] = field(default_factory=lambda: [1, 2])  # slots held by simulated "humans"
     latency_ms: float = 12.0  # simulated BLE round trip
     jitter_ms: float = 6.0
@@ -369,6 +370,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[sim] grip, top_speed, slip_limit > 0; drift_loss, lane_switch_m >= 0")
     if not 0 < sim.human_skill[0] <= sim.human_skill[1]:
         raise ConfigError("[sim] human_skill: two numbers, low <= high")
+    if sim.eight and sim.firmware < "8402":
+        raise ConfigError('[sim] eight: with firmware = "8402"')
     for slot in cfg.sim.humans:
         if slot not in range(6):
             raise ConfigError("[sim] humans: slots 0..5")

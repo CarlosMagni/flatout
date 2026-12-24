@@ -72,6 +72,7 @@ class Car:
         self.switch_left = 0.0  # m of a narrowing's merge S still ahead (a changer is taken flat out)
         self.contacts_caused = self.contacts_taken = 0  # car-to-car contacts (Simulator, `contacts` on)
         self.slot = slot
+        self.number: int | None = slot + 1  # whose word on the rails it obeys; a flashed car (virtual_cu.py) may have none
         self.track = track
         self.rng = rng
         self.fuel_mode = fuel_mode

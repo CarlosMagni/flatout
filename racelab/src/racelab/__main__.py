@@ -1,6 +1,7 @@
 """Launcher: `racelab` (or `python -m racelab`).
 
     racelab --sim                 virtual CU (no hardware)
+    racelab --sim --eight-cars    the same, driving eight cars (our hardware 8 firmware, version 8402)
     racelab                       BLE AppConnect (scan for "Control_Unit")
     racelab --ble <address>       BLE AppConnect at a given address/UUID
     racelab --serial <port>       direct serial cable
@@ -49,6 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="open the UI in a dedicated window (Chrome/Brave/Edge in app mode) instead of a tab")
     p.add_argument("--data-dir", metavar="DIR", help="sessions and UI settings (default ~/.racelab)")
     p.add_argument("--stock-firmware", action="store_true", help="simulator: firmware without the B command")
+    p.add_argument("--eight-cars", action="store_true", help="simulator: a CU that drives eight cars (firmware 8402)")
     p.add_argument("--scan", action="store_true", help="list visible CUs then exit")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"racelab {__version__}")
@@ -77,6 +79,8 @@ def build_config(args: argparse.Namespace):
         cfg.app.open_browser = False
     if args.stock_firmware:
         cfg.sim.bot_firmware = False
+    if args.eight_cars:
+        cfg.sim.firmware, cfg.sim.eight = "8402", True
     return cfg
 
 

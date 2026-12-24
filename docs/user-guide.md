@@ -59,6 +59,7 @@ From the command line (options are never remembered):
 .venv/bin/racelab --window             # in a dedicated window (Chrome/Brave/Edge)
 .venv/bin/racelab --sim                # virtual CU
 .venv/bin/racelab --sim --stock-firmware   # virtual CU with the stock firmware (bots through C)
+.venv/bin/racelab --sim --eight-cars       # virtual CU that drives eight cars (our firmware 8402)
 .venv/bin/racelab --ble [ADDRESS]      # AppConnect (without an address: search)
 .venv/bin/racelab --serial /dev/tty.usbserial-XXXX
 .venv/bin/racelab --radio              # the ESP32 radio: the hub on USB, the ESP32 inside the CU

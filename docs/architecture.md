@@ -231,7 +231,7 @@ Replies (identical to what `SerialConnection.recv` returns, hence without `$`):
 | `0` | `b"05339"` + checksum (carreralib format `x4sC`) |
 | `?` | a pending timer event `b"?" + Y(adr+1) + I(ts) + Y(sector) + C`, otherwise the status `b"?:" + 8Y fuel + Y phase + Y mode + B pitmask + Y display + C` |
 | `J…` `T…` `=…` `:…` | echo of the letter (`b"J"`…) |
-| `C` + 12 chars + checksum | firmware 338/339 (`[sim] firmware`): echo `b"C"` + the host throttle table of [bot-protocol.md](bot-protocol.md) (expires after 750 ms); other versions: `b""` |
+| `C` + 12 chars + checksum | firmware 338/339 (`[sim] firmware`): echo `b"C"` + the host throttle table of [bot-protocol.md](bot-protocol.md) (expires after 750 ms); "8401" takes 14 chars, "8402" 16 in its eight-car mode; other versions: `b""` |
 | `B<adr><v>` | bot firmware: echo `b"B"` + the semantics of [bot-protocol.md](bot-protocol.md) (watchdog 1 s); stock firmware: `b""` (the CU answers `#`) |
 | anything else | `b""` |
 
@@ -248,6 +248,12 @@ brake, tank) remembered per car. Start sequence: `T2` at rest → phase 1;
 
 A car's throttle = `bot_gas[adr]` if the `bot_mask` bit is set (bot
 firmware), otherwise the controller: a simulated "human" (`cfg.humans`) or 0.
+
+Firmware "8402" has the eight-car switch (`J` word 22, `cfg.eight`; `racelab --sim --eight-cars` starts with it on):
+cars 5 to 8 are then flashed ones ([the protocol](../firmware/hw8/docs/eight-cars.md)). Each has a `number`, which the
+number words change or take away (a car without one stands still, dark), obeys the word of that number and shows one of
+the two shared lights (`light_us`): a changer turns it only while its lane button is down as it passes, and the line
+names it by the length of its blinks.
 
 `snapshot()`:
 ```json
