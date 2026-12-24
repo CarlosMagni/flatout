@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 
 from racelab.calibration import motor
-from racelab.bots.profiles import (OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, maybe_same_lane,
+from racelab.bots.profiles import (MIN_MOVE, OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, maybe_same_lane,
                                    moving, pos_sigma)
 
 from .corners import CONF0, CornersProfile
@@ -95,6 +95,9 @@ SWITCH_SHARE = 0.6
 # drives, every way through cost more than not going, and the bot parked before it. Not for a faster car: it made the
 # bots brake less than they should, 0.4 s a lap.
 STAND_PEN, CRAWL_V = 40.0, 0.8
+# a car with a sensor (its calibration sheet) and no place at all: the line places it, 0.2 s after it at the latest (39 times in 39,
+# 2026-12-21 to 23). A time from the start would not do: 17 cars of 37 were put on the track after it, 6 to 467 s after
+BLIND_S, BLIND_TELL_S = 1.0, 3.0  # s with no place, after the line or after having had one: it stops; s without a place before it is said
 DRIFT_S, DRIFT_TAU_S = 0.5, 20.0  # the check of a sheet's motor: over stretches this long, forgotten over this time ...
 DRIFT_MIN = 3.0  # ... told from about 5 s of driving on (the sum of the squares of the speeds the throttle gave)
 LEARN_SHARE = 0.75  # grip learning: a pass at >= 90 % of this share of the corner's limit speed teaches
@@ -146,6 +149,7 @@ class MPCProfile(CornersProfile):
     elite: int = 8
     sigma: float = 0.05  # uncertainty on the grip ratio in the deslot probability
     smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
+    blind_stop: int = 1  # 1: a car with a sensor and no place starts slowly, to the line at most, and stops when it loses it; 0: at the lap pace, for ever
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -190,6 +194,8 @@ class MPCProfile(CornersProfile):
         self._car_key: str = getattr(self, "_car_key", "?/?")
         self._sheet: dict[str, float] | None = getattr(self, "_sheet", None)  # its calibration sheet's motor: never relearnt
         self._win: list[float] | None = None  # the running check of that motor (see _check_motor)
+        self._blind_t: float | None = None  # since when no place is told
+        self._placed = False  # ... and whether one was, before
         self._dxy = self._dxx = 0.0
         self._use_sheet()
 
@@ -362,6 +368,8 @@ class MPCProfile(CornersProfile):
         pos = ctx.pos if isinstance(ctx.pos, dict) else None
         v = pos.get("v") if pos else None
         brk = getattr(self, "_breakaway", None) or mm
+        if self._blind_t is not None and value:  # nobody sees it stand: at once what gets it rolling, no ramp
+            return max(value, min(brk, math.floor(self.cap)))
         if v is None or self._instant or value < mm or pos.get("off"):  # (0 is an order: a wreck ahead, a cap of 0)
             self._kick_t = None
             return value
@@ -556,6 +564,7 @@ class MPCProfile(CornersProfile):
                 or not math.isfinite(s) or not 0 <= s <= 1):
             self._drop()
             return None
+        self._blind_t, self._placed = None, True
         self._settings(ctx)
         self._prepare(geo)
         self._prepare_switches(geometry, geo["n"])
@@ -595,6 +604,23 @@ class MPCProfile(CornersProfile):
         self._track_pace(ctx, geo)
         return self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
                           unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
+
+    def _blind(self, ctx: Context, base: float) -> float:
+        """A car with a sensor is found within a few metres of driving. Until then it goes no faster than it takes to roll:
+        at the lap pace, 4 of the 7 real starts away from the line left the track within 3 s. Past the line and still no place, or
+        no place any more, its tracking is off or mute: it stops, and says so. A place, a new session or an E-STOP starts it
+        again, and so does the place of another car: the tracking is back, it has to roll to be found."""
+        value = super()._blind(ctx, base)
+        if self._sheet is None or not self.blind_stop:
+            return value
+        self._blind_t = ctx.now if self._blind_t is None else self._blind_t
+        blind = ctx.now - self._blind_t
+        if self._placed and not ctx.others and blind > BLIND_S or ctx.since_cross_s is not None and BLIND_S < ctx.since_cross_s < blind:
+            self.why = "pilot.why.no_tracking"
+            return 0.0
+        if blind > BLIND_TELL_S:
+            self.why = "pilot.why.no_place"
+        return min(value, max(self._breakaway, MIN_MOVE))
 
     def _wrecks(self, ctx: Context, geo: dict[str, Any], lane: int) -> list[tuple[float, float, float]]:
         """Slow zones (start m, length m, speed m/s) around the cars that went off. Where it lies (`blocks`) known:

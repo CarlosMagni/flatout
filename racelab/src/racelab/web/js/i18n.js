@@ -404,6 +404,7 @@ const en = {
   "brain.tests_save_first": "Save the race brain first, with the car on Auto.",
   "brain.intent.map": "Driving from the map",
   "brain.intent.pace": "Holding the lap pace",
+  "brain.intent.stopped": "Stopped",
   "brain.intent.pit": "Pit stop this lap (fuel {fuel}/15)",
   "brain.intent.refuel": "Refuelling (fuel {fuel}/15)",
   "brain.intent.pit_lane": "In the pit lane",
@@ -424,6 +425,8 @@ const en = {
   "brain.why.reference": "needs a reference lap (drive a clean lap with recording on)",
   "brain.intent.copy": "Copying the reference lap",
   "pilot.why.stalled_switch": "Stalled on the switch: give it a push",
+  "pilot.why.no_place": "No place yet: is this car on the track, is its tracking running?",
+  "pilot.why.no_tracking": "nothing tells where it is: start its tracking, then push it over the line",
 
   // ---- Session (setup) screen
   "setup.title": "Set up a session",
@@ -1690,6 +1693,7 @@ const fr = {
   "brain.tests_save_first": "Enregistre d'abord le cerveau de course, voiture en Auto.",
   "brain.intent.map": "Pilotage d'après la carte",
   "brain.intent.pace": "Tient le rythme au tour",
+  "brain.intent.stopped": "Arrêtée",
   "brain.intent.pit": "Arrêt au stand ce tour (essence {fuel}/15)",
   "brain.intent.refuel": "Ravitaillement (essence {fuel}/15)",
   "brain.intent.pit_lane": "Dans la voie des stands",
@@ -1710,6 +1714,8 @@ const fr = {
   "brain.why.reference": "il faut un tour de référence (roule un tour propre, enregistrement actif)",
   "brain.intent.copy": "Copie le tour de référence",
   "pilot.why.stalled_switch": "Calée sur l'aiguillage : pousse-la",
+  "pilot.why.no_place": "Pas encore de place : cette voiture est-elle sur la piste, son suivi tourne-t-il ?",
+  "pilot.why.no_tracking": "rien ne dit où elle est : lance son suivi, puis pousse-la sur la ligne",
 
   // ---- Session (setup) screen
   "setup.title": "Préparer une séance",

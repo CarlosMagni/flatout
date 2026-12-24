@@ -616,12 +616,14 @@ class CornersProfile(TargetLapProfile):
         if value is not None:
             self._driven = (ctx.now, value)
         else:
-            value = base
-            # the lap-average pace is usually too hot for a corner: right after losing the positions, hold
-            # at most the last driven throttle (the car may be in a corner) instead of jumping to it
-            if self._driven is not None and ctx.now - self._driven[0] <= FALLBACK_HOLD_S:
-                value = min(value, self._driven[1])
+            value = self._blind(ctx, base)
         return max(0.0, min(math.floor(self.cap), value, 15.0))  # output() rounds: stay on a whole notch
+
+    def _blind(self, ctx: Context, base: float) -> float:
+        """No place told: the lap pace (`base`). It is usually too hot for a corner: right after losing the positions, hold
+        at most the last driven throttle (the car may be in a corner) instead of jumping to it."""
+        held = self._driven is not None and ctx.now - self._driven[0] <= FALLBACK_HOLD_S
+        return min(base, self._driven[1]) if held else base
 
     def _tick_con(self, now: float, constrained: bool) -> None:
         """Account the time since the last tick as constrained or free: for the lap and the corner pass."""

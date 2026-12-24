@@ -562,7 +562,7 @@ class BrainProfile:
 
     def _pilot_intent(self) -> str:
         if self.source != "map":
-            return "brain.intent.pace"
+            return "brain.intent.stopped" if getattr(self._model, "why", None) == "pilot.why.no_tracking" else "brain.intent.pace"
         return "brain.intent.copy" if self.pilot == "copy" else "brain.intent.map"
 
     @property
