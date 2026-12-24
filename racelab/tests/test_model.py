@@ -355,9 +355,26 @@ def test_a_held_lane_button_stays_down_until_released():
     m.set_bot(1, 8)
     m.lane(1)
     m.hold_lane(1, True)
-    frames = [f for f in (send(m, now + 0.05 + 0.11 * k) for k in range(12)) if f is not None]
+    # set_bot: the app's tick, without which the model stops the car after 1 s and lets go of its button
+    frames = [f for f in (m.set_bot(1, 8) or send(m, now + 0.05 + 0.11 * k) for k in range(12)) if f is not None]
     assert len(frames) >= 8 and all(1 in f.lanes for f in frames)  # over a second: the press alone lasts 0.12 s
     m.hold_lane(1, False)
     assert 1 not in send(m, now + 1.5).lanes
     with pytest.raises(ValueError):
         m.hold_lane(9, True)
+
+
+def test_a_held_lane_button_goes_with_the_throttle():
+    """Handed back, or stopped for the driver (STOP, link lost, the app's loop dead): nobody is holding it any more."""
+    for cut in (lambda m: m.set_bot(1, None), lambda m: m.estop(), lambda m: m.hold_at_zero(), lambda m: None):
+        m = make()
+        started(m)
+        m.set_bot(1, 8)
+        m.hold_lane(1, True)
+        assert send(m, 0.1).lanes == {1}
+        cut(m)
+        assert send(m, 1.3).lanes == frozenset()     # the last one: nothing from the app for over 1 s
+        m.clear_estop()
+        m.resume()
+        m.set_bot(1, 8)                              # taken again
+        assert send(m, 1.4).lanes == frozenset()

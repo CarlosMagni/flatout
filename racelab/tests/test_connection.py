@@ -84,9 +84,9 @@ def test_hot_switch_releases_bots_and_ignores_old_link(tmp_path):
             assert first_sim.host_throttle(1) is None  # bot handed back to the controller on the old CU
             assert app.sim is not first_sim
             await wait_until(lambda: app.link_info["state"] == "connected")
-            # the slot is still set to bot: the new CU gets it, with its profile
-            assert await wait_until(lambda: app.bots.slots[1].driver == "profile")
             await asyncio.sleep(0.3)  # the last messages from the old link are ignored
+            # it was driven by hand: its controller's on the new CU, never the computer's (test_driven_by.py)
+            assert app.bots.slots[1].driver is None and app.driven_by(1) == "human"
             # a stock V339 still takes software drivers, through its C table
             assert app.link_info["bots_supported"] is True and app.link_info["bot_transport"] == "C"
             assert app.link_info["state"] == "connected"

@@ -50,7 +50,7 @@ is `hello.client`),
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
 | `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
-| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6, and 7 on a CU that drives car 7, `state.link.bot_slots`; that one is not kept across restarts): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
+| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6, and 7 on a CU that drives car 7, `state.link.bot_slots`; that one is not kept across restarts, nor is a car driven by hand, `manual`: after a restart, or once the bots were off, it is its controller's again, never the computer's): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
 | `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}`. A section an add-on declares (`garage_sections`) and has not written yet is there with `rev: null`, `summary: null` and its add-on's `source` |
 | `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) and its section heads |
@@ -66,8 +66,8 @@ is `hello.client`),
 | `bot.unclaim` | `slot` | give the slot back to the physical controller |
 | `bot.take` | `slot`, `driver: manual\|profile\|api` | (UI) how a bot slot is driven; `manual` = Manual, `profile` = Auto, `api` = AI. Refused (`slot_human`) on a slot that is not `driven_by: bot` (also `bot.claim`); `bot.release` sets the slot back to `human` (locked during a session, like `drivers.update`) |
 | `bot.release` | `slot` | give the slot back to the physical controller |
-| `bot.throttle` | `slot`, `value` | (UI) throttle of the manual driver |
-| `bot.lane` | `slot` | one-shot lane change |
+| `bot.throttle` | `slot`, `value` (0..15), `lane?` (bool) | (UI) everything the person driving by hand (fader, pad, keyboard) holds: the throttle, and the lane button. `lane: true` keeps the button down on the rails until a message without it, which a real changer needs (it reads the button while the car passes; through the `B` module, which has no held button, it is one press). Send it on every change, and again every 500 ms while anything is held: 1.5 s after the last one, or as soon as its client disconnects, both are let go |
+| `bot.lane` | `slot` | one-shot lane change: the button down for 0.12 s |
 | `bot.profile` | `slot`, `profile: {kind, …}` | *(bots plugin)* autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
 | `bot.brain` | `slot`, `request: pit\|lane` | *(bots plugin)* race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
 | `bot.params` | `slot`, `params: {risk?, level?, as_held?}` | *(bots plugin)* race brain only: live parameters applied in place: `level` (0.5..1, scales every target speed), the MPC's `risk` (`"auto"`, the default, or 0..1) and the table pilot's `as_held` (0, the default, corners as before, to 1, as the car's drivers held them by its sheet); everything learned is kept, unknown keys are refused |
@@ -177,9 +177,10 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
   "bots": [{"slot": 0, "active": true, "driver": "api", "throttle": 7, "requested": 7,
             "applied": 7, "gate": null, "agent": "rl-01", "api_age_ms": 40,
             "lane_pending": false, "profile": {…},
+            "manual_by": null,   // the client that drives it by hand (`bot.throttle`), null: nobody yet
             "drive": null,   // corners profile (or a brain's corners pilot): "map" (from the map) | "pace" (fallback), else null
             "brain": null}], // race brain: {intent_key, intent_args, …}, see below; null for the other profiles
-  "cars": [{"slot": 0, …, "controller": "api", "car": "Ferrari"}],   // controller: human | bot | api; car: the garage car on the slot (drivers config, "" = none)
+  "cars": [{"slot": 0, …, "controller": "api", "car": "Ferrari"}],   // controller: human (a car driven by hand too) | bot | api; car: the garage car on the slot (drivers config, "" = none)
   "connectors": [{"agent": "camera", "name": "Camera", "ui_url": "http://…", "status": "tracking"}],
   "radio": {"hub": null, "devices": [], …},  // the ESP32 radio network: see "Radio devices" below
   "positions": {"source": "sim", "age_ms": 0, "stale": false, "cars": [{"slot": 0, "s": 0.42, …}]},

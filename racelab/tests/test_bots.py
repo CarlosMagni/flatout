@@ -354,6 +354,64 @@ def test_a_lane_request_goes_out_while_the_bot_brakes_and_the_button_is_held_unt
     assert held[-1] == (0, False)
 
 
+def test_the_lane_button_of_a_person_driving_is_down_as_long_as_they_hold_it(env):
+    """A changer reads the button while the car passes (177 changes in 181 held, 0 in 13 tapped 0.12 s): it stays down in
+    every frame, throttle or not, and is let go by the message without it, the dead man, STOP, the lights, a client that
+    leaves and the car's hand-back."""
+    bots, link, clock = env
+    held: dict[int, bool] = {}
+    link.hold_lane = held.__setitem__
+    drive = lambda value, lane: bots.set_manual(0, value, "ui-1", lane)  # noqa: E731
+
+    def tick(state=None):
+        bots.tick(state or snap())
+        return held[0]
+
+    bots.take(0, "manual")
+    assert not tick()
+    drive(0, True)                                   # at rest too: the CU's Code, a car waiting on a changer
+    assert held[0] and link.lanes == [0]             # and one press, for a tap let go before the next frame
+    for _ in range(40):
+        clock.t += 0.5
+        drive(7, True)                               # the page says it again: nothing new
+        assert tick() and link.lanes == [0] and bots.snapshot()[0]["lane_pending"]
+    drive(7, False)
+    assert not held[0] and link.sent[0] == 7         # let go: at once, the throttle stays
+    drive(7, True)
+    assert held[0] and link.lanes == [0, 0]
+    bots.set_manual(0, 7, "ui-2")                    # a message without it (the fader)
+    assert not held[0]
+
+    def again():
+        bots.set_manual(0, 0, "ui-1", False)
+        drive(0, True)
+        assert tick()
+
+    again()
+    clock.t += 1.4
+    assert tick()
+    clock.t += 0.2                                   # a frozen page, at throttle 0
+    assert not tick() and not tick()
+    again()
+    assert not tick(snap("starting", 3)) and tick(snap("running", 7))   # the lights, then still held
+    bots.agent_gone("ui-2")
+    assert tick() and bots.snapshot()[0]["manual_by"] == "ui-1"
+    bots.agent_gone("ui-1")
+    assert not tick() and bots.snapshot()[0]["manual_by"] is None
+    again()
+    bots.estop()
+    bots.clear_estop()
+    assert not tick()                                # not down again by itself after STOP
+    again()
+    bots.release(0)
+    bots.take(0, "manual")
+    assert not tick()
+    del link.hold_lane                               # no CU chosen: a link without it
+    drive(5, True)
+    bots.tick(snap())
+    assert link.sent[0] == 5
+
+
 def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_car(tmp_path):
     """bots/cardata.py: a human's clean passes give, per corner, the speed that holds there; it lands in the
     (layout, car) file the bots load, told by place on the lap."""

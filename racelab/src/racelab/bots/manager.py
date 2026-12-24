@@ -1,7 +1,7 @@
 """Software driver manager: 6 slots, each human or bot, and car 7 on a CU that drives it (LinkState.bot_slots).
 
 A bot slot has a driver:
-- `manual`  : the UI slider (like a controller);
+- `manual`  : a person: the UI slider, a console controller or a keyboard (like a controller);
 - `profile` : a local autopilot (bots/profiles.py; the race brain: the bots extension, addons/bots);
 - `api`     : an external (RL) agent via the API, with a dead-man switch.
 
@@ -31,7 +31,7 @@ RUNNING_STATES = ("running", "finishing")
 LIGHT_PHASES = (1, 2, 3, 4, 5, 6, 8, 9)  # lights on / false start: throttle 0
 SHORT_PHASES = (10, 11)  # the CU's short-circuit protection (track power cut a few seconds): throttle 0
 PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone for this long has left the pits
-MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (keys every 500 ms): silent longer -> throttle 0
+MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (pads, keys every 500 ms): silent longer -> let go
 
 
 class BotLink(Protocol):
@@ -47,8 +47,9 @@ class BotSlot:
     slot: int
     driver: str | None = None  # None = human (physical controller)
     manual: int = 0
-    manual_t: float = 0.0  # when the manual value was last set (dead man)
-    manual_by: str | None = None  # the client that set it: it leaving drops the throttle to 0
+    manual_lane: bool = False  # the person driving holds the lane button down
+    manual_t: float = 0.0  # when these two were last told (dead man)
+    manual_by: str | None = None  # the client that told them: it leaving lets go of both
     profile: Profile = field(default_factory=default_profile)
     agent: str | None = None
     api_value: int = 0
@@ -58,6 +59,10 @@ class BotSlot:
     output: int | None = None  # last value pushed to the link
     gate: str | None = None
     lane_pending_until: float = 0.0
+
+    def let_go(self) -> None:
+        """Nobody holds the trigger nor the lane button any more."""
+        self.manual, self.manual_lane = 0, False
 
 
 class BotManager:
@@ -107,7 +112,8 @@ class BotManager:
         if driver == "api" and s.driver != "api":
             s.agent, s.api_value = None, 0
         s.driver = driver
-        s.manual = 0
+        s.let_go()
+        s.manual_by = None
         self._reset(s)
         self._push(s, force=True)
         self._on_event("bot", {"slot": slot, "driver": driver})
@@ -115,8 +121,9 @@ class BotManager:
     def release(self, slot: int) -> None:
         """Hand the slot back to the physical controller (B<addr>A command)."""
         s = self._slot(slot)
-        s.driver, s.agent, s.output = None, None, None
-        s.manual = s.api_value = 0
+        s.driver = s.agent = s.output = s.manual_by = None
+        s.let_go()
+        s.api_value = 0
         self._link.set_bot(slot, None)
         self._on_event("bot", {"slot": slot, "driver": None})
 
@@ -125,13 +132,18 @@ class BotManager:
             if s.driver is not None:
                 self.release(s.slot)
 
-    def set_manual(self, slot: int, value: int, client: str | None = None) -> None:
+    def set_manual(self, slot: int, value: int, client: str | None = None, lane: bool = False) -> None:
+        """All the person driving holds: the throttle, and the lane button (`lane`) until told otherwise."""
         s = self._slot(slot)
         if s.driver != "manual":
             raise ValueError("the slot is not under manual control")
         s.manual = _clamp(value)
         s.manual_t, s.manual_by = self._clock(), client
+        pressed, s.manual_lane = lane and not s.manual_lane, lane
         self._push(s)
+        if pressed and s.gate is None:
+            self.lane(slot)  # a tap let go before the next frame still goes out
+        self._hold_lane(s, s.manual_t)
 
     def set_profile(self, slot: int, data: dict[str, Any]) -> dict[str, Any]:
         s = self._slot(slot)
@@ -176,7 +188,8 @@ class BotManager:
         self.estopped = True
         self._link.estop()
         for s in self.slots:
-            s.manual = s.api_value = 0
+            s.let_go()
+            s.api_value = 0
             self._reset(s)
             if s.driver == "api" and s.agent is not None:
                 self._on_event("agent_lost", {"slot": s.slot, "agent": s.agent, "reason": "estop"})
@@ -219,9 +232,10 @@ class BotManager:
     def agent_gone(self, agent: str) -> None:
         """Agent (or UI client) disconnected: its slots drop to 0 (the bot stays in charge of the slot)."""
         for s in self.slots:
-            if s.driver == "manual" and s.manual_by == agent and s.manual:
-                s.manual = 0
-                self._push(s)
+            if s.driver == "manual" and s.manual_by == agent:
+                s.let_go()
+                s.manual_by = None
+                self._push(s)  # the lane button: at the next tick
             if s.driver == "api" and s.agent == agent:
                 s.api_value = 0
                 s.agent = None
@@ -276,7 +290,8 @@ class BotManager:
             # docs/bot-protocol.md §1: after an outage, throttle 0 before resuming
             self._reconnected = False
             for s in self.slots:
-                s.manual = s.api_value = 0
+                s.let_go()
+                s.api_value = 0
                 self._reset(s)
             self._link.resume_bots()
             self._on_event("bots_reset", {"reason": "reconnection"})
@@ -290,15 +305,21 @@ class BotManager:
             self._push(s, now=now, force=True)  # every tick: the link's watchdog sees the manager alive
             # a bot that is free to drive (no gate), whatever its throttle right now: 0 is its brake, used in every
             # corner, and a request that waited for the next non-zero throttle missed its changer
-            free = s.driver == "profile" and s.output is not None and s.gate is None
-            if free and s.profile.take_lane_request():
+            if s.driver == "profile" and s.output is not None and s.gate is None and s.profile.take_lane_request():
                 self.lane(s.slot)
-            hold = getattr(self._link, "hold_lane", None)  # a real link: the button stays down until the changer is passed
-            if hold is not None:
-                held = bool(free and getattr(s.profile, "lane_held", lambda: False)())
-                hold(s.slot, held)
-                if held:
-                    s.lane_pending_until = now + 0.3
+            self._hold_lane(s, now)
+
+    def _hold_lane(self, s: BotSlot, now: float) -> None:
+        """The lane button as the slot's driver holds it, a person or a profile until the changer is passed."""
+        hold = getattr(self._link, "hold_lane", None)  # a real link
+        if hold is None:
+            return
+        held = s.output is not None and s.gate is None and bool(
+            s.manual_lane if s.driver == "manual"
+            else s.driver == "profile" and getattr(s.profile, "lane_held", lambda: False)())
+        hold(s.slot, held)
+        if held:
+            s.lane_pending_until = now + 0.3
 
     # ------------------------------------------------------------ what bots learned
 
@@ -445,8 +466,8 @@ class BotManager:
             return "lights"
         if self._phase in SHORT_PHASES:
             return "short"
-        if s.driver == "manual" and s.manual and now - s.manual_t > MANUAL_DEADMAN_S:
-            s.manual = 0  # the slider went silent (tablet off, browser gone): never resume at the old value
+        if s.driver == "manual" and (s.manual or s.manual_lane) and now - s.manual_t > MANUAL_DEADMAN_S:
+            s.let_go()  # the page went silent (tablet off, browser gone): never resume at the old value
             return "deadman"
         car = self._cars.get(s.slot, {})
         if s.driver in ("profile", "api"):
@@ -498,6 +519,7 @@ class BotManager:
                 "requested": s.requested if s.driver else None,
                 "applied": applied[s.slot] if applied else None,
                 "manual": s.manual,
+                "manual_by": s.manual_by,
                 "gate": s.gate if s.driver else None,
                 "profile": s.profile.to_dict(),
                 "drive": getattr(s.profile, "source", None),  # corners profile: "map" or "pace"
