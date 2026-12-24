@@ -25,6 +25,7 @@ from collections import deque
 
 import numpy as np
 
+from .comeback import pull
 from .params import Params
 from .trackmap import TrackMap, towed
 
@@ -97,6 +98,8 @@ class GridLocator:
             self._times(np.exp(-0.5 * (self._from(s) / max(0.1, sigma)) ** 2)[:, None] * (np.exp(-np.abs(self.speeds - v)) + 0.05)[:, None])
         self.t: float | None = None
         self.asked: bool | None = None  # a bot: it asked for a lane change (True) or not (False); None: a human, who may
+        self.motor: dict[str, float] | None = None  # the motor part of its calibration sheet (None: not measured, or not to be used) ...
+        self.order: float | None = None  # ... and the throttle that reaches it now; None: a human's, nobody knows it
         self._heard: list[tuple[float, float, float | None]] = []  # (t, yaw rate, sideways) since the last step
         self.past: deque[tuple[float, float, float]] = deque(maxlen=32)  # the last (t, yaw rate, forward acceleration)
         self.jumps = 0  # how many times it was lost, or put back
@@ -243,6 +246,11 @@ class GridLocator:
             a = sum(side) / len(side)
             e += ((F(a) - F(yaw * abs(yaw)) * self.road.radius) ** 2 * F(1 / (g["aysig"] ** 2 + (g["ayrel"] * a) ** 2)))[:, None]
         like = np.exp(-0.5 * e) + F(g["floor"])
+        if self.motor and self.order is not None:  # its motor, on this order, gives this acceleration at one speed only
+            v, a = self.speeds, pull(self.motor, self.order, self.speeds)
+            a = np.where(v > 0.05, a, np.maximum(a, 0.0)) - self.motor["drag"] * abs(yaw)  # (a car that stands does not brake ...
+            miss = np.where(v < 0.15, np.minimum(np.abs(ax - a), abs(ax)), np.abs(ax - a))  # ... and may be blocked, its throttle on)
+            like *= (np.exp(-0.5 * (miss / g["pull"]) ** 2) + g["knock"]).astype(F)[:, None]
         w = min(1.0, dt / g["tau"])  # samples closer than tau are not independent
         self.P *= like if w == 1.0 else like ** F(w)
         self._norm()
@@ -382,6 +390,8 @@ GRID = {
     "sig": 0.3, "rel": 0.2,  # noise of the yaw rate: a floor (rad/s) and a share of it
     "aysig": 1.5, "ayrel": 0.25,  # ... of the sideways acceleration (m/s², share)
     "floor": 0.003,  # likelihood of a sample that fits nothing
+    "pull": 1.2,  # m/s²: noise of the forward acceleration against the motor's: the one thing that tells the speed on a straight ...
+    "knock": 0.05,  # ... and the likelihood of one that fits no speed (a joint, a slide)
     "tau": 0.1,  # s: samples closer than this are not independent
     "acc": 0.2,  # m/s per sqrt(s): how far the speed wanders from the integrated acceleration
     "leap": 0.01,  # per second: chance that the speed is something else altogether (a knock, a slide)

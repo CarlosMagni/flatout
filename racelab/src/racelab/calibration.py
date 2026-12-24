@@ -28,7 +28,7 @@ def motor(sections: Any) -> dict[str, Any] | None:
     m = _data(sections).get("motor")
     if not isinstance(m, dict) or any(not _num(m.get(k), *r) for k, r in MOTOR.items()):
         return None
-    if m.get("breakaway") is not None and not _num(m["breakaway"], 1, 15):
+    if any(m.get(k) is not None and not _num(m[k], *r) for k, r in {"breakaway": (1, 15), "push_max": (1, 20)}.items()):
         return None
     return m
 

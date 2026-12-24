@@ -22,7 +22,17 @@ import numpy as np
 
 AHEAD_M = (0.0, 0.4, 0.8, 1.2, 1.8, 2.6)
 # a car whose motor was not measured: the mean of four that were (the `motor` part of a sheet, docs/calibration.md)
-MOTOR = {"k": 0.35, "c": 0.3, "tau_acc": 0.36, "tau_coast": 0.33, "b0": 2.7, "b1": 2.0, "drag": 0.39, "min_move": 4, "latency_s": 0.05}
+MOTOR = {"k": 0.35, "c": 0.3, "tau_acc": 0.36, "tau_coast": 0.33, "b0": 2.7, "b1": 2.0, "drag": 0.39, "min_move": 4, "latency_s": 0.05,
+         "push_max": 4.0}
+
+
+def pull(m: dict[str, float], u: float, v):
+    """The acceleration (m/s²) a motor gives on a straight at the speed `v` (a number or an array), on the order `u`. Its wheels hold no
+    more than `push_max`, whatever the rest of the sheet says (a sheet without it: no ceiling)."""
+    if u < m["min_move"]:
+        return -(m["b0"] + m["b1"] * v)
+    goal = m["k"] * u + m["c"]
+    return np.where(goal > v, np.minimum((goal - v) / m["tau_acc"], m.get("push_max", math.inf)), (goal - v) / m["tau_coast"])
 
 
 def _order(orders: Sequence[tuple[float, float | None]], t: float) -> float | None:
@@ -40,11 +50,8 @@ def drove(tm, dt: float, t0: float, s: float, v: float, orders: Sequence[tuple[f
         u = _order(orders, t - m["latency_s"])
         if u is None:
             a = (pace[min(int(at * len(pace)), len(pace) - 1)] - v) / 0.2 if v > 0 else 0.0  # (nobody knows when he starts)
-        elif u < m["min_move"]:
-            a = -(m["b0"] + m["b1"] * v)
         else:
-            goal = m["k"] * u + m["c"]
-            a = (goal - v) / (m["tau_acc"] if goal > v else m["tau_coast"])
+            a = float(pull(m, u, v))
         w = max(0.0, v + (a - (0.0 if u is None else m["drag"] * float(kap[int((at + tm.finish) % 1.0 * n) % n]) * v)) * h)
         went, v, t = went + (v + w) / 2 * h, w, t + h
     return went, v
