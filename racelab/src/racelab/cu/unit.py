@@ -87,7 +87,7 @@ class RaceControlUnit(ControlUnit):
         (it relays only the stock letters): an `F` block "A" + one char per address, then `E`, which
         the module turns into one `E` line for the CU. Needs `stream_open` first on the connection.
         """
-        self._checkctl(throttles)
+        self._checkslots(len(throttles))
         if not stream:
             return self.request(self.ctl_frame(throttles, lanes), _ctl=True)
         data = self.stream_frame(throttles, lanes)

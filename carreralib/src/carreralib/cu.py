@@ -26,12 +26,16 @@ class ControlUnit:
         +-----------------+-------+-------------------------------------------+
         | :attr:`pit`     | 3     | 8-bit pit lane bit mask                   |
         +-----------------+-------+-------------------------------------------+
-        | :attr:`display` | 4     | Number of drivers to display (6 or 8)     |
+        | :attr:`display` | 4     | Number of drivers to display (6 or 8), or |
+        |                 |       | :attr:`EIGHT_CARS`                        |
         +-----------------+-------+-------------------------------------------+
 
         """
 
         __slots__ = ()
+
+        EIGHT_CARS = 9
+        """Display value of a CU that drives eight cars (see `seteight`)."""
 
         FUEL_MODE = 0x1
         """Mode bit mask indicating fule mode is enabled."""
@@ -182,11 +186,12 @@ class ControlUnit:
     @staticmethod
     def ctl_frame(throttles, lanes=()):
         """Build a `C` frame: controller values for addresses 0..5, all at once
-        (and 6, car 7, as a 7th value: only for a CU that `ctl_slots` gives 7).
+        (and cars 7 and 8 as a 7th and 8th value: never more than `ctl_slots`
+        gives the CU).
 
         Stock CU firmware V339 reads this table *instead of* each physical
         controller, so everything downstream (fuel, start-light hold, false
-        start detection) treats the values like a human's. `throttles` has 6 or 7
+        start detection) treats the values like a human's. `throttles` has 6 to 8
         items: ``None`` leaves the address on its physical controller, 0..15
         drives it from the host (0 holds the car stopped). `lanes` lists the
         addresses whose lane-change button is pressed.
@@ -196,8 +201,8 @@ class ControlUnit:
         host-held throttle of 0 is sent as ``P`` (0x20 after the ``0``
         offset: a bit the firmware ignores, keeping the value non-zero).
         """
-        if len(throttles) not in (6, 7):
-            raise ValueError("C needs 6 values (addresses 0..5), or 7")
+        if not 6 <= len(throttles) <= 8:
+            raise ValueError("C needs 6 values (addresses 0..5), 7 or 8")
         data = bytearray()
         for address, value in enumerate(throttles):
             if value is None:
@@ -217,18 +222,44 @@ class ControlUnit:
         addresses back to their controllers): resend at least every 500 ms
         while the host drives a car.
         """
-        self._checkctl(throttles)
+        self._checkslots(len(throttles))
         return self.request(self.ctl_frame(throttles, lanes))
 
     @staticmethod
     def ctl_slots(version):
         """How many addresses the `C` table of a CU answering `version` drives:
-        7 from 8401 on (this project's hardware 8 firmware), else 6."""
-        return 7 if version and version.isdigit() and int(version) >= 8401 else 6
+        8 from 8402 on and 7 for 8401 (this project's hardware 8 firmware), else 6."""
+        number = int(version) if version and version.isdigit() else 0
+        return 8 if number >= 8402 else 7 if number == 8401 else 6
 
-    def _checkctl(self, throttles):
-        if len(throttles) > 6 and self.ctl_slots(self._version or self.version()) < 7:
-            raise ValueError("C with 7 values: this CU does not answer 8401 or more")
+    def _checkslots(self, n):
+        if n > 6 and self.ctl_slots(self._version or self.version()) < n:
+            raise ValueError(f"{n} cars: this CU answers {self._version}, 840{n - 6} or more is needed")
+
+    def seteight(self, on):
+        """Switch the CU's eight-car mode on or off; it keeps it through a power
+        cut and shows it in :attr:`Status.display`. Only for a CU that answers
+        8402 or more: the word goes to it, not on the rails.
+
+        On, addresses 4 to 7 are cars 5 to 8 running this project's own decoder
+        program (firmware/car): no stock car may be coded 5, 6 or 7.
+        """
+        self._checkslots(8)
+        return self.setword(22, 7, 1 if on else 0)
+
+    def setnumber(self, car):
+        """Make the car on the track that has no number yet car `car` (5..8, this
+        project's decoder program only). A car that has one keeps it."""
+        return self._number(car, 0)
+
+    def clrnumber(self, car):
+        """Make car `car` (5..8) forget its number."""
+        return self._number(car, 8)
+
+    def _number(self, car, flag):
+        if car not in range(5, 9):
+            raise ValueError("Car number out of range (5..8)")
+        return self.setword(4, 7, car - 1 | flag, repeat=4)
 
     def setbot(self, address, value):
         """Set the throttle of software driver `address` (0..15).

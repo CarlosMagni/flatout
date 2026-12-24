@@ -54,23 +54,53 @@ class BotCommandTest(unittest.TestCase):
                 self.cu.botrelease(address)
         self.assertEqual(self.conn.sent, [])
 
-    def test_seven_values_only_from_8401_on(self):
-        six, seven = [8, None, None, None, None, 0], [8, None, None, None, None, 0, 15]
-        self.assertEqual(ControlUnit.ctl_frame(six), b"C8000000000P08")
-        self.assertEqual(ControlUnit.ctl_frame(seven, lanes=[6]), b"C8000000000P0?18")
-        for n in (5, 8):
+    def test_a_7th_and_an_8th_value_only_where_the_cu_has_them(self):
+        six = [8, None, None, None, None, 0]
+        frames = {
+            6: b"C8000000000P08",
+            7: b"C8000000000P0?18",
+            8: b"C8000000000P0?150=",
+        }
+        values = {6: six, 7: six + [15], 8: six + [15, 5]}
+        for n, frame in frames.items():
+            self.assertEqual(ControlUnit.ctl_frame(values[n], lanes=[6]), frame)
+        for n in (5, 9):
             with self.assertRaises(ValueError):
                 ControlUnit.ctl_frame([None] * n)
-        for version, taken in ((b"5339", False), (b"8339", False), (b"8400", False), (b"8401", True), (b"8500", True)):
+        for version, most in ((b"5339", 6), (b"8339", 6), (b"8400", 6), (b"8401", 7), (b"8402", 8), (b"8500", 8)):
             conn = VersionConnection(version)
             cu = ControlUnit(conn)
-            cu.setctl(six)
-            if taken:
-                cu.setctl(seven)
-                cu.setctl(seven)
-            else:
+            for n in (6, 7, 8, 8):
+                if n <= most:
+                    cu.setctl(values[n])
+                else:
+                    with self.assertRaises(ValueError):
+                        cu.setctl(values[n])
+            # asked once, before the first frame that needs to know, and never too many values to a CU
+            self.assertEqual([f[:1] for f in conn.sent].count(b"0"), 1)
+            self.assertEqual(conn.sent[0], b"C8000000000P08")
+            self.assertEqual(max(map(len, conn.sent)), 2 * most + 2)
+
+    def test_the_eight_car_switch_only_goes_to_a_cu_that_takes_it(self):
+        conn = VersionConnection(b"8402")
+        cu = ControlUnit(conn)
+        cu.seteight(True)
+        cu.seteight(False)
+        self.assertEqual(conn.sent, [b"0", b"J6?117", b"J6?016"])
+        for version in (b"5339", b"8339", b"8401"):  # on their rails it would be a word nobody knows
+            conn = VersionConnection(version)
+            with self.assertRaises(ValueError):
+                ControlUnit(conn).seteight(True)
+            self.assertEqual(conn.sent, [b"0"])
+
+    def test_the_number_words(self):
+        for car in range(5, 9):
+            self.cu.setnumber(car)
+            self.cu.clrnumber(car)
+        words = [protocol.unpack("xBYYC", f) for f in self.conn.sent]
+        self.assertEqual({w[0] for w in words}, {4 | 7 << 5})
+        self.assertEqual([w[1] for w in words], [4, 12, 5, 13, 6, 14, 7, 15])
+        for car in (4, 9):
+            for call in (self.cu.setnumber, self.cu.clrnumber):
                 with self.assertRaises(ValueError):
-                    cu.setctl(seven)
-            # asked once, before the first frame with 7 values, and never one to another CU
-            self.assertEqual([f[:1] for f in conn.sent], [b"C", b"0"] + [b"C", b"C"] * taken)
-            self.assertEqual({len(f) for f in conn.sent if f[:1] == b"C"}, {14, 16} if taken else {14})
+                    call(car)
