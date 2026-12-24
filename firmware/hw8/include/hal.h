@@ -71,6 +71,9 @@ bool hal_track_fault(void);              /* latched: the driver cut the rails it
                                           * rail voltage collapse) */
 void hal_track_fault_clear(void);        /* does not power the rails: hal_track_power(true) does */
 void hal_track_senses(uint16_t raw[2]);  /* latest 12-bit samples, [0] shunt, [1] rail sense; 0xFFFF = none */
+void hal_track_cut(uint16_t v[3]);       /* the last cut of the protection: [0] rule (0 none yet, 1 limit, 2 hard limit,
+                                          * 3 voltage collapse), [1] highest shunt sample on the way to it, [2] time
+                                          * without power, x 10 ms. 12 bits each */
 
 /* ---- controllers ---------------------------------------------------------------------------
  * Wired sockets: throttle 0..15 and lane button, already scaled and mapped to addresses 0..5 by the
@@ -95,6 +98,10 @@ typedef struct {
     uint32_t ms;                         /* hal_millis() at the detection */
 } sensor_event_t;
 bool hal_sensor_event(sensor_event_t *e);    /* oldest detection, false if none */
+void hal_sensor_eight(bool on);              /* eight driven cars (docs/eight-cars.md): the lights of addresses 4 and 5
+                                              * come as 4..7, named by their period and a few ms later; 6 and 7 never */
+void hal_sensor_light(uint16_t v[5]);        /* the last passage: [0] address read + 8 x input, [1] periods seen, [2] the
+                                              * middle, [3] highest, [4] lowest of the 8 after the first, us. 12 bits */
 
 /* ---- front panel, sound, switches --------------------------------------------------------- */
 

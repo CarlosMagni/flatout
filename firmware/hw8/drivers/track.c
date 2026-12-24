@@ -20,6 +20,8 @@
  * watchdog, which cuts at every power-on, and the current reads far under the floor (35 A for 1000).
  * No protection armed (shunt not mapped or not calibrated): hal_track_power(true) is refused and the
  * app reports the rails off (hal_track_armed).
+ * hal_track_cut tells the last cut: its rule, the highest shunt sample since that rule began to count (not before: a
+ * recharge spike would hide the load) and how long the rails stayed without power.
  * Back channel: rails.c calls adc_probe_start/end from its ISR around each 40 us release; the scan
  * stops, the rail sense is converted 9 times by DMA (SMP2 39.5 cycles: 3.25 us each), then the
  * scan restarts aligned. All ADC reconfiguration happens there or at init, except the overrun
@@ -58,6 +60,11 @@ static volatile bool hard_hit;       /* a sample over the hard limit in this ms 
 static uint8_t over_ms, hard_ms;     /* ms in a row with such samples (track_tick) */
 static uint32_t sense_avg;           /* rail sense average x32 */
 static uint8_t collapse_ms;          /* ms in a row with the rail sense under half its average */
+static volatile uint16_t peak;       /* highest shunt sample while a rule counts */
+static uint8_t cut_rule;             /* the last cut (hal_track_cut) */
+static uint16_t cut_peak;
+static uint32_t cut_ms;
+static bool cut_off;                 /* its power is not back yet */
 
 static volatile uint16_t adc_buf[8];
 static uint8_t adc_n;                /* channels scanned */
@@ -202,19 +209,31 @@ static void track_cut(void)
     NVIC_DisableIRQ(ADC1_IRQn);                         /* no AWD storm while off (IER is locked while converting) */
 }
 
-static void trip(void)                  /* short circuit: rails off, fault latched (from an ISR) */
+static void trip(uint8_t rule)          /* short circuit: rails off, fault latched (from an ISR) */
 {
     uint32_t pm = __get_PRIMASK();
     __disable_irq();
     track_cut();
     track_fault = true;
     __set_PRIMASK(pm);
+    cut_rule = rule;
+    cut_peak = peak;
+    cut_ms = 0;
+    cut_off = true;
+}
+
+static void peak_sample(void)
+{
+    uint16_t v = adc_raw(BOARD_SHUNT_ADC_CH);
+    if (v > peak && v != 0xFFFFu)
+        peak = v;
 }
 
 void ADC1_IRQHandler(void)
 {
     uint32_t f = ADC1->ISR & (ADC_ISR_AWD3 | ADC_ISR_AWD2);
     ADC1->ISR = f;
+    peak_sample();
     if (f & ADC_ISR_AWD2)
         hard_hit = true;
     if ((f & ADC_ISR_AWD3) && !blank_ms && trip_hits < 255u)
@@ -231,7 +250,7 @@ static void overcurrent_check(void)    /* 1 ms: limits held for BOARD_TRACK_TRIP
     trip_hits = 0;
     hard_hit = false;
     if (track_on && (over_ms >= BOARD_TRACK_TRIP_MS || hard_ms >= BOARD_TRACK_HARD_MS))
-        trip();
+        trip(hard_ms >= BOARD_TRACK_HARD_MS ? 2 : 1);
 }
 
 static void collapse_check(void)       /* 1 ms: the rail sense signature (top of file) */
@@ -245,7 +264,7 @@ static void collapse_check(void)       /* 1 ms: the rail sense signature (top of
     if (!track_on || blank_ms || !low)
         collapse_ms = 0;
     else if (++collapse_ms >= BOARD_TRACK_COLLAPSE_MS)
-        trip();
+        trip(3);
 }
 
 void track_init(void)
@@ -257,8 +276,12 @@ void track_init(void)
 
 void track_tick(void)
 {
+    cut_ms += cut_off;
+    peak_sample();
     overcurrent_check();
     collapse_check();
+    if (!over_ms && !hard_ms && !collapse_ms)
+        peak = 0;
     if (blank_ms)
         blank_ms--;
     if (adc_n && !probing && (ADC1->ISR & ADC_ISR_OVR)) {
@@ -285,6 +308,7 @@ void hal_track_power(bool on)
         NVIC_ClearPendingIRQ(ADC1_IRQn);
         NVIC_EnableIRQ(ADC1_IRQn);
         track_on = true;
+        cut_off = false;
         gpio_write(BOARD_TRACK_POWER, BOARD_TRACK_POWER_ACTIVE_HIGH);
         rails_regate();
     }
@@ -299,6 +323,17 @@ void hal_track_senses(uint16_t raw[2])
 {
     raw[0] = adc_raw(BOARD_SHUNT_ADC_CH);
     raw[1] = adc_raw(BOARD_RAIL_SENSE_ADC_CH);
+}
+
+void hal_track_cut(uint16_t v[3])
+{
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();                                    /* the tick writes them */
+    uint32_t ms = cut_ms;
+    v[0] = cut_rule;
+    v[1] = cut_peak;
+    __set_PRIMASK(pm);
+    v[2] = (uint16_t)(ms < 40950u ? ms / 10u : 0xFFFu);
 }
 
 void hal_track_fault_clear(void) { track_fault = false; }   /* power stays off: the app turns it on */
