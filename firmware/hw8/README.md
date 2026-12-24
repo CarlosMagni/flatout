@@ -31,11 +31,13 @@ Deliberate differences from V339:
 
 | Item | Here | Why |
 |---|---|---|
-| version answer | `8401` | hardware 8; RaceLab tells it from the stock 8339 by the number (400 and up), and apps that only compare the firmware number see it as up to date |
+| version answer | `8402` | hardware 8; RaceLab tells it from the stock 8339 by the number (400 and up), and apps that only compare the firmware number see it as up to date |
 | status phase during an overcurrent | 10 (rails off), 11 (cars held) | what the stock hw8 firmware sends and RaceLab's short-circuit event expects (V339: 0) |
 | `C` table | a 7th entry drives address 6 (car 7), in the place of the second ACT word; until it is used the rails are V339's, bit for bit | V339 sends address 6 no word ([`docs/ghost-car-research.md`](docs/ghost-car-research.md)); whether a Carrera car obeys one is to be tried on the track |
+| eight driven cars (8402) | one switch kept in the car-count byte (6, 8, now 9), off by default: cars 5-8 run our own program, share the lights of addresses 4 and 5, and get their words as [`docs/eight-cars.md`](docs/eight-cars.md) says; an 8th `C` entry | off, the rails are 8401's bit for bit; on, the words of cars 1-4 do not change. One addition to that document: a light of 276 to 287 us at the line is car 8's (`drivers/sensors.c`). Nothing of it has run on a track yet |
 | event queue | 16, in order | V339's 8-record ring overwrites out of order |
-| incoming checksums | not checked, but for a `C` table with a 7th entry | as V339 |
+| incoming checksums | not checked, but for a `C` table with a 7th or 8th entry and for the switch of the eight cars | as V339 |
+| `I` | the last light seen at the finish line and the last power cut, in numbers ([`docs/protocol.md`](../../docs/protocol.md) 3.4) | V339 answers the letter; how long the sensor sees a car and what the rails carry are not known yet |
 | `G` other than `GB`, `E` stream | ignored | the rail update stream has no use here |
 | rail edges | TIM1 compare interrupt at priority 0, PA8 driven as a GPIO | PA8 is TIM1_CH1, but what its stage does to the rails is not measured yet |
 | overcurrent detection | shunt R49 current, and a rail voltage collapse (either cuts) | V339 measures a voltage drop; which hw8 ADC line is the current is not settled |
@@ -56,7 +58,7 @@ Deliberate differences from V339:
 | `startup/`, `link/` | vector table; bootloader 0x08000000 (8 KB), application 0x08002000 (22 KB), settings in the last flash page |
 | `tools/make_image.py` | application binary → `.HMF` for RaceLab's *Firmware* panel |
 | `tests/` | the logic on a PC (`test_app.c`, RaceLab parser check), drivers with mocked registers, the V339 emulator recordings |
-| `docs/` | the V339 specifications, the measured hw8 pin map, reference-manual reviews |
+| `docs/` | the V339 specifications, eight driven cars, the measured hw8 pin map, reference-manual reviews |
 | `third_party/` | ST and Arm CMSIS headers (Apache-2.0) |
 
 No RTOS: 8 KB of RAM, and the hard real-time parts (rail edges, reply sampling, receiver decoding,
@@ -83,7 +85,7 @@ version answer stay 8400's (`make test` checks both). Its own folder, because ob
 
 ## RaceLab
 
-The firmware answers `08401`; the bootloader answers `#` to `0`, which RaceLab reads as "stuck in
+The firmware answers `08402`; the bootloader answers `#` to `0`, which RaceLab reads as "stuck in
 update mode" and offers the recovery flash. RaceLab drives bots on it through the `C` table on a
 serial link, through `E` ("A" + the table as F blocks) over the Carrera BLE module, which drops `C`,
 or through a controller interface (the Pico). It only offers it images built here (first record at
@@ -128,6 +130,8 @@ over the Carrera BLE module (OTA). Bench findings, the details are in the code c
 
 ## Not done yet
 
+- Eight driven cars: tried on a PC only. First the measures that need no such car: `I` after passes of ordinary ones
+  (how many mm the sensor sees), then the list at the end of [`docs/eight-cars.md`](docs/eight-cars.md).
 - Wired controllers: lane buttons (PC6/PC7?), empty-socket reading, throttle law.
 - Current sense (PB2) calibration and a real short-circuit test. (Standby: the Speed key, on
   WKUP6, wakes the CU; frames from an app keep it awake.)

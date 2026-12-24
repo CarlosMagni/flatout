@@ -76,6 +76,25 @@ C <t0><l0> … <t5><l5> <t6><l6> <checksum>
 
 Whether a Carrera car follows a word at address 6 (the ghost car's) is not known yet.
 
+### The 8th entry: eight driven cars, from 8402 on
+
+With its switch *eight driven cars* on ([protocol.md](protocol.md#5-addresses)), the same firmware takes an eighth pair:
+
+```
+C <t0><l0> … <t7><l7> <checksum>        EA<c0> … <c7><checksum> through the Carrera Bluetooth module
+```
+
+- **Never send eight pairs to a CU that does not answer 8402 or more**: an 8401 drops the frame. With the switch off the
+  eighth pair is read and drives nobody, the seven others work as on 8401.
+- Entries 5 to 8 (addresses 4..7) are then the four cars that run our program. The characters, the expiry and the 10
+  cycles at throttle 0 when an entry goes are car 7's; the lane character reaches the car, that shows it to the changers.
+- Cars 5 and 6 are driven by Carrera controllers coded 5 and 6 when they have no entry, cars 7 and 8 by nobody.
+- No fuel, no pit stop, no penalty for the four; a false start is seen for cars 5 and 6 only. The CODE key only takes a
+  lane button of cars 1 to 4.
+- An accessory (Check Lane, pit lane) cannot tell the four apart. The CU gives its report to the one that was driven (an
+  entry, a throttle or a lane button) since the clock was last reset, if there is only one, else to nobody.
+- `P0` in an entry counts as driving: leave `00` for a car that is not on the track.
+
 ### Expiry
 
 Each `C` frame reloads a countdown of 60 controller words, i.e. 10 rail cycles
@@ -170,7 +189,7 @@ Examples (without framing):
    (`C`: 750 ms, `B`: 1 s), and on reconnection after a drop force throttle 0
    before resuming.
 2. **On exit.** Hand every slot back (`C0000000000000`, or `B<address>A`), or
-   hold the active bots at throttle 0 (`P0`, or `B<address>0`).
+   hold the active bots at throttle 0 (`P0`, or `B<address>0`). Six pairs hand cars 7 and 8 back too.
 3. **Emergency stop.** A STOP button = throttle 0 on every active bot (`P0` /
    `B<address>0`): the bots keep their slots, stopped. Handing back would give
    the cars to whoever holds a controller.

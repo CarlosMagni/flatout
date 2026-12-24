@@ -10,8 +10,9 @@ reference implementation is [`carreralib/`](../carreralib)
 ([`protocol.py`](../carreralib/src/carreralib/protocol.py),
 [`cu.py`](../carreralib/src/carreralib/cu.py)).
 
-The one extension that is specific to this project, the `B` command (software
-drivers), is specified separately in [bot-protocol.md](bot-protocol.md).
+The `B` command (software drivers), specific to this project, is specified separately in
+[bot-protocol.md](bot-protocol.md). What only our hardware 8 firmware
+([firmware/hw8](../firmware/hw8/README.md)) does is marked with its version (command `0`), e.g. *8402*.
 
 ## 1. Transports
 
@@ -106,7 +107,7 @@ things to know:
 | 8 | `Y` | start phase (below) |
 | 9 | `Y` | mode bit mask: 1 = fuel mode, 2 = real fuel mode, 4 = pit lane adapter connected, 8 = lap counter connected |
 | 10..11 | `B` | pit lane bit mask: bit *n* = address *n* is in the pit lane |
-| 12 | `Y` | display type: 6 or 8 drivers |
+| 12 | `Y` | display type: 6 or 8 drivers; *8402*: 9 = eight driven cars (section 5), whose fuel levels 4..7 are then 14, full |
 | 13..14 | | two extra bytes sent by recent CU versions (meaning unknown) |
 | last | `C` | checksum |
 
@@ -125,6 +126,27 @@ Start phase: 0 = race / idle (lights off), 1 = start armed (5 red lights),
 
 Example: `?20010;9?41;` is address 1, timestamp 105295 ms, sector 1.
 
+### 3.4 Diagnostics (answer to `I`, *8402*)
+
+The stock firmware answers `II9`: the letter, `I`, the checksum. From 8402 on eight numbers stand between the second `I`
+and the checksum, 12 bits each, three characters, low nibble first. Always 27 characters (counted from 0 here).
+
+| # | Characters | Content |
+|---|---|---|
+| 0 | 2..4 | the last light seen at the finish line: address read, 0..7 (one blink per 64 µs × (address + 1)), + 8 on sensor B |
+| 1 | 5..7 | periods seen in that passage, 4095 = as many or more |
+| 2 | 8..10 | the middle one, in µs, of the 8 at most measured after the first |
+| 3, 4 | 11..13, 14..16 | the highest and the lowest of those, in µs |
+| 5 | 17..19 | the last cut by the overcurrent protection: 0 = none since power-up, 1 = limit (8 A for 5 ms), 2 = hard limit (16 A for 3 ms), 3 = the rail voltage collapsed (30 ms) |
+| 6 | 20..22 | highest current since that rule began to count, as the raw shunt sample of `?` bytes 13..14 (35.45 mA per count, computed, never checked against a load) |
+| 7 | 23..25 | time without power, × 10 ms, 4095 = 41 s or more; still counting while the power is off |
+
+Every car is measured, with eight driven cars or not: periods × middle one (µs) × speed (m/s) / 1000 is how many mm the
+sensor sees its light. A cut made on purpose (Code key) does not count. The numbers stay until the next light or cut.
+The Carrera Bluetooth module does not relay `I`: it needs a serial link or the CU's radio node.
+
+Example: `II3007100018019?00000000006`: car 4 on sensor A, 23 periods of 256 µs (highest 264, lowest 249), no cut.
+
 ## 4. Commands
 
 | Letter | Frame | Effect |
@@ -135,10 +157,10 @@ Example: `?20010;9?41;` is address 1, timestamp 105295 ms, sector 1.
 | `T` | `T` `Y`(button) `C` | simulate a CU button: 1 = Pace/ESC, 2 = Start/Enter, 5 = Speed, 6 = Brake, 7 = Fuel, 8 = Code |
 | `:` | `:` `B`(mask) `C` | ignore controllers: bit *n* set = address *n* is excluded from timing |
 | `=` | `=` `Y`(1) `Y`(0) `C` | reset the CU timer (`=101`) |
-| `C` | `C` 6 × (`c`(throttle) `c`(lane)) `C` | software drivers on the stock CU: host throttle for the 6 slots at once, see [bot-protocol.md](bot-protocol.md) |
+| `C` | `C` 6 × (`c`(throttle) `c`(lane)) `C` | software drivers on the stock CU: host throttle for the 6 slots at once (*8401*: 7, *8402*: 8), see [bot-protocol.md](bot-protocol.md) |
 | `B` | `B` `c`(address) `c`(value) | software drivers, bot firmware module only: see [bot-protocol.md](bot-protocol.md) |
 | `G`, `E`, `F` | | firmware update: see section 7. **Never send them otherwise.** |
-| `I` | | exists on the CU (CU information); not used by RaceLab or carreralib, not documented here. |
+| `I` | `I` | the stock CU only answers the letter; *8402*: diagnostics, section 3.4 |
 
 ### Programming words (`J`)
 
@@ -153,6 +175,8 @@ times the word is repeated on the track).
 | 2 | fuel tank size of a car | car | 0..15 (repeat 2) |
 | 6 | position tower: car in a given position | car | position 1..8; value 9 with address 0 clears the display |
 | 17, 18 | lap counter, high and low nibble of the lap number | 7 | 0..15 |
+| 4 | *8402*: number of a car with our program: "you are car 5..8", taken by one that has none, or "car 5..8, forget yours" | 7 | 4..7, or 12..15 |
+| 22 | *8402*: eight driven cars, 1 = on, 0 = off. Taken by the CU, which keeps it, and not sent on the track. Its checksum must be right | 7 | 0, 1 |
 | 3, 4, 7 | reset, normal operation, chequered flag | | not used by RaceLab |
 
 ## 5. Addresses
@@ -166,6 +190,12 @@ times the word is repeated on the track).
 Software drivers (the `C` and `B` commands) only exist on addresses 0-5, and on 6 with our hardware 8 firmware from
 8401 on (a 7th pair in `C`, see [bot-protocol.md](bot-protocol.md)). Timer events
 report the address of the car that crossed, plus 1 on the wire.
+
+**Eight driven cars** (*8402*, a switch of the CU, off by default): addresses 4..7 are cars 5..8, four cars whose decoder
+runs our program, and there is no ghost and no pace car. Word 22 above switches it, or the BRAKE key: hold it while the
+CU powers up, then each press steps through 6 cars (1 lamp), 8 (2) and eight driven (3), START keeps. A factory reset
+switches it off. The status frame shows it. What goes on the track then:
+[firmware/hw8/docs/eight-cars.md](../firmware/hw8/docs/eight-cars.md).
 
 ## 6. Timings
 
