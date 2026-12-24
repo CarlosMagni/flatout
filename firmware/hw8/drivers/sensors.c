@@ -10,9 +10,9 @@
  * Eight driven cars (docs/eight-cars.md): cars 5-8 share the lights of addresses 4 and 5, 8 us shorter from one car to
  * the next. The event keeps its time but waits for the name: the middle of the periods after the first of the passage,
  * which is cut short when the car comes into view lit. The next few read short too while the light grows: car 8's 296 us
- * would fall under the 288 of address 4 and give its lap to car 4, so there the limit is 276, half way to car 4's 256.
- * The ISR only collects the periods; the 1 ms tick, that it interrupts, closes. Every light is measured, for
- * hal_sensor_light: how long the sensor sees a car is not known yet.
+ * would fall under the 288 of address 4 and give its lap to car 4, so there the limit is 280. Not lower: a car 4 whose
+ * clock is 5 % slow shows 269, a few more as its light fades. The ISR only collects the periods; the 1 ms tick, that it
+ * interrupts, closes. Every light is measured, for hal_sensor_light: how long the sensor sees a car is not known yet.
  *
  * ponytail: two cars over the same input at once mix their pulses and are missed; same as V339.
  */
@@ -72,7 +72,7 @@ static void sensor_edge(uint8_t s, uint32_t now)
 {
     uint32_t dt = now - sens[s].last;
     uint8_t d = dt < 9u * 64u - 32u ? (uint8_t)((dt + 32u) >> 6) : 0u;
-    if (eight && dt >= 276u && dt < 288u)
+    if (eight && dt >= 280u && dt < 288u)
         d = 5;
     sens[s].last = now;
     if (d && sens[s].seen < 0xFFFu)

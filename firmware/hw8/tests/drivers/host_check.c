@@ -708,8 +708,9 @@ int main(void)
         lap_tick(tl + 7000);
         assert(hal_sensor_event(&ev_) && ev_.address == 7 && lap_is(-1, 0, 0));
     }
-    static const uint16_t others[4][3] = { { 448, 448, 448 }, { 512, 512, 512 }, { 64, 64, 64 }, { 256, 256, 256 } };
-    for (int i = 0; i < 4; i++) {                                  /* a ghost and a pace car: nobody; cars 1-4: at once */
+    static const uint16_t others[5][3] = { { 448, 448, 448 }, { 512, 512, 512 }, { 64, 64, 64 }, { 256, 256, 256 },
+                                           { 269, 279, 269 } };    /* car 4 with a slow clock */
+    for (int i = 0; i < 5; i++) {                                  /* a ghost and a pace car: nobody; cars 1-4: at once */
         tl = lap_pass(0, lap_tick(tl + 20000), others[i], 3);
         assert(i < 2 ? lap_is(-1, 0, 0) : lap_is(i == 2 ? 0 : 3, 0, (tl - others[i][2]) / 1000));
         lap_tick(tl + 7000);
