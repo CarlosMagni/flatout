@@ -493,6 +493,8 @@ class Simulator:
             return protocol.pack("cYIYC", b"?", slot + 1, ts, sector)
 
         fuel = [min(15, int(c.fuel)) for c in self.cars[:NUM_CARS]] + [0 if self.hw8 else 15] * 2
+        if self.cfg.eight:
+            fuel[4:] = [14] * 4
         mode = ((ControlUnit.Status.FUEL_MODE if self.cfg.fuel_mode else 0)
                 | (ControlUnit.Status.PIT_LANE_MODE if self.cfg.pit_lane else 0))
         pit = sum(1 << c.slot for c in self.cars if c.in_pit)

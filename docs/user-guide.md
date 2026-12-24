@@ -286,7 +286,7 @@ hardware: `racelab --sim --eight-cars`.
    ones in Session → Drivers, kept from one evening to the next; switched off, the Ghost and the Pace car are back.
 3. **Give each car its number**, on the same card. A car without one stands still with its headlights blinking all the
    time: only one like that on the track at a time, the others can stay. It takes the number: its headlights blink it
-   (7 times for car 7), then stay on. To change a number, say which one the car has now: it forgets it first.
+   (7 times for car 7), then stay on; leave it on the track until then. To change a number, say which one the car has now: it forgets it first.
 4. Who drives: cars 5 and 6 have the Carrera controllers coded 5 and 6, or **Bot** like the others. No controller
    reaches 7 and 8: **Bot** in Session → Drivers, then the computer, the fader, a pad or a program on the Race page.
 5. Before a race: a slow lap with each car (is it counted for the right one?), a changer with the lane button held and

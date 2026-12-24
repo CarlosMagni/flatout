@@ -125,12 +125,12 @@ def test_the_bluetooth_module_carries_eight(make_link):  # noqa: F811
     assert max(map(len, cu.lines)) == 9                                 # the module takes 12
 
 
-DIAG = b"II" b"<00" b"700" b"831" b"831" b"431" b"000000000"                # address 4 on B, 7 blinks, 312 (308 to 312) us
+DIAG = b"II3007100018019?00000000006"                                       # the example of docs/protocol.md 3.4
 
 
 def test_what_the_line_saw_is_asked_after_a_crossing(make_link):  # noqa: F811
     cu = fake()
-    cu.diag = DIAG + bytes([0x30 | sum(DIAG[1:]) & 15])
+    cu.diag = DIAG
     link, events = make_link(cu, bot_transport="auto")
     link.set_bot(0, 5)
     assert wait_for(lambda: slots_told(events) == 8)
@@ -140,7 +140,7 @@ def test_what_the_line_saw_is_asked_after_a_crossing(make_link):  # noqa: F811
     assert wait_for(lambda: [e for e in events if isinstance(e, CuDiag)])
     time.sleep(0.1)
     (diag,) = [e.data for e in events if isinstance(e, CuDiag)]         # once, when no crossing waits any more
-    assert diag == {"slot": 5, "address": 4, "sensor": 1, "blinks": 7, "middle_us": 312, "high_us": 312, "low_us": 308, "cut": None}
+    assert diag == {"slot": 5, "address": 3, "sensor": 0, "blinks": 23, "middle_us": 256, "high_us": 264, "low_us": 249, "cut": None}
     assert [f for f in cu.frames if f == b"I"] == [b"I"]
 
 
@@ -158,9 +158,9 @@ def test_a_cu_that_says_nothing_of_it_costs_nothing(make_link):  # noqa: F811
 
 
 def test_the_numbers_of_a_power_cut():
-    body = b"I" + b"500" + b"600" + b"041" + b"241" + b">31" + b"200" + b"0?0" + b"832"
+    body = b"I" + b"=00" + b"600" + b"041" + b"241" + b">31" + b"200" + b"0?0" + b"832"
     frame = b"I" + body + bytes([0x30 | sum(body) & 15])
-    assert parse_diag(frame) == {"address": 5, "sensor": 0, "blinks": 6, "middle_us": 320, "high_us": 322, "low_us": 318,
+    assert parse_diag(frame) == {"address": 5, "sensor": 1, "blinks": 6, "middle_us": 320, "high_us": 322, "low_us": 318,
                                  "cut": {"rule": "hard_limit", "peak_a": round(240 * 0.03545, 2), "ms": 5680}}
     assert parse_diag(frame[:-1] + bytes([frame[-1] ^ 1])) is None and parse_diag(b"II9") is None
 
@@ -281,7 +281,7 @@ def test_the_virtual_8402_and_its_switch(tmp_path):
     cu.seteight(True)
     assert poll_status(cu).display == ControlUnit.Status.EIGHT_CARS and not sim.cars[7].absent
     cu.setctl([None] * 7 + [8], lanes=[7])
-    assert sim.host_throttle(7) == 8 and poll_status(cu).fuel == (15,) * 6 + (0, 0)
+    assert sim.host_throttle(7) == 8 and poll_status(cu).fuel == (15,) * 4 + (14,) * 4
     cu.setctl([None] * 6 + [8])                                         # seven values hand car 8 back
     assert sim.host_throttle(7) is None and sim.host_throttle(6) == 8
     cu.seteight(False)
