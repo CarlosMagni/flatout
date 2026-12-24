@@ -254,8 +254,44 @@ def test_the_motor_is_heard_for_a_bot_whose_sheet_has_one_and_the_setting_takes_
         hub.emit(Measurement(0, car.loc.t + 0.05, "yaw", 0.0, 0.03, "imu"))
         return car.loc.order if car.loc.motor else None
 
-    assert order(8, MOTOR, 1) == 8
+    assert order(8, MOTOR, 1) == {8}
     assert order(8, MOTOR, 0) is order(8, None, 1) is order(None, MOTOR, 1) is None
+
+
+def test_for_a_moment_after_the_order_changes_the_one_before_may_still_act():
+    """The car holds 2.5 m/s on throttle 8, 0 has just been sent: anything between what the two give is right."""
+    for order, believed in ((0, False), ({0, 8}, True)):
+        g = GridLocator(Map(), params(), s=16.0, sigma=0.1, v=2.5)
+        g._times((g.speeds > 1.5)[:, None])
+        g.motor, g.order = MOTOR, order
+        for i in range(8):
+            g.step(i * 0.04, 0.0, 0.0)
+        assert (g.obeys > 0.5) == believed
+    w = World()
+    hub = hub_for(w)
+    run(hub, w, T=6.0)
+    car, heard_of = hub.cars[0], []
+    car.motor_sheet = MOTOR
+    t = car.loc.t
+    for thr, ago in ((8, 1.0), (0, 0.06)):
+        car.set_throttle(thr, t + 0.05 - ago)
+    for late in (0.0, 0.05, 0.1):
+        hub.emit(Measurement(0, t + 0.05 + late, "yaw", 0.0, 0.03, "imu"))
+        heard_of.append(car.loc.order)
+    assert heard_of == [{8, 0}, {8, 0}, {0}]
+
+
+def test_an_order_the_car_never_got_does_not_stop_it_on_the_map():
+    """It holds 2.5 m/s on throttle 8; it is told that the bot let go, for a second. No speed it may have fits that: the order is wrong."""
+    g = GridLocator(Map(), params(), s=16.0, sigma=0.1, v=2.5)  # 4.8 m of straight
+    g._times((g.speeds > 1.0)[:, None])
+    g.motor = MOTOR
+    for i in range(41):
+        g.order = 8 if i <= 15 else 0
+        g.step(i * 0.04, 0.0, 0.0)
+        if i == 15:
+            s, v = g.mean_s, g.mean_v
+    assert v > 2.2 and g.mean_v > v - 0.3 and (g.mean_s - s) % g.L == pytest.approx(v, abs=0.3)  # a second at that speed
 
 
 def test_a_car_gains_no_more_than_its_wheels_hold():
