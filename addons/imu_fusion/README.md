@@ -35,7 +35,8 @@ tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence
 `overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample
 and no fix for `lost_laps` laps is dropped from the positions. A car seen crossing the line while its node was
 silent (worn braids: the node keeps restarting while the car drives) is driven on the speed model through its
-silences, until it does a whole lap with its node alive. The `conf` of a silent car's place falls to 0 over
+silences, until it does a whole lap with its node alive; so is a hand-driven one whose silence began before the line,
+however little (`mute_line`): it is not `off`. The `conf` of a silent car's place falls to 0 over
 `silent_forget_s`: by then it was picked up or moved, and no bot should wait behind it.
 
 How well it does: the add-on itself fed again with 195 minutes of recorded driving (2026-12-21 and 22, humans and bots, 51

@@ -151,6 +151,7 @@ class Car:
             self.ax = 0.0  # a stale reading must not keep accelerating the car
             if self.imu_t is not None and t - self.imu_t > self.p.off_silence_s:
                 self.silent_t = t
+                self.blind = self.blind or self.mute
                 if self.blind:
                     self.loc = None  # the speed model carries on from here
             if (self.loc is not None and not self.blind) or self.overdue(t):
@@ -540,13 +541,19 @@ class Car:
     def imu_active(self, now: float) -> bool:
         return self.imu_t is not None and now - self.imu_t < self.p.imu_active_s
 
+    @property
+    def mute(self) -> bool:
+        """The CU saw it cross the line after its last sample: it is on the track and drives, only its sensor is silent. By hand: a
+        bot told off stops, and stands about where it is told: the others had better see it (one was hit so, 2026-12-22)."""
+        return bool(self.p.mute_line) and self.throttle is None and self.imu_t is not None and self.seen.get("cu0", -math.inf) > self.imu_t
+
     def off(self, now: float) -> bool:
-        silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and (
+        silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and not self.mute and (
             self.loc is not None or now - self.imu_t < self.p.imu_lost_s)
         # a node is powered by the rails: a car really off the track goes silent. A jolt while the samples keep
         # coming is a hard corner or a knock, not a deslot: it only counts for impact_hold_s.
         jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
-        return jolt or silent
+        return jolt or silent or self.mute and self.overdue(now)  # (a mute one that misses its next pass has stopped somewhere)
 
     def why_off(self) -> str:
         """Why an IMU car is off, from its last half second before the silence. 1594 silences of 2026-12-21 and 22:
@@ -560,7 +567,9 @@ class Car:
         return "stall" if roll < STALL_ROLL and self._v_heard < STALL_V else "cut"
 
     def _silent_trust(self, now: float) -> float:
-        """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s."""
+        """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s; for a mute one that drives, 1.4 s after the line."""
+        if self.mute and now - self.imu_t > self.p.off_silence_s:  # where its motor or its driver's habit takes it: soon nobody knows
+            return min(PUT_BACK_CONF, self.p.conf(HOLE_DRIFT * max(0.0, now - self.seen["cu0"]) ** 1.5))
         if self.loc is None or self.blind or self.imu_t is None or self.p.silent_forget_s <= 0:
             return 1.0
         return max(0.0, min(1.0, 1.0 - (now - self.imu_t - self.p.off_silence_s) / self.p.silent_forget_s))

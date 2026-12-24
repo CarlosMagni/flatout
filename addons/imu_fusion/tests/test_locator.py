@@ -197,6 +197,31 @@ def test_a_silent_imu_car_stands_where_it_stopped_until_it_is_seen_again(world):
     assert 0.2 < car.x[0] < 2.0 and not car.off(t + 3.5 + hub.p.imu_lost_s)
 
 
+def test_a_car_whose_sensor_dies_just_before_the_line_drives_on(world):
+    """Live 2026-12-23: a hand-driven car did laps of 9.3, 11.7 and 9.7 s with its chip hung since the line, and was told off for 26 s
+    of them: the bots gave way to a wreck that was not there."""
+    for on, bot in ((1, False), (0, False), (1, True)):
+        hub = hub_for(world)
+        hub.p.mute_line = on
+        run(hub, world, T=6.0)
+        car = hub.cars[0]
+        t = car.imu_t
+        if bot:  # (its pilot stops it, told off: there it stands, and the others have to know)
+            car.set_throttle(8, t)
+            on = 0
+        hub.crossing(0, 1, t + 0.2)
+        told = []
+        for k in range(1, 30):
+            hub.tick(t + 0.1 * k)
+            told.append(car.position(t + 0.1 * k))
+        assert any(p["off"] for p in told) != bool(on) and (told[-1]["v"] > 0.2) == bool(on)
+        assert not on or told[-1]["conf"] == 0.0  # it drives, and nobody knows where: no car follows it there
+        if on:  # ... until it misses its next pass
+            late = t + 0.2 + 1.1 * hub.p.overdue_laps * (car.lap_s or hub.tm.L / car.profile.mean())
+            hub.tick(late)
+            assert not told[-1]["off"] and car.position(late)["off"] and car.position(late)["conf"] == 0.0
+
+
 def test_a_car_with_no_imu_whose_crossing_is_overdue_stops_and_is_not_trusted(world):
     hub = hub_for(world)
     for k in range(4):  # laps of 3 s, then nothing: it crashed
