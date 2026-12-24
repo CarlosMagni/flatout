@@ -6,6 +6,9 @@ garage and its sensors, the network of the places, the newest car node image; th
 ports, with its add-ons and the bots, until every bot has done one whole lap. No serial port is opened, nothing is killed
 that this program did not start.
 
+The simulation has its own track and places: the IMU add-on's locators and the pilots that need a car's sheet never run in it.
+tools/rehearse.py plays a recorded session through the real thing.
+
     python tools/ready.py [--data-dir ~/.racelab]
 """
 
