@@ -504,7 +504,6 @@ class BotManager:
                 "requested": s.requested if s.driver else None,
                 "applied": applied[s.slot] if applied else None,
                 "manual": s.manual,
-                "full_trigger": self._full(s.slot),
                 "gate": s.gate if s.driver else None,
                 "profile": s.profile.to_dict(),
                 "drive": getattr(s.profile, "source", None),  # corners profile: "map" or "pace"
@@ -513,6 +512,7 @@ class BotManager:
                 "api_age_ms": round((now - s.api_last) * 1000) if s.driver == "api" else None,
                 "lane_pending": now < s.lane_pending_until,
                 "fuel_empty": bool(s.driver) and self._fuel_empty(s.slot),
+                "full_trigger": self._full(s.slot),
             })
         return out
 

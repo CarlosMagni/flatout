@@ -63,6 +63,9 @@ const printable = (text) => String(text ?? "").replace(/[^\x20-\x7e]/g, (c) => `
 const clock8 = (epoch = Date.now() / 1000) =>
   new Date(epoch * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
+// two cars have one number (race/engine.py): said on every page, whichever is open; the card below changes a number
+onEvent("log", (entry) => { if (entry.key === "same_number") toast(logText(entry), "error", 12000); });
+
 // ============================================================ view
 
 export class SystemView {

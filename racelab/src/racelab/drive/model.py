@@ -9,7 +9,7 @@ with these rules; they only differ in how a frame reaches the CU or the device:
   they are lifted; an E-STOP also goes out before anything else;
 - a lane press waits for a frame like any change, then the button is held `LANE_PRESS_S` from the
   frame that carries it, longer than one rail cycle (~75 ms);
-- a `C` frame (6 controller values, 7 or 8 on a CU that drives cars 7 and 8, and the lane buttons) goes out at once when it changes, at least
+- a `C` frame (6 controller values, 7 on a CU that drives car 7, and the lane buttons) goes out at once when it changes, at least
   `min_gap_s` after the last one, else every `heartbeat_s` while a bot is driven: the CU, and the
   devices that follow its protocol, hand every slot back ~750 ms after the last frame;
 - the first frame after a (re)connection, whatever was asked before, has the app's bots at 0.
@@ -178,7 +178,8 @@ class BotModel:
     # ------------------------------------------------------------ the transport's side
 
     def set_slots(self, n: int) -> None:
-        """How many slots the device drives: 6, or cars 7 and 8 too on a CU that does. Nobody drives the others."""
+        """How many slots the device drives, one value each in a frame: 6, or cars 7 and 8 too on a CU that does. Nobody
+        drives the others."""
         with self._lock:
             self.slots = n
             self._target[n:] = [None] * (len(C_SLOTS) - n)
