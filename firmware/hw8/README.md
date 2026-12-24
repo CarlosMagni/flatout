@@ -35,6 +35,7 @@ Deliberate differences from V339:
 | status phase during an overcurrent | 10 (rails off), 11 (cars held) | what the stock hw8 firmware sends and RaceLab's short-circuit event expects (V339: 0) |
 | `C` table | a 7th entry drives address 6 (car 7), in the place of the second ACT word; until it is used the rails are V339's, bit for bit | V339 sends address 6 no word ([`docs/ghost-car-research.md`](docs/ghost-car-research.md)); whether a Carrera car obeys one is to be tried on the track |
 | event queue | 16, in order | V339's 8-record ring overwrites out of order |
+| a receiver's word that does not come | the last one stands in, 2 cycles (150 ms) at most, once that controller has sent a throttle 0 (one that goes quiet instead is let go at once) | V339 drops to throttle 0 at once: the car brakes for a whole cycle |
 | incoming checksums | not checked, but for a `C` table with a 7th entry | as V339 |
 | `G` other than `GB`, `E` stream | ignored | the rail update stream has no use here |
 | rail edges | TIM1 compare interrupt at priority 0, PA8 driven as a GPIO | PA8 is TIM1_CH1, but what its stage does to the rails is not measured yet |

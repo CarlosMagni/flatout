@@ -15,6 +15,7 @@
 #define LAP_GAP_MS 501u              /* crossings closer than this are logged, not counted */
 #define IDLE_CYCLES 0x3CF0u          /* 19.5 min without activity -> standby */
 #define CTL_WORDS 60u                /* `C` table lifetime in controller words (10 cycles) */
+#define RX_HOLD 2u                   /* a receiver's word that does not come: the last one stands in, this many cycles (75 ms) */
 #define CAR7_STOP 10u                /* car 7's words at throttle 0 once nothing drives it, before ACT is back */
 #define D_BOOT 0x21u                 /* 0.53 s */
 #define D_LIGHT 0x42u                /* 1.05 s between start lights */
@@ -48,6 +49,8 @@ typedef struct {                     /* per address 0..7 (V339 slot_tab, §0.3) 
     uint8_t tank;                    /* 0..14, the status-frame fuel */
     uint8_t pit;                     /* in the pit lane (reply type 1) */
     uint8_t pit_acc;                 /* throttle sum since the pit entry (exit at 151) */
+    uint8_t rx_last, rx_hold;        /* receiver: last word (throttle | lane button << 4), cycles it may still stand in */
+    bool rx_zero;                    /* it has sent a throttle 0: its silence is a missed word, not a released trigger */
 } slot_t;
 
 typedef struct {                     /* lap timing per address 0..7 (§0.3 car[]) */
