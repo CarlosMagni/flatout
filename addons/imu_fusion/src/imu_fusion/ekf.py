@@ -705,7 +705,9 @@ class Car:
         # sure enough to drive on, both of them, and of places over 1 m apart: what is told then was wrong 58 % of the time (bots, 33 times in 35 min)
         torn = min(out["conf"], e.conf) > 0.5 and abs(self.tm.wrap(e.s + gone - s_loc)) > APART_M
         doubt = torn or lo.turns_left or not self.level_known
-        conf = min(self.p.conf(sigma), self._silent_trust(now), PUT_BACK_CONF if doubt else 1.0)
+        # (they heard the same samples: together they are never surer than the surer of the two. In a hole of 1 s both doubted, 0.4, and what they
+        # agreed on was told with 0.75, 1.5 m behind)
+        conf = min(self.p.conf(sigma), self._silent_trust(now), max(out["conf"], e.conf), PUT_BACK_CONF if doubt else 1.0)
         if self.throttle is None:  # a human's: the locator knows nothing of his motor, the ear is the better one (0.45 m/s wrong, not 0.60)
             out["v"] = round(v, 3)
         elif now - self.imu_t <= SILENT_S:  # (in a hole a bot's speed is its motor's)

@@ -107,25 +107,28 @@ the driving that day); during those of half a second that the cars' new firmware
 16 and 11 wrong, too few to tell them apart. Over 3 m/s the network alone hears one car, the Audi, 0.3 m/s too slow, on both days.
 
 Those are the figures of the network alone (`ear` = 1) against the grid as it was then, without the motor. With `ear` = 2, the default, the
-grid and the network say one place together (SPEC.md). How, was chosen on the evening of 2026-12-22 and one session of the 23rd, then left as
-it is. The network taught again with four sessions of the 23rd, on the fifth, that it had not heard (fed again as live, the motor heard):
+grid and the network say one place together (SPEC.md). How, was chosen on the evening of 2026-12-22 and one session of the 23rd. The network
+taught again with four sessions of the 23rd, on the fifth, that it had not heard (fed again as live, the motor heard):
 
-| share of the driving time | `ear` = 0 | 1 | 2 |
+| share of the driving time, or seconds | `ear` = 0 | 1 | 2 |
 |---|---|---|---|
-| a bot (BMW, 25 laps, 4 min): the place told is more than 0.5 m wrong | 3.5 % | 1.9 % | **1.4 %** |
-| ... and it would drive on it | 2.4 % | 1.6 % | **1.2 %** |
-| `conf` under 0.7 | 9.2 % | 11.5 % | **4.0 %** |
-| the lane told is the right one / the wrong one | 84.4 / 1.6 % | 92.0 / 0.9 % | **92.0 / 0.8 %** |
-| by hand (Audi, 35 laps, 4 min): the place told is more than 0.5 m wrong | 14.6 % | 5.0 % | **5.0 %** |
-| ... and a bot would drive on it | 8.5 % | **1.9 %** | 2.5 % |
-| the lane told is the right one / the wrong one | 76.4 / 5.4 % | 90.8 / 3.0 % | **91.3 / 2.4 %** |
+| a bot (BMW, 25 laps, 4 min): the place told is more than 0.5 m wrong | 4.4 % | 1.9 % | **1.8 %** |
+| ... and it would drive on it | 3.2 % | **1.6 %** | **1.6 %** |
+| ... told over 1 m too far, `conf` 0.7 and more (it brakes too early) | 2.8 s | 0.2 s | **0.0 s** |
+| ... told over 1 m behind, `conf` 0.7 and more (it brakes too late) | **0.0 s** | 0.2 s | **0.0 s** |
+| `conf` under 0.7 | 10.5 % | 11.5 % | **6.8 %** |
+| the lane told is the right one / the wrong one | 84.4 / 1.6 % | 92.0 / 0.9 % | **92.1 / 0.8 %** |
+| by hand (Audi, 35 laps, 4 min): the place told is more than 0.5 m wrong | 14.5 % | 5.0 % | **4.9 %** |
+| ... and a bot would drive on it | 8.5 % | **1.7 %** | 2.2 % |
+| the lane told is the right one / the wrong one | 77.1 / 5.3 % | 90.8 / 3.0 % | **91.2 / 2.4 %** |
 
-For that bot each gain of 2 on the grid holds nine times in ten when the laps are drawn again (place -2.0 points, -3.7 to -0.6; driven on
--1.2, -2.3 to -0.3). No other bot could be judged: the network has heard all their sessions.
+Against the grid the gains of 2 hold when the laps are drawn again (that bot, place: -2.6 points, -4.0 to -1.3 nine times in ten). Against the
+network alone the errors are the same; what 2 brings is less doubt (-4.7 points, -7.1 to -2.5). No other bot could be judged: the network has
+heard all their sessions.
 
-A network that never heard the bots of the day is another matter. The one before it, on three sessions of the 23rd (36 laps of bots): 2 put
-them 0.3 m too far at the end of the longest straight, more than 0.5 m wrong there 28.5 % of the time, the grid alone 15.7 %. For such a
-network, 3: a bot whose motor the grid hears keeps the grid's place, and only its lane is told by both (88.5 % right, the grid 81.9 %).
+A network that never heard the bots of the day is another matter. The one before it, on three sessions of the 23rd (36 laps of bots): at the
+end of the longest straight both together are more than 0.5 m wrong 32 % of the time, the grid alone 22 %. For such a network, 3: a bot whose
+motor the grid hears keeps the grid's place, and only its lane is told by both (88.5 % right, the grid 81.3 %).
 
 ## Install and run
 

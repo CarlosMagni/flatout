@@ -206,9 +206,9 @@ def test_with_the_setting_at_2_both_are_published_in_one(world):
     car.level_known = True  # (its chip is level, though no sheet says so)
     grid = car.position(12.0)
 
-    def says(metres, now=12.0, v=1.0, lane=1):
+    def says(metres, now=12.0, v=1.0, lane=1, conf=0.9):
         s = (grid["s"] * L + metres) % L
-        car.ear = SimpleNamespace(t=now, s=s, v=v, p=lump(BINS, L, s, lane), lane=lane, conf=0.9, model=SimpleNamespace(lane_from=0.8),
+        car.ear = SimpleNamespace(t=now, s=s, v=v, p=lump(BINS, L, s, lane), lane=lane, conf=conf, model=SimpleNamespace(lane_from=0.8),
                                   order=lambda *_: None)
         return car.position(now)
     away = lambda p: hub.tm.wrap((p["s"] - grid["s"]) * L)  # noqa: E731
@@ -220,6 +220,9 @@ def test_with_the_setting_at_2_both_are_published_in_one(world):
     assert 0.05 < away(says(0.4)) < 0.4 and says(0.4)["conf"] > 0.7
     assert says(L / 2)["conf"] == PUT_BACK_CONF  # each sure of its own place: neither is believed
     assert says(0.4, now=12.0)["s"] == says(0.4, now=12.0)["s"]  # asked twice, it says the same
+    was, car.P[0, 0] = car.P[0, 0], 1.0  # in a hole both doubt: that they lean to the same place makes neither surer
+    assert car.p.conf(1.0) < 0.4 and says(0.0, conf=0.4)["conf"] == pytest.approx(0.4, abs=0.001)
+    car.P[0, 0] = was
     hub.p.ear = 3
     assert away(says(0.4)) > 0.05  # the same ...
     car.loc.motor = {}

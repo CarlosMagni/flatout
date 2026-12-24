@@ -207,7 +207,8 @@ With `ear` = 2 (the default) the two are published in one (`GridLocator.with_ear
   product would count the same evidence twice. Each has its power by what it knows, the information of its distribution over "anywhere";
   at equal knowledge the network has 0.7. One that knows nothing (a car that stood long, a start) thus leaves the other as it is;
 - the place, the lane and the spread are read on it as on the grid. The spread is told 1.25 times wider, for the errors in common. Where
-  both are sure (`conf` over 0.5) of places over 1 m apart, `conf` is 0.25 at most: the place told was wrong 58 % of the time then;
+  both are sure (`conf` over 0.5) of places over 1 m apart, `conf` is 0.25 at most: the place told was wrong 58 % of the time then. And
+  they are never surer together than the surer of the two;
 - the speed is that of the grid's hypotheses at that place; for a human's car, whose motor the grid cannot hear, the network's;
 - nothing goes back into the grid: a network sure and wrong takes no place away from it. Off, standing: the locator alone, as above.
 - `ear` = 3: the same, but a bot whose motor the grid hears (`motor`, its sheet, its orders) keeps the grid's place, speed and `conf`; only
