@@ -31,7 +31,8 @@ from types import SimpleNamespace
 
 import ready
 
-MUTE_S = 10.0  # the radio speaks of a car all this long and no car has a place: the tracking is dead
+MUTE_S = 10.0  # a car drives all this long by its sensor and none has a place: the tracking is dead
+TURN = 2000  # 30 degrees a second about the vertical, in the sensor's units: no car that stands does that
 
 
 def lines(path: Path):
@@ -143,7 +144,8 @@ async def drive(url: str, home: Path, bots: list[int], seconds: float, packets: 
     import aiohttp
 
     bad, first = [], packets[0][0]
-    heard = {int(t - first) for t, text in packets if text[:2] == "I,"}  # the seconds in which a car's sensor speaks
+    turns = {int(t - first) for t, text in packets if text[:2] == "I," and abs(int(text.rsplit(",", 1)[1])) > TURN}
+    drives = {s + d for s in turns for d in (-2, -1, 0, 1, 2)}  # the seconds in which some car drives (one that stands has no place yet)
     async with aiohttp.ClientSession() as http:
         for _ in range(100):
             try:
@@ -191,7 +193,7 @@ async def drive(url: str, home: Path, bots: list[int], seconds: float, packets: 
             cars = [c["slot"] for c in (st.get("positions") or {}).get("cars", []) if c.get("s") is not None]
             placed.update(cars)
             placed["all"] += 1
-            if cars or int(now - t0) not in heard:
+            if cars or int(now - t0) not in drives:
                 since = None
             else:
                 since = since or now
@@ -205,7 +207,7 @@ async def drive(url: str, home: Path, bots: list[int], seconds: float, packets: 
             for s in bots:
                 drove[st["bots"][s]["brain"].get("arm") if st["bots"][s].get("brain") else None] += st["bots"][s]["throttle"] > 0
         if worst > MUTE_S:
-            bad.append(f"{worst:.0f} s de suite sans place pour aucune voiture, alors que leurs capteurs parlent")
+            bad.append(f"{worst:.0f} s de suite sans place pour aucune voiture, alors qu'il y en a une qui roule")
         there = [s for s in bots if placed[s] > 0.1 * placed["all"]]
         if there and not any(drove.values()):
             bad.append("aucun bot n'a donné de gaz")
