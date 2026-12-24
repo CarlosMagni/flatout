@@ -33,6 +33,9 @@ HOLE_DRIFT = 0.9  # ... which is that many metres wrong after 1 s, as t^1.5 (700
 # 0.7 to 0.9 s later. A bot's motor went without for 0.1 s of it, then pushed on (the likeliest of 15 such holes, 2026-12-22 evening and
 # 23, and of 8 others since; coasting all along is excluded). At the end of a hole it was told 0.38 +- 0.09 m too far, now 0.10 (50 holes)
 DEAD_S = 0.1
+# when an order reaches the motor is known to this much (s): it is heard with RaceLab's state (20 a second), the CU hands it over every 75 ms.
+# In the 40 ms after a change the sheet was more than 3 m/s² off 20 to 57 times in 100, about 5 after 0.1 s (BMW and Audi, 2026-12-22 evening and 23)
+ORDER_EARLY, ORDER_LATE = 0.05, 0.03
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
 # the car's motor, on the orders it was sent, says over FAST_V, the ear SLOWER less for SLOW_S, and the locator is nearer the motor (over
@@ -425,8 +428,10 @@ class Car:
             else:
                 self.loc.asked = None
             tells = p.motor and self.motor_sheet and self.throttle is not None
-            self.loc.motor = self.motor_sheet if tells else None  # the order: the one that reached it in the middle of the step
-            self.loc.order = _order(self._orders, m.t - 0.02 - self.motor_sheet["latency_s"]) if tells else None
+            self.loc.motor = self.motor_sheet if tells else None
+            if tells:  # the order that reached it in the middle of the step, and those that may be acting still, or already
+                t = m.t - 0.02 - self.motor_sheet["latency_s"]
+                self.loc.order = {_order(self._orders, t - ORDER_EARLY), *(u for x, u in self._orders if t - ORDER_EARLY < x <= t + ORDER_LATE)}
             if not self.replaying and self.loc.step(m.t, m.value - self.x[2], self._mean_ax(self.loc.t, m.t),
                                                         still=self.shake < p.still_vib_ms2, ay=self._ay(m.t)):
                 if not self.locked and self.loc.sigma_s < p.conf_sigma_lo_m:

@@ -99,7 +99,8 @@ class GridLocator:
         self.t: float | None = None
         self.asked: bool | None = None  # a bot: it asked for a lane change (True) or not (False); None: a human, who may
         self.motor: dict[str, float] | None = None  # the motor part of its calibration sheet (None: not measured, or not to be used) ...
-        self.order: float | None = None  # ... and the throttle that reaches it now; None: a human's, nobody knows it
+        self.order: float | set[float | None] | None = None  # ... and the throttle that reaches it now, or those that may; None: a human's
+        self.obeys = 0.95  # the chance that it is the order the car follows
         self._heard: list[tuple[float, float, float | None]] = []  # (t, yaw rate, sideways) since the last step
         self.past: deque[tuple[float, float, float]] = deque(maxlen=32)  # the last (t, yaw rate, forward acceleration)
         self.jumps = 0  # how many times it was lost, or put back
@@ -246,11 +247,21 @@ class GridLocator:
             a = sum(side) / len(side)
             e += ((F(a) - F(yaw * abs(yaw)) * self.road.radius) ** 2 * F(1 / (g["aysig"] ** 2 + (g["ayrel"] * a) ** 2)))[:, None]
         like = np.exp(-0.5 * e) + F(g["floor"])
-        if self.motor and self.order is not None:  # its motor, on this order, gives this acceleration at one speed only
-            v, a = self.speeds, pull(self.motor, self.order, self.speeds)
+        orders = self.order if isinstance(self.order, set) else {self.order}
+        if self.motor and None not in orders:  # its motor, on this order, gives this acceleration at one speed only
+            v = self.speeds
+            a = np.array([pull(self.motor, u, v) for u in orders])
             a = np.where(v > 0.05, a, np.maximum(a, 0.0)) - self.motor["drag"] * abs(yaw)  # (a car that stands does not brake ...
+            a = np.clip(ax, a.min(0), a.max(0))  # (two orders: anything between what they give)
             miss = np.where(v < 0.15, np.minimum(np.abs(ax - a), abs(ax)), np.abs(ax - a))  # ... and may be blocked, its throttle on)
-            like *= (np.exp(-0.5 * (miss / g["pull"]) ** 2) + g["knock"]).astype(F)[:, None]
+            fits = np.exp(-0.5 * (miss / g["pull"]) ** 2)
+            # ... and is it the order it follows? Not received, a bad contact, a push: when none of the speeds it may have fits for a few steps,
+            # the order is what is wrong, not the speed
+            true = g["lies"] + (1 - 2 * g["lies"]) * self.obeys
+            some = true * float(self.P.sum((0, 2)) @ fits)
+            self.obeys = some / (some + (1 - true) * g["lied"])
+            fits = self.obeys * fits + 1 - self.obeys
+            like *= (fits + g["knock"]).astype(F)[:, None]
         w = min(1.0, dt / g["tau"])  # samples closer than tau are not independent
         self.P *= like if w == 1.0 else like ** F(w)
         self._norm()
@@ -424,6 +435,8 @@ GRID = {
     "floor": 0.003,  # likelihood of a sample that fits nothing
     "pull": 1.2,  # m/s²: noise of the forward acceleration against the motor's: the one thing that tells the speed on a straight ...
     "knock": 0.05,  # ... and the likelihood of one that fits no speed (a joint, a slide)
+    "lies": 0.02,  # per step: chance that the order told stops being the one the car follows, or is it again (0.0 and `obeys` 1: always believed)
+    "lied": 0.2,  # how well a speed fits when it is not
     "tau": 0.1,  # s: samples closer than this are not independent
     "acc": 0.2,  # m/s per sqrt(s): how far the speed wanders from the integrated acceleration
     "leap": 0.01,  # per second: chance that the speed is something else altogether (a knock, a slide)
