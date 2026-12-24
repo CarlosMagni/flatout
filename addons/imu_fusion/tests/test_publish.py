@@ -1,6 +1,7 @@
 """The connector against a fake RaceLab (WebSocket hello / state / events / replies), and the add-on's own API."""
 
 import asyncio
+import json
 import time
 
 import numpy as np
@@ -144,6 +145,17 @@ def test_own_api(tmp_path, monkeypatch):
         finally:
             await client.close()
     asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_the_same_map_told_again_keeps_the_cars_and_another_one_does_not():
+    """RaceLab's connection that comes back tells the map again: a car that stands is still known, or it would wait for a push."""
+    hub = Hub(Params())
+    assert hub.set_map(World().meta) is None
+    car = hub.car(1)
+    assert hub.set_map(json.loads(json.dumps(World().meta))) is None and hub.cars == {1: car}
+    assert hub.set_map({**World().meta, "finish": 0.3}) is None and hub.cars == {}
+    hub.car(1)
+    assert hub.set_map(None) is None and hub.tm is None and hub.cars == {}
 
 
 def test_params_roundtrip_through_the_file(tmp_path):

@@ -115,7 +115,6 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     dead = np.zeros(n, bool)  # from a changer to the end of the cut after it: no 0 for a slow car (mpc.CUT_END_M)
     for at in cuts:
         dead[[int(at * n + m / ds) % n for m in np.arange(0, CUT_END_M, ds)]] = True
-    stuck = np.where(dead[:, None, None] & (u[:, None] == 0) & (v < CUT_V), 1e6, 0.0)
     slow = go < 1  # not out of its place yet: the time it takes to be, at this pace
     lasts = np.where(slow, DT / np.maximum(go, 1e-3), DT) + np.where(go > 1e-3, 0.0, 1e3)
     speed = np.where(slow, np.clip(v + (after - v) / np.maximum(go, 1e-3), 0, (SPEEDS - 1.001) * DV), after) / DV
@@ -143,11 +142,13 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
             rest, met = left[to.get((lane, j), lane)], sums[lane]
             then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
             offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
-            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + stuck[j] + spin[lane, j]
+            cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + spin[lane, j]
             best = cost.argmin(0)
             left[lane, x] = cost[best, col]
             if x < n:
                 out[lane, j] = u[best]
+    # (not as a cost: it would speed up past CUT_V to have its brake back)
+    out[(out == 0) & dead[:, None] & (v < CUT_V)] = u[min(1, len(u) - 1)]
     return out
 
 

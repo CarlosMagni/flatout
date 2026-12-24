@@ -59,7 +59,7 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   a crawl on one stalled there: `brain.pilot_why` = `pilot.why.stalled_switch` (push it), no crash is learnt.
   And the last order before the dead spot counts: under 1.8 m/s, a bot whose order 0.10 to 0.15 s before it was 0 stayed on it 18 times
   in 201, with some throttle 6 in 1319 (bots, 2026-12-21 to 23). So the MPC and the table never send a slow car a 0 that reaches it
-  between a changer and 0.8 m after it (`cut_care`, 0 = as before), but close behind another car.
+  between a changer and 0.8 m after it (`cut_care`, 0 = as before), unless another car is within 1.8 m ahead or its own place is lost.
 - **A narrowing is not a corner.** Its slots move sideways on a straight road; a real car feels half of that bend
   (`SHIFT_SHARE`, an armed changer too). Taken for corners, the three bends of a narrowing in the longest straight held
   the bots at throttle 8 and 2.5 m/s. Real cars were off 3 times in 94 passes at over 3 m/s, 12 times in 727 slower ones.

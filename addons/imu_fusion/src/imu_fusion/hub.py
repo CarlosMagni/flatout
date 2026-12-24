@@ -28,6 +28,7 @@ class Hub:
         """`weights`: the folder of the networks taught on this RaceLab's tracks (ear.py), None: none."""
         self.p, self.clock, self.weights = params, clock, weights
         self.model: Model | None = None  # the one of the track in use
+        self._geometry: dict[str, Any] | None = None  # ... as RaceLab told it
         self.tm: TrackMap | None = None
         self.cars: dict[int, Car] = {}
         self.cu_lane_score = 0  # see cu_lane
@@ -120,7 +121,11 @@ class Hub:
         return None if car is not None and self.physics.car_of.get(slot, "").casefold() in self.sheets else slot
 
     def set_map(self, geometry: dict[str, Any] | None) -> str | None:
-        """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text."""
+        """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text. The map in use told again (the
+        connection to RaceLab came back) changes nothing: a car that stood would have no place until somebody pushed it."""
+        if geometry and self.tm is not None and geometry == self._geometry:
+            return None
+        self._geometry = geometry
         self.cars, self.sector_off = {}, {}
         self.cu_lane_score = 0  # which lane is the CU's sensor A depends on how the track is laid: learnt again
         self.calib.reset()

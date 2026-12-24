@@ -74,8 +74,9 @@ FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, n
 CAR_M = 0.2  # a 1:24 car's length: gaps are between centres
 # the rail is cut 0.3 to 0.8 m after a changer. A bot under 1.8 m/s whose last order before it was 0, the brake, stayed there without power
 # 18 times in 201; with some throttle, 6 times in 1319. An order sent 0.5 s sooner or later makes no difference (bots, 2026-12-21 to 23).
-# So a slow car gets the lowest throttle that drives from the changer to the end of the cut, but close behind another one
-CUT_END_M, CUT_V, CUT_GAP_M = 0.8, 1.8, 1.0
+# So a slow car gets the lowest throttle that drives from the changer to the end of the cut, unless another car is close ahead, in either
+# lane, driving, standing or off: with a gap told 0.27 m too long and a speed 0.4 m/s too low it touched 10 of 40 that stopped short, 3 without
+CUT_END_M, CUT_V, CUT_GAP_M = 0.8, 1.8, 1.8
 FOLLOW_M, FOLLOW_S = 0.4, 0.15  # safe gap: car length + 0.4 m + 0.15 s of closing speed (the throttle lags)
 TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT (a real car: `follow_trust`)
 ZONE_LOOK_M = 1.5  # a single-file zone this close ahead already counts as "in it"
@@ -613,7 +614,8 @@ class MPCProfile(CornersProfile):
         self._track_pace(ctx, geo)
         u = self._plan(geo, lane, s_now, v, ctx.now, lead, self._wrecks(ctx, geo, lane),
                        unsure=POS_AHEAD * pos_sigma(pos.get("conf")), lanes=(lane,) if self._lane_known else (0, 1))
-        if u == 0 and self.cut_care and self._sheet is not None and v >= START_V and (lead is None or lead[0] > CUT_GAP_M):
+        if u == 0 and self.cut_care and self._sheet is not None and v >= START_V and not any(
+                isinstance(o.get("s"), (int, float)) and ((o["s"] - s) % 1.0) * geo["length"] < CUT_GAP_M for o in ctx.others):
             to, then, h = s_now, v, self._lat / 3
             for i in range(3):  # where the car is when this order reaches it, and its speed: what was sent before is still on its way
                 after = float(self._dyn(np.float64(then), self._sent_at(ctx.now - self._lat + (i + 0.5) * h), float(self._kd[lane][int(fi) % n]), h))

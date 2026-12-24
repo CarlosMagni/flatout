@@ -313,7 +313,7 @@ def test_a_slow_car_is_not_sent_a_zero_that_reaches_it_on_a_changer_or_on_the_cu
     assert order(-0.3, 1.4) == order(1.0, 1.4) == 0  # before it, and once past the cut: it may brake
     assert order(0.4, 2.2) == 0  # fast enough to roll over it ...
     assert order(0.4, 2.2, sent=0.0) == low  # ... but not after the braking that is already on its way
-    assert order(0.4, 1.4, ahead_m=0.6) == 0 and order(0.4, 1.4, ahead_m=2.0) == low  # not into the car ahead
+    assert order(0.4, 1.4, ahead_m=0.6) == order(0.4, 1.4, ahead_m=1.5) == 0 and order(0.4, 1.4, ahead_m=2.5) == low  # not into the car ahead
     assert order(0.4, 1.4, cut_care=0) == 0  # as before
 
 
