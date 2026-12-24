@@ -380,7 +380,8 @@ class RaceEngine:
         self._actions.press(BUTTON_START)
         self._last_press = now
 
-    def _push_ignore(self) -> None:
+    def _push_ignore(self, *, cleared: bool = False) -> None:
+        """`cleared`: the CU has just set its own mask to 0, so a mask of 0 need not be sent."""
         mask = 0
         for slot, driver in self._drivers.items():
             if not driver.enabled:
@@ -388,7 +389,10 @@ class RaceEngine:
         for car in self._cars.values():
             if car.elim_index is not None:
                 mask |= 1 << car.slot
-        self._actions.ignore(mask)
+        if cleared:
+            mask &= 0x3F  # ghost and pace car (6, 7, off by default) stay timed after the lights
+        if mask or not cleared:
+            self._actions.ignore(mask)
 
     # ------------------------------------------------------------ time and pauses
 
@@ -481,6 +485,10 @@ class RaceEngine:
             self._emit("false_start", {})
         elif self.state == "paused" and go:
             self._leave_pause(t)
+        # the start lights overwrite the CU's mask (0xFF at arming, 0 at lights out and on ESC from
+        # the grid): send ours again, or the passes of a disabled car are reported once more
+        if 1 <= prev <= 6 and phase in (0, 7) and self.state != "idle":
+            self._push_ignore(cleared=True)
 
     def _maintain_countdown(self, now: float) -> None:
         """Press Start again if the CU did not react, still shows a false start, or stays armed (phase 1)."""

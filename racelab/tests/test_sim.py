@@ -146,6 +146,25 @@ def test_ignore_mask_suppresses_timer_events():
     assert {e.address for e in drain_timers(cu)} == {0, 1}
 
 
+def test_the_start_lights_overwrite_the_ignore_mask():
+    sim = make_sim()
+    cu = make_cu(sim)
+    cu.ignore(0b10)
+    cu.start()  # armed
+    assert sim.ignore_mask == 0xFF
+    cu.press(1)  # ESC from the grid
+    assert (sim.phase, sim.ignore_mask) == (0, 0)
+    cu.start()
+    cu.start()  # countdown
+    for snap in run(sim, 10, dt=0.02):
+        if snap["phase"] == 7:
+            break
+        assert sim.ignore_mask == 0xFF
+    assert (sim.phase, sim.ignore_mask) == (7, 0)  # lights out
+    cu.ignore(0b10)  # sent again by the app: the end of the lights keeps it
+    sim.step(1.0)
+    assert (sim.phase, sim.ignore_mask) == (0, 0b10)
+
 def test_reset_clears_pending_events():
     sim = make_sim()
     cu = make_cu(sim)

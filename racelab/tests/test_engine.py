@@ -1134,6 +1134,47 @@ def test_ghost_and_pace_car_appear_on_first_crossing():
     assert h.car(7)["name"] == "Pace car"
 
 
+@pytest.mark.parametrize("off, mask", [((1,), 0b010), ((), 0)])
+def test_the_ignore_mask_is_sent_again_once_the_start_lights_have_cleared_it(off, mask):
+    h = Harness([DriverConfig(i, f"P{i}", "#fff", enabled=i not in off) for i in range(3)])
+    h.configure(type="race", laps=10)
+    again = [(mask,)] if mask else []  # a 0 is what the CU has just set itself
+    h.actions.clear()
+    h.light_start()  # ... 6 -> 7 -> 0: once, at lights out
+    assert h.actions.of("ignore") == again
+    h.actions.clear()
+    h.status(1, at=20.0)  # Start on the CU: paused, the CU armed again
+    assert h.engine.state == "paused" and h.actions.of("ignore") == []
+    h.engine.resume()
+    for i, phase in enumerate(range(2, 7)):
+        h.status(phase, at=21.0 + i)
+    assert h.actions.of("ignore") == []
+    h.status(7, at=26.0)
+    h.status(0, at=27.0)
+    assert h.engine.state == "running" and h.actions.of("ignore") == again
+
+
+def test_the_ignore_mask_is_sent_again_when_the_armed_grid_is_left_with_esc():
+    h = Harness([DriverConfig(0, "A", "#1"), DriverConfig(1, "B", "#2", enabled=False),
+                 DriverConfig(6, "Ghost", "#999", enabled=False)])
+    h.status(1)
+    h.status(0)
+    assert h.actions.of("ignore") == []  # no session: nothing of ours to send
+    h.configure(type="race", laps=10)
+    h.actions.clear()
+    h.status(1)
+    h.status(0)
+    assert h.actions.of("ignore") == [(0b10,)]
+
+def test_the_ghost_and_pace_car_are_not_ignored_again_after_the_start_lights():
+    h = Harness(default_drivers())
+    h.configure(type="race", laps=10)
+    h.actions.clear()
+    h.light_start()
+    assert h.actions.of("ignore") == []  # the CU cleared its mask, 6 and 7 are left timed
+    h.cross(6, B)
+    assert h.car(6)["position"] == 1
+
 def test_default_drivers_ignore_mask_and_ghost_still_listed_when_it_crosses():
     h = Harness(default_drivers())
     h.configure(type="practice")
