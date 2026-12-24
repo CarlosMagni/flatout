@@ -931,7 +931,7 @@ class CULink:
             self._emit(TimerMsg(msg.address, msg.timestamp, msg.sector, now))
             if msg.sector == 1:
                 self._lane_wait.add(msg.address)
-                if ControlUnit.ctl_slots(self.version) == 8 and self._transport != "ble":  # what the module makes of `I`: unknown
+                if ControlUnit.ctl_slots(self.version) == 8 and self._transport != "ble":  # its module does not relay `I`
                     self._passed = msg.address
 
     def _raw(self, direction: str, data: bytes) -> None:
