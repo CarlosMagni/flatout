@@ -207,6 +207,18 @@ def test_the_safe_gap_is_smaller_behind_a_car_that_drives_well():
     assert margin(20.0, [ahead]) == pytest.approx(trusted)  # 10 s clean: trusted again
 
 
+def test_a_real_car_keeps_room_for_the_error_of_the_gap_it_is_told():
+    """With 0.16 m, 90 of 570 real situations, driven on for 3 s in simulation, ended in a contact; 77 with 0.28 (2026-12-22, mostly)."""
+    def margin(real, **kw):
+        p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0, **kw)
+        p.real_car(real)
+        ctx = Context(now=99.0, since_cross_s=None, laps=0, geometry=GEO, pos={"s": 0.3, "lane": 0, "v": 2.0, "off": False, "age_ms": 0},
+                      others=[{"slot": 1, "s": 0.35, "lane": 0, "v": 2.0, "off": False}])
+        p.output(ctx)
+        return p._leader(ctx, p._geo, 0, 0.3)[3]
+    assert margin(True) == pytest.approx(0.28) and margin(False) == margin(True, follow_trust=0.6) == pytest.approx(0.16)
+
+
 def test_the_mpc_slows_to_pass_a_wreck_in_the_other_lane_or_off_the_road():
     def throttle(**wreck):
         p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)

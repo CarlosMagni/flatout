@@ -73,7 +73,7 @@ FOLLOW_HELD_M = 2.0  # a leader this close, not slower than us by much: we are h
 FOLLOW_RANGE_M = 4.0  # a slower car this close ahead in our lane is followed, not approached
 CAR_M = 0.2  # a 1:24 car's length: gaps are between centres
 FOLLOW_M, FOLLOW_S = 0.4, 0.15  # safe gap: car length + 0.4 m + 0.15 s of closing speed (the throttle lags)
-TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT
+TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT (a real car: `follow_trust`)
 ZONE_LOOK_M = 1.5  # a single-file zone this close ahead already counts as "in it"
 STOPPED_MS = 0.15  # a car slower than this is stopped (deslotted, waiting)
 PACE_ALPHA = 0.1  # EWMA of each other car's pace (its speed over our reference speed at the same place)
@@ -149,6 +149,7 @@ class MPCProfile(CornersProfile):
     elite: int = 8
     sigma: float = 0.05  # uncertainty on the grip ratio in the deslot probability
     smooth: float = 0.02  # planning cost per throttle notch of change between two steps (steadier output)
+    follow_trust: float = 0.3  # a real car's TRUST_CUT (0.6 as before): the gap it is told is 0.27 m too long one time in ten (2026-12-22)
     blind_stop: int = 1  # 1: a car with a sensor and no place starts slowly, to the line at most, and stops when it loses it; 0: at the lap pace, for ever
 
     def __post_init__(self) -> None:
@@ -687,8 +688,9 @@ class MPCProfile(CornersProfile):
             if 0 < gap <= FOLLOW_RANGE_M and (best is None or gap < best[0]):
                 v = o.get("v")
                 trust = min(1.0, (ctx.now - self._off_t.get(o.get("slot", 0), -1e9)) / TRUST_S)
+                cut = TRUST_CUT if self._car is None else self.follow_trust
                 best = (gap, float(v) if isinstance(v, (int, float)) and v == v else 0.0, o.get("slot", 0),
-                        FOLLOW_M * (1 - TRUST_CUT * trust) + UNSURE_M * ((1 - _conf(o.get("conf"))) + (1 - mine)))
+                        FOLLOW_M * (1 - cut * trust) + UNSURE_M * ((1 - _conf(o.get("conf"))) + (1 - mine)))
         return best
 
     def _envelope(self, lane: int, ds: float) -> np.ndarray:
