@@ -73,7 +73,7 @@ power. A human's throttle is not known: his car is told exactly as before. Tuned
 | at the end of the longest straight, the place is too far by (median, nine times in ten under) | 0.43, 1.03 m | 0.30, 0.73 m | **0.21, 0.65 m** |
 | `conf` under 0.7 | 12.8 % | 9.3 % | **9.2 %** |
 
-### A network taught on your track (`ear.py`, `ear` = 0 to do without)
+### A network taught on your track (`ear.py`; `ear`: 0 to do without, 1 the network, 2 and 3 with the grid)
 
 On a track and with cars it was taught, a recurrent network that hears the raw samples says where a car is, how fast, on which
 lane, and how sure that is; the locator runs next to it and keeps all the rest (off, put back, standing). Its weights are not in
@@ -104,6 +104,25 @@ wrong 12.8 % of the time by the locator, 7.8 % with the network; a bot would dri
 lane right 77 and 86 %, wrong 2.0 and 3.4 %. Four fifths of that is won in the silences of the sensors and the 3 s after them (55 % of
 the driving that day); during those of half a second that the cars' new firmware leaves: 49 and 22 % wrong. At the line, 125 crossings:
 16 and 11 wrong, too few to tell them apart. Over 3 m/s the network alone hears one car, the Audi, 0.3 m/s too slow, on both days.
+
+Those are the figures of the network alone (`ear` = 1) against the grid as it was then, without the motor. With `ear` = 2 the grid and the
+network say one place together (SPEC.md). With 3, the default, a bot whose motor the grid hears keeps the grid's place, and only its lane is
+told by both. Chosen on the evening of 2026-12-22 and one session of the 23rd, judged once on three others of the 23rd, fed again as live,
+all with the motor heard:
+
+| share of the driving time | `ear` = 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| bots (BMW, Audi; 36 laps, 6 min): the place told is more than 0.5 m wrong | 7.1 % | 8.1 % | 5.9 % | 7.1 % |
+| ... and a bot would drive on it | 2.8 % | 2.8 % | 2.4 % | 2.8 % |
+| ... at the end of the longest straight, more than 0.5 m wrong | **15.7 %** | 39.4 % | 28.5 % | **15.7 %** |
+| the lane told is the right one / the wrong one | 81.9 / 1.3 % | 87.7 / 1.4 % | 88.5 / 1.2 % | **88.5 / 1.2 %** |
+| by hand (BMW, Audi; 68 laps, 8 min): the place told is more than 0.5 m wrong | 11.4 % | 6.0 % | 6.1 % | **6.1 %** |
+| ... and a bot would drive on it | 6.0 % | 2.3 % | 2.2 % | **2.2 %** |
+| the lane told is the right one / the wrong one | 79.1 / 3.2 % | 86.6 / 6.3 % | 87.1 / 3.4 % | **87.1 / 3.4 %** |
+
+For bots the gain of 2 on the place is not proven (-1.2 points, between -3.1 and +0.8 nine times in ten) and its loss at the end of the
+straight is (+13, +1 to +27): the network had never heard those bots nor their nodes' new firmware, and there it puts them 0.3 m too far.
+Taught again with them, it is to be judged again. The lane is (+6.7, +4.7 to +8.9), and so is all of it by hand against the grid.
 
 ## Install and run
 
