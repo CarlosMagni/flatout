@@ -76,6 +76,7 @@ export class SystemView {
     this.historyAt = -1;
 
     this.buildConnection();
+    this.buildEight();
     this.buildButtons();
     this.buildGarage();
     this.buildConsole();
@@ -94,7 +95,7 @@ export class SystemView {
     root.append(h("div.screen.sys", {},
       h("h1.page", { text: t("nav.system") }),
       h("div.sys-cols", {},
-        h("div.sys-col", {}, this.connPanel, this.radioPanel, this.ifacePanel, this.buttonsPanel, this.updatePanel),
+        h("div.sys-col", {}, this.connPanel, this.eightPanel, this.radioPanel, this.ifacePanel, this.buttonsPanel, this.updatePanel),
         h("div.sys-col", {}, this.botsPanel, pluginPanels, this.fwPanel.el)),
       this.logPanel,
       this.foot));
@@ -312,6 +313,72 @@ export class SystemView {
     setText(this.sourceNow, ({ C: "CU", E: "CU (Bluetooth)", B: "CU (bot module)", I: t("sys.source.interface") }[link.bot_transport] || t("sys.source.none")));
     this.updateInterface(link);
     this.drop.disabled = !online || link.state !== "connected";
+  }
+
+  // ------------------------------------------------------------ eight cars (a CU from 8402 on: firmware/hw8/docs/eight-cars.md)
+
+  buildEight() {
+    this.eightSwitch = Toggle(false, (on) => this.setEight(on), t("eight.switch"));
+    this.eightBusy = h("p.note", { text: t("eight.busy") });
+    this.eightHands = h("p.note");
+    this.eightFuel = h("p.warn-line", { text: t("eight.fuel") });
+    // the number of a car of ours. One that has a number does not listen: it has to be told to forget it first
+    const numbers = [5, 6, 7, 8].map((n) => ({ value: n, label: String(n) }));
+    this.wasPick = Choice([{ value: "", label: t("eight.was_none") }, ...numbers], { label: t("eight.was"), onChange: () => this.paintNumber() });
+    this.numberPick = Choice(numbers, { label: t("eight.number"), onChange: () => this.paintNumber() });
+    this.numberBtn = h("button.btn.primary", { type: "button", onclick: () => this.giveNumber() });
+    this.numberSent = h("p.note", { role: "status", "aria-live": "polite" });
+    this.eightOn = h("div.eight", {},
+      h("p.warn-line", { text: t("eight.warn") }), this.eightFuel, this.eightHands,
+      h("div.eyebrow.sys-sub", { text: t("eight.give") }),
+      h("p.note.sys-lead", { text: t("eight.give_text") }),
+      h("div.cx-how", {}, h("span.cx-how-label", { text: t("eight.was") }), this.wasPick.el),
+      h("div.cx-how", {}, h("span.cx-how-label", { text: t("eight.number") }), this.numberPick.el),
+      this.numberBtn, this.numberSent);
+    this.eightPanel = panel(t("eight.title"), [
+      h("div.switch-row", {}, this.eightSwitch.el,
+        h("span.switch-text", { onclick: () => this.eightSwitch.input.click() },
+          h("span", { text: t("eight.switch") }), h("span.dim", { text: t("eight.text") }))),
+      this.eightBusy, this.eightOn]);
+  }
+
+  updateEight(state) {
+    const on = state.link?.eight;
+    toggle(this.eightPanel, "hidden", on == null);
+    if (on == null) return;
+    this.eightFree = store.online && state.link.state === "connected" && IDLE_STATES.has(state.session?.state) && !this.eightWait;
+    if (!this.eightWait) this.eightSwitch.input.checked = on;
+    this.eightSwitch.input.disabled = !this.eightFree;
+    toggle(this.eightBusy, "hidden", IDLE_STATES.has(state.session?.state));
+    toggle(this.eightOn, "hidden", !on);
+    toggle(this.eightFuel, "hidden", !state.cu?.fuel_mode || !!state.cu?.pit_lane);
+    setText(this.eightHands, t(state.mode === "advanced" ? "eight.hands" : "eight.hands_bots"));
+    this.paintNumber();
+  }
+
+  async setEight(on) {
+    if (on && !(await confirmModal({ title: t("eight.confirm"), text: t("eight.warn"), confirmLabel: t("eight.confirm_ok") }))) {
+      this.eightSwitch.input.checked = false;
+      return;
+    }
+    this.eightWait = true;
+    await run("cu.eight", { on }, t(on ? "eight.on" : "eight.off")).catch(() => {});
+    this.eightWait = false;
+  }
+
+  paintNumber() {
+    const n = this.numberPick.value, same = n === this.wasPick.value;
+    setText(this.numberBtn, t(same ? "eight.same" : "eight.give_btn", { n }));
+    this.numberBtn.disabled = same || !this.eightFree;
+  }
+
+  async giveNumber() {
+    const n = Number(this.numberPick.value), was = Number(this.wasPick.value) || null;
+    setText(this.numberSent, "");
+    try {
+      await run("car.number", { number: n, was });
+      setText(this.numberSent, t("eight.sent", { n }));
+    } catch { /* toast already shown */ }
   }
 
   // ------------------------------------------------------------ CU buttons
@@ -616,6 +683,7 @@ export class SystemView {
     this.state = state;
     if (this.metaRef !== store.meta) this.applyMeta();
     this.updateLink(state);
+    this.updateEight(state);
     this.fwPanel.update(state);
     this.slot.update(state);
     toggle(this.radioPanel, "hidden", !state.radio?.hub && !state.radio?.devices?.length);

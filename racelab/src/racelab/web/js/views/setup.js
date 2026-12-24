@@ -29,6 +29,9 @@ const PALETTE = [
 ];
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// the CU drives eight cars: 7 and 8 are drivers like the others, whoever can drive them now
+const eightCars = () => !!store.state?.link?.eight;
+const driverSlots = () => (eightCars() ? 8 : botSlots());
 // a driver's identity is the name, case and surrounding spaces aside (race/records.py name_key)
 const nameKey = (name) => String(name || "").trim().toLocaleLowerCase();
 const laps = (n) => t("unit.laps", { n });
@@ -477,6 +480,7 @@ export class SetupView {
   // ---- state (10 Hz: the DOM is only touched when something changes)
 
   patch(state) {
+    if (this.eight !== eightCars()) return this.build(); // drivers 7 and 8 are others (their names: hello, before or after)
     const sess = state.session || {};
     const busy = !IDLE_STATES.has(sess.state);
     const advanced = state.mode === "advanced";
@@ -489,8 +493,8 @@ export class SetupView {
     this.sig = sig;
     toggle(this.driversPanel, "adv", advanced);
     // car 7 is a driver like the others where the CU drives it, else its Ghost, among the special cars
-    const car7 = this.rows[6]?.el, list = n > 6 ? this.mainList : this.extraList;
-    if (car7 && car7.parentNode !== list) list[n > 6 ? "append" : "prepend"](car7);
+    const car7 = this.rows[6]?.el, ordinary = driverSlots() > 6, list = ordinary ? this.mainList : this.extraList;
+    if (car7 && car7.parentNode !== list) list[ordinary ? "append" : "prepend"](car7);
     this.rows.forEach((r) => r?.setDrive(r.slot < n && driven[r.slot] === "bot", profiles[r.slot], r.slot < n));
 
     for (const type of this.types) {
@@ -532,12 +536,13 @@ export class SetupView {
   buildDrivers() {
     const drivers = (store.meta.drivers || []).slice().sort((a, b) => a.slot - b.slot);
     this.rows = [];
+    this.eight = eightCars();
     const main = this.mainList = h("div.drv-list");
     const extra = this.extraList = h("div.drv-list");
     for (const d of drivers) {
       const row = new DriverRow(d, (r, save) => this.touch(r, save), (r, before) => this.pick(r, before));
       this.rows[d.slot] = row;
-      (d.slot < 6 ? main : extra).append(row.el);
+      (row.special ? extra : main).append(row.el);
     }
     const specialOn = drivers.some((d) => d.slot >= 6 && d.enabled);
     this.saveState = h("span.save-state", { role: "status", "aria-live": "polite" });
@@ -575,7 +580,7 @@ export class SetupView {
   pick(row, before) {
     const key = nameKey(row.model.name);
     if (!key || key === nameKey(before.name)) return;
-    const other = this.rows.find((r) => r && r !== row && r.slot < 6 && nameKey(r.model.name) === key);
+    const other = this.rows.find((r) => r && r !== row && !r.special && nameKey(r.model.name) === key);
     if (other) {
       const moved = { name: other.model.name, color: other.model.color, car: other.model.car };
       other.assign({ name: before.name, color: before.color, car: before.car });
@@ -628,7 +633,7 @@ export class SetupView {
   }
 
   enabledSlots() {
-    return this.rows.filter((r) => r && r.slot < botSlots() && r.model.enabled).map((r) => r.slot);
+    return this.rows.filter((r) => r && r.slot < driverSlots() && r.model.enabled).map((r) => r.slot);
   }
 
   refreshRival() {
@@ -655,7 +660,7 @@ export class SetupView {
   // the qualifying's drivers, found again on today's controllers by name (they may have swapped),
   // then the drivers who were not in it, by controller number
   gridOrder() {
-    const rows = this.rows.filter((r) => r && r.slot < botSlots() && r.model.enabled);
+    const rows = this.rows.filter((r) => r && r.slot < driverSlots() && r.model.enabled);
     const used = new Set();
     const order = [];
     for (const q of this.quali?.order || []) {
@@ -754,7 +759,8 @@ class DriverRow {
   constructor(driver, onChange, onPick) {
     this.slot = driver.slot;
     this.onChange = onChange;
-    const label = SPECIAL_NAMES[driver.slot] || t("driver.n", { n: driver.slot + 1 });
+    this.special = driver.slot >= 6 && !eightCars();
+    const label = (this.special && SPECIAL_NAMES[driver.slot]) || t("driver.n", { n: driver.slot + 1 });
     this.label = label;
     this.customColor = PALETTE.some((p) => p.hex === driver.color) ? null : driver.color;
 
@@ -762,7 +768,7 @@ class DriverRow {
     this.carno = h("span.carno", { text: driver.slot + 1 });
     this.name = h("input.input", {
       type: "text", maxlength: NAME_MAX, autocomplete: "off", spellcheck: "false",
-      list: driver.slot < 6 ? "roster-names" : null, "aria-label": t("driver.aria_name", { label }),
+      list: this.special ? null : "roster-names", "aria-label": t("driver.aria_name", { label }),
     });
     this.thumb = h("span.car-slot");
     this.car = h("input.input", { type: "text", maxlength: CAR_MAX, autocomplete: "off", list: "garage-names", placeholder: t("driver.car_placeholder"), "aria-label": t("driver.aria_car", { label }) });
@@ -783,7 +789,7 @@ class DriverRow {
         this.model.name = this.saved.name;
         this.paintName();
         this.onChange(this);
-      } else if (onPick && this.slot < 6) {
+      } else if (onPick && !this.special) {
         onPick(this, this.before || this.saved);
       }
       this.before = { ...this.model };
@@ -792,19 +798,17 @@ class DriverRow {
     this.car.addEventListener("input", () => { this.model.car = this.car.value; this.paintThumb(); this.paintNameText(); this.onChange(this, false); });
     this.car.addEventListener("change", () => this.onChange(this));
 
-    // who drives it (slots 1..6, and 7 where the CU drives it, advanced mode): the same `driven_by` as the Race view's toggle, saved at once
+    // who drives it (slots 1..6, and 7 and 8 where the CU drives them, advanced mode): the same `driven_by` as the Race view's toggle, saved at once
     this.bot = false;
     this.profile = null;
     this.drive = h("div.drv-drive");
-    if (driver.slot < 7) {
-      this.seg = Segmented([{ value: "human", label: t("drive.human") }, { value: "bot", label: t("drive.bot") }], "human",
-        (who) => run("drivers.update", { drivers: [{ slot: this.slot, driven_by: who }] }).catch(() => {}),
-        t("drive.aria", { label }));
-      this.botSummary = h("span.faint");
-      this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => provider("bots.profile")?.open(this.slot, this.profile) }, t("bot.settings"));
-      this.botInfo = h("div.drv-bot.hidden", {}, this.botSummary, this.botBtn);
-      this.drive.append(this.seg.el, this.botInfo);
-    }
+    this.seg = Segmented([{ value: "human", label: t("drive.human") }, { value: "bot", label: t("drive.bot") }], "human",
+      (who) => run("drivers.update", { drivers: [{ slot: this.slot, driven_by: who }] }).catch(() => {}),
+      t("drive.aria", { label }));
+    this.botSummary = h("span.faint");
+    this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => provider("bots.profile")?.open(this.slot, this.profile) }, t("bot.settings"));
+    this.botInfo = h("div.drv-bot.hidden", {}, this.botSummary, this.botBtn);
+    this.drive.append(this.seg.el, this.botInfo);
 
     this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.drive, this.swatches);
     this.load(driver);
@@ -832,15 +836,13 @@ class DriverRow {
   setDrive(bot, profile, drivable) {
     this.bot = bot;
     this.profile = profile;
-    this.seg?.set(bot ? "bot" : "human");
-    if (this.seg) toggle(this.seg.el, "hidden", !drivable);
-    if (this.botInfo) {
-      // the summary and its drawer come from the bots plugin; without it, the profile's name only
-      const bots = provider("bots.profile");
-      toggle(this.botInfo, "hidden", !bot);
-      toggle(this.botBtn, "hidden", !bots);
-      setText(this.botSummary, bots ? bots.text(profile) : profile ? profileLabel(profile.kind) : "");
-    }
+    this.seg.set(bot ? "bot" : "human");
+    toggle(this.seg.el, "hidden", !drivable);
+    // the summary and its drawer come from the bots plugin; without it, the profile's name only
+    const bots = provider("bots.profile");
+    toggle(this.botInfo, "hidden", !bot);
+    toggle(this.botBtn, "hidden", !bots);
+    setText(this.botSummary, bots ? bots.text(profile) : profile ? profileLabel(profile.kind) : "");
     this.paintNameText();
   }
 
@@ -854,7 +856,7 @@ class DriverRow {
     if (this.locked === locked) return;
     this.locked = locked;
     this.name.disabled = this.car.disabled = this.toggle.input.disabled = locked;
-    this.seg?.buttons.forEach((b) => (b.disabled = locked)); // the setting is locked during a session, like the rest
+    this.seg.buttons.forEach((b) => (b.disabled = locked)); // the setting is locked during a session, like the rest
     for (const btn of this.swatches.children) btn.disabled = locked;
   }
 

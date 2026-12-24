@@ -148,7 +148,7 @@ class BotCard {
 
     let note;
     if (!driver && !enabled) note = [h("span.faint", { text: t("bots.disabled") })];
-    else if (!driver) note = [h("span.faint", { text: t(this.slot < 6 ? "bots.controller_in_charge" : "bots.car7_undriven") })];
+    else if (!driver) note = [h("span.faint", { text: t(this.slot < 6 ? "bots.controller_in_charge" : "bots.car7_undriven", { n: this.slot + 1 }) })];
     else if (bot.gate) note = [h("span.chip.caution", { text: GATE_LABEL[bot.gate] || bot.gate })];
     else if (bot.fuel_empty) note = [h("span.chip.stop", { text: t("bots.tank_empty") }), h("div.faint", { text: t("bots.tank_hint"), style: { marginTop: "4px" } })];
     else if (driver === "profile") {

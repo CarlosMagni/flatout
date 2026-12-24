@@ -274,6 +274,28 @@ car must first be coded to it: alone on the track, CODE on the CU, then **Lane**
 then follows is not known yet: it may take itself for a ghost and drive on its own, and **STOP does not stop a
 ghost** (cut the track's power).
 
+### Eight cars (our hardware 8 firmware, 8402 and up)
+
+Cars 1 to 4 are ordinary Carrera cars; cars 5 to 8 run this project's program in their own decoder
+([how it works](../firmware/hw8/docs/eight-cars.md); none of it has run on a real track yet). To try it without
+hardware: `racelab --sim --eight-cars`.
+
+1. Take every Carrera car coded 5, 6 or 7 off the track, and the ghost and the pace car. A 5 or a 6 left there gives its
+   laps to another car, and a 6 changes lane at every changer.
+2. **System → Eight cars**: switch it on. The CU keeps it through a power cut. Drivers 7 and 8 are then two ordinary
+   ones in Session → Drivers, kept from one evening to the next; switched off, the Ghost and the Pace car are back.
+3. **Give each car its number**, on the same card. A car without one stands still with its headlights blinking all the
+   time: only one like that on the track at a time, the others can stay. It takes the number: its headlights blink it
+   (7 times for car 7), then stay on. To change a number, say which one the car has now: it forgets it first.
+4. Who drives: cars 5 and 6 have the Carrera controllers coded 5 and 6, or **Bot** like the others. No controller
+   reaches 7 and 8: **Bot** in Session → Drivers, then the computer, the fader, a pad or a program on the Race page.
+5. Before a race: a slow lap with each car (is it counted for the right one?), a changer with the lane button held and
+   without, then STOP. It stops the cars RaceLab drives, not those on Carrera controllers.
+
+Cars 5 to 8 have no fuel and no pit stop, and the CU's Speed, Brake and Fuel levels do nothing to them; 7 and 8 make no
+false start. **"Two cars have number 7"**: that number crossed the line twice within 2 s. Both follow one trigger: take
+one off, or give it another number.
+
 ## Before the first real test: the bench
 
 Before racing against bots on a real track — and after every firmware flash —

@@ -326,6 +326,7 @@ export class RaceView {
     setText(r.interval, leader ? "" : gap(car.interval_ms, car.interval_laps));
     if (fuelShown) r.fuel.update(car.fuel, car.pit);
     else r.fuel.update(null, car.pit);
+    toggle(r.fuel.el, "hidden", fuelShown && car.fuel == null); // the CU has no tank for this car: not an empty one
 
     const prev = this.lastLaps.get(car.slot);
     if (prev != null && car.laps > prev) {

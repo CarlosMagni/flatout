@@ -6,7 +6,7 @@
 // Every advanced block says what it can do right now and, greyed, why not.
 import { dateTime, h, lapTime, setText, toggle } from "/ui/js/dom.js";
 import { t, tOr } from "/ui/js/i18n.js";
-import { onEvent, onState, profileLabel as profileKindLabel, store } from "/ui/js/store.js";
+import { botSlots, onEvent, onState, profileLabel as profileKindLabel, store } from "/ui/js/store.js";
 import { Choice, Segmented, Stepper, Toggle, confirmModal, fillConnectors, openDrawer, panel, run } from "/ui/js/ui/components.js";
 
 export function openProfileDrawer(slot, current) {
@@ -75,7 +75,7 @@ export function openProfileDrawer(slot, current) {
       fields.push(seconds(t("profile.fallback_time"), "target_ms"));
     }
     if (kind === "rival") {
-      const drivers = (store.meta?.drivers || []).filter((d) => d.slot < 6 && d.slot !== slot);
+      const drivers = (store.meta?.drivers || []).filter((d) => d.slot < botSlots() && d.slot !== slot);
       const sel = Choice(drivers.map((d) => ({ value: d.slot, label: `#${d.slot + 1} ${d.name}` })),
         { label: t("profile.rival_follow"), onChange: (x) => (v.rival_slot = parseInt(x, 10)) });
       sel.value = v.rival_slot;
