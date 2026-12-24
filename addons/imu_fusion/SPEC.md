@@ -168,6 +168,57 @@ falls as that gets wrong: 0.9 t^1.5 m after t seconds.
 How well: the table in README.md. The rebuilt trajectories it is judged on are the same model run forwards and backwards in
 time over the whole recording; they find 98.6 % of the line crossings hidden from them to better than 0.5 m.
 
+### The ear (ear.py): a network taught on this track, when there is one; `ear` = 0 for the locator alone, 2 and 3 for the two in one
+
+The locator is only as good as its model of the car and of its sensor: in the longest straight of the home track it told the cars
+0.1 to 0.3 m too far on and 0.2 to 0.4 m/s too fast. A recurrent network (53 numbers heard each 50 ms, 192 of memory) was taught on
+recorded sessions instead, against the trajectories rebuilt afterwards. It hears the calibrated samples as they arrived, how long the
+car has been silent, a node's restart, the crossings as the CU told them, the orders in RaceLab's state, a pending lane request, the
+motor of the car; no place, no speed, no lane, no map.
+
+- it knows one track and the cars it was taught: its weights are a file of this RaceLab, `<data>/addons/imu_fusion/*.npz`, that holds
+  the track's print (length, heading all round, switches), the cars and the motors they were taught with. No file for the track
+  in use, a car it does not know or one with no calibration sheet: the locator alone;
+- the locator still runs for every car. It keeps what is off, put back, standing, or gone silent; the ear gives the place, the
+  lane, the speed and the confidence that are published;
+- a step waits 30 ms for its last samples (RaceLab hands the radio's lines over in batches of 20 ms); what is published is carried on
+  from the step to now by the accelerometer's own samples, as the locator's is;
+- a car that stands has nothing to hear, and the ear forgets where it is (sure 0.9 to 0.1 in seconds; an Audi put 7.6 m away in 78 s,
+  2026-12-23). The surer of the two is published, and it does not move. When the car goes again, or falls silent there, the locator
+  is published until the ear is the surer: 79 cars sure of their place, made to stand 20 s more, 0.3 s after they went: 54 would have
+  crawled and 27 were over 0.5 m wrong by the ear, 0 and 5 this way (replayed);
+- a loop that stood still makes up the steps it missed, at its second turn: on the real programs, stopped for 0.9 to 4.5 s, the first
+  one comes before the lines that waited are read, and is left to the locator. These lines keep the hours they came in at
+  (`SAME_CLOCK_S`). Over 5 s behind, the delay of that second turn included (0.5 s after a stop of 4.5 s), the ear starts from nothing;
+- its confidence is the chance it gives to the 0.6 m around the place it tells, put on the locator's scale so that both are sure
+  as often (`conf` in the file); a lane is told from the least chance `lane` on;
+- it and the locator over 1 m apart for over 2 s: one of them is lost, `conf` is 0.25 at most;
+- a fast car heard as a slow one is left to the locator: the motor of its sheet, on the orders it was sent, says over 3 m/s, the ear
+  0.8 less for 0.1 s, and the locator is nearer the motor (a power cut, that the motor does not know of, is not that). For a second
+  each time, and for good after five times in a minute: then this network does not suit this car. Not in a silence of the sensor: the
+  locator then only repeats the motor, and full throttle is where the chips fall silent (2026-12-23: 18 of 31 times, one Audi left to
+  the locator for good). Of the times that remain, the ear was the nearer to the truth in all 9 that could be judged that day.
+
+With `ear` = 2 (the default) the two are published in one (`GridLocator.with_ear`), at each publication:
+
+- the grid's chance of every slot and 5 cm of the centre line (in a hole of the samples: spread by how unsure the metres driven since are)
+  and the network's, brought to the same instant;
+- their geometric mean. The powers add up to 1: the two heard the same samples, and their errors go together (correlation 0.5), so their
+  product would count the same evidence twice. Each has its power by what it knows, the information of its distribution over "anywhere";
+  at equal knowledge the network has 0.7. One that knows nothing (a car that stood long, a start) thus leaves the other as it is;
+- the place, the lane and the spread are read on it as on the grid. The spread is told 1.25 times wider, for the errors in common. Where
+  both are sure (`conf` over 0.5) of places over 1 m apart, `conf` is 0.25 at most: the place told was wrong 58 % of the time then. And
+  they are never surer together than the surer of the two;
+- the speed is that of the grid's hypotheses at that place; for a human's car, whose motor the grid cannot hear, the network's;
+- nothing goes back into the grid: a network sure and wrong takes no place away from it. Off, standing: the locator alone, as above.
+- `ear` = 3: the same, but a bot whose motor the grid hears (`motor`, its sheet, its orders) keeps the grid's place, speed and `conf`; only
+  its lane is read on the two. For a network that never heard such bots: the grid knows their motor, it does not.
+
+What a network of this kind leans on is not always what one would think. The first one, taught on real sessions alone, knew a car's
+speed by how much its sensor shook (roll and pitch: 0.15 rad/s at a crawl, 0.9 at 4 m/s): right on every real car, and 1.5 m/s
+too slow on a simulated one whose sensor shook as little at any speed. Teach it on cars that shake more, less and not at all, and
+judge it on fast laps set aside, not only on an evening of slow ones.
+
 The forward acceleration can be trusted over a straight only when the chip's vertical is right: with the calibration
 sheet (docs/calibration.md) it gives the map's lengths to about 1 % (2026-12-22, five straights); with a vertical learnt
 while driving, wrong by up to 19 degrees, it said nothing of the speed there.

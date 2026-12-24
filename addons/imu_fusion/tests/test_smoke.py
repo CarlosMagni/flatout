@@ -25,6 +25,7 @@ from imu_fusion.params import Params
 from racelab.garage import GarageStore
 
 from .synth import World, run
+from .test_ear import BINS, weights
 
 pty = pytest.importorskip("pty")  # not on Windows
 pytest.importorskip("serial")
@@ -94,6 +95,9 @@ def test_racelab_and_the_add_on_follow_a_car_from_its_samples(tmp_path):
     GarageStore(tmp_path / "garage").save({"name": "Smoke", "scale": "1:32"})
     calibrate.write("Smoke", {"schema": 1, "sensor": {"node": 1, "signs": [1] * 6, "up": [0.0, 0.0, 1.0], "z_offset": 0.0,
                                                       "date": "2026-12-22"}}, tmp_path / "garage")
+    # ... and a network taught on this track with this car (one that always says the same), once RaceLab says who drives it
+    (tmp_path / "addons" / "imu_fusion").mkdir(parents=True)
+    weights(tmp_path / "addons" / "imu_fusion" / "home.npz", world.meta, place=9, lane=1, speed=0.0, car="Smoke")
     hub_side, port = pty.openpty()
     stop, feeding = threading.Event(), threading.Event()
 
@@ -153,6 +157,12 @@ def test_racelab_and_the_add_on_follow_a_car_from_its_samples(tmp_path):
         time.sleep(0.5)
         b = wait("... and goes on", shown)[0]
         assert a["slot"] == 0 and 0.0 <= a["s"] < 1.0 and a["s"] != b["s"] and max(a["v"], b["v"]) > 0.3
+        assert call(status)["ear"] == {"file": "home.npz", "cars": ["smoke"]} and call(status)["cars"][0]["inputs"]["ear"] is None
+        call(f"{base}/api/drivers.update", {"drivers": [{"slot": 0, "car": "Smoke"}]})
+        heard = wait("its network says where it is", lambda: call(status)["cars"][0]["inputs"]["ear"])
+        assert heard["lane"] == 1 and heard["near"] > 0.99
+        wait("... and that is what RaceLab is told", lambda: [c for c in call(f"{base}/api/state")["positions"]["cars"]
+                                                              if abs(c["s"] - 9.5 / BINS) < 0.01 and c.get("lane") == 1])
         for name in ("imu", "racelab"):
             assert procs[name].poll() is None, f"{name} stopped by itself:\n{logs[name].read_text()[-2000:]}"
             procs[name].send_signal(signal.SIGTERM)

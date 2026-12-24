@@ -74,6 +74,62 @@ power. A human's throttle is not known: his car is told exactly as before. Tuned
 | at the end of the longest straight, the place is too far by (median, nine times in ten under) | 0.43, 1.03 m | 0.30, 0.73 m | **0.21, 0.65 m** |
 | `conf` under 0.7 | 12.8 % | 9.3 % | **9.2 %** |
 
+### A network taught on your track (`ear.py`; `ear`: 0 to do without, 1 the network, 2 and 3 with the grid)
+
+On a track and with cars it was taught, a recurrent network that hears the raw samples says where a car is, how fast, on which
+lane, and how sure that is; the locator runs next to it and keeps all the rest (off, put back, standing). Its weights are not in
+this repository, they know one track: a file in `<RaceLab data>/addons/imu_fusion/*.npz`, found by the track's print when the map
+is loaded (SPEC.md). Without one, nothing changes.
+
+The add-on itself, fed again with an evening the network had never heard (4 cars, 29 minutes driven by bots, 2026-12-22), lines and
+loop as late as they are live, judged at the moment each position is published:
+
+| share of the driving time | locator (grid) | with the network |
+|---|---|---|
+| a bot would crawl, for want of a place | **5.0 %** | 6.3 % |
+| the place told is more than 0.5 m wrong | 6.4 % | **3.7 %** |
+| ... and a bot would drive on it | 4.4 % | **1.6 %** |
+| ... more than 1.5 m wrong, and a bot would drive on it | 0.30 % | **0.05 %** |
+| the lane told is the right one / the wrong one (else: not known) | 70.3 / 3.4 % | **92.1 / 1.7 %** |
+| error of the speed told, on average | 0.23 m/s | **0.18 m/s** |
+
+It was set to doubt a little more than the locator does: in a simulated chain of the same cars at racing speed, crawling cost less than
+the offs it saved.
+
+The trajectories it is judged on were rebuilt from the same sensors. At the CU's line, which owes them nothing, the two are as good
+as each other so far (125 crossings: 4 more than 0.5 m wrong for both). On fast laps it had never heard either (humans, under 10 s, with the
+orders a bot would have sent), over 3 m/s: 1.1 % of the places wrong, the speed right to 0.02 m/s on average.
+
+The next day it had not heard either (2026-12-23: 157 laps of bots and humans, 22 minutes, more silences of the sensors): over 0.5 m
+wrong 12.8 % of the time by the locator, 7.8 % with the network; a bot would drive on it 6.5 and 3.0 %; crawl 12.0 and 11.4 %; the
+lane right 77 and 86 %, wrong 2.0 and 3.4 %. Four fifths of that is won in the silences of the sensors and the 3 s after them (55 % of
+the driving that day); during those of half a second that the cars' new firmware leaves: 49 and 22 % wrong. At the line, 125 crossings:
+16 and 11 wrong, too few to tell them apart. Over 3 m/s the network alone hears one car, the Audi, 0.3 m/s too slow, on both days.
+
+Those are the figures of the network alone (`ear` = 1) against the grid as it was then, without the motor. With `ear` = 2, the default, the
+grid and the network say one place together (SPEC.md). How, was chosen on the evening of 2026-12-22 and one session of the 23rd. The network
+taught again with four sessions of the 23rd, on the fifth, that it had not heard (fed again as live, the motor heard):
+
+| share of the driving time, or seconds | `ear` = 0 | 1 | 2 |
+|---|---|---|---|
+| a bot (BMW, 25 laps, 4 min): the place told is more than 0.5 m wrong | 4.4 % | 1.9 % | **1.8 %** |
+| ... and it would drive on it | 3.2 % | **1.6 %** | **1.6 %** |
+| ... told over 1 m too far, `conf` 0.7 and more (it brakes too early) | 2.8 s | 0.2 s | **0.0 s** |
+| ... told over 1 m behind, `conf` 0.7 and more (it brakes too late) | **0.0 s** | 0.2 s | **0.0 s** |
+| `conf` under 0.7 | 10.5 % | 11.5 % | **6.8 %** |
+| the lane told is the right one / the wrong one | 84.4 / 1.6 % | 92.0 / 0.9 % | **92.1 / 0.8 %** |
+| by hand (Audi, 35 laps, 4 min): the place told is more than 0.5 m wrong | 14.5 % | 5.0 % | **4.9 %** |
+| ... and a bot would drive on it | 8.5 % | **1.7 %** | 2.2 % |
+| the lane told is the right one / the wrong one | 77.1 / 5.3 % | 90.8 / 3.0 % | **91.2 / 2.4 %** |
+
+Against the grid the gains of 2 hold when the laps are drawn again (that bot, place: -2.6 points, -4.0 to -1.3 nine times in ten). Against the
+network alone the errors are the same; what 2 brings is less doubt (-4.7 points, -7.1 to -2.5). No other bot could be judged: the network has
+heard all their sessions.
+
+A network that never heard the bots of the day is another matter. The one before it, on three sessions of the 23rd (36 laps of bots): at the
+end of the longest straight both together are more than 0.5 m wrong 32 % of the time, the grid alone 22 %. For such a network, 3: a bot whose
+motor the grid hears keeps the grid's place, and only its lane is told by both (88.5 % right, the grid 81.3 %).
+
 ## Install and run
 
 ```bash

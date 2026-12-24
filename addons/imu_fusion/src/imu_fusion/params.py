@@ -57,6 +57,10 @@ class Params:
     grid: int = 1                     # the exact filter of grid.py says where an IMU car is; 0: the particles of locator.py, as until 2026-12-22
     motor: int = 1                    # a bot's motor (its sheet) tells its speed on a straight and what it did in a hole of the samples;
                                       # 0: as until 2026-12-23. Read at every sample: it can be turned while the cars drive
+    ear: int = 2                      # on a track and for a car it was taught (ear.py), the network ... 1: says where the car is; 2: says it together
+                                      # with the grid (GridLocator.with_ear); 3: the same, but a bot whose motor the grid hears (`motor`) keeps the
+                                      # grid's place, and only its lane is told by both: for a network that never heard the bots of the day.
+                                      # 0: the locator alone. It can be turned while the cars drive
     tow_m: float = 0.12               # the guide tows the body, whose rear axle is this far behind it (trackmap.towed)
     pf_yaw_sigma: float = 0.08        # rad/s, gyro against v * kappa: a floor ...
     pf_yaw_rel: float = 0.37          # ... plus this share of the yaw rate (slides, the real radius driven)

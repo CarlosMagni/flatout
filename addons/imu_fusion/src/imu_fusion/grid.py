@@ -367,25 +367,28 @@ class GridLocator:
         self._est()
 
     # ------------------------------------------------------------------ what it says
-    def _est(self) -> None:
-        """The place told is the metre of track that holds the most chance."""
-        road, n = self.road, self.road.bins
-        place = self.P.sum(1)
-        m = np.bincount(road.bin.ravel(), place.ravel(), n + 1)[:n]
+    def _metre(self, m: np.ndarray) -> tuple[float, float, float, np.ndarray]:
+        """The metre of track that holds the most chance, `m` being that of every 5 cm of the centre line -> (its middle, the spread
+        around it, the chance it holds, its cells)"""
+        n = len(m)
         w = round(NEAR_M * n / self.L)
         held = np.convolve(np.r_[m[-w:], m, m[:w]], np.ones(2 * w + 1), "valid")
         i = int(held.argmax())
         x = np.arange(i - w, i + w + 1)
         mm = m[x % n]
         z = float(mm.sum())
-        self.near = min(1.0, z)
         c = float(x @ mm) / z
-        self.mean_s = (c + 0.5) / n * self.L % self.L
         far = np.minimum(np.abs((np.arange(n) - c + n / 2) % n - n / 2) * self.L / n, FAR_M)
-        self.sigma_s = math.sqrt(float(m @ (far * far)) / max(float(m.sum()), 1e-9))
+        return (c + 0.5) / n * self.L % self.L, math.sqrt(float(m @ (far * far)) / max(float(m.sum()), 1e-9)), min(1.0, z), x % n
+
+    def _est(self) -> None:
+        """The place told is the metre of track that holds the most chance."""
+        road, n = self.road, self.road.bins
+        place = self.P.sum(1)
+        self.mean_s, self.sigma_s, self.near, x = self._metre(np.bincount(road.bin.ravel(), place.ravel(), n + 1)[:n])
         self.jumps += self.near < 0.5
         inside = np.zeros(n + 1, F)
-        inside[x % n] = 1.0
+        inside[x] = 1.0
         mine = np.einsum("lvk,lk->lv", self.P, inside[road.bin])  # the hypotheses of that metre: their slot and speed
         z, v = max(float(mine.sum()), 1e-12), self.speeds
         self.p_lane1 = float(mine[1].sum()) / z
@@ -394,7 +397,36 @@ class GridLocator:
         self.sigma_v = math.sqrt(max(0.0, float(rows @ (v - self.mean_v) ** 2)))
         self.mean_vs = self.mean_v * self.L / float(road.length.mean())
 
+    def with_ear(self, ear: np.ndarray, drift: float) -> tuple[float, float, float, float]:
+        """What the grid and a network that heard the same samples (ear.py) say in one. `ear`: the network's chance of every [slot, 5 cm of
+        the centre line], for the instant of the grid's last sample; `drift`: how unsure (m) what was driven since then is, in a hole.
+        -> (place, spread, chance of slot 1, speed). The grid itself is left as it is.
 
+        Their geometric mean, its powers adding up to 1: what both heard counts once. Each weighs as much as it knows, so one that knows
+        nothing leaves the other as it is."""
+        road, n = self.road, self.road.bins
+        place = self.P.sum(1)
+        grid = np.stack([np.bincount(road.bin[l], place[l], n + 1)[:n] for l in (0, 1)])
+        if drift > 0.03:
+            wide = np.exp(-0.5 * (2 * np.pi * np.arange(n // 2 + 1) * drift / self.L) ** 2)
+            grid = np.fft.irfft(np.fft.rfft(grid) * wide, n).clip(0)
+        mine, its = (p / p.sum() * (1 - EAR_LEAST) + EAR_LEAST / (2 * n) for p in (grid, ear))
+        a, b = (w * float((p * np.log(p * 2 * n)).sum()) + 1e-9 for w, p in ((1 - EAR_SHARE, mine), (EAR_SHARE, its)))
+        both = mine ** (a / (a + b)) * its ** (b / (a + b))
+        both /= both.sum()
+        s, sigma, near, x = self._metre(both.sum(0))
+        inside = np.zeros((2, n + 1), F)  # the grid's hypotheses of that metre, each as likely as both find its place: their speed
+        inside[:, x] = both[:, x] / mine[:, x]
+        rows = np.einsum("lvk,lk->v", self.P, np.stack([inside[l][road.bin[l]] for l in (0, 1)]))
+        z = float(rows.sum())
+        return s, sigma * EAR_DOUBT, float(both[1, x].sum()) / near, float(rows @ self.speeds) / z if z > 1e-6 else self.mean_v
+
+
+# GridLocator.with_ear, chosen on the evening of 2026-12-22 and one session of the 23rd, by the chance given to the right slot within 0.5 m of
+# the truth: the network's share where the two know as much (flat from 0.6 to 0.8; for the place alone 0.5 is as good) ...
+EAR_SHARE = 0.7
+EAR_LEAST = 1e-4  # ... the chance that each is lost and does not know it ...
+EAR_DOUBT = 1.25  # ... and the errors they have in common: when the two were sure, the spread said 0.12 m and the truth 0.15
 SATURATED = F(8.73)  # rad/s: the gyro's range
 # Fitted on 2026-12-23, two halves of the sessions apart (they chose the same values):
 GRID = {

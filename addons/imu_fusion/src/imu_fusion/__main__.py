@@ -24,7 +24,7 @@ log = logging.getLogger("imu_fusion")
 
 
 async def main(args: argparse.Namespace) -> None:
-    hub = Hub(params_mod.load())
+    hub = Hub(params_mod.load(), weights=params_mod.PATH.with_suffix(""))
     source = (SerialSource(args.serial, record=args.record) if args.serial else BleSource() if args.ble
               else ReplaySource(args.replay, args.speed) if args.replay else None)
     lines = None

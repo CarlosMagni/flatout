@@ -7,12 +7,14 @@ The lane is a log-odds `llr` (> 0 = lane 1) that IMU radius, camera and changer 
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 from collections import deque
 
 import numpy as np
 
 from .comeback import MOTOR, Comeback, _order, drove, heard
+from .ear import Ear
 from .grid import GridLocator
 from .locator import Locator
 from .measure import Measurement
@@ -20,6 +22,7 @@ from .params import Params
 from .speed import Motor, Profile
 from .trackmap import TrackMap
 
+log = logging.getLogger(__name__)
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
 COMEBACK = Comeback()
@@ -34,6 +37,13 @@ DEAD_S = 0.1
 # In the 40 ms after a change the sheet was more than 3 m/s² off 20 to 57 times in 100, about 5 after 0.1 s (BMW and Audi, 2026-12-22 evening and 23)
 ORDER_EARLY, ORDER_LATE = 0.05, 0.03
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
+APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
+# the car's motor, on the orders it was sent, says over FAST_V, the ear SLOWER less for SLOW_S, and the locator is nearer the motor (over
+# ALSO above the ear): the ear hears a fast car as a slow one, and a bot brakes too late on that. The locator is published for the
+# LEAVE_S that follow. Two against one, and only for a fast car: at any speed, an ear 0.5 m/s under the motor is the one that is right
+# (the power was cut, the motor does not know). Real bots, 2026-12-22: 0.04 % of the time
+FAST_V, SLOWER, ALSO, SLOW_S, LEAVE_S = 3.0, 0.8, 0.4, 0.1, 1.0
+LEFT_N, LEFT_S = 5, 60.0  # that many times in that long (real bots: 3 at most): this network does not suit this car, it stays with the locator
 
 
 class Car:
@@ -74,6 +84,16 @@ class Car:
         # Then the lap profile is how this car laps, and the locator leans on it between the curves.
         self.rhythm, self._jumps = False, 0
         self.loc: Locator | GridLocator | None = None  # a car with an IMU: the filter that says where it is
+        # ... and the network that hears its samples, on a track and a car it was taught (Hub._tune): what it says is what is
+        # published of the place, the lane, the speed and the confidence; the locator keeps all the rest
+        self.ear: Ear | None = None
+        self._apart = 0.0  # m from the locator's place to the ear's, when the car was last heard
+        self._apart_t: float | None = None  # since when they are over APART_M apart
+        self._stood = False  # it stands, or stood and the ear was not the surer of the two since
+        self._motor_v: tuple[float, float] | None = None  # (t, m/s): a bot's speed by its motor on the orders it was sent
+        self._slow_t: float | None = None  # since when the ear is far under it, the car being fast
+        self._leave_t = -math.inf  # the locator is published until then
+        self._left: deque[float] = deque(maxlen=LEFT_N)  # when it had to be, the last times
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
@@ -142,12 +162,16 @@ class Car:
     def set_lane_request(self, pending: bool, t: float) -> None:
         if pending:
             self.armed_t = t
+        if self.ear is not None:
+            self.ear.ask(t, pending)
 
     # ------------------------------------------------------------------ time
     def set_throttle(self, thr: int | None, t: float = -math.inf) -> None:
         if thr != self.throttle:
             self._orders.append((t, thr))
         self.throttle = thr
+        if self.ear is not None:
+            self.ear.order(t, thr)
 
     def advance(self, t: float) -> None:
         """Predict to time t, then the speed model's measurement of v."""
@@ -617,7 +641,99 @@ class Car:
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane
+        if self.ear is not None and self.ear.t is not None and self.loc is not None:
+            self._by_ear(out, s, now)
         return out
+
+    def _by_ear(self, out: dict, s_loc: float, now: float) -> None:
+        """What the ear says, put in `out` in place of what the locator does (`s_loc`: its place, m)."""
+        e = self.ear
+        if out["off"]:  # where the locator stopped it, from where the ear had it
+            out["s"], self._motor_v = round((s_loc + self._apart) % self.tm.L / self.tm.L, 5), None
+            return
+        ahead, lane = max(now - e.t, 0.0), e.lane
+        if ahead > 0.2:  # the loop stood still: its last word is old, the next one comes with the next turn (Ear.listen)
+            return
+        standing = self.shake < self.p.still_vib_ms2 and self.imu_active(now)
+        v = 0.0 if standing else max(0.0, e.v + self._gained(e.t, now))
+        s = (e.s + (0.0 if standing else self.tm.ratio(lane, e.s) * (e.v + v) / 2 * ahead)) % self.tm.L
+        if self.p.ear >= 2 and isinstance(self.loc, GridLocator):
+            if not standing:  # (nothing to hear: the ear forgets where it is, the locator does not)
+                self._both(out, s_loc, self.tm.wrap(s - e.s), v, now)
+            self._apart = self.tm.wrap(out["s"] * self.tm.L - s_loc)
+            return
+        if self._too_slow(now, s, v, out["v"]):
+            self._apart = 0.0
+            return
+        conf = min(e.conf, self._silent_trust(now))
+        # standing, there is nothing to hear: the ear's memory melts (sure 0.9 -> 0.1 in seconds), the locator's does not. When it goes
+        # again, the ear needs a second or two to know where it is; and in a silence that starts there, the locator has it stand or go
+        # by the orders it is sent
+        self._stood = standing or self._stood and out["conf"] > conf
+        if self._stood and out["conf"] > conf:
+            self._apart = 0.0
+            if standing:
+                out["v"] = 0.0
+            return
+        self._apart = self.tm.wrap(s - s_loc)
+        if abs(self._apart) < APART_M:
+            self._apart_t = None
+        elif self._apart_t is None:
+            self._apart_t = now
+        elif now - self._apart_t > APART_S:
+            conf = min(conf, PUT_BACK_CONF)
+        out.update(s=round(s / self.tm.L, 5), v=round(v, 3), conf=round(conf, 3))
+        out.pop("lane", None)
+        if lane is not None:
+            out["lane"] = lane
+
+    def _both(self, out: dict, s_loc: float, gone: float, v: float, now: float) -> None:
+        """`ear` = 2: what the locator and the ear say in one (GridLocator.with_ear), in `out`. `gone`, `v`: what the ear has the car drive
+        since its last step, and its speed now. 3: the same, but of a bot whose motor the locator hears, the lane alone."""
+        lo, e, L = self.loc, self.ear, self.tm.L
+        here = self.tm.wrap(s_loc - lo.mean_s)  # what the locator has it drive since its last sample
+        n, m = lo.road.bins, e.p.shape[1]
+        at = ((np.arange(n) + 0.5) / n + (here - gone) / L) * m - 0.5  # each 5 cm of the locator, in the ear's own steps
+        ear = np.stack([np.interp(at, np.arange(m), p, period=m) for p in e.p])
+        s, sigma, lane1, speed = lo.with_ear(ear, math.sqrt(max(0.0, self.P[0, 0] - lo.sigma_s ** 2)))
+        out.pop("lane", None)
+        if max(lane1, 1.0 - lane1) >= e.model.lane_from:
+            out["lane"] = int(lane1 > 0.5)
+        if self.p.ear == 3 and lo.motor is not None:
+            return
+        # sure enough to drive on, both of them, and of places over 1 m apart: what is told then was wrong 58 % of the time (bots, 33 times in 35 min)
+        torn = min(out["conf"], e.conf) > 0.5 and abs(self.tm.wrap(e.s + gone - s_loc)) > APART_M
+        doubt = torn or lo.turns_left or not self.level_known
+        # (they heard the same samples: together they are never surer than the surer of the two. In a hole of 1 s both doubted, 0.4, and what they
+        # agreed on was told with 0.75, 1.5 m behind)
+        conf = min(self.p.conf(sigma), self._silent_trust(now), max(out["conf"], e.conf), PUT_BACK_CONF if doubt else 1.0)
+        if self.throttle is None:  # a human's: the locator knows nothing of his motor, the ear is the better one (0.45 m/s wrong, not 0.60)
+            out["v"] = round(v, 3)
+        elif now - self.imu_t <= SILENT_S:  # (in a hole a bot's speed is its motor's)
+            out["v"] = round(max(0.0, out["v"] + speed - lo.mean_v), 3)
+        out.update(s=round((s + here) % L / L, 5), conf=round(conf, 3))
+
+    def _too_slow(self, now: float, s: float, v: float, v_loc: float) -> bool:
+        """The ear takes a fast car for a slow one (`s`, `v`: what it says of it; `v_loc`: the locator): see FAST_V."""
+        if self.throttle is None or self.motor_sheet is None:  # a human's car, or a motor nobody measured: nothing to tell it by
+            self._motor_v = None
+            return False
+        t, by_motor = self._motor_v if self._motor_v is not None and 0.0 <= now - self._motor_v[0] < 1.0 else (now, v)
+        by_motor = drove(self.tm, now - t, t, s, by_motor, self._orders, self.profile.v, self._motor)[1]
+        self._motor_v = now, by_motor
+        # in a hole of the samples the locator has no word of its own: it goes by that motor (advance), which knows of no power cut
+        if self.imu_active(now) and by_motor > FAST_V and by_motor - v > SLOWER and v_loc - v > ALSO and v > 1.0:  # (else off, or held)
+            self._slow_t = now if self._slow_t is None else self._slow_t
+            if now - self._slow_t >= SLOW_S - 1e-6 and self._leave_t < math.inf:
+                if now >= self._leave_t:
+                    self._left.append(now)
+                self._leave_t = now + LEAVE_S
+                if len(self._left) == LEFT_N and now - self._left[0] < LEFT_S:
+                    self._leave_t = math.inf
+                    log.warning("car %d: heard as slow when fast %d times in %.0f s, left to the locator from now on", self.slot, LEFT_N, LEFT_S)
+        else:
+            self._slow_t = None
+        return now < self._leave_t
 
     def info(self, now: float) -> dict:
         age = lambda t: None if t is None else round(now - t, 2)  # noqa: E731
@@ -631,6 +747,9 @@ class Car:
                        "model": ("motor" if self.throttle is not None else "profile"),
                        "gain": round(self.motor.g, 3) if self.throttle is not None else None,
                        "imu": self.imu_active(now), "imu_age_s": age(self.imu_t), "located": self.located, "blind": self.blind,
+                       "ear": None if self.ear is None or self.ear.t is None else {
+                           "s": round(self.ear.s, 2), "v": round(self.ear.v, 2), "near": round(self.ear.near, 3), "lane": self.ear.lane,
+                           "left": self._leave_t > now},  # (to the locator, see FAST_V)
                        "rhythm": self.rhythm, "still": self.shake < self.p.still_vib_ms2, "camera_age_s": age(self.seen.get("camera")),
                        "sources": {k: age(v) for k, v in self.seen.items()}},
         }

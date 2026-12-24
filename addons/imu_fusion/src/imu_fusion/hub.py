@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 import time
 from collections import deque
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from racelab import calibration
 
 from .calib import Calib
+from .ear import Ear, Model, find
 from .ekf import Car
 from .inputs import G, CameraSource, CuSource, ImuSource, Node, SpeedModelSource  # noqa: F401  (G, Node re-exported)
 from .measure import Measurement, Source
@@ -21,8 +24,10 @@ from .trackmap import TrackMap
 
 
 class Hub:
-    def __init__(self, params: Params, clock: Callable[[], float] = time.monotonic) -> None:
-        self.p, self.clock = params, clock
+    def __init__(self, params: Params, clock: Callable[[], float] = time.monotonic, weights: Path | None = None) -> None:
+        """`weights`: the folder of the networks taught on this RaceLab's tracks (ear.py), None: none."""
+        self.p, self.clock, self.weights = params, clock, weights
+        self.model: Model | None = None  # the one of the track in use
         self.tm: TrackMap | None = None
         self.cars: dict[int, Car] = {}
         self.cu_lane_score = 0  # see cu_lane
@@ -69,6 +74,8 @@ class Hub:
         st["gated"] += car.apply(m)
         if top:  # not the speed model's records, produced inside an advance
             self._note(time.perf_counter() - t0, True, car.replays - r0)
+        if m.kind == "sector" and not m.value and car.ear is not None:
+            car.ear.crossing(self.clock() if m.rx is None else m.rx, m.t)
         if m.kind == "sector" and (s := self.tm.fix_s(int(m.value))) is not None:
             self.calib.on_sector(m.slot, int(m.value), m.t, s, float(car.x[1]))
 
@@ -120,6 +127,8 @@ class Hub:
         except (ValueError, KeyError, TypeError) as e:
             self.tm, err = None, str(e)
             return err
+        finally:
+            self.model = find(self.weights, self.tm) if self.weights is not None and self.tm is not None else None
         return None
 
     def car(self, slot: int) -> Car | None:
@@ -128,7 +137,17 @@ class Hub:
         if slot not in self.cars:
             c = self.cars[slot] = Car(slot, self.tm, self.p, self.advance_hooks, self.acc, self.sector_off)
             c.set_throttle(self.throttle.get(slot))
+            self._tune(c)
         return self.cars[slot]
+
+    def _tune(self, car: Car) -> None:
+        """This car's ear: on a track and a car the network learnt, whose sheet says how its sensor sits."""
+        name = self.physics.car_of.get(car.slot, "").casefold()
+        if not self.p.ear or self.model is None or name not in self.model.cars or name not in self.sheets:
+            car.ear = None
+        elif car.ear is None or car.ear.car != name:
+            car.ear = Ear(self.model, name, self.tm.L)
+            car.ear.order(-math.inf, car.throttle)
 
     def set_state(self, state: dict[str, Any]) -> None:
         """RaceLab's state: what each bot is told (the speed model's input, the lane requests)."""
@@ -192,6 +211,9 @@ class Hub:
         """Cars without a live IMU are advanced by the clock; returns the positions to publish."""
         out, t0 = [], time.perf_counter()
         for car in self.cars.values():
+            self._tune(car)
+            if car.ear is not None:
+                car.ear.listen(now)
             if not car.imu_active(now):
                 car.tick(now)
             pos = car.position(now)
@@ -217,6 +239,7 @@ class Hub:
     def status(self, now: float) -> dict:
         return {"map": None if self.tm is None else {"length_m": round(self.tm.L, 3), "sectors": len(self.tm.sectors),
                                                       "changers": len(self.tm.changers)},
+                "ear": None if self.model is None else {"file": self.model.path.name, "cars": sorted(self.model.cars)},
                 "sources": self.source_info(now), "load": self.load(),
                 "nodes": [n.info(now, self.slot_of(i)) for i, n in sorted(self.nodes.items())],
                 "cars": [c.info(now) for _, c in sorted(self.cars.items())], "receiver": self.health}
