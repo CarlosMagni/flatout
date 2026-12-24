@@ -143,6 +143,9 @@ def test_the_weights_are_for_one_track_and_its_cars(tmp_path, world, caplog):
     model = weights(tmp_path / "home.npz", world.meta)
     (tmp_path / "a-broken-one.npz").write_bytes(b"not weights")
     assert find(tmp_path, TrackMap(world.meta)).path == model.path and "a-broken-one" in caplog.text
+    model.w["place.bias"][3] = math.nan
+    np.savez(tmp_path / "a-diverged-one.npz", about=json.dumps(model.about), **model.w)
+    assert find(tmp_path, TrackMap(world.meta)).path == model.path and "a-diverged-one" in caplog.text
     longer = World(pieces=[{"piece": "cu-connecting-section"}, {"piece": "straight"}, *[{"piece": "curve-r1-60", "turn": "left"}] * 3,
                            {"piece": "straight"}, {"piece": "straight"}, *[{"piece": "curve-r1-60", "turn": "left"}] * 3])
     assert find(tmp_path, TrackMap(longer.meta)) is None and find(tmp_path / "nowhere", TrackMap(world.meta)) is None
@@ -230,12 +233,17 @@ def test_with_the_setting_at_2_both_are_published_in_one(world):
     car.loc.motor = None
     hub.p.ear = 1
     assert away(says(0.4)) == pytest.approx(0.4, abs=0.01)  # the ear alone, at once
-    hub.p.ear, car.shake = 2, 0.05
-    assert says(0.4) == grid  # it stands: the locator's
+    hub.p.ear, car.shake = 2, 1.0
+    d, car.shake = away(says(0.4)), 0.05
+    stands = says(3.0)  # it stands: the ear forgets where it is, and both had it there
+    assert away(stands) == pytest.approx(d, abs=0.001) and {**stands, "s": 0} == {**grid, "s": 0}
     car.shake = 1.0
     d, off = away(says(0.4)), says(L / 2, now=14.0)
     car.ear = None
     assert off["off"] and hub.tm.wrap((off["s"] - car.position(14.0)["s"]) * L) == pytest.approx(d, abs=0.01)  # it stays where it was told
+    car._apart, car.shake = 2.0, 0.05
+    hub.crossing(0, 1, 12.0)  # heard once it stands: it is at the line, not 2 m from what the locator has just learnt
+    assert abs(hub.tm.wrap(says(3.0)["s"] * L)) < 0.3
 
 
 def test_apart_for_long_they_are_doubtful_and_an_off_car_stays_where_the_ear_had_it(world):

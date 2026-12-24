@@ -115,7 +115,9 @@ class Hub:
             slot = next((i for i, c in sorted(self.physics.car_of.items()) if c.casefold() == car), None)
             if slot is not None:
                 return slot
-        return self.p.node_slots.get(str(node))
+        slot = self.p.node_slots.get(str(node))
+        # a car left on the rails that nobody drives does not speak for the one that took its slot, and has its own sensor
+        return None if car is not None and self.physics.car_of.get(slot, "").casefold() in self.sheets else slot
 
     def set_map(self, geometry: dict[str, Any] | None) -> str | None:
         """New assembled map (`meta.track`, or a `track` event): cars start over. Returns an error text."""

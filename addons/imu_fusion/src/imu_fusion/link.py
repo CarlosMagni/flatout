@@ -158,6 +158,9 @@ class Connector:
                 await self._session()
             except (ConnectionError, OSError, TimeoutError, RaceLabError) as e:
                 self.state, self.error = "disconnected", str(e)
+            except Exception as e:  # a fault of ours: told, and started again; ended here, no car had a place any more, and nothing said so
+                log.exception("the connection to RaceLab starts again")
+                self.state, self.error = "disconnected", f"{type(e).__name__}: {e}"
             await asyncio.sleep(2)
 
     async def _session(self) -> None:
