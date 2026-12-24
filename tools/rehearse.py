@@ -206,15 +206,18 @@ async def drive(url: str, home: Path, bots: list[int], seconds: float, packets: 
                 drove[st["bots"][s]["brain"].get("arm") if st["bots"][s].get("brain") else None] += st["bots"][s]["throttle"] > 0
         if worst > MUTE_S:
             bad.append(f"{worst:.0f} s de suite sans place pour aucune voiture, alors que leurs capteurs parlent")
-        if not any(drove.values()):
+        there = [s for s in bots if placed[s] > 0.1 * placed["all"]]
+        if there and not any(drove.values()):
             bad.append("aucun bot n'a donné de gaz")
-        if len((home / "ordres").read_text().split()) < 5:
+        if there and len((home / "ordres").read_text().split()) < 5:
             bad.append("la CU n'a reçu que quelques ordres")
         bad += [f"extension {p['id']} : {p['error']}" for p in st["plugins"] if p.get("error")]
         bad += [f"journal : {e['text']}" for e in await op("log") if e["level"] == "error"]
         seen = [f"extension IMU : {status}", "une place " + ", ".join(
             f"voiture {s + 1} {100 * placed[s] / placed['all']:.0f} %" for s in range(4) if placed[s]) + " du temps",
             f"du gaz par {', '.join(str(a or 'le bot') for a in drove if drove[a])}", f"au pire {worst:.1f} s sans aucune place"]
+        if not there:
+            seen.append("les voitures confiées aux bots n'étaient pas sur la piste ce jour-là : leurs pilotes n'ont rien prouvé (--bots)")
         await op("race.stop")
         return bad, seen
 
