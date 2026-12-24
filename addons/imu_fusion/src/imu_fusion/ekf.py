@@ -151,7 +151,6 @@ class Car:
             self.ax = 0.0  # a stale reading must not keep accelerating the car
             if self.imu_t is not None and t - self.imu_t > self.p.off_silence_s:
                 self.silent_t = t
-                self.blind = self.blind or self.mute
                 if self.blind:
                     self.loc = None  # the speed model carries on from here
             if (self.loc is not None and not self.blind) or self.overdue(t):
@@ -472,7 +471,7 @@ class Car:
     def overdue(self, now: float) -> bool:
         """A car with no IMU, driven by a speed model alone, that should have crossed the line long ago: it is not
         where the model says (it crashed, or stands)."""
-        if self.loc is not None or self.abs_t is None or self.seen.get("camera", -1e9) > now - 2.0:
+        if (self.loc is not None and not self.mute) or self.abs_t is None or self.seen.get("camera", -1e9) > now - 2.0:
             return False
         lap = self.lap_s if self.lap_s is not None else self.tm.L / max(self.profile.mean(), 0.2)
         return now - self.abs_t > self.p.overdue_laps * lap
