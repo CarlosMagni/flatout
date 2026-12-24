@@ -311,3 +311,17 @@ def test_it_pushes_less_out_of_a_corner_where_the_rear_goes():
         got.append((p._gas[:, out, fast].mean(), p._gas[:, ~(out | inside), fast].mean()))
     assert got[1][0] < got[0][0] - 1  # just out of the corner
     assert got[1][1] > got[0][1] - 1  # not on the straights
+
+
+def test_a_corner_that_always_held_is_entered_faster_but_not_driven_over_the_force_that_throws_the_car_out():
+    entry, most = {}, {}
+    for f in (1.0, 1.2):
+        p = pilot()
+        drive(p, 0.0, 0.3)
+        p._f, p._conf = ({(lane, c): x for lane in (0, 1) for c in range(len(p._spans))} for x in (f, 1.0))
+        drive(p, 0.1, 0.3)
+        inside, v = corners(p), np.array([along(p, lane) for lane in (0, 1)])
+        entry[f] = v[:, inside & ~np.roll(inside, 1) | np.roll(inside, -1) & ~inside].max()
+        most[f] = (v ** 2 * np.abs(np.array(p._geo["lanes"])))[:, inside].max()
+    assert entry[1.2] > entry[1.0] + 0.05
+    assert most[1.2] < 1.25 * most[1.0]  # (1.44 times that force when the learnt share counted in there too)

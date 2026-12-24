@@ -781,6 +781,23 @@ def test_a_lane_that_ends_in_the_other_must_be_worth_the_crossing():
         brain._stretch_lengths = real
 
 
+def test_the_map_of_a_real_track_tells_the_lane_that_ends_too():
+    """RaceLab gives a real track's bots a map with its merges and no switch_points: `merge_s` did nothing there."""
+    import math
+
+    from racelab.bots.profiles import Context
+    from racelab.track import normalize_geometry
+    n = 40
+    drawn = {"points": [[math.cos(2 * math.pi * k / n), math.sin(2 * math.pi * k / n)] for k in range(n)], "length_m": [6.4, 6.2],
+             "changers": [0.2], "merges": [{"at": 0.4, "from_lane": 1, "to_lane": 0}],
+             "switch_points": [{"at": 0.4, "kind": "merge", "default": {"0": 0, "1": 0}}]}
+    real, p = normalize_geometry(drawn), profile_from_dict(brain_profile({"policy": "fastest"}))
+    assert "switch_points" not in real
+    for geometry in (drawn, real):
+        view, _ = p._view(Context(now=0.0, since_cross_s=None, laps=1, geometry=geometry, pos={"s": 0.1, "lane": 1, "v": 1.0}))
+        assert view["forced"] == [(0.4, {1: 0})]
+
+
 def test_a_slightly_shorter_lane_is_not_worth_a_change():
     """The shorter path is the inside of the corners: only one clearly shorter is worth a change, before the clock says."""
     from racelab_bots.brain import SHORTER_PCT

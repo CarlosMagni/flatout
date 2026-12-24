@@ -37,7 +37,9 @@ LEAVE = ((0.0, 0.002), (4.0, 0.003), (7.0, 0.009), (9.0, 0.021), (11.0, 0.050), 
 # live then, 0.45 m/s under those the cars really entered at (median), so half the force: it brakes for corners that hold
 LEFT = ((0.0, 0.008), (8.0, 0.008), (10.0, 0.015), (13.0, 0.024), (16.0, 0.038), (20.0, 0.056), (25.0, 0.080), (30.0, 0.120), (40.0, 0.30))
 HOLD, HOLD_M = (19.0, 2.0), 0.3  # ... and once in it, the force that throws it out (mean, spread), tried every HOLD_M metres
-EXIT_M, EXIT_MAX = 0.5, 12  # in a corner and this far out of it, never more throttle: at 14-15 the rear goes (8 of 147 passes, 7 of 1762 below; 2026-12-22 and 23)
+# in a corner and this far out of it, never more throttle. Cars lost by the bots per 100 s spent there, by the highest throttle of the last
+# half second (2026-12-22 and 23): 0.4 at 7 and less, 3 +- 1 at 8 and 9 (11 cars), 14 +- 3 from 10 to 12 (27 cars), 17 +- 7 over
+EXIT_M, EXIT_MAX = 0.5, 9
 # the rail is cut 0.3 to 0.8 m after a changer. A bot that braked there under 1.8 m/s stayed on it, without power, 26 times in 441; with
 # some throttle, 5 in 1134 (bots, 2026-12-21 to 23): the chance of it per metre braked in there
 CUT_M, CUT_V, CUT_RISK = (0.3, 0.8), 1.8, 0.12
@@ -88,7 +90,8 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     enters = inside & ~np.roll(inside, 1)
     risk = np.zeros((2, n, SPEEDS))
     for lane in (0, 1):
-        f = v[None] ** 2 * (bend[lane] * force[lane])[:, None]
+        # a corner learnt to hold more (MOST) is entered faster, but what throws the car out once in it (HOLD) was measured
+        f = v[None] ** 2 * (bend[lane] * np.maximum(force[lane], 1.0))[:, None]
         risk[lane] = np.where(inside[:, None], 0.5 * (1 + np.vectorize(math.erf)((f - HOLD[0]) / HOLD[1] / math.sqrt(2))) * ds / HOLD_M, 0.0)
         for j in np.flatnonzero(enters):
             end = j

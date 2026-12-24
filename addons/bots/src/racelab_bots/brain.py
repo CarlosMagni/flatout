@@ -527,10 +527,12 @@ class BrainProfile:
                  if isinstance(z, (list, tuple)) and len(z) == 2 and all(map(_fraction, z))]
         # a narrowing's exit switch lies inside its own single-file zone (the zone runs on to the end of the widening
         # road): it is how a car leaves the zone, never refused for that: the changers after a merge in the same zone
-        merges = [(sp["at"] - finish) % 1.0 for sp in geo.get("switch_points") or ()
+        # the real track's map has its merges but no switch_points (track.normalize_geometry): without them a lane that ends was not seen
+        nodes = geo.get("switch_points") or [{"kind": "merge", "at": m["at"], "default": {m["from_lane"]: m["to_lane"]}} for m in geo.get("merges") or ()]
+        merges = [(sp["at"] - finish) % 1.0 for sp in nodes
                   if isinstance(sp, dict) and sp.get("kind") == "merge" and _fraction(sp.get("at"))]
         forced = []  # forced moves (a merge, a crossover) the car goes through whatever it asks: (lap fraction, {lane: lane})
-        for sp in geo.get("switch_points") or ():
+        for sp in nodes:
             if isinstance(sp, dict) and sp.get("kind") in ("merge", "swap") and _fraction(sp.get("at")):
                 moved = {int(k): int(v) for k, v in (sp.get("default") or {}).items()
                          if str(k) in ("0", "1") and str(v) in ("0", "1") and int(k) != int(v)}
