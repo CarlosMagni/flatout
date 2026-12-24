@@ -196,6 +196,25 @@ def test_cars_5_to_8_have_no_tank_in_that_mode():
     assert [b["fuel_empty"] for b in bots.snapshot()] == [True] * 4 + [False] * 4
 
 
+def test_a_full_trigger_can_be_made_gentler():
+    bots, link, _ = managed(8)
+    bots.on_link(LinkState("connected", "sim", bots_supported=True, bot_slots=8, eight=True))
+    bots.full_trigger = {"6": 8}
+    given = {}
+    for slot in (5, 6):
+        bots.take(slot, "manual")
+        given[slot] = [bots.set_manual(slot, v) or link.sent[slot] for v in (0, 1, 7, 15)]
+    assert given == {5: [0, 1, 7, 15], 6: [0, 1, 4, 8]}                  # a finger on the trigger always gives something
+    bots.set_profile(6, {"kind": "constant", "value": 12, "ramp_s": 0})
+    bots.take(6, "profile")
+    bots.tick(snap())
+    assert link.sent[6] == 12                                           # the computer has its own levels
+    bots.on_link(LinkState("connected", "sim", bots_supported=True, bot_slots=7, eight=False))
+    bots.take(6, "manual")
+    bots.set_manual(6, 15)
+    assert link.sent[6] == 15                                           # out of the mode, that number is another car
+
+
 def test_the_race_shows_no_tank_for_them():
     h = Harness(8)
     h.status(0, at=1.0, fuel=(9,) * 8, display=8)
@@ -371,6 +390,9 @@ def test_the_switch_changes_drivers_7_and_8_and_gives_them_back(tmp_path):
             meta = await (await client.get("/api/meta")).json()
             assert [d["name"] for d in meta["drivers"][6:]] == ["Driver 7", "Driver 8"] and meta["roster"] == []
             r = await op(client, "drivers.update", drivers=[{"slot": 7, "name": "Zoé", "driven_by": "bot"}])
+            assert (await op(client, "car.full_trigger", slot=7, throttle=9))["ok"]
+            for bad in ({"slot": 3, "throttle": 9}, {"slot": 7, "throttle": 0}, {"slot": 7}):
+                assert (await op(client, "car.full_trigger", **bad))["ok"] is False
             assert r["ok"] and app.bots.slots[7].driver == "profile" and [p["name"] for p in app.cfg.roster] == ["Zoé"]
 
             # what is saved: nothing a RaceLab from before the eight cars would refuse, nor lose
@@ -387,6 +409,7 @@ def test_the_switch_changes_drivers_7_and_8_and_gives_them_back(tmp_path):
 
             assert (await op(client, "cu.eight", on=False))["ok"]
             assert rows(app) == GHOSTS and app.link_info["bot_slots"] == 7 and app.bots.slots[7].driver is None
+            assert (await op(client, "car.full_trigger", slot=7, throttle=9))["ok"] is False
             app.sim.throw_switch(True)                                  # by the CU's own menu
             assert await wait_until(lambda: rows(app)[1] == ("Zoé", True, "bot") and app.bots.slots[7].driver == "profile")
             await op(client, "cu.connect", transport="none")            # no CU
@@ -400,11 +423,12 @@ def test_the_switch_changes_drivers_7_and_8_and_gives_them_back(tmp_path):
 
         # RaceLab started again, the CU still in the mode: who drives them was kept
         cfg, kept = config(tmp_path, eight=True), load_config(None, data_dir=str(tmp_path))
-        cfg.drivers, cfg.spare = kept.drivers, kept.spare
+        cfg.drivers, cfg.spare, cfg.full_trigger = kept.drivers, kept.spare, kept.full_trigger
         app, client = await started(cfg)
         try:
             assert await wait_until(lambda: app.bots.slots[7].driver == "profile")
             assert rows(app) == [("Driver 7", True, "human"), ("Zoé", True, "bot")]
+            assert [b["full_trigger"] for b in app.snapshot()["bots"]] == [15] * 7 + [9]
         finally:
             await stopped(app, client)
 

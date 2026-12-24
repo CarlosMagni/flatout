@@ -198,6 +198,7 @@ class Config:
     drivers: list[DriverConfig] = field(default_factory=default_drivers)
     eight: bool = False  # the CU drives eight cars: `drivers` ends with eight_drivers, `spare` has the Ghost and the Pace car
     spare: list[DriverConfig] = field(default_factory=eight_drivers)
+    full_trigger: dict[str, int] = field(default_factory=dict)  # slot ("4".."7") -> throttle 1..15 a full trigger gives, else 15
     bots: dict[str, Any] = field(default_factory=dict)  # profiles per slot ("0".."5")
     # saved drivers ({name, color, car}): who can be put on a controller, kept when not racing
     roster: list[dict[str, str]] = field(default_factory=list)
@@ -446,7 +447,9 @@ def load_config(path: str | None = None, *, overrides: bool = True,
                 logger.warning("settings.json ignored (%s)", e)
         if (eight := cfg.data_path / "eight-cars.json").is_file():
             try:
-                _merge_drivers(cfg.spare, json.loads(eight.read_text(encoding="utf-8"))["drivers"], 7)
+                data = json.loads(eight.read_text(encoding="utf-8"))
+                _merge_drivers(cfg.spare, data["drivers"], 7)
+                cfg.full_trigger = {str(k): int(v) for k, v in data.get("full_trigger", {}).items() if 1 <= int(v) <= 15}
             except (ValueError, KeyError, TypeError, AttributeError) as e:  # ConfigError is a ValueError
                 logger.warning("eight-cars.json ignored (%s)", e)
     validate(cfg)
@@ -476,7 +479,8 @@ def save_overrides(cfg: Config) -> Path:
         # the eight cars. That one refuses the whole file for a "bot" there or for a key it does not know: drivers 7 and
         # 8 are in a file of their own, which it never opens
         data["drivers"][6:] = [dataclasses.asdict(d) | {"driven_by": "human"} for d in cfg.spare]
-        _write_json(cfg.data_path / "eight-cars.json", {"drivers": [dataclasses.asdict(d) for d in cfg.drivers[6:]]})
+        _write_json(cfg.data_path / "eight-cars.json",
+                    {"drivers": [dataclasses.asdict(d) for d in cfg.drivers[6:]], "full_trigger": cfg.full_trigger})
     sim_default = SimConfig()
     sim = {k: getattr(cfg.sim, k) for k in SIM_KNOBS if getattr(cfg.sim, k) != getattr(sim_default, k)}
     if sim:

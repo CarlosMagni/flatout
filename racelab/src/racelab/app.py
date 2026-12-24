@@ -212,6 +212,7 @@ class RaceLabApp:
         self.bots = BotManager(self.drive, cfg.safety, on_event=self._on_bot_event)
         self.bots.enabled = False
         self.bots.load_profiles(cfg.bots)
+        self.bots.full_trigger = cfg.full_trigger
         # reference laps learnt from the people driving; the virtual CU's never mix with a real track's
         self.refs = ReferenceStore(cfg.data_path / "ai" / "references",
                                    lambda: ("sim:" if self.sim is not None else "") + self.cfg.layout)
@@ -1049,6 +1050,15 @@ class RaceLabApp:
         self.link.setnumber(number, was)
         self._log("info", f"Number {number} sent to the car on the track" + (f" that was {was}" if was else ""),
                   "number_sent" + ("_was" if was else ""), number=number, was=was)
+
+    def _op_full_trigger(self, args, client):
+        """What a full trigger gives (`throttle`, 1..15) to car 5, 6, 7 or 8 (`slot` 4..7) of a CU that drives eight, when a
+        person drives it from RaceLab: the CU's speed levels do not reach these cars. Kept with the drivers."""
+        slot, throttle = int(args["slot"]), int(args["throttle"])
+        if not self.cfg.eight or slot not in range(4, 8) or throttle not in range(1, 16):
+            raise OpError("slot: 4..7, on a CU that drives eight cars; throttle: 1..15")
+        self.cfg.full_trigger[str(slot)] = throttle
+        self._save()
 
     # drivers
     def _op_drivers(self, args, client):
@@ -2083,6 +2093,7 @@ class RaceLabApp:
         "cu.press": _op_press,
         "cu.eight": _op_eight,
         "car.number": _op_number,
+        "car.full_trigger": _op_full_trigger,
         "drivers.update": _op_drivers,
         "roster.remove": _op_roster_remove,
         "garage.list": lambda self, a, c: self.garage_list(),

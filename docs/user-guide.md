@@ -292,8 +292,9 @@ hardware: `racelab --sim --eight-cars`.
 5. Before a race: a slow lap with each car (is it counted for the right one?), a changer with the lane button held and
    without, then STOP. It stops the cars RaceLab drives, not those on Carrera controllers.
 
-Cars 5 to 8 have no fuel and no pit stop, and the CU's Speed, Brake and Fuel levels do nothing to them; 7 and 8 make no
-false start. **"Two cars have number 7"**: that number crossed the line twice within 2 s. Both follow one trigger: take
+Cars 5 to 8 have no fuel and no pit stop, and the CU's Speed, Brake and Fuel levels do nothing to them: for a child,
+lower **Throttle at full trigger** on the same card (only when somebody drives the car from RaceLab). 7 and 8 make no
+false start. Add the cars one at a time: the current of more than four was never measured. **"Two cars have number 7"**: that number crossed the line twice within 2 s. Both follow one trigger: take
 one off, or give it another number.
 
 ## Before the first real test: the bench

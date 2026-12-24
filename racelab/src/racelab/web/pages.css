@@ -822,8 +822,9 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .live-go { flex: none; }
 .cx-how { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .cx-how-label { font-weight: 600; font-size: 13px; color: var(--text-2); }
-.eight .cx-how-label { width: 136px; }
-@media (max-width: 560px) { .eight .cx-how-label { width: 100%; } }
+.eight .cx-how .cx-how-label { width: 136px; }
+@media (max-width: 560px) { .eight .cx-how .cx-how-label { width: 100%; } }
+.eight-full { display: grid; grid-template-columns: repeat(2, max-content); gap: 10px 28px; }
 .free-laps { margin-top: 18px; text-align: left; max-width: 520px; margin-inline: auto; }
 .free-laps h4 { margin: 0 0 8px; font-size: 13px; color: var(--text-2); font-weight: 600; }
 .free-row { display: grid; grid-template-columns: 1fr 60px 90px 90px; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); align-items: center; }

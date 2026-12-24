@@ -78,6 +78,7 @@ is `hello.client`),
 | `mode.set` | `mode: classic\|advanced` | outside a session only |
 | `car.program` | `slot`, `speed?`, `brake?`, `fuel?` (0..15) | program a car (outside a session; not cars 5 to 8 of a CU that drives eight, they take no level from it); the values are kept per slot (saved with the settings) and shown in `cars[].settings` |
 | `car.number` | `number` (5..8), `was?` (5..8) | in the CU's eight-car mode, outside a session: the flashed car on the track that has no number becomes car `number` (one that has a number does not listen). `was`: that car's present number, which it is told to forget first. The CU gets no answer from the car: look at its headlights |
+| `car.full_trigger` | `slot` (4..7), `throttle` (1..15) | cars 5 to 8 of a CU that drives eight take no speed level from it: what a full trigger gives such a car when a person drives it from RaceLab (the `manual` driver; `bots[].full_trigger`, 15 = all of it), any time. Kept across restarts |
 | `car.program_live` | `field?`, `level`, `current?` (1..10), `slot?` (0..5: also stored in `cars[].settings`, level mapped to 0..15) | set the level of the car on the track with the CU keys (SPEED/BRAKE/FUEL + START; the way that works on hardware 8) |
 | `laps` | `slot?` | all the laps of the session |
 | `results` | | ranking + laps |

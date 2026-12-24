@@ -71,6 +71,7 @@ class BotManager:
         self.slots = [BotSlot(i) for i in C_SLOTS]
         self.bot_slots = len(BOT_SLOTS)  # how many of them the CU in use drives
         self.eight = False  # it is in its eight-car mode
+        self.full_trigger: dict[str, int] = {}  # Config.full_trigger
         self._kept: dict[str, Any] = {}  # saved profiles no installed kind reads (an extension missing): kept as is
         self.enabled = True  # False in classic mode: no B is emitted
         self.estopped = False
@@ -368,8 +369,8 @@ class BotManager:
     # ------------------------------------------------------------ computation
 
     def _requested(self, s: BotSlot, now: float) -> int:
-        if s.driver == "manual":
-            return s.manual
+        if s.driver == "manual":  # cars 5 to 8 of a CU that drives eight take no speed level from it: the hand's trigger does it
+            return math.ceil(s.manual * self._full(s.slot) / 15)
         if s.driver == "api":
             return s.api_value
         car = self._cars.get(s.slot, {})
@@ -478,6 +479,9 @@ class BotManager:
             s.output = value
             self._link.set_bot(s.slot, value)
 
+    def _full(self, slot: int) -> int:
+        return self.full_trigger.get(str(slot), 15) if self.eight else 15
+
     def _has_tank(self, slot: int) -> bool:
         """The CU counts fuel for the cars of the 6 controllers (car 7: it always says 0), of the first 4 when it
         drives eight."""
@@ -500,6 +504,7 @@ class BotManager:
                 "requested": s.requested if s.driver else None,
                 "applied": applied[s.slot] if applied else None,
                 "manual": s.manual,
+                "full_trigger": self._full(s.slot),
                 "gate": s.gate if s.driver else None,
                 "profile": s.profile.to_dict(),
                 "drive": getattr(s.profile, "source", None),  # corners profile: "map" or "pace"

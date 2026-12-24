@@ -328,13 +328,19 @@ export class SystemView {
     this.numberPick = Choice(numbers, { label: t("eight.number"), onChange: () => this.paintNumber() });
     this.numberBtn = h("button.btn.primary", { type: "button", onclick: () => this.giveNumber() });
     this.numberSent = h("p.note", { role: "status", "aria-live": "polite" });
+    this.fulls = numbers.map(({ value: n }) => Stepper({ label: t("eight.full_aria", { n }), value: 15, min: 1, max: 15,
+      onChange: (throttle) => run("car.full_trigger", { slot: n - 1, throttle }).catch(() => {}) }));
+    this.fullBox = h("div", {},
+      h("div.eyebrow.sys-sub", { text: t("eight.full") }),
+      h("p.note.sys-lead", { text: t("eight.full_text") }),
+      h("div.eight-full", {}, this.fulls.map((st, i) => h("div.control", {}, h("span.cx-how-label.num", { text: numbers[i].label }), st.el))));
     this.eightOn = h("div.eight", {},
       h("p.warn-line", { text: t("eight.warn") }), this.eightFuel, this.eightHands,
       h("div.eyebrow.sys-sub", { text: t("eight.give") }),
       h("p.note.sys-lead", { text: t("eight.give_text") }),
       h("div.cx-how", {}, h("span.cx-how-label", { text: t("eight.was") }), this.wasPick.el),
       h("div.cx-how", {}, h("span.cx-how-label", { text: t("eight.number") }), this.numberPick.el),
-      this.numberBtn, this.numberSent);
+      this.numberBtn, this.numberSent, this.fullBox);
     this.eightPanel = panel(t("eight.title"), [
       h("div.switch-row", {}, this.eightSwitch.el,
         h("span.switch-text", { onclick: () => this.eightSwitch.input.click() },
@@ -352,7 +358,13 @@ export class SystemView {
     toggle(this.eightBusy, "hidden", IDLE_STATES.has(state.session?.state));
     toggle(this.eightOn, "hidden", !on);
     toggle(this.eightFuel, "hidden", !state.cu?.fuel_mode || !!state.cu?.pit_lane);
-    setText(this.eightHands, t(state.mode === "advanced" ? "eight.hands" : "eight.hands_bots"));
+    const bots = state.mode === "advanced";
+    setText(this.eightHands, t(bots ? "eight.hands" : "eight.hands_bots"));
+    toggle(this.fullBox, "hidden", !bots);
+    this.fulls.forEach((st, i) => {
+      const v = state.bots?.[4 + i]?.full_trigger;
+      if (v && !st.el.contains(document.activeElement) && st.value !== v) st.set(v); // not under the user's finger
+    });
     this.paintNumber();
   }
 
