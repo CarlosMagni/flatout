@@ -261,6 +261,16 @@ static uint16_t controller(uint8_t i)   /* §4.2 */
     uint8_t thr, sw, rt;
     bool rl;
     bool rx = hal_receiver_take(i, &rt, &rl);   /* consumed every cycle, as V339 clears its byte */
+    if (rx) {
+        s->rx_last = (uint8_t)((rt & 15u) | (rl ? 0x10u : 0));
+        s->rx_zero |= !(rt & 15u);
+        s->rx_hold = s->rx_zero ? RX_HOLD : 0;
+    } else if (s->rx_hold) {            /* ours: V339 takes throttle 0 at once and the car brakes for a whole cycle */
+        s->rx_hold--;
+        rx = true;
+        rt = s->rx_last & 15u;
+        rl = s->rx_last & 0x10u;
+    }
     if (cu.ctl[i]) {                    /* `C` table > receiver > wired socket */
         thr = cu.ctl[i] & 15u;
         sw = !(cu.ctl[i] & 0x10u);

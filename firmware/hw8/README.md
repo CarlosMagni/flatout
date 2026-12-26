@@ -38,6 +38,7 @@ Deliberate differences from V339:
 | event queue | 16, in order | V339's 8-record ring overwrites out of order |
 | incoming checksums | not checked, but for a `C` table with a 7th or 8th entry and for the switch of the eight cars | as V339 |
 | `I` | the last light seen at the finish line and the last power cut, in numbers ([`docs/protocol.md`](../../docs/protocol.md) 3.4) | V339 answers the letter; how long the sensor sees a car and what the rails carry are not known yet |
+| a receiver's word that does not come | the last one stands in, 2 cycles (150 ms) at most, once that controller has sent a throttle 0 (one that goes quiet instead is let go at once) | V339 drops to throttle 0 at once: the car brakes for a whole cycle |
 | `G` other than `GB`, `E` stream | ignored | the rail update stream has no use here |
 | rail edges | TIM1 compare interrupt at priority 0, PA8 driven as a GPIO | PA8 is TIM1_CH1, but what its stage does to the rails is not measured yet |
 | overcurrent detection | shunt R49 current, and a rail voltage collapse (either cuts) | V339 measures a voltage drop; which hw8 ADC line is the current is not settled |

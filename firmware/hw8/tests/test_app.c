@@ -79,7 +79,13 @@ void hal_sensor_eight(bool on) { eight = on; }
 bool hal_track_fault(void) { return fault; }
 void hal_track_fault_clear(void) { fault = false; }
 void hal_controllers_read(controller_input_t out[6]) { memcpy(out, ctl, sizeof ctl); }
-bool hal_receiver_take(uint8_t a, uint8_t *t, bool *l) { (void)a, (void)t, (void)l; return false; }
+static uint8_t rcv[8];                  /* 0x80 | lane << 4 | throttle: a receiver sends it every cycle; 0 = nothing */
+bool hal_receiver_take(uint8_t a, uint8_t *t, bool *l)
+{
+    *t = rcv[a] & 15u;
+    *l = rcv[a] & 0x10u;
+    return rcv[a] & 0x80u;
+}
 uint8_t hal_receivers_present(void) { return 0; }
 bool hal_sensor_event(sensor_event_t *e)
 {
@@ -1209,6 +1215,36 @@ static void frames(void)                /* for tests/racelab_check.py */
     printf("%s\n", ask("?"));
 }
 
+static void test_receiver_hold(void)    /* ours: a missed receiver word is the last one again, RX_HOLD cycles at most */
+{
+    boot(true);
+    rcv[3] = 0x80 | 9;                  /* never a throttle 0 yet: going quiet may be how it says "released" */
+    steps(3);
+    rcv[3] = 0;
+    steps(2);
+    CHECK(w_thr[3] == 0);
+    rcv[3] = 0x80;
+    steps(2);
+    for (int missed = 1; missed <= (int)RX_HOLD; missed++) {
+        rcv[3] = 0x80 | 0x10 | 9;       /* throttle 9, lane button down */
+        steps(2);
+        rcv[3] = 0;
+        for (int i = 0; i < missed; i++) {
+            step();
+            CHECK(w_thr[3] == 9 && w_sw[3] == 0);   /* neither a brake nor a lost lane change */
+        }
+    }
+    steps(2);
+    CHECK(w_thr[3] == 0 && w_sw[3] == 1);   /* a controller that is gone */
+    rcv[3] = 0x80 | 4;
+    steps(2);
+    CHECK(w_thr[3] == 4);
+    rcv[3] = 0x80;                      /* a released trigger is taken at once */
+    steps(2);
+    CHECK(w_thr[3] == 0);
+    rcv[3] = 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "frames") == 0) {
@@ -1229,6 +1265,7 @@ int main(int argc, char **argv)
     test_t_quirk();
     test_ctl_table();
     test_ctl_stream();
+    test_receiver_hold();
     test_host_keeps_awake();
     if (TEST_REMAP7) {
         test_remap7();
