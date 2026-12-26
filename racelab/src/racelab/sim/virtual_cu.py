@@ -421,6 +421,7 @@ class Simulator:
             for human in self._humans.values():
                 human.countdown()
         elif phase == 7:
+            self.ignore_mask = 0  # V339: timing back on at lights out, whatever `:` had set
             for human in self._humans.values():
                 human.go()
 
@@ -435,6 +436,7 @@ class Simulator:
         self.press_log.append(button)
         if button == BUTTON_START:
             if self.phase in (0, 7):
+                self.ignore_mask = 0xFF  # V339: arming ignores every car, the `:` mask is lost
                 self._set_phase(1)
             elif self.phase == 1:
                 self._set_phase(2)
@@ -442,6 +444,7 @@ class Simulator:
             if self.phase == 1:
                 # V339: ESC on the start grid puts the lights out and goes back to running, no countdown
                 # (firmware/reconstruction/src/state_machine.c, state 24)
+                self.ignore_mask = 0
                 self._set_phase(0)
             else:
                 self.pace = not self.pace
@@ -624,7 +627,7 @@ class Simulator:
         if self.bot_images:
             self.cfg.bot_firmware = digest in self.bot_images
         self.bootloader, self._reboot_at = False, None
-        self.phase = 0
+        self.phase, self.ignore_mask = 0, 0
         logger.info("Virtual CU: new firmware (%d lines, bots=%s)",
                     len(self._fw_lines), self.cfg.bot_firmware)
 
