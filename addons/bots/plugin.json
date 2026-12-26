@@ -8,11 +8,11 @@
   "adds": {
     "en": ["A Bots panel on the Race page: the computer drives the cars you choose",
            "The Beat the bot and AI training sessions",
-           "Driving a car from a keyboard or gamepad",
+           "Console controllers and keyboards: a player per car",
            "A STOP button at the top of every screen (Escape key)"],
     "fr": ["Un panneau Bots sur la page Course : l'ordinateur pilote les voitures que tu choisis",
            "Les séances Contre la machine et Entraînement IA",
-           "Conduire une voiture au clavier ou à la manette de jeu",
+           "Manettes de console et claviers : un joueur par voiture",
            "Un bouton STOP en haut de chaque écran (touche Échap)"]
   },
   "download_mb": 1,

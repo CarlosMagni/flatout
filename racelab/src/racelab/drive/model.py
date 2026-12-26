@@ -8,7 +8,8 @@ with these rules; they only differ in how a frame reaches the CU or the device:
 - E-STOP and the "reconnect" hold force throttle 0 on every bot and refuse any other value until
   they are lifted; an E-STOP also goes out before anything else;
 - a lane press waits for a frame like any change, then the button is held `LANE_PRESS_S` from the
-  frame that carries it, longer than one rail cycle (~75 ms);
+  frame that carries it, longer than one rail cycle (~75 ms); a held button (`hold_lane`) stays down
+  until it is let go, or until the slot is handed back or its throttle forced to 0;
 - a `C` frame (6 controller values, 7 on a CU that drives car 7, and the lane buttons) goes out at once when it changes, at least
   `min_gap_s` after the last one, else every `heartbeat_s` while a bot is driven: the CU, and the
   devices that follow its protocol, hand every slot back ~750 ms after the last frame;
@@ -92,6 +93,8 @@ class BotModel:
         with self._lock:
             if value is not None and self._holds:
                 value = 0
+            if value is None:
+                self._held.discard(slot)
             self._target[slot] = value
             self._fed = True
         self._wake()
@@ -252,6 +255,7 @@ class BotModel:
     def _zero_targets(self) -> None:
         """Lock held by the caller."""
         self._hb_pause_until = 0.0  # E-STOP, link loss, pause expiry: the heartbeat is back
+        self._held.clear()
         for slot in C_SLOTS:
             if self._target[slot] is not None:
                 self._target[slot] = 0

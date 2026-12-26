@@ -115,6 +115,40 @@ All the configuration is documented in
   only be cleared with the mouse; `Esc` while it is on only says so.
 - **Big screen**: a view of the ranking readable from across the room.
 
+## Players: console controllers and keyboards
+
+One player per car, with a PlayStation, Xbox or other pad (USB or Bluetooth) or on one of two keyboard layouts, next to
+the Carrera controllers and the bots. It needs the **Bots** extension on, and a CU that takes bots.
+
+1. Open **Settings**: the players are under the Bots switch (**Controllers**, above the cars of the Race page, leads there).
+2. Press the trigger or a button of a pad: it appears with the next free car and its colour, and the gauge follows the trigger.
+   A car the computer drives is not a free one; if none is left, the card asks which. The keyboards have a button each.
+3. From then on the pad has its car, on every page and after a reload: a press is enough. It takes the car from its
+   Carrera controller, so only outside a session. After a restart of RaceLab, or with the bots off and on again, the car
+   is its controller's until the next press: never the computer's.
+
+| | Pad | Keyboard 1 | Keyboard 2 |
+|---|---|---|---|
+| Throttle | R2 / RT | ↑ | D |
+| Lane | cross or square / A or X | → | S |
+| Emergency stop, every car the app drives | Options / Menu held for 1 s | Esc | Esc |
+
+**Lane**: a changer reads the button while the car passes over it, so keep it down until the car is through.
+
+A car stops (throttle 0, lane button up) when its pad goes away, when RaceLab is not the window in front, when the page is
+hidden, frozen or closed, when a link is lost (the CU's, or the page's to RaceLab), and at the emergency stop. After any of
+these the trigger has to be let go before it drives again.
+Each line of the card says what is wrong, if anything.
+
+The button at the end of a line has the car, the buttons, the dead zone and the curve; they are kept for that model of pad.
+A pad the browser does not know (no "standard mapping") first asks to squeeze its trigger, or push a stick, all the way and let go. On a pad
+whose triggers are plain buttons (Nintendo Switch) the throttle is all or nothing: **Throttle**, then push a stick, gives
+the travel back.
+
+How many pads is up to the browser, which also shows them only after a press of a button: 8 in Chrome, Brave and Edge from
+version 155 on, 4 before; Safari and Firefox set no limit of their own. For more, open RaceLab on a second computer: each
+has its own players.
+
 ## Auto driver profiles
 
 The profile of an **Auto** car is chosen in **Settings** (the gear next to the switch):
@@ -193,7 +227,7 @@ the car whatever the brain plans, also while it is stopped in the pits.
   [architecture.md](architecture.md#session-types-racemodespy).
 - **History**: the recorded sessions, with their results and lap charts.
 - **Settings**: car setup (speed, brake, tank through the CU keys), the
-  keyboard/gamepad controllers (with bots on) and **Extensions**: one switch per
+  [players](#players-console-controllers-and-keyboards) (with bots on) and **Extensions**: one switch per
   plugin (Bots, Camera, Tracking without a camera), drawn from each plugin's `plugin.json`. The first
   time one is switched on, a window says what it adds and what gets downloaded; RaceLab then installs
   it and switches it on (the bots restart RaceLab once). Afterwards it stays on across restarts until

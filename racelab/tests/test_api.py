@@ -219,6 +219,46 @@ def test_link_drop_forces_zero_after_reconnect(tmp_path):
     run(main())
 
 
+def test_a_held_lane_button_is_down_on_the_rails_as_long_as_the_page_says_so(tmp_path):
+    """From the page to the CU's C table: down in every frame while held, up soon after it is let go, 1.5 s after a page
+    that froze, at once when it closes. At throttle 0 too."""
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        down = lambda: bool(app.sim.ctl_table[0] & 0x10)  # noqa: E731
+        try:
+            await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "bot"}])
+            await op(client, "bot.take", slot=0, driver="manual")
+            for value in (6, 0):
+                ws = await client.ws_connect("/ws")
+
+                async def hold(lane, value=value, ws=ws):
+                    await ws.send_json({"id": 1, "op": "bot.throttle", "slot": 0, "value": value, "lane": lane})
+
+                await hold(True)
+                assert await wait_until(down, 1.0)
+                seen = []
+                for k in range(150):                                    # 1.5 s, said again every 0.5 s
+                    if k and k % 50 == 0:
+                        await hold(True)
+                    seen.append(down() and app.sim.host_throttle(0) == value)
+                    await asyncio.sleep(0.01)
+                assert all(seen)
+                await hold(False)
+                assert await wait_until(lambda: not down(), 0.5) and app.sim.host_throttle(0) == value
+                await hold(True)
+                t0 = time.monotonic()                                   # then nothing more from the page
+                assert await wait_until(down, 1.0) and await wait_until(lambda: not down(), 3.0)
+                assert 1.3 < time.monotonic() - t0 < 2.2 and app.sim.host_throttle(0) == 0
+                await hold(True)
+                assert await wait_until(down, 1.0)
+                await ws.close()
+                assert await wait_until(lambda: not down() and app.sim.host_throttle(0) == 0, 0.6)
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
 def test_classic_mode_and_stock_firmware(tmp_path):
     async def main():
         cfg = make_config(tmp_path, mode="classic", bot_firmware=False)

@@ -1115,25 +1115,79 @@ body.bigscreen { background: #000; overflow: hidden; }
 .recal-btn:focus-visible, .recal-ok:focus-visible, .recal-no:focus-visible, .recal-slider:focus-visible { outline: 2px solid var(--accent, #6db3f2); outline-offset: 2px; }
 @media (max-width: 600px) { .recal-edit { margin-left: 0; } .recal-slider { max-width: none; } }
 
-/* settings: external controllers */
-.controllers .ctl-player { border: 1px solid var(--line, #2a2f38); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
-.ctl-player.locked { opacity: .5; pointer-events: none; }
-.ctl-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ctl-name { font-weight: 600; }
-.ctl-label { opacity: .8; min-width: 110px; }
-.ctl-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
-.ctl-block[hidden], .ctl-body[hidden], .ctl-row[hidden] { display: none; }
-.ctl-sel { padding: 2px 6px; max-width: 240px; }
-.ctl-capture { border: 1px solid currentColor; background: none; color: inherit; border-radius: 8px; padding: 2px 10px; font-size: .82rem; opacity: .75; cursor: pointer; }
-.ctl-capture:hover { opacity: 1; }
-.ctl-range { flex: 1; max-width: 220px; accent-color: var(--accent, #6db3f2); }
-.ctl-val { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
-.ctl-bar { position: relative; width: 140px; height: 8px; border-radius: 5px; background: rgba(255,255,255,.12); overflow: hidden; }
-.ctl-bar i { display: block; height: 100%; width: 0; background: var(--accent, #6db3f2); transition: width .08s linear; }
-.ctl-dot { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.18); }
-.ctl-dot.on { background: #6ddf8f; }
-.pad-chip { font-size: .95rem; opacity: .9; }
-.ctl-fixed { border: 1px dashed currentColor; border-radius: 8px; padding: 2px 10px; font-size: .82rem; opacity: .75; }
+/* settings: the players (addons/bots/web/controllers.js). Read from across the room: the car's number on its colour,
+   the gauge, the lane light, one line that says what is wrong */
+.in-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.players { display: grid; gap: 12px; }
+.players > h3, .players > .note, .players > .warn-line { margin: 0; }
+.players .btn { min-width: 44px; min-height: 44px; }
+.players [hidden], .pl-list:empty { display: none; }
+.pl-list { display: grid; gap: 8px; }
+.pl {
+  position: relative; display: grid; grid-template-columns: 68px minmax(0, 1fr) auto auto; align-items: center; gap: 6px 14px;
+  padding: 10px 62px 10px 10px; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--raised);
+}
+.pl-no {
+  grid-row: 1 / 3; align-self: stretch; display: grid; place-items: center; min-height: 68px; border-radius: 9px;
+  background: var(--car); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); font-size: 40px; font-weight: 800;
+}
+.pl-who { min-width: 0; }
+.pl-name { display: block; font-size: 20px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.pl-input { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 16px; color: var(--text-2); }
+.pl-ok { color: var(--go); font-weight: 650; }
+.pl-ok.wait { color: var(--caution); }
+/* lit by its fill, not by a hue */
+.pl-lane { padding: 5px 12px; border: 2px solid var(--line-2); border-radius: 8px; font-size: 17px; font-weight: 700; color: var(--text-3); }
+.pl-lane.on { background: var(--text); border-color: var(--text); color: #0b0c0e; }
+.pl-gas { min-width: 2ch; font-size: 32px; font-weight: 700; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-bar { grid-column: 2 / 5; height: 20px; overflow: hidden; border: 1px solid var(--line-2); border-radius: 6px; background: #0d0e11; }
+.pl-bar i { display: block; height: 100%; background: var(--car); border-right: 4px solid var(--text); transform: translateX(-100%); transition: transform .08s linear; }
+/* the hand moves, the car does not */
+.pl.cut .pl-bar i { background: var(--line-2); border-color: var(--text-3); }
+.pl.cut .pl-gas { color: var(--text-3); }
+.pl-trouble { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-right: -52px; font-size: 17px; font-weight: 600; line-height: 1.35; color: var(--caution); }
+.pl-trouble .btn { color: var(--text); }
+.pl > details { grid-column: 1 / -1; margin-right: -52px; }
+.pl summary {
+  position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--r);
+  color: var(--text-2); cursor: pointer; list-style: none;
+}
+.pl summary::-webkit-details-marker { display: none; }
+.pl summary:hover, .pl details[open] > summary { color: var(--text); background: var(--hover); }
+.pl-settings { display: grid; gap: 10px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line-2); }
+.pl-settings > .btn { justify-self: start; }
+.ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ctl-label { flex: 0 0 150px; color: var(--text-2); }
+.ctl-range { flex: 1; min-width: 120px; max-width: 260px; height: 44px; accent-color: var(--text); }
+.ctl-val { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-settings .seg button { min-width: 44px; height: 44px; font-size: 15px; }
+.pl-settings .seg.choice button { border-bottom: 5px solid var(--car); font-weight: 700; }
+.pl-settings .seg.choice button.on { border-color: var(--text) var(--text) var(--car); background: var(--text); color: #0b0c0e; }
+.pl-join { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px 14px; padding: 14px; border: 2px dashed var(--line-2); border-radius: var(--r-lg); }
+.pl-join > .in-icon { width: 44px; height: 44px; stroke-width: 1.4; color: var(--text-2); }
+.pl-join-text { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.3; }
+.pl-join .note { margin: 4px 0 0; }
+.pl-keys { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; }
+.pl-legend { display: grid; gap: 6px; margin: 0; font-size: 14px; }
+.pl-legend div { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.pl-legend dt { flex: 0 0 150px; font-weight: 650; }
+.pl-legend dd { flex: 1 1 200px; margin: 0; color: var(--text-2); }
+.pad-chip { display: inline-flex; color: var(--text-2); }
+@media (max-width: 560px) {
+  .ext-sub.players { margin-left: 0; padding-left: 0; border-left: 0; }
+  /* the name has the first line for itself; the lane light and the throttle go beside the gauge */
+  .pl { grid-template-columns: 52px minmax(0, 1fr) auto auto; column-gap: 10px; padding-right: 10px; }
+  .pl-no { font-size: 32px; }
+  .pl-who { grid-column: 2 / -1; margin-right: 44px; }
+  .pl-bar { grid-area: 2 / 2; }
+  .pl-lane { grid-area: 2 / 3; padding: 4px 8px; font-size: 15px; }
+  .pl-gas { grid-area: 2 / 4; font-size: 26px; }
+  .pl-trouble, .pl > details { margin-right: 0; }
+  .ctl-label { flex-basis: 100%; }
+  .pl-join { grid-template-columns: 1fr; }
+  .pl-join > .in-icon { display: none; }
+  .pl-keys { grid-column: 1; }
+}
 .recal-btn { white-space: nowrap; }
 @media (max-width: 600px) { .live-name { min-width: 72px; } .live-slider { min-width: 80px; } }
 /* Choice: every option visible, as separate chips that wrap cleanly (no shared box) */

@@ -48,7 +48,8 @@ bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `t
   (`race.panels`, `settings.under.<id>`, `system.panels`);
 - the bots plugin (`addons/bots`) is the example: the race brain and its pilots, ops `bot.profile`, `bot.brain`,
   `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`, meta `pilots`, the rival and training
-  sessions, and the Bots panel, profile drawer and controllers screens.
+  sessions, and the Bots panel, profile drawer and players card. Reading the pads and keyboards
+  (`web/js/input.js`) and sending what they hold (`web/js/app.js`) is the core's.
 
 The ESP32 radio network (the hub on USB, the cars' IMU nodes, the CU's own node) is hardware management
 and belongs to the core, not to a plugin: the CU link goes through it too (transport `radio`). The imu plugin ("Tracking without a
@@ -94,7 +95,9 @@ between the two ways to the cars:
   anything else and whatever the gap. A lost link or device zeroes the targets and holds, if
   a bot was driven;
 - a **lane press** waits for a frame like any change, then the button is held 120 ms from the
-  frame that carries it, longer than a rail cycle (~75 ms);
+  frame that carries it, longer than a rail cycle (~75 ms). A **held lane button** (`hold_lane`: a
+  person, or the race brain) stays down in every frame until it is let go, the slot is handed back
+  or its throttle is forced to 0: a real changer reads it while the car passes;
 - a **C frame** (`frame(now)` decides, `sent(frame, now)` records it once it went out) goes
   out when it changes, at least `min_gap_s` after the last, else every `heartbeat_s` while a
   bot is driven; the CU and the devices hand every slot back ~750 ms after the last frame;
@@ -420,12 +423,13 @@ One JSON file per session in `<data_dir>/sessions/`, written at `end()`
 
 `BotManager`: 6 controllers (slots 0..5), and cars 7 and 8 (slots 6, 7) on a CU whose `C` table drives them
 (`LinkState.bot_slots`, [bot-protocol.md](bot-protocol.md)). A slot is either human (no
-`B`), or a bot with a driver: `manual` (UI slider; Manual), `profile` (local
+`B`), or a bot with a driver: `manual` (a person: UI slider, pad, keyboard; Manual), `profile` (local
 autopilot; Auto), `api` (external agent; AI). Safety:
 
 - effective throttle = 0 on E-STOP, when the session is not running (`gated`),
   when the car has finished or is eliminated, when an API agent has been silent
-  for more than `deadman_ms`, when the link is lost;
+  for more than `deadman_ms`, when the link is lost; a person's throttle and lane button are let go
+  after 1.5 s without news of their page, or as soon as it closes;
 - `max_throttle` ceiling;
 - a profile that raises an exception is stopped (throttle 0), never left at its last value;
 - `tick(snapshot, positions, geometry)`: profiles get their own car's `positions` (None when
