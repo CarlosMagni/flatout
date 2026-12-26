@@ -286,7 +286,8 @@ hardware: `racelab --sim --eight-cars`.
    ones in Session → Drivers, kept from one evening to the next; switched off, the Ghost and the Pace car are back.
 3. **Give each car its number**, on the same card. A car without one stands still with its headlights blinking all the
    time: only one like that on the track at a time, the others can stay. It takes the number: its headlights blink it
-   (7 times for car 7), then stay on; leave it on the track until then. To change a number, say which one the car has now: it forgets it first.
+   (7 times for car 7), then stay on; leave it on the track until then. To change a number, say which one the car has
+   now: it forgets it first.
 4. Who drives: cars 5 and 6 have the Carrera controllers coded 5 and 6, or **Bot** like the others. No controller
    reaches 7 and 8: **Bot** in Session → Drivers, then the computer, the fader, a pad or a program on the Race page.
 5. Before a race: a slow lap with each car (is it counted for the right one?), a changer with the lane button held and
@@ -294,8 +295,11 @@ hardware: `racelab --sim --eight-cars`.
 
 Cars 5 to 8 have no fuel and no pit stop, and the CU's Speed, Brake and Fuel levels do nothing to them: for a child,
 lower **Throttle at full trigger** on the same card (only when somebody drives the car from RaceLab). 7 and 8 make no
-false start. Add the cars one at a time: the current of more than four was never measured. **"Two cars have number 7"**: that number crossed the line twice within 2 s. Both follow one trigger: take
-one off, or give it another number.
+false start. With a pit lane adapter, its own lap count must be off. Add the cars one at a time: the current of more than
+four was never measured.
+
+**"Two cars have number 7"**: that number crossed the line twice within 2 s. Both follow one trigger: take one off, or
+give it another number.
 
 ## Before the first real test: the bench
 
