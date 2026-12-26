@@ -30,6 +30,7 @@ from .cu.firmware import FirmwareLibrary, FirmwareUpdate, ImageError, build_imag
 from .cu.link import CULink
 from .drive import ControllerInterface, SerialInterface, bluetooth, interface_ports
 from .events import (
+    BOT_SLOTS,
     BUTTON_BRAKE,
     BUTTON_CODE,
     BUTTON_FUEL,
@@ -73,6 +74,8 @@ BUTTONS = {
     "brake": BUTTON_BRAKE, "fuel": BUTTON_FUEL, "code": BUTTON_CODE,
 }
 IDLE_STATES = ("idle", "grid", "finished")
+# who drives a car, in one word (`state.who`, `car.drive`)
+WHO = {"carrera": None, "hand": "manual", "computer": "profile", "program": "api", "nobody": None}  # -> the bot slot's driver
 # car programming (J word, command = word number): docs/protocol.md §3
 CAR_WORDS = {"speed": 0, "brake": 1, "fuel": 2}
 # the car live on the track: set a level with the CU keys (hardware 8 ignores the J word).
@@ -301,9 +304,16 @@ class RaceLabApp:
         else:
             self.link_info.update(zip(("bots_supported", "bot_transport", "bot_slots"), self._cu_bots))
 
+    def _tell_bots(self, st: LinkState) -> None:
+        by_hand = self._by_hand()
+        self.bots.on_link(st)
+        for d in self.cfg.drivers:
+            if d.slot in by_hand - self._by_hand():  # car 7, on another CU: not the computer's once this one is back
+                d.driven_by = "human"
+
     def _bots_link_changed(self) -> None:
-        self.bots.on_link(LinkState(self.link_info["state"], self.link_info["transport"] or "none",
-                                    bots_supported=self.link_info["bots_supported"], bot_slots=self.link_info["bot_slots"]))
+        self._tell_bots(LinkState(self.link_info["state"], self.link_info["transport"] or "none",
+                                  bots_supported=self.link_info["bots_supported"], bot_slots=self.link_info["bot_slots"]))
         self._apply_mode()
         self._sync_driven_by()
 
@@ -530,7 +540,7 @@ class RaceLabApp:
             if self.interface is not None:
                 self.interface.on_cu_link(msg.state)  # the CU lost: the race is blind, throttle 0 and hold
                 msg = dataclasses.replace(msg, bots_supported=True, bot_transport="I", bot_slots=6)
-            self.bots.on_link(msg)
+            self._tell_bots(msg)
             self._apply_mode()
             self._sync_driven_by()
             self.fw.on_link(msg)
@@ -598,6 +608,10 @@ class RaceLabApp:
                 self._begin_recording()
             elif data["state"] == "finished" and self._recording:
                 self._end_recording()
+            if data["state"] in ("idle", "finished"):
+                for d in self.cfg.drivers[:self.link_info["bot_slots"]]:
+                    if self.who(d.slot) == "nobody":  # its player left during the session
+                        self._give_back(d)
         if self._recording:
             self.recorder.record(name, data, time.monotonic())
         if name == "false_start":
@@ -732,6 +746,7 @@ class RaceLabApp:
         snap["link"] = self._link()
         snap["estop"] = self.bots.estopped
         snap["driven_by"] = [self.driven_by(d.slot) for d in self.cfg.drivers]  # per slot, as in effect
+        snap["who"] = [self.who(slot) for slot in range(self.link_info["bot_slots"])]  # one word per car, in both modes
         snap["firmware"] = self.fw.status()
         snap["firmware_build"] = self._fw_build_info()
         snap["hwtest"] = self.hwtest.snapshot()
@@ -853,7 +868,7 @@ class RaceLabApp:
             raise OpError("available in advanced mode only")
         if self.fw.busy and op not in FIRMWARE_SAFE_OPS:
             raise OpError("firmware update in progress: wait until it finishes")
-        if op.startswith("bot."):
+        if op.startswith("bot.") or op == "car.drive":
             self.hwtest.protect(args)
         try:
             result = fn(self, args, client)
@@ -1291,6 +1306,81 @@ class RaceLabApp:
                   "record_excluded", session=session, car=slot + 1, lap=lap)
         return self._op_records({}, client)
 
+    # who drives a car
+    def who(self, slot: int) -> str:
+        """Who drives the car, in one word: `carrera` its Carrera controller, `hand` a person through a page (game pad,
+        keyboard, slider: `bots[].manual_by`), `computer`, `program` an API agent, `nobody` it stands, its player gone
+        (or it is car 7, which no Carrera controller reaches)."""
+        s = self.bots.slots[slot]
+        if s.driver is None:
+            return "carrera" if slot in BOT_SLOTS else "nobody"
+        if s.driver == "manual" and s.manual_by is None:
+            return "nobody"
+        return {"manual": "hand", "profile": "computer", "api": "program"}[s.driver]
+
+    def _op_car_drive(self, args, client):
+        """Say who drives a car, in one word; all that goes with it is done in one go, the car at throttle 0. `carrera`: its
+        Carrera controller. `hand`: a person, through the page that asks (game pad, keyboard, slider), which then sends
+        `bot.throttle`. `computer`, `program` (an API agent: `bot.claim`). `nobody`: the person driving leaves the car, to its
+        Carrera controller, at the end of the session if one runs: it stands until then.
+
+        Refused, with a code: a car that the computer or a program drives is given to a hand only with `sure`; one driven
+        through another page, never (`held`; `was`: the name this page had before its connection broke). During a session
+        nobody takes a car from its Carrera controller, nor gives it back (`session`)."""
+        slot, who = int(args["slot"]), args["who"]
+        if who not in WHO:
+            raise OpError(f"who: one of {', '.join(WHO)}")
+        if slot not in range(self.link_info["bot_slots"]):
+            raise OpError(f"this CU does not drive car {slot + 1}", "no_such_car", car=slot + 1)
+        d = next(d for d in self.cfg.drivers if d.slot == slot)
+        s, now, idle = self.bots.slots[slot], self.who(slot), self.engine.state in IDLE_STATES
+        held = now == "hand" and s.manual_by not in (client, args.get("was"))
+        if held and who != "carrera":
+            raise OpError(f"car {slot + 1} is driven from another screen", "held", car=slot + 1)
+        if who == "nobody":
+            if s.driver == "manual":
+                self._give_back(d) if idle else self.bots.take(slot, "manual")
+        elif who == "carrera":
+            if s.driver is not None and not idle:
+                raise OpError(f"car {slot + 1} goes back to its Carrera controller after the session", "session", car=slot + 1)
+            self._give_back(d)
+        else:
+            self._check_drivable(d, idle)
+            if who == "hand" and now in ("computer", "program") and args.get("sure") is not True:
+                raise OpError(f"the {now} drives car {slot + 1}: ask first", "sure", car=slot + 1, who=now)
+            if self.mode != "advanced":
+                for other in self.cfg.drivers:  # as it was with the bots off: this must start nobody else's car
+                    other.driven_by = "human"
+                self.preferred_mode = self.cfg.mode_choice = "advanced"
+                self._apply_mode()
+            if not d.enabled:
+                d.enabled = True
+                self.engine.set_drivers(self.cfg.drivers)
+            d.driven_by = "bot"
+            if s.driver != WHO[who] or (who == "hand" and s.manual_by != client):
+                self.bots.take(slot, WHO[who])
+            if who == "hand" and s.manual_by != client:
+                self.bots.set_manual(slot, 0, client, False)
+        self._save()
+        return {"t": time.monotonic(), "who": self.who(slot)}  # a state older than `t` does not know it yet
+
+    def _check_drivable(self, d: DriverConfig, idle: bool) -> None:
+        """Can RaceLab take this car now, from whoever has it? Refuses with the reason, before anything is changed."""
+        if (why := self._bots_why()) is not None:
+            raise OpError(f"RaceLab cannot drive the cars: {self.advanced_unavailable()}", why)
+        if self.link_info["state"] != "connected":
+            raise OpError("the connection to the CU is lost", "link")
+        if not idle and self.bots.slots[d.slot].driver is None:
+            raise OpError(f"car {d.slot + 1} stays with its Carrera controller until the end of the session", "session", car=d.slot + 1)
+        if not idle and not d.enabled:
+            raise OpError(f"car {d.slot + 1} is switched off for this session", "slot_disabled", name=d.name, car=d.slot + 1)
+
+    def _give_back(self, d: DriverConfig) -> None:
+        """The car to its Carrera controller, and not to the computer the next time the bots are taken back."""
+        d.driven_by = "human"
+        if self.bots.slots[d.slot].driver is not None:
+            self.bots.release(d.slot)
+
     # bots (advanced mode)
     def _require_enabled(self, slot: int) -> None:
         # the CU excludes disabled drivers from timing: a bot would drive there without being counted
@@ -1318,7 +1408,12 @@ class RaceLabApp:
         self._op_drivers({"drivers": [{"slot": int(args["slot"]), "driven_by": "human"}]}, client)
 
     def _op_bot_throttle(self, args, client):
-        self.bots.set_manual(int(args["slot"]), args["value"], client, args["lane"] is True if "lane" in args else None)
+        """What the person driving holds: `value`, the throttle, and `lane`, the lane button. `hold: false` when their page is
+        no longer the one in front: the car is anybody's until they are back."""
+        slot = int(args["slot"])
+        self.bots.set_manual(slot, args["value"], client, args["lane"] is True if "lane" in args else None)
+        if args.get("hold") is False:
+            self.bots.slots[slot].manual_by = None
 
     def _op_bot_lane(self, args, client):
         self.bots.lane(int(args["slot"]))
@@ -1365,6 +1460,14 @@ class RaceLabApp:
         if info["bots_supported"] is False:
             return f"this CU (firmware {info.get('version') or '?'}) cannot take software drivers"
         return "CU not verified yet: wait for the connection"
+
+    def _bots_why(self) -> str | None:
+        """The same in one word, for the pages: no_cu | no_iface | old_cu | wait."""
+        if self.advanced_unavailable() is None:
+            return None
+        return ("no_cu" if self.link_info["transport"] == "none"
+                else "no_iface" if self.cfg.connection.bot_source == "interface" and self.interface is None
+                else "old_cu" if self.link_info["bots_supported"] is False else "wait")
 
     def _apply_mode(self) -> None:
         """Effective mode = preference, except advanced when the CU cannot take software drivers."""
@@ -1863,18 +1966,13 @@ class RaceLabApp:
     # ponytail: the bots plugin's switch is the mode, special-cased by id until phase 2's register(api)
     def plugins_state(self) -> list[dict[str, Any]]:
         busy = self.engine.state not in IDLE_STATES
-        reason = self.advanced_unavailable()
-        link = self.link_info
         out = self.plugins.snapshot(self.cfg.plugins_on)
         for p in out:
             m = self.plugins.manifests[p["id"]]
             p["on"] = self.plugin_on(p["id"])
             p["why"] = None
             if "bots_cu" in m.requires:
-                p["why"] = ("busy" if busy else None if reason is None
-                            else "no_cu" if link["transport"] == "none"
-                            else "no_iface" if self.cfg.connection.bot_source == "interface" and self.interface is None
-                            else "old_cu" if link["bots_supported"] is False else "wait")
+                p["why"] = "busy" if busy else self._bots_why()
         return out
 
     def plugin_failed(self, pid: str) -> bool:
@@ -2067,6 +2165,7 @@ class RaceLabApp:
         "records.get": _op_records,
         "records.exclude": _op_records_exclude,
         "qualifying.last": _op_last_qualifying,
+        "car.drive": _op_car_drive,
         "bot.take": _op_bot_take,
         "bot.release": _op_bot_release,
         "bot.throttle": _op_bot_throttle,

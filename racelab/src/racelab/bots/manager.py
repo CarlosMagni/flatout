@@ -531,6 +531,7 @@ class BotManager:
                 "applied": applied[s.slot] if applied else None,
                 "manual": s.manual,
                 "manual_by": s.manual_by,
+                "manual_cut": s.manual_cut,
                 "gate": s.gate if s.driver else None,
                 "profile": s.profile.to_dict(),
                 "drive": getattr(s.profile, "source", None),  # corners profile: "map" or "pace"
