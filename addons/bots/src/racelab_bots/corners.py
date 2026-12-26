@@ -750,6 +750,8 @@ class CornersProfile(TargetLapProfile):
             self._vmin = min(self._vmin, v)
             self._tmin = min(self._tmin, prof[i])
         edge = off and not self._was_off
+        # first seen off after a reset (E-STOP, new session, link back): it lay there before, and what it teaches was learnt then
+        fell = edge and bool(self._seen)
         if self._arm_req:
             self._arm_req = False
             if self._chg:
@@ -764,7 +766,7 @@ class CornersProfile(TargetLapProfile):
         if edge and rolled <= 0.3 and before:
             rolled = max(e[1] for e in before)
         told = self._off_why if edge else None  # what the car's own sensor felt, better than the guess below
-        if told == "stall" and sw and sw[i]:
+        if fell and told == "stall" and sw and sw[i]:
             self._sw_more = min(SWITCH_MORE, self._sw_more + 0.1)  # over them faster from now on
         if told in ("stall", "cut"):  # it stood, or its power went: no corner's doing
             blamed, self._arm = True, None
@@ -781,7 +783,7 @@ class CornersProfile(TargetLapProfile):
         # it did not know where it was when it went (not: since it is silent): no corner is to blame, nor its speed there
         if edge and (any(e[3] for e in before) if before else self._place_lost):
             blamed = True
-        if edge and not blamed:
+        if fell and not blamed:
             # the speed and the corner of the moment it left: an off is told a second late (its node went silent), and
             # by then the position stands still at speed 0
             vc, corner = rolled, self._last_c if self._last_c is not None else self._nearest(i)
