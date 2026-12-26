@@ -1344,6 +1344,7 @@ class RaceLabApp:
             if s.driver is not None and not idle:
                 raise OpError(f"car {slot + 1} goes back to its Carrera controller after the session", "session", car=slot + 1)
             self._give_back(d)
+            self._switch_on(d, idle)
         else:
             self._check_drivable(d, idle)
             if who == "hand" and now in ("computer", "program") and args.get("sure") is not True:
@@ -1353,9 +1354,7 @@ class RaceLabApp:
                     other.driven_by = "human"
                 self.preferred_mode = self.cfg.mode_choice = "advanced"
                 self._apply_mode()
-            if not d.enabled:
-                d.enabled = True
-                self.engine.set_drivers(self.cfg.drivers)
+            self._switch_on(d, idle)
             d.driven_by = "bot"
             if s.driver != WHO[who] or (who == "hand" and s.manual_by != client):
                 self.bots.take(slot, WHO[who])
@@ -1374,6 +1373,11 @@ class RaceLabApp:
             raise OpError(f"car {d.slot + 1} stays with its Carrera controller until the end of the session", "session", car=d.slot + 1)
         if not idle and not d.enabled:
             raise OpError(f"car {d.slot + 1} is switched off for this session", "slot_disabled", name=d.name, car=d.slot + 1)
+
+    def _switch_on(self, d: DriverConfig, idle: bool) -> None:
+        if idle and not d.enabled:
+            d.enabled = True
+            self.engine.set_drivers(self.cfg.drivers)
 
     def _give_back(self, d: DriverConfig) -> None:
         """The car to its Carrera controller, and not to the computer the next time the bots are taken back."""

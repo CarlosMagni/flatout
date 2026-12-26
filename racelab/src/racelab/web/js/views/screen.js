@@ -263,7 +263,7 @@ export class ScreenView {
     // here too: the colour alone is not enough
     const fastest = sess.best?.slot === car.slot;
     const best = fastest ? "sb" : car.last_pb ? "pb" : "";
-    const who = car.controller === "api" ? t("bot.driver.api") : car.controller === "bot" ? t("bot.tag") : "";
+    const who = car.controller === "api" ? t("tag.program") : car.controller === "bot" ? t("tag.computer") : "";
     const tag = status || [best && t(`screen.mark.${best}`), who].filter(Boolean).join(" · ");
     setText(r.tag, tag.toUpperCase());
     r.tag.className = `bs-tag ${car.eliminated ? "stop" : car.pit ? "caution" : car.finished ? "done" : status ? "" : best}`;

@@ -3,8 +3,8 @@
 import { IDLE_STATES, h } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { readJson, store, writeJson } from "../store.js";
-import { Segmented, Toggle, confirmModal, fillConnectors, panel, run, toast } from "../ui/components.js";
-import { mountSlot } from "../plugins.js";
+import { Segmented, Toggle, fillConnectors, panel, run, toast } from "../ui/components.js";
+import { install, mountSlot, words } from "../plugins.js";
 import { CATEGORIES, listenWhy, naturalOn, onVoiceChange, say, saveVoice, speakWhy, takeOver, voiceSettings, voiceStatus } from "../voice.js";
 
 const LIVE_KEY = "racelab.liveprogram";
@@ -50,9 +50,6 @@ function voiceSwitch(name, text, on, why, status, onChange) {
 }
 
 const STATUS_TONE = { on: "ok", listening: "ok", paused: "caution", other_tab: "caution", denied: "stop", failing: "stop" };
-
-// a manifest's words ({"en": …, "fr": …}) in the UI language
-const words = (byLang) => byLang?.[lang] || byLang?.en || "";
 
 // why a plugin cannot be switched on now (state.plugins[].why), in the UI language
 function whyText(why, state) {
@@ -132,23 +129,14 @@ export class SettingsView {
 
   async setPlugin(p, m, on, sw) {
     if (on && !p.installed) {
-      const adds = (m.adds?.[lang] || m.adds?.en || []);
-      const body = h("div.ext-popup", {},
-        h("p", { text: words(m.summary) }),
-        adds.length ? h("p.ext-adds", { text: t("ext.adds") }) : null,
-        adds.length ? h("ul", {}, adds.map((line) => h("li", { text: line }))) : null,
-        h("p.dim", { text: [m.download_mb ? t("ext.download_size", { mb: m.download_mb }) : "",
-          t(m.kind === "python" ? "ext.install_restart" : "ext.install_no_restart")].filter(Boolean).join(" ") }));
-      if (!await confirmModal({ title: t("ext.install_title", { name: words(m.name) }), body, confirmLabel: t("ext.install_go") })) {
-        sw.input.checked = false;
-        return;
-      }
+      if (!await install(p.id).catch(() => false)) sw.input.checked = false;
+      return;
     }
     try {
       // the bots' own words (their switch is the mode), else "Extension on: <name>"
       const done = p.id === "bots" ? t(on ? "mode.set_advanced" : "mode.set_classic")
         : t(on ? "srv.addon_on" : "srv.addon_off", { name: words(m.name) });
-      await run("plugin.set", { plugin: p.id, on }, p.installed || !on ? done : null);
+      await run("plugin.set", { plugin: p.id, on }, done);
     } catch {
       sw.input.checked = !on;
     }

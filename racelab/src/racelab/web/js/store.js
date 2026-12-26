@@ -14,7 +14,8 @@ export const store = {
   meta: null,
   log: [],
   online: false,
-  client: null,
+  client: null, // this page's name on the server,
+  was: null,    // and the one before its connection broke
   quit: false,
 };
 
@@ -83,6 +84,7 @@ export function connect() {
     const msg = JSON.parse(ev.data);
     switch (msg.type) {
       case "hello":
+        store.was = store.client;
         store.client = msg.client;
         store.meta = localizeMeta(msg.meta);
         store.state = localizeState(msg.state);

@@ -7,14 +7,17 @@ import { request, store } from "../store.js";
 
 // errors and the STOP notice stay at least 8 s (long enough to read, and for a screen reader to finish)
 const ALERT_KINDS = new Set(["error", "stop"]);
-export function toast(text, kind = "info", ms = 3200) {
+// `action`: { label, run }, a button in it. `ms` Infinity: until the function it returns closes it
+export function toast(text, kind = "info", ms = 3200, action = null) {
   const box = document.getElementById("toasts");
   // the same message already on screen: not stacked again (a burst of identical errors reads as one)
-  if ([...box.children].some((c) => c.textContent === text)) return;
+  if ([...box.children].some((c) => c.firstChild.textContent === text)) return () => {};
   const alert = ALERT_KINDS.has(kind);
-  const el = h(`div.toast.${kind}`, { text, role: alert ? "alert" : null });
+  const el = h(`div.toast.${kind}`, { role: alert ? "alert" : null }, h("span", { text }),
+    action ? h("button.btn", { type: "button", onclick: () => { el.remove(); action.run(); } }, action.label) : null);
   box.append(el);
-  setTimeout(() => el.remove(), alert ? Math.max(ms, 8000) : ms);
+  if (ms !== Infinity) setTimeout(() => el.remove(), alert ? Math.max(ms, 8000) : ms);
+  return () => el.remove();
 }
 
 // runs a command and shows the error, if any
@@ -28,10 +31,6 @@ export async function run(op, args = {}, okText) {
     throw e;
   }
 }
-
-// the Bots extension (Settings > Extensions): the server's "advanced" mode
-export const setBots = (on) => run("mode.set", { mode: on ? "advanced" : "classic" },
-  on ? t("mode.set_advanced") : t("mode.set_classic"));
 
 // copies to the clipboard (with a fallback for plain http) and flashes "Copied" on the button
 export async function copyText(text, button) {
@@ -187,6 +186,7 @@ export function Fader({ onChange, limit = 12 }) {
     set(v) { if (!dragging) set(v, false); },
     setMode(m) {
       mode = m;
+      if (m !== "edit") end(); // a finger already on it no longer moves it
       toggle(el, "readonly", m === "readonly");
       toggle(el, "disabled", m === "disabled");
       el.tabIndex = m === "edit" ? 0 : -1;
@@ -196,27 +196,6 @@ export function Fader({ onChange, limit = 12 }) {
     },
     setUnlocked(on) { unlocked = on; render(value); },
     get unlocked() { return unlocked; },
-  };
-}
-
-// ------------------------------------------------------------ sparkline
-
-export function Spark(points = 90) {
-  const area = s("path", { class: "area" });
-  const line = s("path");
-  const el = s("svg", { class: "spark", viewBox: `0 0 ${points - 1} 16`, preserveAspectRatio: "none" }, area, line);
-  const data = [];
-  return {
-    el,
-    push(v) {
-      data.push(v ?? 0);
-      if (data.length > points) data.shift();
-      const offset = points - data.length;
-      const pts = data.map((d, i) => `${i + offset},${(16 - (d / 15) * 15).toFixed(2)}`);
-      if (!pts.length) return;
-      line.setAttribute("d", `M${pts.join("L")}`);
-      area.setAttribute("d", `M${offset},16L${pts.join("L")}L${points - 1},16Z`);
-    },
   };
 }
 
@@ -263,12 +242,14 @@ export function confirmModal({ title, text, body, confirmLabel = t("common.confi
 
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])";
 
-export function openDrawer(title, content, actions = []) {
+export function openDrawer(title, content, actions = [], onClose = null) {
   const previous = document.activeElement;
   const close = () => {
+    if (!drawer.isConnected) return;
     backdrop.remove(); drawer.remove();
     document.removeEventListener("keydown", onKey, true);
     previous?.focus?.();
+    onClose?.();
   };
   const onKey = (ev) => {
     if (ev.key === "Escape") close(); // not stopped: Escape also engages the emergency stop

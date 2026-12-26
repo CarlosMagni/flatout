@@ -2,10 +2,9 @@
 // manage the drivers (name, color, car).
 import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { botSlots, isAdvanced, profileLabel, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
+import { botSlots, isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Choice, run, Segmented, Stepper, toast, Toggle } from "../ui/components.js";
 import { GaragePanel, carThumb } from "./garage.js";
-import { provider } from "../plugins.js";
 
 const DEFAULT_MINUTES = { practice: 10, qualifying: 5, endurance: 30 };
 const SAVE_DELAY_MS = 400;
@@ -347,6 +346,7 @@ export class SetupView {
     this.fieldsBox = h("div.params", {}, f.laps, f.duration, f.elim, f.episode, f.rival, f.margin, f.grid, f.title);
 
     this.hint = h("p.setup-hint");
+    this.whose = h("p.setup-hint.hidden", {}, h("span", { text: t("setup.computer_cars") }), " ", h("a", { href: "#/race", text: t("setup.computer_cars_go") }));
     this.busyText = h("span");
     this.goRace = h("a.btn", { href: "#/race" }, t("setup.go_race"));
     this.busyBox = h("div.notice.hidden", { role: "status" }, h("span.dot.warn"), this.busyText, this.goRace);
@@ -358,6 +358,7 @@ export class SetupView {
         this.busyBox,
         this.fieldsBox,
         this.hint,
+        this.whose,
         // fuel is not a setting: the CU's fuel switch decides, nothing on the serial line can change it
         h("p.setup-hint.dim", { text: t("setup.fuel_cu") }),
         h("div.setup-actions", {}, this.submit, this.submitNote)));
@@ -401,6 +402,7 @@ export class SetupView {
     this.titleInput.placeholder = defaultTitle(type, this.v, this.durationSeconds(type));
     this.renderGrid();
     setText(this.hint, this.hintText(type));
+    toggle(this.whose, "hidden", !params.has("rival_slot"));
   }
 
   durationSeconds(type) {
@@ -480,19 +482,14 @@ export class SetupView {
     const sess = state.session || {};
     const busy = !IDLE_STATES.has(sess.state);
     const advanced = state.mode === "advanced";
-    // who drives each car (`driven_by`, the Race view's toggle too) and the bots' profile summaries
-    // (a player's car is a bot slot for the server: here, a human's)
-    const driven = (state.driven_by || []).map((who, n) => (state.bots?.[n]?.driver === "manual" ? "human" : who));
-    const profiles = (state.bots || []).map((b) => b.profile);
-    const n = botSlots();
-    const sig = `${sess.state}|${advanced}|${state.link?.state}|${n}|${this.enabledSlots().length}|${driven}|${JSON.stringify(profiles)}`;
+    const n = botSlots(); // who drives each car is said on the Race page: here, only the computer's take its name
+    const sig = `${sess.state}|${advanced}|${state.link?.state}|${n}|${this.enabledSlots().length}|${state.who}`;
     if (sig === this.sig) return;
     this.sig = sig;
-    toggle(this.driversPanel, "adv", advanced);
     // car 7 is a driver like the others where the CU drives it, else its Ghost, among the special cars
     const car7 = this.rows[6]?.el, list = n > 6 ? this.mainList : this.extraList;
     if (car7 && car7.parentNode !== list) list[n > 6 ? "append" : "prepend"](car7);
-    this.rows.forEach((r) => r?.setDrive(r.slot < n && driven[r.slot] === "bot", profiles[r.slot], r.slot < n));
+    this.rows.forEach((r) => r?.setComputer(state.who[r.slot] === "computer"));
 
     for (const type of this.types) {
       const { item, chip } = this.typeItems.get(type.key);
@@ -558,7 +555,7 @@ export class SetupView {
       this.rosterNames,
       this.garage.names,
       h("div.drv-head", { "aria-hidden": "true" },
-        h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span.drv-drive-h", { text: t("setup.col.drive") }), h("span", { text: t("setup.col.color") })),
+        h("span"), h("span", { text: t("setup.col.no") }), h("span", { text: t("setup.col.name") }), h("span", { text: t("setup.col.car") }), h("span", { text: t("setup.col.color") })),
       main,
       extra.childElementCount
         ? h("details.drv-extra", { open: specialOn },
@@ -793,21 +790,8 @@ class DriverRow {
     this.car.addEventListener("input", () => { this.model.car = this.car.value; this.paintThumb(); this.paintNameText(); this.onChange(this, false); });
     this.car.addEventListener("change", () => this.onChange(this));
 
-    // who drives it (slots 1..6, and 7 where the CU drives it, advanced mode): the same `driven_by` as the Race view's toggle, saved at once
-    this.bot = false;
-    this.profile = null;
-    this.drive = h("div.drv-drive");
-    if (driver.slot < 7) {
-      this.seg = Segmented([{ value: "human", label: t("drive.human") }, { value: "bot", label: t("drive.bot") }], "human",
-        (who) => run("drivers.update", { drivers: [{ slot: this.slot, driven_by: who }] }).catch(() => {}),
-        t("drive.aria", { label }));
-      this.botSummary = h("span.faint");
-      this.botBtn = h("button.btn.sm", { type: "button", "aria-label": `${t("bot.settings")}, ${label}`, onclick: () => provider("bots.profile")?.open(this.slot, this.profile) }, t("bot.settings"));
-      this.botInfo = h("div.drv-bot.hidden", {}, this.botSummary, this.botBtn);
-      this.drive.append(this.seg.el, this.botInfo);
-    }
-
-    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.drive, this.swatches);
+    this.computer = false;
+    this.el = h("div.drv-row", {}, this.toggle.el, this.carno, this.name, h("div.car-cell", {}, this.car, this.thumb), this.swatches);
     this.load(driver);
   }
 
@@ -823,25 +807,16 @@ class DriverRow {
     this.paint();
   }
 
-  // a bot slot still on its default name shows "Bot · <car>" (display only: the name saved stays the
-  // default, and the field shows it again as soon as it is edited)
+  // a car the computer drives, still on its default name, shows "Computer · <car>" (display only: the name saved stays
+  // the default, and the field shows it again as soon as it is edited)
   paintNameText() {
-    const shown = this.bot && this.model.name === t("driver.n", { n: this.slot + 1 }) && document.activeElement !== this.name;
-    this.name.value = shown ? t("drive.bot_name", { car: this.model.car.trim() || this.label }) : this.model.name;
+    const shown = this.computer && this.model.name === t("driver.n", { n: this.slot + 1 }) && document.activeElement !== this.name;
+    this.name.value = shown ? t("driver.computer", { car: this.model.car.trim() || this.label }) : this.model.name;
   }
 
-  setDrive(bot, profile, drivable) {
-    this.bot = bot;
-    this.profile = profile;
-    this.seg?.set(bot ? "bot" : "human");
-    if (this.seg) toggle(this.seg.el, "hidden", !drivable);
-    if (this.botInfo) {
-      // the summary and its drawer come from the bots plugin; without it, the profile's name only
-      const bots = provider("bots.profile");
-      toggle(this.botInfo, "hidden", !bot);
-      toggle(this.botBtn, "hidden", !bots);
-      setText(this.botSummary, bots ? bots.text(profile) : profile ? profileLabel(profile.kind) : "");
-    }
+  setComputer(on) {
+    if (on === this.computer) return;
+    this.computer = on;
     this.paintNameText();
   }
 
@@ -855,7 +830,6 @@ class DriverRow {
     if (this.locked === locked) return;
     this.locked = locked;
     this.name.disabled = this.car.disabled = this.toggle.input.disabled = locked;
-    this.seg?.buttons.forEach((b) => (b.disabled = locked)); // the setting is locked during a session, like the rest
     for (const btn of this.swatches.children) btn.disabled = locked;
   }
 

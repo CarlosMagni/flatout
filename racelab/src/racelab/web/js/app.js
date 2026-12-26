@@ -1,7 +1,8 @@
 // Shell: router, top bar, keyboard shortcuts.
-import { IDLE_STATES, h, setText, toggle } from "./dom.js";
+import { h, setText, toggle } from "./dom.js";
 import { t, translateStatic } from "./i18n.js";
-import { connect, driverOn, onEvent, onState, refreshMeta, request, store } from "./store.js";
+import { startHands } from "./driving.js";
+import { connect, onEvent, onState, refreshMeta, store } from "./store.js";
 import { estopButton, noteEstop, run, toast } from "./ui/components.js";
 import { RaceView } from "./views/race.js";
 import { SetupView } from "./views/setup.js";
@@ -15,7 +16,7 @@ import { TrackView } from "./views/track.js";
 import { GarageView } from "./views/garage.js";
 import "./voice.js"; // spoken announcements and "stop stop" (Settings > Voice, this device only)
 import { openRadioDrawer, radioSummary } from "./views/radio.js";
-import { keepAwake } from "./wakelock.js";
+import { arrive } from "./views/hello.js";
 
 // `ecran` is the former (French) name of the big-screen route, kept for old bookmarks
 const ROUTES = { race: RaceView, setup: SetupView, track: TrackView, garage: GarageView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };
@@ -52,7 +53,6 @@ function route() {
 const pill = document.getElementById("link-pill");
 const pillDot = pill.querySelector(".dot");
 const pillLabel = pill.querySelector(".label");
-const botsBadge = document.getElementById("bots-badge");
 const estopBtn = document.getElementById("estop");
 const radioChip = document.getElementById("radio-chip");
 const radioWord = radioChip.querySelector(".word");
@@ -121,7 +121,6 @@ function updateTopbar(state) {
   }
 
   const advanced = state.mode === "advanced";
-  toggle(botsBadge, "hidden", !advanced);
   toggle(estopBtn, "hidden", !advanced || link.transport === "none");
   const live = (state.bots || []).some((b) => b.active);
   toggle(estopBtn, "live", live && !state.estop);
@@ -160,63 +159,8 @@ document.addEventListener("keydown", (ev) => {
   if (performance.now() - sessionChangedAt >= SPACE_QUIET_MS) run(op).catch(() => {});
 });
 
-// The players (input.js) drive like the fader: their cars are bot slots on the manual driver (advanced mode).
-const botOf = (slot) => (store.state?.mode === "advanced" ? store.state.bots?.[slot] : null);
-const idle = () => IDLE_STATES.has(store.state?.session.state);
-hub.setSinks({
-  drive(slot, value, lane) {
-    const b = botOf(slot);
-    if (b?.driver !== "manual" || (b.manual && b.manual_by !== store.client)) return false; // or driven from another page
-    request("bot.throttle", { slot, value, lane }).catch(() => {});
-    return true;
-  },
-  // A press takes a car from its controller only, and outside a session only (the server locks who drives what). One
-  // that the computer or a program drives, or whose driver is off, has to be asked for on the card.
-  async claim(slot, asked = false) {
-    const b = botOf(slot);
-    if (!b || b.driver === "manual") return;
-    if (!asked && (b.driver || !idle() || !driverOn(slot))) { // the card says it; elsewhere nothing would
-      const why = b.driver === "api" ? "program" : b.driver ? "computer" : driverOn(slot) ? "session" : "driver_off";
-      if (!hub.open) toast(t(`bots.ctl.bad.${why}`, { n: slot + 1 }), "warn", 6000);
-      return;
-    }
-    try {
-      // all at once: gone between the first two (tab closed, network), the page would leave the car to the computer
-      await Promise.all([!b.driver && request("drivers.update", { drivers: [{ slot, enabled: true, driven_by: "bot" }] }),
-        request("bot.take", { slot, driver: "manual" }),
-        request("bot.throttle", { slot, value: 0 })]); // this page's: no other gives it to its next player
-      if (!hub.open) toast(t("ctl.yours", { n: slot + 1 })); // the card shows it already
-    } catch (e) {
-      if (asked && e.code !== "session") toast(e.message, "error"); // the card says that one
-    }
-  },
-  // back to its controller; during a session it stands, free for the next player
-  leave(slot) {
-    const b = botOf(slot);
-    if (b?.driver !== "manual" || (b.manual_by && b.manual_by !== store.client)) return; // or another page's
-    request(idle() ? "bot.release" : "bot.take", { slot, driver: "manual" }).catch(() => {});
-  },
-  freeCar(taken) {
-    const free = (store.state?.bots || []).filter((b) => !taken.includes(b.slot) && driverOn(b.slot));
-    return (free.find((b) => b.driver === "manual" && !b.manual_by) || (idle() && free.find((b) => !b.driver)))?.slot ?? null;
-  },
-  estop: () => { if (store.state?.mode === "advanced") run("estop").catch(() => {}); },
-  status(key, vars) {
-    if (store.state?.mode === "advanced" && store.state.link.state === "connected") toast(t(key, vars), "warn", 6000);
-  },
-});
-hub.start();
-// the cuts the hub cannot see, as events: at once and never missed, a state comes every 100 ms only
-onEvent("estop", (e) => hub.setPaused(!!e.active));
-onEvent("bots_reset", () => hub.letGo()); // the CU's link is back
-onEvent("offline", () => hub.letGo());    // RaceLab's own is lost
-// Pads are no mouse: the screen would go to sleep in the middle of a race, the page with it, and the cars would stop.
-// Awake as long as somebody drove in the last five minutes.
-let driven = false;
-function followPlayers() {
-  const now = hub.players.some((p) => p.run.sent.t && hub.t - p.run.sent.t < 5 * 60 * 1000);
-  if (now !== driven) keepAwake("players", (driven = now));
-}
+// the pads and keyboards that drive cars; one without a car is met by the hello sheet, on any page
+startHands(arrive);
 
 // ------------------------------------------------------------ startup
 
@@ -232,8 +176,6 @@ onState((state) => {
     metaPending = true;
     refreshMeta().catch(() => {}).finally(() => { metaPending = false; });
   }
-  if (state) hub.setPaused(!!state.estop);
-  followPlayers();
   if (state) current?.update?.(state);
 });
 // first hello: load the plugins (their slots must exist before a view is built), then route
