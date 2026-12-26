@@ -8,7 +8,8 @@ with these rules; they only differ in how a frame reaches the CU or the device:
 - E-STOP and the "reconnect" hold force throttle 0 on every bot and refuse any other value until
   they are lifted; an E-STOP also goes out before anything else;
 - a lane press waits for a frame like any change, then the button is held `LANE_PRESS_S` from the
-  frame that carries it, longer than one rail cycle (~75 ms);
+  frame that carries it, longer than one rail cycle (~75 ms); a held button (`hold_lane`) stays down
+  until it is let go, or until the slot is handed back or its throttle forced to 0;
 - a `C` frame (6 controller values and the lane buttons) goes out at once when it changes, at least
   `min_gap_s` after the last one, else every `heartbeat_s` while a bot is driven: the CU, and the
   devices that follow its protocol, hand every slot back ~750 ms after the last frame;
@@ -74,6 +75,7 @@ class BotModel:
         self._presses: set[int] = set()  # lane presses waiting for a frame to carry them
         self._lane_until = [0.0] * 6  # lane button held until (monotonic), from the frame that carried it
         self._held: set[int] = set()  # slots whose lane button is kept down (hold_lane)
+        self._soon = False  # a person's change: it does not wait for the min gap (hurry)
         self._hb_pause_until = 0.0  # hand-back test: no idle heartbeat until then, 0 = off
         self._last: tuple | None = None  # (values, lanes) of the last frame sent; None = device state unknown
         self._sent_at = 0.0
@@ -91,6 +93,8 @@ class BotModel:
         with self._lock:
             if value is not None and self._holds:
                 value = 0
+            if value is None:
+                self._held.discard(slot)
             self._target[slot] = value
             self._fed = True
         self._wake()
@@ -113,6 +117,13 @@ class BotModel:
             (self._held.add if on else self._held.discard)(slot)
         if changed:
             self._wake()
+
+    def hurry(self) -> None:
+        """What was just asked comes from a person's hand, which feels a delay: out with the next frame the link can send,
+        however close to the last one. A computer's changes keep the min gap."""
+        with self._lock:
+            self._soon = True
+        self._wake()
 
     def estop(self) -> None:
         """Throttle 0 on every driven bot, sent before any other frame."""
@@ -196,6 +207,7 @@ class BotModel:
         changed or not (the radio CU link's resync). Call `sent` once it went out."""
         with self._lock:
             urgent, self._urgent = self._urgent, False
+            soon, self._soon = self._soon, False
             if self._hb_pause_until and (urgent or now >= self._hb_pause_until):
                 if not urgent:
                     self._zero_targets()  # the test is over (or forgotten): never resume at the old throttle
@@ -216,7 +228,7 @@ class BotModel:
         active = any(v is not None for v in values)
         if (urgent or force
                 or (probe and not active and gap >= self.min_gap_s)
-                or ((values, lanes) != last and gap >= self.min_gap_s)
+                or ((values, lanes) != last and (soon or gap >= self.min_gap_s))
                 or (active and not paused and gap >= self.heartbeat_s)):
             return Frame(values, lanes, last)
         return None
@@ -241,6 +253,7 @@ class BotModel:
     def _zero_targets(self) -> None:
         """Lock held by the caller."""
         self._hb_pause_until = 0.0  # E-STOP, link loss, pause expiry: the heartbeat is back
+        self._held.clear()
         for slot in BOT_SLOTS:
             if self._target[slot] is not None:
                 self._target[slot] = 0

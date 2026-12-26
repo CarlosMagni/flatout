@@ -373,7 +373,7 @@ class RaceLabApp:
         """Choose (or remove, "") the controller interface's port. Only the interface restarts: the
         CU link carries on."""
         self._check_relink("changing the controller interface")
-        self.bots.release_all()
+        self._hand_back()
         await self._stop_interface()
         self.cfg.interface.port = self.cfg.interface_choice = port
         self._build_interface()
@@ -401,7 +401,7 @@ class RaceLabApp:
 
     async def _relink(self, apply: Callable[[], None]) -> None:
         """Bots stopped and handed back on the old link, `apply` the new settings, new link."""
-        self.bots.release_all()
+        self._hand_back()
         old_link, old_sim = self.link, self.sim
         self._link_gen += 1  # nothing from the old link is listened to anymore
         await self._stop_interface()
@@ -741,9 +741,7 @@ class RaceLabApp:
             by_slot = {b["slot"]: b for b in snap["bots"]}
             for car in snap["cars"]:
                 bot = by_slot.get(car["slot"])
-                car["controller"] = (
-                    "api" if bot and bot["driver"] == "api"
-                    else "bot" if bot and bot["active"] else "human")
+                car["controller"] = {"api": "api", "profile": "bot"}.get(bot["driver"] if bot else None, "human")
         else:
             snap["bots"] = []
             for car in snap["cars"]:
@@ -1307,13 +1305,14 @@ class RaceLabApp:
         self._require_bot(slot)
         self._require_enabled(slot)
         self.bots.take(slot, args.get("driver", "manual"))
+        self._save()
 
     def _op_bot_release(self, args, client):
         """Hand the slot back to its controller: it is set to human, which is locked during a session."""
         self._op_drivers({"drivers": [{"slot": int(args["slot"]), "driven_by": "human"}]}, client)
 
     def _op_bot_throttle(self, args, client):
-        self.bots.set_manual(int(args["slot"]), args["value"], client)
+        self.bots.set_manual(int(args["slot"]), args["value"], client, bool(args.get("lane")))
 
     def _op_bot_lane(self, args, client):
         self.bots.lane(int(args["slot"]))
@@ -1368,7 +1367,7 @@ class RaceLabApp:
         if mode == self.mode:
             return
         if mode == "classic":
-            self.bots.release_all()
+            self._hand_back()
         self.mode = mode
         self.bots.enabled = mode == "advanced"
         if mode == "advanced":
@@ -1515,7 +1514,7 @@ class RaceLabApp:
 
     # firmware (DFU): the update itself is cu/firmware.py FirmwareUpdate
     def _flash_cu(self, lines: list[bytes], recovery: bool) -> None:
-        self.bots.release_all()  # the update takes the CU: the bots let go of it first
+        self._hand_back()  # the update takes the CU: the bots let go of it first
         self.link.firmware_update(lines, recovery=recovery)
 
     def _op_fw_flash(self, args, client):
@@ -1795,7 +1794,7 @@ class RaceLabApp:
         if self.fw.busy:
             raise OpError("firmware update in progress")
         self._log("info", "Updating RaceLab…", "update_start")
-        self.bots.release_all()  # the CU is let go first, cleanly, not after minutes of download
+        self._hand_back()  # the CU is let go first, cleanly, not after minutes of download
         await self._stop_interface()
         await self.loop.run_in_executor(None, self.link.stop)
         try:
@@ -2005,9 +2004,22 @@ class RaceLabApp:
         self.cfg.plugins_on = [n for n in self.cfg.plugins_on if n != pid] + ([pid] if on else [])
         self._save()
 
+    def _by_hand(self) -> set[int]:
+        """The bot slots a person drives (fader, pad, keyboard). The setting is not theirs to leave behind: a car taken
+        by a child's pad would drive by itself at the next start."""
+        return {s.slot for s in self.bots.slots if s.driver == "manual"}
+
+    def _hand_back(self) -> None:
+        """Every car to its controller; for good those that a person drove, whatever takes the bots back afterwards."""
+        by_hand = self._by_hand()
+        for d in self.cfg.drivers:
+            if d.slot in by_hand:
+                d.driven_by = "human"
+        self.bots.release_all()
+
     def _save(self) -> None:
         try:
-            save_overrides(self.cfg)
+            save_overrides(self.cfg, self._by_hand())
         except OSError as e:
             logger.warning("settings not saved: %s", e)
 

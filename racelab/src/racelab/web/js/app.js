@@ -161,7 +161,7 @@ document.addEventListener("keydown", (ev) => {
 // external controllers: keyboard / gamepad drive a slot on the manual path
 // (advanced mode: the bot commands are what actually moves the car)
 hub.setSinks({
-  throttle: (slot, value) => { if (store.state?.mode === "advanced") request("bot.throttle", { slot, value }).catch(() => {}); },
+  throttle: (slot, value, lane) => { if (store.state?.mode === "advanced") request("bot.throttle", { slot, value, lane }).catch(() => {}); },
   lane: (slot) => { if (store.state?.mode === "advanced") request("bot.lane", { slot }).catch(() => {}); },
   estop: () => { if (store.state?.mode === "advanced") run("estop").catch(() => {}); },
   status: (key) => toast(t(key), "warn"),

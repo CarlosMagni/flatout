@@ -5,14 +5,14 @@
 //
 // Up to two players, each bound to one car slot. A keyboard player ramps the
 // throttle with two keys (accelerate / release); a gamepad player maps any
-// trigger, button or stick direction (dead zone + curve), and drives once it was seen released. Lane change and E-STOP are
-// edge-triggered; the gamepad E-STOP needs a deliberate hold. Nothing is sent
+// trigger, button or stick direction (dead zone + curve), and drives once it was seen released. The lane button is held
+// as long as it is pressed (a changer reads it while the car passes); the gamepad E-STOP needs a deliberate hold. Nothing is sent
 // while a player is off, and a gamepad that goes away zeroes its throttle.
 
 import { readJson, writeJson } from "./store.js";
 
 const STORAGE_KEY = "racelab.controllers";
-const SEND_MIN_MS = 90;      // at most ~11 sends per second per player
+const SEND_MIN_MS = 15;      // every picture: the first steps of a trigger move no car, the next ones must not wait for them
 const KEEPALIVE_MS = 500;    // re-send while held
 const ESTOP_HOLD_MS = 1000;  // gamepad: hold the button this long
 const DETECT_MS = 8000;      // "press the one you want" window
@@ -106,6 +106,7 @@ export class ControllerHub {
     this.sinks = null;
     this.keys = new Set();
     this.throttle = [0, 0];
+    this.lane = [false, false];  // the lane button, as last sent
     this.live = [0, 0];
     this.laneCount = [0, 0];
     this.estopCount = [0, 0];
@@ -132,7 +133,7 @@ export class ControllerHub {
     this.players.forEach((p, i) => {
       const n = list[i] || {};
       const other = !n.enabled || n.slot !== p.slot || n.type !== p.type;
-      if (this.throttle[i] && other) this.send(i, 0);
+      if (other) this.letGo(i);
       if (other) this.armed[i] = false;
     });
     this.players = list.map((p) => ({ ...p }));  // copies: the next change is told from what drives now
@@ -167,7 +168,11 @@ export class ControllerHub {
   }
 
   zeroAll() {
-    this.players.forEach((_, i) => { this.armed[i] = false; if (this.throttle[i]) this.send(i, 0); });
+    this.players.forEach((_, i) => { this.armed[i] = false; this.letGo(i); });
+  }
+
+  letGo(i) {
+    if (this.throttle[i] || this.lane[i]) this.send(i, 0);
   }
 
   // start watching the pads: the trigger, button or stick that moves becomes the player's throttle, and its pad
@@ -188,13 +193,14 @@ export class ControllerHub {
     return free[other && !other.pad && other === this.players[0] ? 1 : 0] || null;
   }
 
-  send(i, v) {
+  send(i, v, lane = false) {
     const p = this.players[i];
     if (!p || !this.sinks) return;
     this.throttle[i] = v;
     this.live[i] = v;
+    this.lane[i] = lane;
     this.sentAt[i] = this.lastT;
-    this.sinks.throttle(p.slot, v);
+    this.sinks.throttle(p.slot, v, lane);
   }
 
   _key(ev) {
@@ -212,13 +218,13 @@ export class ControllerHub {
     this.lastT = t;
     this._detectFrame(t);
     if (this.paused) {
-      this.players.forEach((_, i) => { if (this.throttle[i]) this.send(i, 0); this.live[i] = 0; });
+      this.players.forEach((_, i) => { this.letGo(i); this.live[i] = 0; });
       requestAnimationFrame(this._frame);
       return;
     }
     this.players.forEach((p, i) => {
       if (!p.enabled || !this.sinks) {
-        if (this.throttle[i] !== 0) this.send(i, 0);
+        this.letGo(i);
         this.live[i] = 0;
         this.armed[i] = false;
         return;
@@ -246,7 +252,7 @@ export class ControllerHub {
     this.lanePrevKey[i] = lane;
     const v = Math.round(this.raw[i] * 15);
     this.live[i] = v;
-    this._maybeSend(i, v, t);
+    this._maybeSend(i, v, lane, t);
   }
 
   _framePad(p, i, t, dt) {
@@ -278,15 +284,15 @@ export class ControllerHub {
     if (v === 0 && !mapping) this.armed[i] = true;
     if (!this.armed[i]) v = 0;  // held since before: release it first
     this.live[i] = v;
-    this._maybeSend(i, v, t);
+    this._maybeSend(i, v, lane, t);
   }
 
-  _maybeSend(i, v, t) {
+  _maybeSend(i, v, lane, t) {
     if (!this.sinks) return;
-    if (v !== this.throttle[i]) {
-      if (t - this.sentAt[i] >= SEND_MIN_MS) this.send(i, v);
-    } else if (v > 0 && t - this.sentAt[i] >= KEEPALIVE_MS) {
-      this.send(i, v);
+    if (v !== this.throttle[i] || lane !== this.lane[i]) {
+      if (t - this.sentAt[i] >= SEND_MIN_MS) this.send(i, v, lane);
+    } else if ((v > 0 || lane) && t - this.sentAt[i] >= KEEPALIVE_MS) {
+      this.send(i, v, lane);
     }
   }
 

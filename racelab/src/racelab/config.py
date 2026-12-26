@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -419,10 +420,11 @@ def load_config(path: str | None = None, *, overrides: bool = True,
     return cfg
 
 
-def save_overrides(cfg: Config) -> Path:
+def save_overrides(cfg: Config, by_hand: Collection[int] = ()) -> Path:
     """Persist what the UI can change (drivers, session, bots, saved drivers, layout)."""
     data = {
-        "drivers": [dataclasses.asdict(d) for d in cfg.drivers],
+        # not the "bot" of the cars people drive (`by_hand`): the computer would have them after a restart
+        "drivers": [dataclasses.asdict(d) | ({"driven_by": "human"} if d.slot in by_hand else {}) for d in cfg.drivers],
         "race": {"session": cfg.race.session},
         "bots": cfg.bots,
         "roster": cfg.roster,

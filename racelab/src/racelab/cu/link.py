@@ -203,6 +203,10 @@ class CULink:
     def lane(self, slot: int) -> None:
         self._bots.lane(slot)
 
+    def hurry(self) -> None:
+        """A person's change does not wait for the min gap (see BotModel.hurry)."""
+        self._bots.hurry()
+
     def hold_lane(self, slot: int, on: bool) -> None:
         """Keep the slot's lane button down until told otherwise (see BotModel.hold_lane)."""
         self._bots.hold_lane(slot, on)
