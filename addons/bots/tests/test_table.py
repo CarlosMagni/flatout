@@ -157,6 +157,17 @@ def test_unsure_of_its_place_it_is_ready_for_the_road_ahead():
     assert (lost <= sure).all() and lost.sum() < 0.95 * sure.sum()
 
 
+def test_it_does_not_brake_to_land_on_the_end_of_a_lane():
+    """2026-12-26: a 0 to 3 just before the lane that ends in 20 of 24 passes of the Audi, 1 m/s where the MPC pilot drove 1.8."""
+    p = pilot()
+    drive(p, 0.0, 0.3)
+    g, n, bent = p._geo, p._geo["n"], np.abs(np.array(p._geo["lanes"])).max(0) > 1e-3
+    end = next(j for j in range(n) if not any(bent[(j + d) % n] for d in range(-14, 15)))  # 0.7 m of straight on each side
+    a = table.solve(g, ((end / n + 1e-6, 1, 0),), p._sheet, 15, 8.0, 0.16, 0.12, np.ones((2, n)))
+    before = [(end - d) % n for d in range(1, 11)]  # two lanes of one straight road, and one road after it
+    assert (a[1, before] == a[0, before]).all() and a[1, before][:, 20:49].min() >= 5  # (1 to 2.4 m/s)
+
+
 def test_it_does_not_floor_it_while_the_car_still_turns():
     p = pilot()
     drive(p, 0.0, 0.3)

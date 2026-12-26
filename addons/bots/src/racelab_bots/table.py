@@ -121,7 +121,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
     go = np.clip(go, 1, 58)
     far, low = go.astype(int), speed.astype(int)
     fg, fv, mid = go - far, speed - low, np.rint((np.arange(SPEEDS) + speed) / 2).astype(int).clip(0, SPEEDS - 1)
-    to = {(m[1], int(m[0] * n) % n): m[2] for m in merges}  # a lane that ends in the other
+    ends = [(m[1], int(m[0] * n) % n, m[2]) for m in merges]  # a lane that ends in the other
     turning = np.convolve(np.tile(inside, 2), np.ones(int(EXIT_M / ds) + 1))[n:2 * n] > 0  # in a corner, or just out of it
     wild = np.where(u > max(EXIT_MAX, u[min(1, len(u) - 1)]), 1e6, 0.0)[:, None]
     spin = np.zeros((2, n, len(u), SPEEDS))
@@ -139,7 +139,10 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
         j = x % n
         for lane in (0, 1):
             a, b, f, g, m = far[lane, j], low[lane, j], fg[lane, j], fv[lane, j], mid[lane, j]
-            rest, met = left[to.get((lane, j), lane)], sums[lane]
+            rest, met = left[lane], sums[lane]
+            for one, at, other in ends:  # past its end it is the other lane, whatever step crosses it: known only to a step that
+                if one == lane and (d := (at - j) % n) < 60:  # began right there, the table braked to 1 m/s to begin one there
+                    rest = np.concatenate([rest[:x + d], left[other, x + d:x + 60]])
             then = (1 - f) * ((1 - g) * rest[x + a, b] + g * rest[x + a, b + 1]) + f * ((1 - g) * rest[x + a + 1, b] + g * rest[x + a + 1, b + 1])
             offs = (1 - f) * met[x + a, m] + f * met[x + a + 1, m] - met[x, m]
             cost = lasts[lane, j] + then + offs * (price + 1.0) + (wild if turning[j] else 0.0) + spin[lane, j]
