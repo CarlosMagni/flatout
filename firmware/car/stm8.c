@@ -11,9 +11,10 @@
  * These timer outputs are the default ones (DS table 6): option byte OPT2 must read 0x00 (AFR0 would move the motor's,
  * AFR1 the brake's, AFR3 and AFR7 the LED's; DS table 15).
  *
- * From reset to the first lines below (2 ms at power-up, DS table 20) every pin floats (RM 11.4), and resistors on the
- * board hold both big transistors off. If the program hangs, the timers go on with the last order: the watchdog resets
- * the chip within 0.26 s, and the pins float again. */
+ * The table was read on photos: beep it before the first flash. From reset to the first lines below (2 ms at power-up,
+ * DS table 20) every pin floats (RM 11.4), and resistors on the board should hold both big transistors off. If the
+ * program hangs, the timers go on with the last order: the watchdog resets the chip within 0.26 s, and the pins float
+ * again. */
 #include "car.h"
 
 #define REG(a) (*(volatile uint8_t *)(a))
@@ -26,7 +27,9 @@
 #define PC_CR1 REG(0x500D)
 #define PD_DDR REG(0x5011)
 #define PD_CR1 REG(0x5012)
-#define FLASH_IAPSR REG(0x505F)      /* DS table 9, down to TIM4 */
+#define FLASH_CR2 REG(0x505B)        /* DS table 9, down to TIM4 */
+#define FLASH_NCR2 REG(0x505C)
+#define FLASH_IAPSR REG(0x505F)
 #define FLASH_DUKR REG(0x5064)
 #define EXTI_CR1 REG(0x50A0)
 #define CLK_CKDIVR REG(0x50C6)
@@ -56,7 +59,7 @@
 #define TIM4_PSCR REG(0x5347)
 #define EEPROM ((volatile uint8_t *)0x4000)      /* DS table 7 */
 
-#define PWM 1024u                    /* 16 MHz / 1024 = 15.6 kHz, what the stock program switches this board at */
+#define PWM 1024u                    /* 16 MHz / 1024 = 15.6 kHz, the documented frequency of Carrera's decoders */
 
 /* High byte first: the pair takes effect with the low one (RM 17.3.2, 17.5.3) */
 static void set16(uint16_t reg, uint16_t v)
@@ -113,10 +116,16 @@ static uint8_t kept(uint8_t i)
 
 static void keep(uint8_t i, uint8_t v)
 {
+    uint16_t n = 0;
     FLASH_DUKR = 0xAE;               /* unlocks it (RM 4.5.2) */
     FLASH_DUKR = 0x56;
-    EEPROM[4 * i] = v;               /* 6 ms each, in which the core stands still (DS tables 1 and 37, RM 4.6.2) */
+    FLASH_CR2 = 0x40;                /* WPRG: the four bytes in one go, in this order (RM 4.6.3) */
+    FLASH_NCR2 = 0xBF;
+    EEPROM[4 * i] = v;
     EEPROM[4 * i + 1] = (uint8_t)~v;
+    EEPROM[4 * i + 2] = 0;
+    EEPROM[4 * i + 3] = 0;           /* 6 ms (DS table 37) in which the core stands still (DS table 1, note 1) */
+    while (!(FLASH_IAPSR & 5) && ++n) {}        /* EOP, or refused. It ends: a worn EEPROM must not stop a car */
     FLASH_IAPSR = 0;                 /* locked again */
 }
 
@@ -152,7 +161,7 @@ void main(void)
     for (;;) {
         car_step();
         set16(TIM2_CCR1, car.motor);
-        set16(TIM2_CCR3, car.brake ? PWM : 0);       /* the whole of it: a shorted motor holds as it turns, softly at the end */
+        set16(TIM2_CCR3, car.brake ? PWM : 0);       /* all of it: a shorted motor brakes less and less as it slows */
         set16(TIM2_CCR2, car.brake ? PWM : PWM / 5);
         if (car.light) {
             set16(TIM1_ARR, car.light - 1);

@@ -44,7 +44,8 @@ def ihx(at, *data):
 
 class Chip:
     def __init__(self, *eeprom):
-        self.p = subprocess.Popen(["ucsim_stm8", "-t", "STM8S003", "-X", f"{MHZ}M", "-w", "-b", "-q", B / "car.ihx",
+        writable = ["-w"] if eeprom else []     # to put them there; without it the program has to unlock the EEPROM
+        self.p = subprocess.Popen(["ucsim_stm8", "-t", "STM8S003", "-X", f"{MHZ}M", "-b", "-q", *writable, B / "car.ihx",
                                    B / "overlay.ihx"], text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.n = self.now = 0
@@ -93,6 +94,7 @@ class Chip:
             ticks.append(self.now)
         self(f"clear {TICK}")
         self.us = (ticks[4] - ticks[0]) / 4 / 256
+        assert .93 < self.us / MHZ < 1.01, "TIM4 does not count microseconds"
         self.t0 = self.now
 
     def play(self, *run):
@@ -127,7 +129,17 @@ def watchdog():
         c.run(c.now + 1000)
         writes.append((*c.get(0x50E0), c.now))
     assert [w[0] for w in writes] == [0xCC, 0x55, 0xAA] and writes[0][1] < 20 and c.get(0x50E1) == [4], writes
-    print(f"watchdog: on {writes[0][1]} cycles after reset")
+    c("delete 1")
+    c.run(3000 * MHZ, "break rom w 0x50e0")
+    end = c.now + 1000 * MHZ
+    c.run(end)
+    assert c.now < end, "fed at each tick"
+    c("set memory rom 0x5340 0")                # TIM4 stops: an order would never grow old
+    c.run(c.now + 1000 * MHZ)                   # the tick that was waiting
+    end = c.now + 5000 * MHZ
+    c.run(end)
+    assert c.now >= end, "fed without a tick"
+    print(f"watchdog: on {writes[0][1]} cycles after reset, fed by the clock's ticks only")
 
 
 def orders():

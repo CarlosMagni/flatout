@@ -137,7 +137,7 @@ static void word(void)
     uint8_t n = car.got, a = OTHER, before = OTHER, number = car.keep.number;
     car.got = 0;
     if ((n == 10 && (w & 1)) || (n == 11 && (w & 3) == 2)) {
-        w >>= n - 9;                 /* the pit lane's cut, some 70 us after the last bit, heard as one bit more, or two */
+        w >>= n - 9;                 /* the pit lane's cut, 70 us after the last bit, heard as one more bit or two */
         n = 9;
     }
     if (n != 12 && (uint8_t)(n - 7) > 2)        /* no word has that many bits */

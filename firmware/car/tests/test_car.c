@@ -93,7 +93,7 @@ static void main_loop(void)             /* one pass of stm8.c's, and what must h
                 ee[i] = (&car.keep.number)[i];
                 car.still = 0;
                 writes++;
-                busy = t + 12600;       /* the chip stands still: one tick and one edge wait, the rest is lost */
+                busy = t + 6300;        /* the chip stands still: one tick and one edge wait, the rest is lost */
                 break;
             }
 }
