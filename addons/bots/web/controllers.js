@@ -5,8 +5,8 @@
 import { IDLE_STATES, h, setText } from "/ui/js/dom.js";
 import { t } from "/ui/js/i18n.js";
 import { botsUnavailable } from "/ui/js/store.js";
-import { Choice, Segmented, Toggle, toast } from "/ui/js/ui/components.js";
-import { firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "/ui/js/input.js";
+import { Choice, Segmented, Toggle } from "/ui/js/ui/components.js";
+import { controlLabel, firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "/ui/js/input.js";
 
 export function controllers() {
   const c = new Controllers();
@@ -75,25 +75,20 @@ class Controllers {
         h("span.ctl-val.ctl-fixed", { title: t("bots.ctl.estop_fixed_tip") }, t("bots.ctl.estop_fixed"))),
       h("p.note", { text: t("bots.ctl.km_note") }));
 
-    // gamepad: device, throttle axis (auto-detect captures the rest value), buttons
-    const padSel = Choice([], { label: t("bots.ctl.pad"), onChange: (x) => { p.pad = x; save(); } });
-    const axisOut = h("span.ctl-val");
-    const detectBtn = h("button.ctl-capture", {}, t("bots.ctl.detect"));
-    detectBtn.addEventListener("click", () => {
-      if (hub.detectAxis(i)) setText(detectBtn, t("bots.ctl.detect_wait"));
-      else toast(t("bots.ctl.no_pad"), "warn");
-    });
-    const invert = Toggle(!!p.invert, (on) => { p.invert = on; save(); }, t("bots.ctl.invert"));
+    // gamepad: device, then the control of each action, shown by pressing it
+    const padSel = Choice([], { label: t("bots.ctl.pad"), onChange: (x) => { p.pad = x; p.padIndex = -1; save(); } });
+    const gasBtn = h("button.ctl-capture");
+    gasBtn.addEventListener("click", () => hub.detectGas(i, (found) => { Object.assign(p, found); save(); this.paintPads(i); }));
     const btnRow = (labelKey, prop) => {
-      const btn = h("button.ctl-capture", { text: String(p[prop]) });
-      const paint = () => setText(btn, String(p[prop]));
+      const btn = h("button.ctl-capture");
+      const paint = () => setText(btn, controlLabel(p, "b" + p[prop]));
+      paint();
       btn.addEventListener("click", () => this.capturePadButton(btn, paint, (n) => { p[prop] = n; save(); paint(); }));
       return h("div.ctl-row", {}, h("span.ctl-label", { text: t(labelKey) }), btn);
     };
     const pad = h("div.ctl-block", {},
       h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.pad") }), padSel.el),
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.detect") }), detectBtn, axisOut),
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.invert") }), invert.el),
+      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.gas") }), gasBtn),
       btnRow("bots.ctl.lane", "laneButton"),
       btnRow("bots.ctl.estop", "estopButton"));
 
@@ -121,7 +116,7 @@ class Controllers {
     const el = h("section.ctl-player", {},
       h("div.ctl-head", {}, enable.el, h("span.ctl-name", { text: t("bots.ctl.player", { n: i + 1 }) }), h("span.ctl-label", { text: t("garage.car") }), slotSel.el, typeSeg.el),
       body);
-    return { el, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, detectBtn, axisOut, padSel, typeSeg, kmSeg, downRow };
+    return { el, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, gasBtn, padSel, typeSeg, kmSeg, downRow };
   }
 
   refreshPlayer(i) {
@@ -137,7 +132,6 @@ class Controllers {
     ui.downRow.hidden = (p.key_mode || "hold") !== "updown";
     ui.dzRow.hidden = p.type !== "gamepad";       // dead zone and curve are
     ui.curveRow.hidden = p.type !== "gamepad";    // stick things, not key things
-    setText(ui.axisOut, `${t("bots.ctl.axis", { n: p.axis })}  (${Number(p.rest).toFixed(2)})`);
     this.paintPads(i);
   }
 
@@ -186,6 +180,7 @@ class Controllers {
   paintMeters() {
     this.ctlPlayers.forEach((ui, i) => {
       const v = hub.live[i] ?? 0;
+      setText(ui.gasBtn, hub.detect?.player === i ? t("bots.ctl.gas_wait") : controlLabel(this.list[i], this.list[i].gas));
       setText(ui.meterVal, `${v}/15`);
       ui.meterFill.style.width = `${Math.round((v / 15) * 100)}%`;
       if ((hub.laneCount[i] || 0) !== this._laneSeen[i]) {
@@ -207,7 +202,7 @@ class Controllers {
     const advanced = state.mode === "advanced";
     const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
     const padsSig = padList().map((g) => g.id).join("|");
-    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${hub.detect?.player ?? ""}|${why ?? ""}`;
+    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${why ?? ""}`;
     if (sig === this.sig) return;
     this.sig = sig;
 
@@ -219,8 +214,6 @@ class Controllers {
     this.ctlPlayers.forEach((ui, i) => {
       ui.el.classList.toggle("locked", !drivable);
       if (padsSig !== this._padsSig) this.paintPads(i);
-      if (ui.detectBtn) setText(ui.detectBtn, hub.detect?.player === i ? t("bots.ctl.detect_wait") : t("bots.ctl.detect"));
-      setText(ui.axisOut, `${t("bots.ctl.axis", { n: this.list[i].axis })}  (${Number(this.list[i].rest).toFixed(2)})`);
     });
     this._padsSig = padsSig;
   }
