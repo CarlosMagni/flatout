@@ -457,6 +457,7 @@ class CULink:
             except CUTimeoutError as e:
                 timeouts += 1
                 self._stats["lost"] += 1
+                self._passed = None  # the lost reply may have told another car: the CU would now speak of that one (_ask_diag)
                 if self._bench is not None:
                     self._bench.lost += 1
                 logger.debug("CU timeout (%d): %s", timeouts, e)
@@ -606,8 +607,11 @@ class CULink:
                 self._bench_end()
         if msg is not None:
             self._dispatch(msg)
-        if self._passed is not None and isinstance(msg, ControlUnit.Status) and not (self._high or self._low):
-            self._ask_diag(cu)  # no other crossing, no command waits
+        # no other crossing, no command, no new throttle waits. (Radio: the poll has just been answered, so no older reply
+        # to an `I` is on its way)
+        if (self._passed is not None and isinstance(msg, ControlUnit.Status)
+                and not (self._high or self._low or self._wake.is_set())):
+            self._ask_diag(cu)
 
     def _ask_diag(self, cu: RaceControlUnit) -> None:
         """What the CU measured of the car that has just crossed (`I`), once: a reply that is lost is not asked again."""

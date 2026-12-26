@@ -398,7 +398,8 @@ starts it.
 sensor, 0 = A or 1 = B, one per lane, saw that car at its last crossing; our hardware 8 firmware only, once per
 crossing, up to ~2 s after it), `cu_diag` (our firmware 8402 and up, not over Bluetooth: what its line measured of the
 last light, asked once no other crossing waits: `{slot, address, sensor, blinks, middle_us, high_us, low_us, cut}`; `slot`
-the last car told at the line, `address` the one its light reads as, `blinks` how many were seen, then the middle,
+the last car told at the line, `address` the one the light reads as (now and then it is the light of a car that crossed
+right behind: `address` and `middle_us` say so), `blinks` how many were seen, then the middle,
 longest and shortest of the eight after the first; `cut` the last cut of the short-circuit protection, `{rule: limit |
 hard_limit | collapse, peak_a, ms}`, or null; also in the recorded session), `same_number` (`{slot, ms}`: two cars have
 the number of this slot, see [architecture.md](architecture.md)), `lap`,

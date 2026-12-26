@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+from carreralib import protocol
 from carreralib.connection import ConnectionError as CUConnectionError
 from carreralib.connection import TimeoutError as CUTimeoutError
 
@@ -15,7 +16,7 @@ from racelab.cu import link as link_mod
 from racelab.cu.firmware import parse_hmf
 from racelab.cu.link import CTL_REFUSALS, CULink
 from racelab.cu.unit import RaceControlUnit
-from racelab.events import FirmwareProgress, LinkState, LinkStats, StatusMsg, TimerMsg
+from racelab.events import CuDiag, FirmwareProgress, LinkState, LinkStats, StatusMsg, TimerMsg
 from racelab.radio import Radio
 from racelab.radio.cu import RadioConnection
 
@@ -349,6 +350,49 @@ def test_bots_go_through_the_plain_c_table(rig):
     # the heartbeat keeps the table alive through the losses (the app's bot loop keeps asking, as it does)
     assert wait_for(lambda: link.set_bot(1, 7) or len(cu.ctl_frames()) >= n + 3, 3)
     assert cu.ctl_frames()[-1] == link_mod.RaceControlUnit.ctl_frame([None, 7, None, None, None, None])
+
+
+def test_eight_cars_and_what_the_line_saw_of_them(rig):
+    def about(slot):  # the CU's answer to `I`: this many blinks
+        return protocol.pack("cc24YC", b"I", b"I", 0, 0, 0, slot, *[0] * 20)
+
+    cu = FakeCU(bots=False, version=b"8402")
+    cu.display = 9
+    link, events, hub, _ = rig(cu)
+    assert wait_for(lambda: link.bot_slots == 8)
+    link.resume_bots()
+    for slot in range(8):
+        link.set_bot(slot, slot + 1)
+    assert wait_for(lambda: cu.ctl_frames()[-1:] == [RaceControlUnit.ctl_frame([1, 2, 3, 4, 5, 6, 7, 8])])
+    # cars 6, 7 and 8 cross. The answer about the first is lost, the one about the second comes when the link has given
+    # up on it, the third car over the line by then: it must not be put down to that one
+    answer = hub.answer
+    hub.answer = lambda buf: None if (reply := answer(buf)) == about(5) + b"$" else reply
+    hub.delay = lambda reply: 0.12 if reply == about(6) + b"$" else 0.0
+    for n, slot in enumerate((5, 6, 7)):
+        cu.diag = about(slot)
+        cu.timers.append((slot, 1000 * slot, 1))
+        assert wait_for(lambda: cu.frames.count(b"I") == n + 1)
+    assert wait_for(lambda: any(isinstance(e, CuDiag) for e in events))
+    time.sleep(0.2)
+    assert [(e.data["slot"], e.data["blinks"]) for e in events if isinstance(e, CuDiag)] == [(7, 7)]
+    assert [e.address for e in events if isinstance(e, TimerMsg)] == [5, 6, 7] and "lost" not in states(events)
+
+
+def test_what_the_line_saw_of_a_car_whose_crossing_was_lost_is_not_put_down_to_another(rig):
+    cu = FakeCU(bots=False, version=b"8402")
+    link, events, hub, _ = rig(cu)
+    answer = hub.answer
+
+    def lossy(buf):  # the reply that tells car 7's crossing is lost: the CU will not tell it again
+        reply = answer(buf)
+        return None if reply and reply.startswith(b"?7") else reply
+
+    hub.answer = lossy
+    cu.timers += [(5, 5000, 1), (6, 5040, 1)]
+    assert wait_for(lambda: [e.address for e in events if isinstance(e, TimerMsg)] == [5])
+    time.sleep(0.3)
+    assert not cu.timers and b"I" not in cu.frames  # the CU would speak of car 7
 
 
 @pytest.mark.parametrize("loss", [0.0, 0.3])

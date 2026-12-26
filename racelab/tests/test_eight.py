@@ -19,7 +19,7 @@ from .test_api import make_config, op, run, started, stopped, wait_until
 from .test_bots import snap
 from .test_car7 import managed, pair, slots_told
 from .test_engine import Harness
-from .test_link import FakeCU, make_link, wait_for  # noqa: F401  (make_link: the fixture)
+from .test_link import FakeConnection, FakeCU, make_link, wait_for  # noqa: F401  (make_link: the fixture)
 from .test_sim import drain_timers, make_cu, make_sim, poll_status
 from .test_sim import run as advance
 
@@ -142,6 +142,27 @@ def test_what_the_line_saw_is_asked_after_a_crossing(make_link):  # noqa: F811
     (diag,) = [e.data for e in events if isinstance(e, CuDiag)]         # once, when no crossing waits any more
     assert diag == {"slot": 5, "address": 3, "sensor": 0, "blinks": 23, "middle_us": 256, "high_us": 264, "low_us": 249, "cut": None}
     assert [f for f in cu.frames if f == b"I"] == [b"I"]
+
+
+def test_a_new_throttle_goes_before_that(make_link, monkeypatch):  # noqa: F811
+    cu = fake()
+    cu.diag = DIAG
+    link, events = make_link(cu, bot_transport="auto")
+    link.set_bot(0, 5)
+    assert wait_for(lambda: link.bot_applied()[0] == 5)
+    recv = FakeConnection.recv
+
+    def asked_meanwhile(conn, *args):  # a throttle for car 1 while the poll that follows the crossing is on its way
+        if cu.frames[-1] == b"?" and link._passed is not None:
+            link.set_bot(0, 9)
+        return recv(conn, *args)
+
+    monkeypatch.setattr(FakeConnection, "recv", asked_meanwhile)
+    cu.timers.append((5, 5000, 1))
+    assert wait_for(lambda: ControlUnit.ctl_frame([9, *[None] * 7]) in cu.frames)
+    assert b"I" not in cu.frames
+    monkeypatch.undo()
+    assert wait_for(lambda: b"I" in cu.frames)
 
 
 def test_a_cu_that_says_nothing_of_it_costs_nothing(make_link):  # noqa: F811
