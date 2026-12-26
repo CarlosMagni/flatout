@@ -379,7 +379,7 @@ export class PlayerHub {
     const estop = pad.axes.length + (this.setup(l.input, pad).estop ?? NaN);
     let best = null;
     [...pad.axes, ...pad.buttons.map((b) => b.value)].forEach((v, i) => {
-      if (i === estop) return;
+      if (i === estop || (i >= pad.axes.length && v > 0.1 && !l.seen[i])) return; // a button down since before: let go first
       const a = (l.seen[i] ??= { i, v, min: v, max: v, since: this.t });
       a.hat ||= Math.abs(v) > 1.05;  // a direction pad told as an axis: it rests out of range
       a.min = Math.min(a.min, v);
@@ -443,14 +443,15 @@ export function decide(input, ctx) {
   // a pad of this model went away with a car: it is back, or a spare one takes its place
   const lost = players.filter((p) => p.input === input && p.index == null);
   if (lost.length) return lost.length === 1 ? { back: lost[0].slot } : { ask: lost[0].slot, why: "twin_again" };
-  const slots = state.who.map((_, slot) => slot), first = slots.find(free) ?? slots.find((slot) => at(slot)[1]) ?? null;
+  const slots = state.who.map((_, slot) => slot), can = (slot) => at(slot)[1];
+  const first = slots.find(free) ?? slots.find((slot) => can(slot) && at(slot)[0] !== "pad") ?? slots.find(can) ?? null; // another pad's: last
   const had = cars.filter((c) => c.input === input && !players.some((p) => p.input === input && p.slot === c.slot));
   const twins = pads.filter((g) => g.id === input && !players.some((p) => p.input === input && p.index === g.index));
   const idle = IDLE_STATES.has(state.session.state);
   if (had.length === 1 && at(had[0].slot)[0] === "locked") return { wait: "session" };
   if (first == null) return idle ? { ask: null, why: null } : { wait: "session" };
   if (!had.length) return { ask: first, why: null };
-  const { slot, ask } = had[0], offer = at(slot)[1] ? slot : first;
+  const { slot, ask } = had[0], offer = can(slot) ? slot : first;
   if (had.length > 1 || twins.length > 1) return { ask: offer, why: "twin_again" };
   if (free(slot)) return ask ? { ask: slot, why: null } : { back: slot };
   return { ask: offer, why: "busy", slot };

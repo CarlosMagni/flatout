@@ -275,9 +275,7 @@ test("any trigger, button or stick direction becomes the throttle, shown by sque
     x.run(100);
     assert.equal(x.last(2).v, 0);                                  // its car stands while the control is shown
     p.set(7, 0); x.run(400);
-    got = undefined;
-    x.hub.show(SONY, 0, "gas", (g) => { got = g; });
-    x.run(50);
+    assert.equal(got, undefined);                                  // squeezed since before: that shows nothing
     move(p, 1); x.run(3000);
     assert.equal(got, undefined);                                  // kept there: not let go
     assert.ok(x.hub.learn.moved);
@@ -365,6 +363,16 @@ test("a pad the browser does not know: nothing is taken for its rest that is not
     x.run(20000);
     assert.equal(got, undefined, `axis ${axis}`);
   }
+  // the button that chose the car, still down as its throttle is asked for, is not it
+  const y = table(), q = y.join(pad(0, ODD), 0);
+  let shown;
+  q.set(3, 1); y.run(50);
+  y.hub.show(ODD, 0, "gas", (g) => { shown = g; }, true);
+  y.run(500);
+  q.set(3, 0); y.run(500);
+  assert.equal(shown, undefined);
+  q.set(3, 1); y.run(200); q.set(3, 0); y.run(400);
+  assert.deepEqual(shown, { button: 3 });                         // pressed for it: yes
   // a direction pad told as an axis rests out of range: it is no throttle, and hides none
   const x = table(), p = x.join(pad(0, ODD), 0);
   let got;
@@ -500,6 +508,10 @@ test("a new pad is asked, a known one finds its car again, after a reload or a r
   assert.deepEqual(ask(y, SONY, race({ session: "running" })), { wait: "session" });
   assert.deepEqual(ask(y, XBOX, race({ session: "running" })), { wait: "session" });
   assert.deepEqual(ask(y, XBOX, race({ who: { 4: "computer" }, session: "running" })), { ask: 4, why: null });
+  const z = table();
+  z.join(pad(1), 0);
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand", 4: "computer" }, session: "running" })), { ask: 4, why: null });  // another pad's car comes last
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" }, session: "running" })), { ask: 0, why: null });
   // no track, or one too old
   assert.deepEqual(ask(y, SONY, race({ transport: "none", state: "idle" })), { wait: "no_cu" });
   assert.deepEqual(ask(y, SONY, race({ state: "lost" })), { wait: "no_cu" });

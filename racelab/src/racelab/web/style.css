@@ -544,7 +544,7 @@ h1.page {
 .car-icon { display: flex; }
 .car-words { grid-area: 2 / 1 / 3 / 3; min-width: 0; }
 .car-label { display: block; font-weight: 620; line-height: 1.25; }
-.car-detail { display: block; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--text-2); }
 .car-detail:empty { display: none; }
 .icon-open { width: 16px; height: 16px; color: var(--text-3); }
 /* what the hand holds; the lane light is lit by its fill, not by a hue */
@@ -806,6 +806,7 @@ body.bigscreen .pad-sheet { bottom: 9vh; } /* above the big screen's STOP */
 @keyframes slidein { from { transform: translateX(24px); opacity: 0; } }
 .drawer header { display: flex; align-items: center; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .drawer header h3 { margin: 0; font-size: 15px; font-weight: 620; flex: 1; }
+.drawer header .btn { height: 44px; margin: -6px -8px -6px 0; }
 .drawer .content { padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 16px; flex: 1; }
 .drawer footer { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; }
 
@@ -975,6 +976,7 @@ body.fw-on main { padding-top: 56px; }
   .pad-sheet { bottom: 0; width: 100vw; padding: 16px 14px calc(12px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; }
   .pad-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pad-sheet footer { flex-wrap: wrap; }
+  .pad-sheet footer > .btn:last-child { margin-left: auto; }
   .toasts { left: 12px; right: 12px; bottom: 12px; align-items: stretch; }
   .toast { max-width: none; }
 }

@@ -181,12 +181,12 @@ class CarSheet {
   leave(p, label) { return h("button.btn.danger", { type: "button", onclick: () => quit(p).then(() => this.paint()) }, t(label)); }
 
   draw_pad({ player: p }) {
-    const pad = hub.padOf(p), set = hub.setup(p.input, pad), stop = set.estop == null ? "?" : buttonLabel(set.estop, pad);
+    const pad = hub.padOf(p), set = hub.setup(p.input, pad), stop = set.estop == null ? "?" : t("sheet.stop_hold", { key: buttonLabel(set.estop, pad) });
     return [this.hand(padText(p), "pad"),
       h("div.hand-rows", {},
         this.row(p, "gas", "sheet.gas", gasLabel(set.gas, pad), (gas) => ({ gas })),
         this.row(p, "lane", "sheet.lane", set.lane?.map((n) => buttonLabel(n, pad)).join(" / ") || "?", (n) => ({ lane: [n] })),
-        this.row(p, "estop", "sheet.stop", t("sheet.stop_hold", { key: stop }), (n) => ({ estop: n }))),
+        this.row(p, "estop", "sheet.stop", stop, (n) => ({ estop: n }))),
       h("div.hand-ways", {}, h("button.btn", { type: "button", onclick: () => { this.shut(); changeCar(p); } }, t("sheet.change_car")), this.leave(p, "sheet.leave"))];
   }
 

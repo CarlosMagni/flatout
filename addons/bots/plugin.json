@@ -1,19 +1,15 @@
 {
   "id": "bots",
-  "name": {"en": "Bots", "fr": "Bots"},
+  "name": {"en": "Driving by RaceLab", "fr": "Conduite par RaceLab"},
   "summary": {
-    "en": "The computer drives one or more cars while you keep your controllers: race against it, or practise.",
-    "fr": "L'ordinateur pilote une ou plusieurs voitures pendant que vous gardez vos manettes : pour jouer contre lui, ou s'entraîner."
+    "en": "The computer drives one or more cars while you keep your controller: race against it, or practise.",
+    "fr": "L'ordinateur conduit une ou plusieurs voitures pendant que tu gardes ta manette : pour jouer contre lui, ou t'entraîner."
   },
   "adds": {
-    "en": ["A Bots panel on the Race page: the computer drives the cars you choose",
-           "The Beat the bot and AI training sessions",
-           "Console controllers and keyboards: a player per car",
-           "A STOP button at the top of every screen (Escape key)"],
-    "fr": ["Un panneau Bots sur la page Course : l'ordinateur pilote les voitures que tu choisis",
-           "Les séances Contre la machine et Entraînement IA",
-           "Manettes de console et claviers : un joueur par voiture",
-           "Un bouton STOP en haut de chaque écran (touche Échap)"]
+    "en": ["The computer as a driver: on the Race page, tap a car, then Computer",
+           "The Beat the computer and AI training sessions"],
+    "fr": ["L'ordinateur comme pilote : sur la page Course, touche une voiture, puis Ordinateur",
+           "Les séances Contre la machine et Entraînement IA"]
   },
   "download_mb": 1,
   "package": {"dist": "racelab-bots", "path": ".", "extras": ["mpc"]},

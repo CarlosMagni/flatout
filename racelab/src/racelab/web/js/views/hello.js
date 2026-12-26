@@ -35,9 +35,10 @@ export function arrive(input, pad) {
     const { slot, sure, done } = expected;
     expected = null;
     join(me, slot, sure).then(done);
-  } else if (sheet) {
+  } else if (sheet && decideFor(input).back == null) {  // one at a time; one that finds its car again needs no sheet
     queue.push(me);
-    sheet.paint();
+    if (sheet.view === "done") sheet.close();
+    else sheet.paint();
   } else meet(me);
 }
 
