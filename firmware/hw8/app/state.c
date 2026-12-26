@@ -1,5 +1,5 @@
 /* state.c - the V339 state machine (§2, §3, §5.2-5.3), one step per rail cycle (75.1 ms), keys,
- * settings. States: 0-1 power-up, 2 sector setting, 3 display 6/8, 4-5 idle / race, 6 receiver light
+ * settings. States: 0-1 power-up, 2 sector setting, 3 number of cars, 4-5 idle / race, 6 receiver light
  * show, 7 Speed/Brake/Fuel level, 8-9 save, 11-22 Code key, 23 pace car, 24-32 start and false start.
  * Lamps are one mask changed bit by bit as V339 drives its five pins: several displays rely on the
  * lamps a previous state left on. */
@@ -139,7 +139,7 @@ static void arm(void)                /* START: armed, cars held (§3.1) */
     }
     if (!ready_check())
         return;
-    for (uint8_t i = 0; i < 6; i++) {
+    for (uint8_t i = 0; i < STOCK; i++) {
         prog(10, i, 7, 1);
         prog(5, i, 1, 1);
         cu.slot[i].fuel = cu.cfg.capacity[i];
@@ -161,7 +161,7 @@ static void open_level(uint8_t target)   /* SPEED / BRAKE / FUEL (§5.2) */
     cu.lamps = bar(cu.seq_step <= 9 ? (uint8_t)(cu.seq_step / 2u + 1u) : 1u);
 }
 
-static void set_level(void)          /* START in state 7: all six cars, twice each */
+static void set_level(void)          /* START in state 7: all six cars (not ours), twice each */
 {
     uint8_t k = cu.seq_step, v;
     if (cu.target == 0) {
@@ -176,7 +176,7 @@ static void set_level(void)          /* START in state 7: all six cars, twice ea
             cu.cfg.capacity[i] = cu.slot[i].fuel = (uint16_t)(v * FUEL_UNIT);
     }
     beep(2, 20);
-    for (uint8_t a = 0; a < 6; a++)
+    for (uint8_t a = 0; a < STOCK; a++)
         prog(cu.target, a, v, 2);
     cu.state = 8;
     cu.lamps |= L1;
@@ -242,7 +242,7 @@ void sm_step(void)
             prog(20, 7, 1, 2);
             cu.state = 2;
             break;
-        case 6:                      /* BRAKE: display 6 / 8 cars */
+        case 6:                      /* BRAKE: number of cars */
             beep(2, 20);
             cu.state = 3;
             break;
@@ -263,16 +263,12 @@ void sm_step(void)
         }
         break;
 
-    case 3:                          /* display 6 / 8 cars, BRAKE toggles, START saves */
+    case 3:                          /* display 6 (L1) or 8 cars (L1-L2), 9 = eight driven (L1-L3): BRAKE steps, START saves */
         ev = key_event();
-        if (cu.cfg.car_count == 6)
-            cu.lamps &= (uint8_t)~L2;
-        else
-            cu.lamps |= L2;
-        cu.lamps |= L1;
+        cu.lamps = (uint8_t)((cu.lamps & ~(L2 | L3)) | bar(cu.cfg.car_count == 6 ? 1 : cu.cfg.car_count == 8 ? 2 : 3));
         if (ev == 6) {
             beep(4, 5);
-            cu.cfg.car_count = cu.cfg.car_count == 6 ? 8 : 6;
+            cu.cfg.car_count = cu.cfg.car_count == 6 ? 8 : cu.cfg.car_count == 8 ? 9 : 6;
         } else if (ev == 2) {
             cu.state = 8;
             beep(4, 5);
@@ -357,9 +353,10 @@ void sm_step(void)
             beep(4, 5);
         }
         /* the controller with its lane button pressed, no throttle anywhere (as coded: a third
-         * pressed button selects again); 6 = car 7, ours */
+         * pressed button selects again); 6 = car 7. With eight driven cars 1-4 only: a stock car
+         * coded further would follow a trigger of ours */
         uint8_t found = 0xFF;
-        for (i = 0; i < 7; i++) {
+        for (i = 0; i < (EIGHT ? 4 : 7); i++) {
             if (cu.slot[i].sw == 0)
                 found = found != 0xFF ? 0xFF : i;
             if (cu.slot[i].throttle)
@@ -488,7 +485,7 @@ void sm_step(void)
             beep(2, 25);
             zero(cu.false_starter, sizeof cu.false_starter);
             prog(16, 7, 1, 1);
-            for (i = 0; i < 6; i++)
+            for (i = 0; i < STOCK; i++)
                 prog(5, i, 0, 1);
             cu.lamps = L1;
         } else if (ev == 1) {        /* ESC: abort */
@@ -496,12 +493,12 @@ void sm_step(void)
             cu.exclusion = 0;
             cu.state = 4;
             prog(16, 7, 0, 1);
-            for (i = 0; i < 6; i++)
+            for (i = 0; i < STOCK; i++)
                 prog(5, i, 0, 1);
         }
         if (!ready_check())
             break;
-        for (i = 0; i < 6; i++) {    /* lane button: starting fuel 14, 12, ..., 2, 14 */
+        for (i = 0; i < STOCK; i++) {    /* lane button: starting fuel 14, 12, ..., 2, 14 */
             slot_t *s = &cu.slot[i];
             s->pit = 0;
             if (!s->press_edge)
@@ -597,7 +594,7 @@ void sm_step(void)
             for (i = 0; i < 6; i++) {
                 if (cu.false_starter[i])
                     cu.slot[i].status &= (uint8_t)~8u;
-                if (ready_check())
+                if (ready_check() && i < STOCK)
                     prog(5, i, 1, 1);
             }
         }

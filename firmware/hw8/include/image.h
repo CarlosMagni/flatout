@@ -42,11 +42,12 @@ typedef struct {
 #endif
 
 /* Answer to `0` (V339: 5339; stock hw8: 8339): hardware 8, 400 > 339 so apps comparing only the firmware number
- * see it as up to date. 8401: the `C` table has a 7th entry, car 7 (docs/bot-protocol.md). */
+ * see it as up to date. 8401: the `C` table has a 7th entry, car 7 (docs/bot-protocol.md). 8402: eight driven cars
+ * (docs/eight-cars.md), an 8th entry, diagnostics in the answer to `I`. */
 #if TEST_REMAP7
 #define CU_VERSION "8400"
 #else
-#define CU_VERSION "8401"
+#define CU_VERSION "8402"
 #endif
 
 #define IMAGE_CRC_OFFSET (APP_HEADER_OFFSET + 8u)   /* offset of .crc from APP_START */

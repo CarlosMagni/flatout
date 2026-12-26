@@ -3,8 +3,8 @@
  * events fired by hand at their scheduled times (run_to). Checks the V339 line code (start bit,
  * halves, per-word gaps, 75 099 us cycle), nothing loaded, track off, back-channel windows and
  * frames, sync burst and presence filter, receiver words, lap sensor bins / 2 periods / 5 ms
- * re-arm, settings log on a fake flash, overcurrent latch, no power unprotected, rail voltage
- * collapse, throttle law, PC UNIT receive from TIM3 edge captures (softrx.h).
+ * re-arm / names of cars 5-8, settings log on a fake flash, overcurrent latch and its record, no power
+ * unprotected, rail voltage collapse, throttle law, PC UNIT receive from TIM3 edge captures (softrx.h).
  * make drivers-test (board: tests/drivers/board_mapped.h) */
 #include <assert.h>
 #include <stdbool.h>
@@ -22,9 +22,21 @@
 #undef __get_PRIMASK
 #undef __set_PRIMASK
 static uint32_t primask;
+static void (*irq)(void);                   /* an interrupt that comes at the irq_at-th barrier, or once unmasked */
+static int irq_at;
+static void barrier(void)
+{
+    void (*f)(void) = irq;
+    if (f && --irq_at < 0 && !primask) {
+        irq = NULL;
+        f();
+    }
+}
+#undef __COMPILER_BARRIER
+#define __COMPILER_BARRIER() barrier()
 static void __disable_irq(void) { primask = 1; }
 static uint32_t __get_PRIMASK(void) { return primask; }
-static void __set_PRIMASK(uint32_t v) { primask = v; }
+static void __set_PRIMASK(uint32_t v) { primask = v; barrier(); }
 
 static TIM_TypeDef tim1, tim2, tim3, tim14;
 static USART_TypeDef usart2;
@@ -264,6 +276,40 @@ static uint32_t rx_send(uint8_t l, const uint8_t *b, int n, uint32_t t)
     return mid + 800u;
 }
 
+/* a car over sensor input s from t: its first edge, then one after each of the n periods, the 1 ms ticks in between */
+static uint32_t lap_tick(uint32_t t)
+{
+    for (; now_us / 1000u < t / 1000u; sensors_tick())
+        now_us = (now_us / 1000u + 1u) * 1000u;
+    return now_us = t;
+}
+static uint32_t lap_pass(uint8_t s, uint32_t t, const uint16_t *p, int n)
+{
+    for (int i = 0; i <= n; t += p[i++]) {
+        lap_tick(t);
+        sensors_edges(1u << (sens_pin[s] & 15), t);
+        if (i == n)
+            break;
+    }
+    return t;
+}
+static bool lap_is(int address, uint8_t s, uint32_t ms)      /* one event, this one (address < 0: none) */
+{
+    sensor_event_t e;
+    if (address < 0)
+        return !hal_sensor_event(&e);
+    return hal_sensor_event(&e) && e.address == address && e.input == s && e.ms == ms && !hal_sensor_event(&e);
+}
+static uint32_t lap_b;
+static void lap_edge_b(void) { sensors_edges(1u << (BOARD_SENSOR_B & 15), lap_b); }
+
+static bool cut_is(uint16_t rule, uint16_t raw, uint16_t cs)
+{
+    uint16_t v[3];
+    hal_track_cut(v);
+    return v[0] == rule && v[1] == raw && v[2] == cs;
+}
+
 /* ---- PC UNIT receive: the line's edges captured by TIM3 (1 us), decoded into the RX ring ---- */
 static void pc_edge(uint32_t t, bool high)  /* the line goes to `high` at t */
 {
@@ -342,6 +388,9 @@ int main(void)
     assert(tim14.ARR == 839 && tim1.PSC == 63 && irq_on[TIM1_CC_IRQn]);
 
     /* ---- overcurrent ---- */
+    volatile uint16_t *vs = &adc_buf[adc_slot[BOARD_RAIL_SENSE_ADC_CH] - 1u];
+    *vs = 3000;
+    assert(cut_is(0, 0, 0));
     hal_track_power(true);
     assert(track_on && pin_level[BOARD_TRACK_POWER] && irq_on[ADC1_IRQn] && !primask);
     adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();      /* over the limit during inrush: kept */
@@ -352,25 +401,34 @@ int main(void)
     assert(track_on && !hal_track_fault());
     for (int i = 0; i < BOARD_TRACK_HARD_MS; i++) {                /* hard limit held: cut even during inrush */
         assert(track_on);
+        adc_buf[0] = (uint16_t)(3500 - i);                         /* the record keeps the highest sample... */
         adc1.ISR = ADC_ISR_AWD2; ADC1_IRQHandler(); track_tick();
     }
     assert(!track_on && hal_track_fault() && !irq_on[ADC1_IRQn] && !pin_level[BOARD_RAIL_DATA]);
     hal_track_power(true);                                         /* refused while latched */
     assert(!track_on && !pin_level[BOARD_TRACK_POWER]);
     hal_track_fault_clear();                                       /* clearing does not re-power */
-    assert(!hal_track_fault() && !track_on);
+    assert(!hal_track_fault() && !track_on && cut_is(2, 3500, 0));
+    adc_buf[0] = 1000;
+    for (int i = 0; i < 6740; i++) track_tick();
+    assert(cut_is(2, 3500, 674));                                  /* ...and the time until the power is back */
     hal_track_power(true);
     for (int i = 0; i < BOARD_TRACK_INRUSH_MS; i++) track_tick();
+    adc_buf[0] = 4000;
     for (int i = 0; i < BOARD_TRACK_TRIP_MS - 1; i++) {            /* after the blanking: a spike shorter than */
         adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();  /* BOARD_TRACK_TRIP_MS is kept... */
     }
+    adc_buf[0] = 1000;
     track_tick();
-    assert(track_on && !hal_track_fault());
+    assert(track_on && !hal_track_fault() && cut_is(2, 3500, 674));
     for (int i = 0; i < BOARD_TRACK_TRIP_MS; i++) {                /* ...held that long, the normal limit cuts */
         assert(track_on);
-        adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler(); track_tick();
+        adc_buf[0] = i == 2 ? 2700 : 2600;
+        adc1.ISR = ADC_ISR_AWD3; ADC1_IRQHandler();
+        adc_buf[0] = 1000;
+        track_tick();
     }
-    assert(!track_on && hal_track_fault());
+    assert(!track_on && hal_track_fault() && cut_is(1, 2700, 0));  /* the spike before is not the load */
     hal_track_fault_clear();
     track_armed = false;                                           /* shunt not mapped / not calibrated */
     hal_track_power(true);
@@ -378,9 +436,7 @@ int main(void)
     track_armed = true;
 
     /* rail voltage collapse: under half its average 10 ms in a row (not during the inrush) */
-    volatile uint16_t *vs = &adc_buf[adc_slot[BOARD_RAIL_SENSE_ADC_CH] - 1u];
     uint16_t raw[2];
-    *vs = 3000;
     for (int i = 0; i < 200; i++) track_tick();                     /* average settles while off */
     hal_track_senses(raw);
     assert(raw[0] == adc_buf[0] && raw[1] == 3000);
@@ -404,8 +460,12 @@ int main(void)
     *vs = 1400;                                                    /* just under half */
     for (int i = 0; i < BOARD_TRACK_COLLAPSE_MS - 1; i++) track_tick();
     assert(track_on);
+    adc_buf[0] = 1900;
     track_tick();
-    assert(!track_on && hal_track_fault() && !pin_level[BOARD_TRACK_POWER]);
+    assert(!track_on && hal_track_fault() && !pin_level[BOARD_TRACK_POWER] && cut_is(3, 1900, 0));
+    for (int i = 0; i < 50000; i++) track_tick();
+    assert(cut_is(3, 1900, 0xFFF));                                /* 41 s and more */
+    adc_buf[0] = 1000;
     hal_track_fault_clear();
     *vs = 0;                                                       /* sense after the switch: ~0 while off */
     for (int i = 0; i < 200; i++) track_tick();
@@ -587,7 +647,7 @@ int main(void)
     assert(!sens[0].locked && !hal_sensor_event(&ev_));
     /* bins: 64d - 32 .. 64d + 31 -> address d - 1; d = 9 and d = 0 are no car */
     static const struct { uint32_t p; int a; } bins[] = {
-        { 160, 2 }, { 223, 2 }, { 224, 3 }, { 32, 0 }, { 31, -1 }, { 543, 7 }, { 544, -1 }, { 576, -1 } };
+        { 160, 2 }, { 223, 2 }, { 224, 3 }, { 32, 0 }, { 31, -1 }, { 543, 7 }, { 544, -1 }, { 576, -1 }, { 287, 3 }, { 288, 4 } };
     uint32_t tb = 3000000;
     for (unsigned i = 0; i < sizeof bins / sizeof bins[0]; i++) {
         tb += 100000;
@@ -608,6 +668,77 @@ int main(void)
     assert(!hal_sensor_event(&ev_));
     sensors_edges(sb, tb += 128);
     assert(hal_sensor_event(&ev_) && ev_.address == 1);
+
+    /* ---- the light of the last passage (hal_sensor_light), any car: the first period is not measured ---- */
+    pin_level[BOARD_SENSOR_A] = pin_level[BOARD_SENSOR_B] = BOARD_SENSOR_EDGE_FALLING;
+    static const uint16_t slow[13] = { 230, 256, 255, 262, 256, 512, 250, 257, 256, 270, 240, 256, 256 };
+    uint16_t lit[5];
+    uint32_t tl = lap_tick(now_us + 5000000);
+    tl = lap_pass(0, tl, slow, 13);
+    lap_tick(tl + 7000);
+    hal_sensor_light(lit);                                         /* measured: 256 255 262 256 (512) 250 257 256 */
+    assert(lit[0] == 3 && lit[1] == 13 && lit[2] == 256 && lit[3] == 262 && lit[4] == 250);
+    while (hal_sensor_event(&ev_)) {}
+
+    /* ---- eight driven cars: addresses 4 and 5 named by the middle period ---- */
+    hal_sensor_eight(true);
+    for (int c = 0; c < 4; c++)
+        for (int down = 0; down < 2; down++)
+            for (int n = 2; n < 14; n++) {                         /* 2 periods: the second one alone decides */
+                uint16_t p[14];
+                for (int i = 0; i < n; i++)
+                    p[i] = (uint16_t)((down ? 384 : 320) - 8 * c);
+                p[0] = (uint16_t)(p[0] - (n & 1 ? 150 : c < 3 ? 6 : 0));      /* came into view lit: cut short */
+                if (n > 4)
+                    p[3] += 7, p[4] -= 7;                          /* an edge timed late */
+                tl = lap_tick(tl + 20000 + 377u * (uint32_t)n);
+                uint32_t seen = tl + p[0] + p[1] + (n & 1 ? p[2] : 0);
+                uint32_t gone = lap_pass(1, tl, p, n);
+                sensors_tick();
+                assert(n > 8 ? lap_is(4 + c, 1, seen / 1000) : lap_is(-1, 1, 0));     /* named while still there */
+                lap_tick(gone + 7000);
+                assert(n > 8 ? lap_is(-1, 1, 0) : lap_is(4 + c, 1, seen / 1000));     /* or once the light is gone */
+                hal_sensor_light(lit);
+                assert(lit[0] == 12 + down && lit[1] == n);
+            }
+    static const uint16_t grows[2][9] = {                          /* car 8's light, short while it grows: not car 4's, */
+        { 90, 285, 287, 291, 294, 296, 296, 296, 296 }, { 120, 349, 351, 355, 358, 360, 360, 360, 360 } };   /* nor car 5's */
+    for (int i = 0; i < 2; i++) {
+        tl = lap_pass(0, lap_tick(tl + 20000), grows[i], 9);
+        lap_tick(tl + 7000);
+        assert(hal_sensor_event(&ev_) && ev_.address == 7 && lap_is(-1, 0, 0));
+    }
+    static const uint16_t others[5][3] = { { 448, 448, 448 }, { 512, 512, 512 }, { 64, 64, 64 }, { 256, 256, 256 },
+                                           { 269, 279, 269 } };    /* car 4 with a slow clock */
+    for (int i = 0; i < 5; i++) {                                  /* a ghost and a pace car: nobody; cars 1-4: at once */
+        tl = lap_pass(0, lap_tick(tl + 20000), others[i], 3);
+        assert(i < 2 ? lap_is(-1, 0, 0) : lap_is(i == 2 ? 0 : 3, 0, (tl - others[i][2]) / 1000));
+        lap_tick(tl + 7000);
+        assert(lap_is(-1, 0, 0));
+    }
+    /* the tick names a car of input A while the edge that detects one on B comes, at any place: both events */
+    for (int at = 0; at < 6; at++) {
+        static const uint16_t ours[3] = { 304, 304, 304 };
+        tl = lap_pass(0, lap_tick(tl + 20000), ours, 3);
+        uint32_t end = (tl / 1000 + 6) * 1000;
+        lap_tick(end - 300);
+        sensors_edges(sb, end - 256);
+        sensors_edges(sb, end - 128);
+        irq = lap_edge_b, irq_at = at, lap_b = end;
+        lap_tick(end);
+        if (irq)                                                   /* fewer places than that: right after the tick */
+            irq = NULL, lap_edge_b();
+        int got = 0;
+        while (hal_sensor_event(&ev_))
+            got |= ev_.input == 0 && ev_.address == 6 ? 1 : ev_.input == 1 && ev_.address == 1 ? 2 : 4;
+        assert(got == 3);
+        tl = lap_tick(end + 7000);
+    }
+    hal_sensor_eight(false);
+    static const uint16_t ghost[2] = { 448, 448 };
+    tl = lap_pass(0, lap_tick(tl + 20000), ghost, 2);
+    assert(lap_is(6, 0, tl / 1000));
+    lap_tick(tl + 7000);
 
     /* ---- settings log ---- */
     uint8_t sbuf[SETTINGS_SIZE], rbuf[SETTINGS_SIZE];

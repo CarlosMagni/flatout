@@ -15,7 +15,8 @@
 #define LAP_GAP_MS 501u              /* crossings closer than this are logged, not counted */
 #define IDLE_CYCLES 0x3CF0u          /* 19.5 min without activity -> standby */
 #define CTL_WORDS 60u                /* `C` table lifetime in controller words (10 cycles) */
-#define CAR7_STOP 10u                /* car 7's words at throttle 0 once nothing drives it, before ACT is back */
+#define CAR7_STOP 10u                /* cars 7 and 8: words at throttle 0 once nothing drives them, before ACT is back */
+#define CALM 68u                     /* 5 s in cycles: address 5 stays released after the CODE key's last click */
 #define D_BOOT 0x21u                 /* 0.53 s */
 #define D_LIGHT 0x42u                /* 1.05 s between start lights */
 #define D_FALSE 0x3Fu                /* 0.98 s false-start blink */
@@ -31,7 +32,7 @@ typedef struct {
     uint8_t sound;                   /* 1 = beeps on */
     uint8_t speed_level, brake_level; /* last level k 0..9 of the SPEED / BRAKE keys */
     uint8_t sensor_sector;           /* sector the CU's own sensor reports when timed_replies */
-    uint8_t car_count;               /* 6 or 8: ranking size and status-frame display */
+    uint8_t car_count;               /* 6 or 8: ranking size and status-frame display; 9: eight driven cars (EIGHT) */
     uint8_t no_auto_off;             /* 1 = no idle power-off, no power back after a fault */
     uint8_t prog_enable;             /* 0 = fuel switch read off, key setting and Code disabled */
     uint8_t sum;                     /* 8-bit sum of the 19 bytes before */
@@ -100,16 +101,18 @@ typedef struct {
     uint16_t prog_word[32];
     uint8_t prog_rep[32];
     uint8_t prog_head, prog_tail, idle_addr;
-    uint8_t ctl[7], ctl_words;       /* `C` table (7th entry: car 7, address 6) and its countdown */
-    uint8_t car7;                    /* cycles car 7 still has a word for (words.c) */
-    uint8_t ack;                     /* reply acknowledge mask, word 9 */
+    uint8_t ctl[8], ctl_words;       /* `C` table (7th and 8th entry: cars 7 and 8) and its countdown */
+    uint8_t left[2];                 /* cycles cars 7 and 8 still have a word for (words.c) */
+    uint8_t used;                    /* bit i: car i was driven since the clock's last reset */
+    uint8_t calm;                    /* cycles address 5 stays released (CALM) */
+    uint8_t ack, acked;              /* reply acknowledge mask, word 9; the last word 9 was one */
     uint8_t loaded;                  /* id of the word given to the driver */
     uint32_t word_end[10];           /* clock at the end of each word, for reply times */
     uint32_t last_step;              /* hal_millis() of the last word step */
 
     /* serial (§6.1) */
     uint8_t rx_state, rx_letter, rx_len, rx_timing;
-    uint8_t rx_buf[16];              /* parameters up to `$` (V339: unbounded) */
+    uint8_t rx_buf[20];              /* parameters up to `$` (V339: unbounded) */
     uint32_t rx_t0, last_exec;
 
     /* laps (§7) */
@@ -121,6 +124,10 @@ typedef struct {
 } cu_t;
 
 extern cu_t cu;
+
+/* Eight driven cars (docs/eight-cars.md): cars 5-8 run our program and share the lights of addresses 4 and 5 */
+#define EIGHT (!TEST_REMAP7 && cu.cfg.car_count == 9)
+#define STOCK (EIGHT ? 4u : 6u)      /* addresses below: Carrera's cars, the only ones with a tank and levels */
 
 /* words.c: scheduler, rail words, timers, beeps */
 void cu_init(void);
