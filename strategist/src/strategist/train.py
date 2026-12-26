@@ -187,7 +187,7 @@ def train(args) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     pilot_params = json.loads(args.pilot_params or "{}")
     profile = {"kind": "brain", "pilot": args.pilot, "pilot_params": pilot_params,
-               "lane": {"policy": "keep"}, "pit": {"policy": "off", "min_laps": 5}} if args.pilot \
+               "lane": {"policy": "keep"}, "pit": {"policy": "ask", "min_laps": 5}} if args.pilot \
         else DEFAULT_PROFILE
     if args.init:
         params = dict(NumpyPolicy.load(args.init).p)  # warm start (an older, smaller observation is padded)

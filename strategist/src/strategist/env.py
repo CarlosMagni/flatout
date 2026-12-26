@@ -2,7 +2,7 @@
 brain on slot 0, simulated humans on the other slots. Faster than real time, no server, no
 wall clock: `step(action)` runs one decision interval (grid to lap, then lap to lap).
 
-The car: a `brain` profile with `lane.policy` keep and `pit.policy` off — the strategist
+The car: a `brain` profile with `lane.policy` keep and `pit.policy` ask — the strategist
 decides, the brain still times and executes the requests (its own safety gates stay first).
 Action = 12 discrete: lane (stay / change at the next changer) x pit (no / yes at the next
 entry) x risk (0 / 0.5 / 1, the MPC pilot's, applied in place through the `bot.params` path).
@@ -38,7 +38,7 @@ N_ACTIONS = 12  # lane 2 x pit 2 x risk 3
 
 DEFAULT_PROFILE: dict[str, Any] = {
     "kind": "brain", "pilot": "mpc", "pilot_params": {},
-    "lane": {"policy": "keep"}, "pit": {"policy": "off", "min_laps": 5},
+    "lane": {"policy": "keep"}, "pit": {"policy": "ask", "min_laps": 5},
 }
 
 

@@ -121,7 +121,7 @@ per lap; the manager's safety gates (STOP, dead-man, link, lights) stay in front
   never imports or names it; when RaceLab lacks a hook, add a generic one to RaceLab.
 - **Decisions**, at the finish line and before each changer / pit entry:
   - lane: stay, or change at the next changer (`BrainProfile.request("lane")`, op `bot.brain`);
-  - pit: at the next pit entry or not (`request("pit")`, with `pit.policy` `off` so the rules do not
+  - pit: at the next pit entry or not (`request("pit")`, with `pit.policy` `ask` so the rules do not
     pit on their own);
   - optional, pace: the mpc's `risk` from 3 levels. Gap: `bot.profile` builds a new profile, which
     drops the learned grip and the estimators; a live change needs a generic RaceLab op that updates

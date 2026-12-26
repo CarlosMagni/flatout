@@ -25,7 +25,7 @@ from .policy import NumpyPolicy
 def _profiles(pilot: str, params: dict | None = None) -> tuple[dict, dict]:
     p = params or {}
     strategist = {"kind": "brain", "pilot": pilot, "pilot_params": p,
-                  "lane": {"policy": "keep"}, "pit": {"policy": "off", "min_laps": 5}}
+                  "lane": {"policy": "keep"}, "pit": {"policy": "ask", "min_laps": 5}}
     rule = {"kind": "brain", "pilot": pilot, "pilot_params": p,
             "lane": {"policy": "fastest"}, "pit": {"policy": "auto"}}
     return strategist, rule

@@ -13,7 +13,7 @@ def _layout_name() -> str:
     return json.loads(next(LAYOUTS_DIR.glob("*.json")).read_text())["name"]
 
 CORNERS = {"kind": "brain", "pilot": "corners", "lane": {"policy": "keep"},
-           "pit": {"policy": "off", "min_laps": 5}}
+           "pit": {"policy": "ask", "min_laps": 5}}
 
 
 def test_action_layout():

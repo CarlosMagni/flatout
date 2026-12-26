@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The three test suites (racelab, imu_fusion, bots) and check_public, at once: one line each, failures in full.
+"""The test suites (racelab, imu_fusion, bots, strategist, carreralib) and check_public, at once: one line each, failures in full.
 
     python tools/check.py              everything, before a commit goes to main
     python tools/check.py --changed    the test files that import (or name) what changed since origin/main, in seconds
@@ -21,9 +21,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ("racelab/src", "addons/bots/src", "addons/imu_fusion/src", "trackloc/src", "carreralib/src")
+SRC = ("racelab/src", "addons/bots/src", "addons/imu_fusion/src", "trackloc/src", "carreralib/src", "strategist/src")
 # suite -> its folder and its pytest workers: the slowest one alone would take every core
-SUITES = {"racelab": ("racelab", "4"), "imu_fusion": ("addons/imu_fusion", "3"), "bots": ("addons/bots", "4")}
+SUITES = {"racelab": ("racelab", "4"), "imu_fusion": ("addons/imu_fusion", "3"), "bots": ("addons/bots", "4"),
+          "strategist": ("strategist", "0"), "carreralib": ("carreralib", "0")}  # (trackloc, a minute long: GitHub runs it)
 TEST_DIRS = tuple(f"{folder}/tests" for folder, _ in SUITES.values())
 
 

@@ -62,7 +62,7 @@ HELD_M, HELD_MPS = 2.0, 0.3  # ... or this close and not running away while the 
 # drive at its speed, 1.2 m back, so "slower than us" and "within gap_m" were never true for long (live 2026-12-22: 102 of 173)
 
 LANE_POLICIES = ("keep", "fastest", "overtake", "alternate")
-PIT_POLICIES = ("off", "auto", "now")
+PIT_POLICIES = ("off", "auto", "now", "ask")  # ask: only when told to (`request`), by a person or an agent
 LANE_DEFAULTS: dict[str, Any] = {
     "policy": "keep", "every": 1, "past_m": 0.6, "gap_m": 0.8, "clear_m": 0.4, "hysteresis_pct": 2.0,
     "d_min_m": 0.15, "d_max_m": 2.0, "latency_s": 0.25,
