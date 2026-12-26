@@ -162,6 +162,9 @@ class TableProfile(FreeRoad):
 
     # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
     as_held: float = 1.0
+    # how bold its table is while `risk` is "auto": 0 careful .. 1 bold (0.5: as before). `risk` itself is also the MPC pilot's, behind a
+    # car and by a wreck: at 1 its price of an off falls there from about 16 m to 3
+    bold: float = 0.5
     rear_care: float = 1.0  # 1: it weighs the chance that the rear goes as it pushes out of a corner; 0: as before
 
     _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields
@@ -169,6 +172,8 @@ class TableProfile(FreeRoad):
     def __post_init__(self) -> None:
         if isinstance(self.as_held, bool) or not isinstance(self.as_held, (int, float)) or not 0 <= self.as_held <= 1:
             raise ValueError("as_held: number between 0 and 1 expected")
+        if isinstance(self.bold, bool) or not isinstance(self.bold, (int, float)) or not 0 <= self.bold <= 1:
+            raise ValueError("bold: number between 0 and 1 expected")
         if self.rear_care not in (0, 1):
             raise ValueError("rear_care: 0 or 1 expected")
         super().__post_init__()
@@ -183,7 +188,7 @@ class TableProfile(FreeRoad):
 
     def _wanted(self, geo: dict[str, Any]) -> tuple:
         """What the table must be made for: track, motor, throttle allowed, boldness, what each corner is learnt to hold, what drivers held."""
-        risk = 0.5 if self.risk == "auto" else float(self.risk)
+        risk = float(self.bold if self.risk == "auto" else self.risk)
         share = [[round(min(MOST, max(WEAKEST, self.level * self._eff((lane, c)))) / STEP) for c in range(len(self._spans))] for lane in (0, 1)]
         merges = tuple((float(m["at"]) % 1.0, m["from_lane"], m["to_lane"]) for m in (self._ctx.geometry or {}).get("merges") or ())
         return (geo["n"], round(geo["length"], 3), round(float(np.abs(np.array(geo["lanes"])).sum()), 3), merges,
@@ -268,5 +273,6 @@ from .brain import Pilot  # noqa: E402  (as in mpc.py)
 PILOT = Pilot(TableProfile, "Worked-out table (beta)", "pilot.table.label", (
     {"key": "cap", "label_key": "profile.cap", "min": 0, "max": 15},
     {"key": "as_held", "label_key": "pilot.table.as_held", "min": 0, "max": 100, "scale": 100},
+    {"key": "bold", "label_key": "pilot.table.bold", "min": 0, "max": 100, "scale": 100},
     {"key": "trial", "label_key": "pilot.table.trial", "min": 0, "max": 1},
     {"key": "target_ms", "label_key": "profile.fallback_time", "min": 1, "max": 120, "scale": 0.001}), needs=("positions", "map"))

@@ -68,6 +68,22 @@ def test_it_is_as_careful_as_it_is_told_and_keeps_to_its_cap():
     assert p._gas.max() == 9
 
 
+def test_its_own_boldness_is_the_free_roads_and_leaves_the_mpc_pilot_its_own():
+    """`risk` at 1 made the table bold, and with it the MPC pilot that drives behind a car: an off cost it 3 m there instead of 16."""
+    near, made = [{"slot": 1, "s": 0.3 + 1.0 / GEO["length_m"][0], "lane": 0, "v": 1.0, "off": False}], {}
+    for name, how in (("auto", {}), ("bold", {"bold": 1.0}), ("risk 0.5", {"risk": 0.5}), ("risk 1", {"risk": 1.0})):
+        p = pilot(**{"risk": "auto", **how})
+        drive(p, 0.0, 0.3)
+        gas = p._gas.astype(int)
+        drive(p, 0.1, 0.3, others=near)
+        made[name] = gas, p.risk_now
+    assert (made["auto"][0] == made["risk 0.5"][0]).all()  # as before
+    assert (made["bold"][0] == made["risk 1"][0]).all() and made["bold"][0].sum() > made["auto"][0].sum()
+    assert made["bold"][1] == made["auto"][1] < made["risk 1"][1] == 1
+    with pytest.raises(ValueError):
+        TableProfile(bold=2)
+
+
 def test_a_corner_it_left_is_taken_more_slowly():
     p = pilot()
     drive(p, 0.0, 0.3)
