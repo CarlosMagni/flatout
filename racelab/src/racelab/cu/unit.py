@@ -81,12 +81,13 @@ class RaceControlUnit(ControlUnit):
         self._response_timeout = self._conn.timeout = seconds
 
     def setctl(self, throttles, lanes=(), *, stream=False):
-        """`C` frame: host values for controllers 0..5 (carreralib ctl_frame, stock V339).
+        """`C` frame: host values for controllers 0..5, and car 7 on a CU that has it (carreralib ctl_frame).
 
         `stream`: the same table for firmware/hw8 through the Carrera BLE module, which drops `C`
         (it relays only the stock letters): an `F` block "A" + one char per address, then `E`, which
         the module turns into one `E` line for the CU. Needs `stream_open` first on the connection.
         """
+        self._checkctl(throttles)
         if not stream:
             return self.request(self.ctl_frame(throttles, lanes), _ctl=True)
         data = self.stream_frame(throttles, lanes)
@@ -99,9 +100,9 @@ class RaceControlUnit(ControlUnit):
     def stream_frame(throttles, lanes=()):
         """firmware/hw8's compact C table (app/protocol.c, case 'E'): "A", then per address '0' +
         value (throttle 0..15, + 16 lane button down, + 32 host-held throttle 0, like C's 'P'; '0'
-        alone: no host value), then a pad: 8 bytes, under the module's 12-byte F limit."""
-        if len(throttles) != 6:
-            raise ValueError("the table needs 6 values (addresses 0..5)")
+        alone: no host value); without car 7, a pad: 8 bytes, under the module's 12-byte F limit."""
+        if len(throttles) not in (6, 7):
+            raise ValueError("the table needs 6 values (addresses 0..5), or 7")
         data = bytearray(b"A")
         for address, value in enumerate(throttles):
             if value is None:
@@ -110,7 +111,7 @@ class RaceControlUnit(ControlUnit):
             if value < 0 or value > 15:
                 raise ValueError("Throttle value out of range")
             data.append(ord("0") + (value or 32) + (16 if address in lanes else 0))
-        return bytes(data + b"0")
+        return bytes(data.ljust(8, b"0"))
 
     def stream_open(self):
         """Bare `G`: opens the Carrera BLE module's F/E stream (an F before it hangs the module until

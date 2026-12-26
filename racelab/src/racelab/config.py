@@ -128,7 +128,7 @@ SIM_PRESETS: dict[str, dict[str, Any]] = {
 @dataclass
 class SimConfig:
     bot_firmware: bool = True  # False = simulate the stock firmware (no B command)
-    firmware: str = "339"  # firmware version the virtual CU reports (C table from 338 on)
+    firmware: str = "339"  # firmware version the virtual CU reports (C table from 338 on; "8401" = ours, car 7 too)
     humans: list[int] = field(default_factory=lambda: [1, 2])  # slots held by simulated "humans"
     latency_ms: float = 12.0  # simulated BLE round trip
     jitter_ms: float = 6.0
@@ -423,8 +423,10 @@ def load_config(path: str | None = None, *, overrides: bool = True,
 def save_overrides(cfg: Config, by_hand: Collection[int] = ()) -> Path:
     """Persist what the UI can change (drivers, session, bots, saved drivers, layout)."""
     data = {
-        # not the "bot" of the cars people drive (`by_hand`): the computer would have them after a restart
-        "drivers": [dataclasses.asdict(d) | ({"driven_by": "human"} if d.slot in by_hand else {}) for d in cfg.drivers],
+        # car 7's "bot" is not kept: a RaceLab from before it refuses the whole file for it. Nor that of the cars
+        # people drive (`by_hand`): the computer would have them after a restart
+        "drivers": [dataclasses.asdict(d) | ({"driven_by": "human"} if d.slot >= 6 or d.slot in by_hand else {})
+                    for d in cfg.drivers],
         "race": {"session": cfg.race.session},
         "bots": cfg.bots,
         "roster": cfg.roster,

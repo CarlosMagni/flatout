@@ -148,7 +148,12 @@ export function subscribe(args) {
 
 // read helpers
 export const isAdvanced = () => (store.state?.mode ?? store.meta?.mode) === "advanced";
+// how many cars the bots can drive: the six controllers', and car 7 where the CU says so (without bots, the Ghost)
+export const botSlots = () => (isAdvanced() && store.state?.link?.bot_slots) || 6;
 export const driverOf = (slot) => store.meta?.drivers?.find((d) => d.slot === slot);
+export const carOf = (slot) => store.state?.cars?.find((c) => c.slot === slot) || driverOf(slot); // name, color
+// switched on in Session > Drivers, as of now (meta may be older)
+export const driverOn = (slot) => !!store.state?.cars?.some((c) => c.slot === slot && c.enabled);
 // Labels the server also sends: the dictionary wins, the server text is the fallback.
 export const sessionLabel = (type) => tOr(`session.${type}.label`, store.meta?.session_types?.[type]?.label) || type || t("session.fallback");
 export const sessionDescription = (type) => tOr(`session.${type}.description`, store.meta?.session_types?.[type]?.description) || "";

@@ -96,6 +96,7 @@ static pw_t pw[8192];                   /* programming words other than the idle
 static int pw_n;
 static uint8_t w_thr[8], w_sw[8], w_ta[8];   /* last controller / pace word per address */
 static uint16_t last_act, last_ack;
+static rail_word_t last8;               /* the second ACT word, or car 7's in its place */
 static int watch = -1, thr3;            /* trace of one address's SW, '-' = track power off */
 static char trace[256];
 static int trace_n, other_thr;
@@ -103,7 +104,9 @@ static int trace_n, other_thr;
 static void record(const rail_word_t *w)
 {
     uint16_t b = w->bits;
-    if (w->id < 6 || w->id == 7) {
+    if (w->id == 8)
+        last8 = *w;
+    if (w->id < 6 || w->id == 7 || (w->id == 8 && w->nbits == 9)) {
         uint8_t a = (uint8_t)((b >> 2 & 1) | (b >> 1 & 1) << 1 | (b & 1) << 2);
         uint8_t t = (uint8_t)((b >> 7 & 1) | (b >> 6 & 1) << 1 | (b >> 5 & 1) << 2 | (b >> 4 & 1) << 3);
         w_thr[a] = t, w_sw[a] = b >> 3 & 1, w_ta[a] = b >> 8 & 1;
@@ -205,6 +208,9 @@ static void boot_pit_adapter(void)      /* power-up with the pit lane adapter an
 
 /* ---- tests ---- */
 
+#define VERSION_REPLY (TEST_REMAP7 ? "08400<$" : "08401=$")
+#define ADDR(slot) (TEST_REMAP7 && (slot) == 5 ? 6 : (slot))   /* the address a slot's word carries */
+
 static void test_words(void)            /* worked examples of docs/v339-physical.md §3.4 */
 {
     boot(true);
@@ -244,7 +250,7 @@ static void test_words(void)            /* worked examples of docs/v339-physical
 static void test_serial(void)
 {
     boot(true);
-    CHECK(strcmp(ask("0"), "08400<$") == 0);
+    CHECK(strcmp(ask("0"), VERSION_REPLY) == 0);
     CHECK(strcmp(ask("I"), "II9$") == 0);
     CHECK(strcmp(ask("Z"), "#") == 0);
     CHECK(strcmp(ask("E123"), "E") == 0);
@@ -258,7 +264,7 @@ static void test_serial(void)
     word();
     for (int i = 0; i < 40; i++)
         word();
-    CHECK(strcmp(ask("0"), "08400<$") == 0);
+    CHECK(strcmp(ask("0"), VERSION_REPLY) == 0);
 }
 
 static void countdown(int *ph, int n)   /* START (armed), START: phases per step from the second */
@@ -562,7 +568,7 @@ static void test_ctl_table(void)        /* docs/bot-protocol.md example and its 
     for (int k = 0; k < 15; k++) {
         step();
         for (int i = 0; i < 6; i++)
-            n[i] += w_thr[i] == thr[i] && (i != 1 || w_sw[1] == 0);
+            n[i] += w_thr[ADDR(i)] == thr[i] && (i != 1 || w_sw[1] == 0);
     }
     for (int i = 1; i < 6; i++)
         CHECK(n[i] == 10);              /* 60 controller words = 10 cycles */
@@ -594,11 +600,167 @@ static void test_ctl_stream(void)       /* the same table as "EA" + one char per
     for (int k = 0; k < 15; k++) {
         step();
         for (int i = 0; i < 6; i++)
-            n[i] += w_thr[i] == thr[i] && (i != 1 || w_sw[1] == 0);
+            n[i] += w_thr[ADDR(i)] == thr[i] && (i != 1 || w_sw[1] == 0);
     }
     for (int i = 1; i < 6; i++)
         CHECK(n[i] == 10);
     CHECK(n[0] == 15 && w_thr[1] == 7 && w_sw[1] == 1);
+}
+
+/* ---- car 7: the 7th `C` entry, address 6 in the place of the second ACT word ---- */
+
+static const char *word8(int cycles)    /* what stood there, one char per cycle: '-' ACT, else car 7's throttle */
+{
+    static char s[64];
+    int n = 0;
+    for (; n < cycles; n++) {
+        do word(); while (loaded.id != 3);
+        CHECK(last8.nbits == 7 ? last8.gap_us == 6800 : last8.nbits == 9 && last8.gap_us == 6600 && (last8.bits & 7) == 3);
+        CHECK(last8.listen == 1);
+        s[n] = last8.nbits == 7 ? '-' : "0123456789abcdef"[w_thr[6]];
+    }
+    s[n] = 0;
+    return s;
+}
+
+static void test_car7(void)
+{
+    boot(true);
+    ctl[3].throttle = 9;
+    CHECK(strcmp(word8(4), "----") == 0 && last8.bits == (8 | 1 << 6));
+    ask("C008150<0P0?0");               /* six entries: the checksum and `$` in the 7th's place are not one */
+    CHECK(strcmp(word8(12), "------------") == 0);
+
+    CHECK(strcmp(ask("C00000000000081"), "C$") == 0);   /* 8 + lane button: the word of docs/ghost-car-research.md */
+    CHECK(strcmp(word8(1), "8") == 0 && last8.bits == 0x013);
+    CHECK(strcmp(word8(21), "888888888" "0000000000" "--") == 0 && w_sw[6] == 1);   /* 10 cycles like the others, stop */
+
+    ask("C000000000000P0");             /* held at 0: a word as long as the host drives it */
+    CHECK(strcmp(word8(3), "000") == 0);
+    ask("C000000000000?0");
+    ctl[1].throttle = 2;
+    CHECK(strcmp(word8(3), "fff") == 0 && last_act == 0x0A);   /* the first ACT word: cars 1-6 and their parity only */
+    ask("C000000000000");               /* six entries hand it back */
+    CHECK(strcmp(word8(12), "0000000000--") == 0 && w_thr[3] == 9);
+    CHECK(strcmp(ask("C000000000000?000"), "C") == 0 && cu.ctl[6] == 0);   /* eight entries: dropped */
+    rx = "\"C0080000000008\"?$";        /* six entries whose `$` was lost, then a poll: as long as seven */
+    word();
+    CHECK(cu.rx_len == 16 && cu.ctl[1] == 8 && cu.ctl[6] == 0);
+
+    ask("EA0000007");                   /* through the BLE module */
+    CHECK(strcmp(word8(2), "77") == 0);
+    ask("EA0000000"), word8(12);
+    ask("EA000000");                    /* no 7th char: not the checksum either */
+    CHECK(cu.ctl[6] == 0 && strcmp(word8(1), "-") == 0);
+}
+
+static void test_car7_start(void)       /* the lights hold it, its throttle is no false start, off with the others */
+{
+    boot(true);
+    press(BTN_START);
+    buttons = BTN_START;
+    step();
+    buttons = 0;
+    for (int k = 0; k < 90 && phase() != 7; k++) {
+        ask("C000000000000?0");
+        step();
+        CHECK(phase() == 7 || (phase() >= 2 && phase() <= 6 && w_thr[6] == 0 && w_sw[6] == 1));
+    }
+    CHECK(phase() == 7);
+    step();
+    CHECK(w_thr[6] == 15);
+}
+
+/* CODE x n, then the lane button of `slot`, told by a single frame: the rails' power cut takes a host on the radio
+ * with it, so its table has expired before the last clicks. SW of the slot's address on the rails, until released */
+static void code_trace(int slot, int n, char out[256])
+{
+    char f[] = "C00000000000000";
+    f[1 + 2 * slot] = 'P', f[2 + 2 * slot] = '1';
+    boot(true);
+    while (n--)
+        press(BTN_CODE);
+    CHECK(cu.state == 11);
+    watch = ADDR(slot), trace_n = 0, other_thr = 0;
+    ask(f);
+    steps(60);
+    CHECK(cu.state == 5 && power && !other_thr);
+    watch = -1;
+    while (trace_n && trace[trace_n - 1] == '1')
+        trace_n--;
+    memcpy(out, trace, (size_t)trace_n);
+    out[trace_n] = 0;
+}
+
+static void test_code_to_6(int slot)    /* the clicks on address 6's word, as on address 3's: normal car, ghost, pace */
+{
+    char a[256], b[256];
+    for (int n = 1; n <= 3; n++) {
+        code_trace(3, n, a);
+        code_trace(slot, n, b);
+        CHECK(strcmp(a, b) == 0 && strlen(a) == 12 + 11u * (unsigned)n);
+    }
+    if (slot != 6)
+        return;
+    CHECK(strcmp(word8(40), "0000000000000000000000000000000000000000") == 0);   /* 3 s, until the radio is back */
+    steps(255);
+    CHECK(strcmp(word8(1), "-") == 0);
+}
+
+static void test_car7_pit(void)         /* accessory replies after its word: address 6, as after the ACT word */
+{
+    static const uint8_t type[] = { 1, 3, 4 };   /* pit entry, penalty from throttle 11 on, penalty: at the finish line */
+    for (int n = 0; n < 3; n++) {
+        boot_pit_adapter();
+        steps(12);                      /* the detection window is over */
+        cu.fuel_on = 1;
+        int mark = pw_n;
+        for (int k = 0; k < 3; k++) {
+            ask("C000000000000?0");
+            if (k == 1)
+                reply_id = 8, reply_bits = (uint16_t)(0x2000 | type[n] << 2 | 1), reply_ready = true;
+            step();
+        }
+        CHECK(w_thr[6] == 15 && last_ack == 0x40 && cu.car[6].seen);
+        CHECK(cu.penalty == 0 && cu.slot[6].pit == 0);   /* nothing could end them */
+        CHECK(count_pw(mark, 10, 6, -1) == 0 && count_pw(mark, 5, 6, -1) == 0);
+    }
+}
+
+static void test_car7_short(void)       /* a short circuit takes the host's radio with it: car 7 has a word all along */
+{
+    boot(true);
+    ask("C000000000000?0");
+    step();
+    fault = true;
+    word();
+    CHECK(!power);
+    int k = 0;
+    for (; k < 200 && !power; k++)
+        step();
+    CHECK(k > 60 && power);             /* ~7 s without the host */
+    CHECK(strcmp(word8(40), "0000000000000000000000000000000000000000") == 0);
+    steps(255);
+    CHECK(strcmp(word8(1), "-") == 0);
+    fault = true;                       /* nothing drives it: a short gives it no word */
+    word();
+    for (k = 0; k < 200 && !power; k++)
+        step();
+    CHECK(strcmp(word8(3), "---") == 0);
+}
+
+static void test_remap7(void)           /* TEST_REMAP7: slot 5 speaks as address 6, both ACT words stay */
+{
+    boot(true);
+    ctl[5].throttle = 9, ctl[5].lane = true;
+    w_thr[5] = 0xFF;                    /* no word carries address 5 any more */
+    CHECK(strcmp(word8(4), "----") == 0 && last8.bits == (0x20 | 1 << 6) && last_act == last8.bits);
+    CHECK(w_thr[6] == 9 && w_sw[6] == 0 && w_thr[5] == 0xFF);
+    w_thr[5] = 0;
+    test_code_to_6(5);
+    boot(true);                         /* a 7th entry changes nothing here */
+    ask("C000000000000?0");
+    CHECK(strcmp(word8(2), "--") == 0 && w_thr[6] == 0);
 }
 
 static void test_stall(void)            /* the rails never report a word: serial, GB, SM still run */
@@ -609,7 +771,7 @@ static void test_stall(void)            /* the rails never report a word: serial
     tx_n = 0;
     for (int i = 0; i < 12; i++)
         cu_poll(++now_ms);
-    CHECK(strcmp(tx, "08400<$") == 0);
+    CHECK(strcmp(tx, VERSION_REPLY) == 0);
     rx = "\"?$";
     tx_n = 0;
     for (int i = 0; i < 12; i++)
@@ -716,6 +878,15 @@ int main(int argc, char **argv)
     test_ctl_table();
     test_ctl_stream();
     test_host_keeps_awake();
+    if (TEST_REMAP7) {
+        test_remap7();
+    } else {
+        test_car7();
+        test_car7_start();
+        test_code_to_6(6);
+        test_car7_pit();
+        test_car7_short();
+    }
     test_stall();
     test_fault();
     test_senses();

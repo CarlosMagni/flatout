@@ -2,7 +2,7 @@
 // Everything is sized on the screen height; F = fullscreen, T = timing column (gaps / best laps / both).
 import { STATE_LABEL, clock, gap, h, inkOn, lapTime, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { readControllers } from "../input.js";
+import { hub } from "../input.js";
 import { onEvent, readJson, request, sessionCounter, sessionLabel, store, writeJson } from "../store.js";
 import { FuelGauge, estopButton, run } from "../ui/components.js";
 import { keepAwake } from "../wakelock.js";
@@ -20,9 +20,6 @@ function replay(el, cls) {
   void el.offsetWidth;
   el.classList.add(cls);
 }
-
-// a key a keyboard player drives with is not a screen shortcut
-const drivenKey = (code) => readControllers().some((p) => p.enabled && p.type === "keyboard" && [p.up, p.down, p.lane].includes(code));
 
 export class ScreenView {
   constructor(root) {
@@ -83,7 +80,7 @@ export class ScreenView {
     this.onKey = (ev) => {
       const key = ev.key.toLowerCase();
       if ((key !== "f" && key !== "t") || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey
-        || ev.target.closest("input, textarea") || drivenKey(ev.code)) return;
+        || ev.target.closest("input, textarea") || hub.usesKey(ev.code)) return; // a player drives with it
       if (key === "f") this.fullscreen();
       else {
         this.setTiming(TIMING_MODES[(TIMING_MODES.indexOf(this.timing) + 1) % TIMING_MODES.length]);

@@ -163,7 +163,8 @@ times the word is repeated on the track).
 | 6 | autonomous car (ghost car) |
 | 7 | pace car |
 
-Software drivers (the `C` and `B` commands) only exist on addresses 0-5. Timer events
+Software drivers (the `C` and `B` commands) only exist on addresses 0-5, and on 6 with our hardware 8 firmware from
+8401 on (a 7th pair in `C`, see [bot-protocol.md](bot-protocol.md)). Timer events
 report the address of the car that crossed, plus 1 on the wire.
 
 ## 6. Timings

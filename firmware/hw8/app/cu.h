@@ -6,9 +6,7 @@
 #define CU_H
 
 #include "hal.h"
-
-#define CU_VERSION "8400"            /* answer to `0` (V339: 5339; stock hw8: 8339): hardware 8, 400 > 339 so
-                                      * apps comparing only the firmware number see it as up to date */
+#include "image.h"                   /* CU_VERSION, TEST_REMAP7 */
 
 /* V339 constants (§8.2 item 2); delays are timer ticks of 15.02 ms, 5 per state-machine step */
 #define FUEL_UNIT 1988u              /* capacity = tank value x 1988 */
@@ -17,6 +15,7 @@
 #define LAP_GAP_MS 501u              /* crossings closer than this are logged, not counted */
 #define IDLE_CYCLES 0x3CF0u          /* 19.5 min without activity -> standby */
 #define CTL_WORDS 60u                /* `C` table lifetime in controller words (10 cycles) */
+#define CAR7_STOP 10u                /* car 7's words at throttle 0 once nothing drives it, before ACT is back */
 #define D_BOOT 0x21u                 /* 0.53 s */
 #define D_LIGHT 0x42u                /* 1.05 s between start lights */
 #define D_FALSE 0x3Fu                /* 0.98 s false-start blink */
@@ -101,7 +100,8 @@ typedef struct {
     uint16_t prog_word[32];
     uint8_t prog_rep[32];
     uint8_t prog_head, prog_tail, idle_addr;
-    uint8_t ctl[6], ctl_words;       /* `C` table and its countdown */
+    uint8_t ctl[7], ctl_words;       /* `C` table (7th entry: car 7, address 6) and its countdown */
+    uint8_t car7;                    /* cycles car 7 still has a word for (words.c) */
     uint8_t ack;                     /* reply acknowledge mask, word 9 */
     uint8_t loaded;                  /* id of the word given to the driver */
     uint32_t word_end[10];           /* clock at the end of each word, for reply times */

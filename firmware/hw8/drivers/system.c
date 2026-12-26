@@ -28,7 +28,7 @@
 
 /* Patched by tools/make_image.py; checked by the bootloader before it jumps here. */
 __attribute__((section(".image_header"), used))
-const image_header_t image_header = { IMAGE_MAGIC, 0, 0, "8400" };
+const image_header_t image_header = { IMAGE_MAGIC, 0, 0, CU_VERSION };
 
 static volatile uint32_t ms;
 static uint32_t ms_us;                    /* TIM2 time of the last ms counted */

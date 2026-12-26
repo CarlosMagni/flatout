@@ -85,7 +85,9 @@ void rail_reply(uint8_t id, uint16_t bits)
             beep(4, 6);
         return;
     }
-    switch (bits >> 2 & 7u) {
+    /* car 7 while the app drives it: only the fuel model ends a pit stop or lifts a penalty, and it has none (its laps
+     * would not count until the next start) */
+    switch (a == 6 && cu.car7 ? 0u : bits >> 2 & 7u) {
     case 1:                          /* pit lane entry */
         cu.slot[a].pit = 1;
         if ((cu.fuel_on || cu.fuel_real) && !(cu.penalty & bit))

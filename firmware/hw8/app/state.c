@@ -357,9 +357,9 @@ void sm_step(void)
             beep(4, 5);
         }
         /* the controller with its lane button pressed, no throttle anywhere (as coded: a third
-         * pressed button selects again) */
+         * pressed button selects again); 6 = car 7, ours */
         uint8_t found = 0xFF;
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < 7; i++) {
             if (cu.slot[i].sw == 0)
                 found = found != 0xFF ? 0xFF : i;
             if (cu.slot[i].throttle)

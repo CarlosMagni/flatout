@@ -1,220 +1,227 @@
-// Bots plugin, Settings: the external controllers (keyboard / gamepad) that drive a car on the
-// manual path, exactly like the fader (slot settings.under.bots, under the Bots switch). The input
-// hub that reads them and the sinks that send bot.throttle / bot.lane / estop stay in the core
-// (input.js, app.js).
-import { IDLE_STATES, h, setText } from "/ui/js/dom.js";
+// Bots plugin, Settings: the players, one line each (slot settings.under.bots, under the Bots switch): their car, what
+// their hand does, and what is wrong in plain words. Reading the pads and what goes out to the cars is the core's
+// (input.js, app.js); while this card is on screen, a press on a pad nobody has makes a new player.
+import { GATE_LABEL, IDLE_STATES, h, inkOn, s, setText, toggle } from "/ui/js/dom.js";
 import { t } from "/ui/js/i18n.js";
-import { botsUnavailable } from "/ui/js/store.js";
-import { Choice, Segmented, Toggle } from "/ui/js/ui/components.js";
-import { controlLabel, firstPressedButton, hub, keyLabel, padList, readControllers, writeControllers } from "/ui/js/input.js";
+import { botSlots, botsUnavailable, carOf, driverOn, store } from "/ui/js/store.js";
+import { Choice, Segmented } from "/ui/js/ui/components.js";
+import { KEYBOARDS, buttonLabel, hub, isDown, keyLabel, padName } from "/ui/js/input.js";
 
-export function controllers() {
-  const c = new Controllers();
-  return { el: c.el, update: (state) => c.update(state), destroy: () => c.destroy() };
+const ICONS = {
+  pad: "M7 7h10a5 5 0 0 1 5 5v2.5a2.5 2.5 0 0 1-4.6 1.4L16 14H8l-1.4 1.9A2.5 2.5 0 0 1 2 14.5V12a5 5 0 0 1 5-5zM6 11h4M8 9v4M15 11h.01M18 11h.01",
+  keys: "M3 7h18v10H3zM6.5 10.5h.01M10 10.5h.01M13.5 10.5h.01M17 10.5h.01M8 14h8",
+  gear: "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4",
+};
+const icon = (name) => s("svg", { class: "in-icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[name] }));
+const isKeys = (input) => input in KEYBOARDS;
+export const inputIcon = (input) => icon(isKeys(input) ? "keys" : "pad");
+export function inputName(input) {
+  if (!isKeys(input)) return padName(input);
+  const { up, lane } = hub.setup(input);
+  return `${t("bots.ctl.keyboard")} ${keyLabel(up)} ${keyLabel(lane)}`;
 }
 
-class Controllers {
+export function controllers() {
+  const c = new PlayersCard();
+  return { el: c.el, update: () => c.paint(), destroy: () => c.destroy() };
+}
+
+// What keeps the car from following the hand: [text key, may the card take the car?], null = nothing
+function trouble(p, state, live) {
+  const b = state.bots?.[p.slot], idle = IDLE_STATES.has(state.session.state);
+  if (!p.run.here) return ["away"];
+  if (p.run.learn) return ["learn"];
+  if (p.slot == null) return ["no_car"];
+  if (!b) return ["no_such_car"];
+  if (hub.players.some((q) => q !== p && q.slot === p.slot && q.run.here)) return ["shared"];
+  if (b.driver === "profile") return ["computer", true];
+  if (b.driver === "api") return ["program", true];
+  if (!b.driver && !idle) return ["session"];
+  if (!b.driver) return driverOn(p.slot) ? ["press"] : ["driver_off", true];
+  if (b.manual_by && b.manual_by !== store.client) return ["elsewhere"];
+  return live && !p.run.released ? ["release"] : null;
+}
+
+class PlayersCard {
   constructor() {
-    this.sig = null;
-    this.list = readControllers();
-    this._capture = null;
-    this._padsSig = "";
-    this._laneSeen = [0, 0];
-    this._estopSeen = [0, 0];
-    this.el = this.build();
-    this.ctlPlayers.forEach((_, i) => this.refreshPlayer(i));
-    this._meter = setInterval(() => this.paintMeters(), 80);
+    this.rows = new Map(); // player -> its row
+    this.note = h("p.warn-line", { hidden: true });
+    this.list = h("div.pl-list", { "aria-live": "polite", "aria-relevant": "additions" });
+    this.joinText = h("p.pl-join-text");
+    this.joinSub = h("p.note", { text: t("bots.ctl.join_sub") });
+    this.keyboards = Object.keys(KEYBOARDS).map((input) => ({ input, name: h("span"),
+      el: h("button.btn", { type: "button", onclick: () => hub.add(input) }) }));
+    this.keyboards.forEach((k) => k.el.append(icon("keys"), k.name));
+    this.join = h("div.pl-join", {}, icon("pad"), h("div", {}, this.joinText, this.joinSub),
+      h("div.pl-keys", {}, this.keyboards.map((k) => k.el)));
+    const legend = [["R2 / RT", "gas"], ["\u2715 \u25a1 / A X", "lane"], ["Options / Menu, 1 s", "stop"]];
+    this.el = h("div.ext-sub.players", {}, h("h3", { text: t("bots.ctl.panel") }), this.note, this.list, this.join,
+      h("dl.pl-legend", {}, legend.map(([key, what]) => h("div", {}, h("dt", { text: key }), h("dd", { text: t(`bots.ctl.legend.${what}`) })))),
+      h("p.note", { text: t("bots.ctl.note") }));
+    this.timer = setInterval(() => this.paint(), 80); // the gauges, faster than the state
   }
 
   destroy() {
-    clearInterval(this._meter);
-    this._capture?.();
+    clearInterval(this.timer);
+    this.endCapture?.();
+    hub.open = false;
   }
 
-  build() {
-    this.ctlNote = h("p.warn-line", { hidden: true });
-    this.ctlPlayers = [0, 1].map((i) => this.buildPlayer(i));
-    this.ctlPanel = h("div.ext-sub", {},
-      h("h3", { text: t("bots.ctl.panel") }),
-      h("div.controllers", {}, this.ctlNote, ...this.ctlPlayers.map((p) => p.el), h("p.note", { text: t("bots.ctl.note") })));
-    return this.ctlPanel;
+  paint() {
+    const { state } = store; // the timer goes on with the bots off: nobody joins then
+    if (!state) return;
+    const why = botsUnavailable(state);
+    const drivable = store.online && state.mode === "advanced" && state.link.state === "connected" && !why;
+    const live = drivable && !state.estop && document.hasFocus();
+    hub.open = drivable;
+    this.note.hidden = live;
+    setText(this.note, why ? t("mode.advanced_unavailable", { why }) : !drivable ? t("bots.ctl.offline")
+      : t(state.estop ? "bots.ctl.stopped" : "ctl.no_focus"));
+
+    for (const [p, row] of this.rows) if (!hub.players.includes(p)) { row.el.remove(); this.rows.delete(p); }
+    for (const p of hub.players) {
+      if (!this.rows.has(p)) {
+        const row = new Row(p, this);
+        this.rows.set(p, row);
+        this.list.append(row.el);
+      }
+      this.rows.get(p).paint(state, live);
+    }
+    const playing = hub.players.filter((p) => p.run.here && p.slot != null).length;
+    const full = playing >= botSlots();
+    this.join.hidden = !drivable;
+    this.joinSub.hidden = playing > 0;
+    setText(this.joinText, t(full ? "bots.ctl.join_full" : playing ? "bots.ctl.join_more" : "bots.ctl.join_first"));
+    for (const { input, name, el } of this.keyboards) {
+      el.hidden = full || hub.players.some((p) => p.input === input);
+      setText(name, inputName(input));
+    }
   }
 
-  buildPlayer(i) {
-    const save = () => { writeControllers(this.list); hub.setPlayers(this.list); };
-    const p = this.list[i];
-
-    const enable = Toggle(!!p.enabled, (on) => { p.enabled = on; save(); this.refreshPlayer(i); }, t("bots.ctl.player", { n: i + 1 }));
-    const slotSel = Choice(Array.from({ length: 6 }, (_, n) => ({ value: n, label: String(n + 1) })),
-      { label: t("garage.car"), onChange: (x) => { p.slot = Number(x); save(); } });
-    slotSel.value = p.slot;
-    const typeSeg = Segmented([
-      { value: "keyboard", label: t("bots.ctl.keyboard") },
-      { value: "gamepad", label: t("bots.ctl.gamepad") },
-    ], p.type, (v) => { p.type = v; save(); this.refreshPlayer(i); }, t("bots.ctl.type"));
-
-    // keyboard: capture the next pressed key
-    const keyRow = (labelKey, prop) => {
-      const btn = h("button.ctl-capture");
-      const paint = () => setText(btn, keyLabel(p[prop]));
-      paint();
-      btn.addEventListener("click", () => this.captureKey(btn, paint, (code) => { p[prop] = code; save(); paint(); }));
-      return h("div.ctl-row", {}, h("span.ctl-label", { text: t(labelKey) }), btn);
-    };
-    const kmSeg = Segmented([
-      { value: "hold", label: t("bots.ctl.km_hold") },
-      { value: "updown", label: t("bots.ctl.km_updown") },
-    ], p.key_mode || "hold", (v) => { p.key_mode = v; save(); this.refreshPlayer(i); }, t("bots.ctl.keymode"));
-    const downRow = keyRow("bots.ctl.down", "down");
-    const kb = h("div.ctl-block", {},
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.keymode") }), kmSeg.el),
-      keyRow("bots.ctl.up", "up"),
-      downRow,
-      keyRow("bots.ctl.lane", "lane"),
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.estop") }),
-        h("span.ctl-val.ctl-fixed", { title: t("bots.ctl.estop_fixed_tip") }, t("bots.ctl.estop_fixed"))),
-      h("p.note", { text: t("bots.ctl.km_note") }));
-
-    // gamepad: device, then the control of each action, shown by pressing it
-    const padSel = Choice([], { label: t("bots.ctl.pad"), onChange: (x) => { p.pad = x; p.padIndex = -1; save(); } });
-    const gasBtn = h("button.ctl-capture");
-    gasBtn.addEventListener("click", () => hub.detectGas(i, (found) => { Object.assign(p, found); save(); this.paintPads(i); }));
-    const btnRow = (labelKey, prop) => {
-      const btn = h("button.ctl-capture");
-      const paint = () => setText(btn, controlLabel(p, "b" + p[prop]));
-      paint();
-      btn.addEventListener("click", () => this.capturePadButton(btn, paint, (n) => { p[prop] = n; save(); paint(); }));
-      return h("div.ctl-row", {}, h("span.ctl-label", { text: t(labelKey) }), btn);
-    };
-    const pad = h("div.ctl-block", {},
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.pad") }), padSel.el),
-      h("div.ctl-row", {}, h("span.ctl-label", { text: t("bots.ctl.gas") }), gasBtn),
-      btnRow("bots.ctl.lane", "laneButton"),
-      btnRow("bots.ctl.estop", "estopButton"));
-
-    // shared sliders
-    const slider = (labelKey, prop, min, max, step, fmt) => {
-      const val = h("span.ctl-val", { text: fmt(p[prop]) });
-      const input = h("input.ctl-range", { type: "range", min: String(min), max: String(max), step: String(step), value: String(p[prop]), "aria-label": t(labelKey) });
-      input.addEventListener("input", () => { p[prop] = Number(input.value); setText(val, fmt(input.value)); save(); });
-      return h("div.ctl-row", {}, h("span.ctl-label", { text: t(labelKey) }), input, val);
-    };
-    const dzRow = slider("bots.ctl.deadzone", "deadzone", 0, 0.4, 0.01, (v) => `${Math.round(v * 100)}%`);
-    const curveRow = slider("bots.ctl.curve", "curve", 0.6, 2, 0.1, (v) => Number(v).toFixed(1));
-    const rampRow = slider("bots.ctl.ramp", "ramp_ms", 100, 1500, 50, (v) => `${v} ms`);
-
-    // live test meter
-    const meterFill = h("i");
-    const meterVal = h("span.ctl-val");
-    const laneDot = h("i.ctl-dot", { title: t("bots.ctl.lane") });
-    const estopDot = h("i.ctl-dot", { title: t("bots.ctl.estop") });
-    const meter = h("div.ctl-row.ctl-test", {},
-      h("span.ctl-label", { text: t("bots.ctl.test") }),
-      h("div.ctl-bar", {}, meterFill), meterVal, laneDot, estopDot);
-
-    const body = h("div.ctl-body", {}, kb, pad, dzRow, curveRow, rampRow, meter, h("p.note", { text: t("bots.ctl.test_hint") }));
-    const el = h("section.ctl-player", {},
-      h("div.ctl-head", {}, enable.el, h("span.ctl-name", { text: t("bots.ctl.player", { n: i + 1 }) }), h("span.ctl-label", { text: t("garage.car") }), slotSel.el, typeSeg.el),
-      body);
-    return { el, body, kb, pad, rampRow, dzRow, curveRow, meterFill, meterVal, laneDot, estopDot, gasBtn, padSel, typeSeg, kmSeg, downRow };
-  }
-
-  refreshPlayer(i) {
-    const ui = this.ctlPlayers[i];
-    if (!ui) return;
-    const p = this.list[i];
-    ui.body.hidden = !p.enabled;
-    ui.kb.hidden = p.type !== "keyboard";
-    ui.pad.hidden = p.type !== "gamepad";
-    ui.rampRow.hidden = p.type !== "keyboard";
-    ui.typeSeg.set(p.type);
-    ui.kmSeg.set(p.key_mode || "hold");
-    ui.downRow.hidden = (p.key_mode || "hold") !== "updown";
-    ui.dzRow.hidden = p.type !== "gamepad";       // dead zone and curve are
-    ui.curveRow.hidden = p.type !== "gamepad";    // stick things, not key things
-    this.paintPads(i);
-  }
-
-  paintPads(i) {
-    const ui = this.ctlPlayers[i];
-    if (!ui) return;
-    const current = this.list[i].pad;
-    const pads = padList();
-    ui.padSel.setOptions([{ value: "", label: t("bots.ctl.any_pad") },
-      ...pads.map((g) => ({ value: g.id, label: g.id.slice(0, 28), title: g.id }))]);
-    ui.padSel.value = current && pads.some((g) => g.id === current) ? current : "";
-  }
-
-  captureKey(btn, repaint, cb) {
-    if (this._capture) this._capture();
-    setText(btn, t("bots.ctl.press_key"));
+  // The next key pressed, or the next button of the player's pad, goes to `cb`. Escape (which stays the E-STOP) or 6 s
+  // without one: nothing changes.
+  capture(btn, p, cb) {
+    this.endCapture?.();
+    const button = () => hub.padOf(p)?.buttons.findIndex(isDown) ?? -1;
     const onKey = (ev) => {
-      if (ev.code === "Escape") { cleanup(); return; } // Escape stays the E-STOP: cancel, let it through
-      ev.preventDefault(); ev.stopPropagation(); cleanup(); cb(ev.code); };
-    const cleanup = () => {
-      removeEventListener("keydown", onKey, true);
-      if (this._capture === cleanup) this._capture = null;
-      repaint();
+      if (ev.code !== "Escape") { ev.preventDefault(); ev.stopPropagation(); }
+      this.endCapture();
+      if (ev.code !== "Escape" && isKeys(p.input)) cb(ev.code);
     };
+    const poll = setInterval(() => { if (button() >= 0) { const n = button(); this.endCapture(); cb(n); } }, 40);
+    const late = setTimeout(() => this.endCapture(), 6000);
     addEventListener("keydown", onKey, true);
-    this._capture = cleanup;
-    setTimeout(() => { if (this._capture === cleanup) cleanup(); }, 6000);
-  }
-
-  capturePadButton(btn, repaint, cb) {
-    if (this._capture) this._capture();
-    setText(btn, t("bots.ctl.press_btn"));
-    const started = performance.now();
-    const done = (hit) => {
-      clearInterval(iv);
-      repaint();
-      if (hit) cb(hit.button);
+    this.capturing = btn;
+    this.endCapture = () => {
+      removeEventListener("keydown", onKey, true);
+      clearInterval(poll);
+      clearTimeout(late);
+      this.capturing = this.endCapture = null;
     };
-    const iv = setInterval(() => {
-      const hit = firstPressedButton();
-      if (hit || performance.now() - started > 6000) done(hit);
-    }, 60);
-    this._capture = () => { clearInterval(iv); repaint(); };
+  }
+}
+
+class Row {
+  constructor(p, card) {
+    this.p = p;
+    this.card = card;
+    this.fresh = []; // the settings' texts, painted with the rest
+    this.no = h("span.pl-no");
+    this.name = h("span.pl-name");
+    this.input = h("span");
+    this.ok = h("span.pl-ok");
+    this.lane = h("span.pl-lane", { text: t("bots.ctl.lane_light"), "aria-hidden": "true" });
+    this.gas = h("span.pl-gas", { "aria-hidden": "true" });
+    this.fill = h("i");
+    this.bar = h("div.pl-bar", { role: "meter", "aria-label": t("bots.gas"), "aria-valuemin": 0, "aria-valuemax": 15 }, this.fill);
+    this.why = h("span");
+    this.take = h("button.btn", { type: "button", text: t("bots.ctl.take"), onclick: () => hub.sinks.claim(p.slot, true) });
+    this.trouble = h("div.pl-trouble", {}, this.why, this.take);
+    this.gear = h("summary", { title: t("bot.settings") }, icon("gear"));
+    this.more = h("details", { ontoggle: () => this.refresh() }, this.gear, h("div.pl-settings", {}, this.settings()));
+    this.el = h("section.pl", { role: "group" }, this.no,
+      h("div.pl-who", {}, this.name, h("span.pl-input", { title: p.input }, inputIcon(p.input), this.input, this.ok)),
+      this.lane, this.gas, this.bar, this.trouble, this.more);
   }
 
-  paintMeters() {
-    this.ctlPlayers.forEach((ui, i) => {
-      const v = hub.live[i] ?? 0;
-      setText(ui.gasBtn, hub.detect?.player === i ? t("bots.ctl.gas_wait") : controlLabel(this.list[i], this.list[i].gas));
-      setText(ui.meterVal, `${v}/15`);
-      ui.meterFill.style.width = `${Math.round((v / 15) * 100)}%`;
-      if ((hub.laneCount[i] || 0) !== this._laneSeen[i]) {
-        this._laneSeen[i] = hub.laneCount[i];
-        ui.laneDot.classList.add("on");
-        setTimeout(() => ui.laneDot.classList.remove("on"), 250);
-      }
-      if ((hub.estopCount[i] || 0) !== this._estopSeen[i]) {
-        this._estopSeen[i] = hub.estopCount[i];
-        ui.estopDot.classList.add("on");
-        setTimeout(() => ui.estopDot.classList.remove("on"), 800);
-      }
-    });
+  paint(state, live) {
+    const { p } = this, r = p.run, car = p.slot == null ? null : carOf(p.slot), color = car?.color || "#30333a";
+    const bad = trouble(p, state, live), gate = !bad && live && state.bots[p.slot].gate;
+    this.el.style.setProperty("--car", color);
+    this.no.style.color = inkOn(color);
+    setText(this.no, p.slot == null ? "?" : p.slot + 1);
+    setText(this.name, car?.name || t("bots.ctl.new_player"));
+    setText(this.input, inputName(p.input));
+    const who = `${this.name.textContent}, ${this.input.textContent}`;
+    this.el.setAttribute("aria-label", who);
+    this.gear.setAttribute("aria-label", `${t("bot.settings")}, ${who}`);
+    setText(this.ok, bad || !live ? "" : gate ? GATE_LABEL[gate] || gate : t("bots.ctl.ready"));
+    toggle(this.ok, "wait", !!gate);
+    this.trouble.hidden = !bad;
+    if (bad) setText(this.why, t(`bots.ctl.bad.${bad[0]}`, { n: p.slot + 1 }));
+    this.take.hidden = !bad?.[1];
+    toggle(this.el, "cut", !!bad || !live);
+    toggle(this.lane, "on", r.lane);
+    setText(this.gas, r.live);
+    this.bar.setAttribute("aria-valuenow", r.live);
+    this.fill.style.transform = `translateX(${(r.live / 15 - 1) * 100}%)`;
+    if (bad?.[0] === "no_car" && !this.asked) this.more.open = true; // which car? once: it may be folded back
+    this.asked = bad?.[0] === "no_car";
+    this.refresh();
   }
 
-  update(state) {
-    const connected = state.link.state === "connected";
-    const busy = !IDLE_STATES.has(state.session.state);
-    const advanced = state.mode === "advanced";
-    const why = botsUnavailable(state);   // reason bots cannot run here (null: they can)
-    const padsSig = padList().map((g) => g.id).join("|");
-    const sig = `${state.mode}|${connected}|${busy}|${padsSig}|${why ?? ""}`;
-    if (sig === this.sig) return;
-    this.sig = sig;
+  refresh() { if (this.more.open) this.fresh.forEach((f) => f()); }
 
-    // the controllers drive through the software drivers: usable only with a
-    // bot-capable CU, connected, in advanced mode
-    const drivable = advanced && connected && !why;
-    this.ctlNote.hidden = drivable;
-    if (!drivable) setText(this.ctlNote, why ? t("mode.advanced_unavailable", { why }) : t("bots.ctl.offline"));
-    this.ctlPlayers.forEach((ui, i) => {
-      ui.el.classList.toggle("locked", !drivable);
-      if (padsSig !== this._padsSig) this.paintPads(i);
+  // ------------------------------------------------------------ settings, kept for this kind of pad (or this keyboard)
+
+  settings() {
+    const { p } = this, set = () => hub.setup(p.input, hub.padOf(p)), change = (patch) => hub.change(p.input, patch);
+    const line = (key, ...controls) => h("div.ctl-row", {}, h("span.ctl-label", { text: t(key) }), controls);
+    const button = (text, onclick) => {
+      const b = h("button.btn.ctl-capture", { type: "button", onclick });
+      this.fresh.push(() => setText(b, this.card.capturing === b ? t(isKeys(p.input) ? "bots.ctl.press_key" : "bots.ctl.press_btn") : text()));
+      return b;
+    };
+    const captured = (text, patch) => {
+      const b = button(text, () => this.card.capture(b, p, (hit) => change(patch(hit))));
+      return b;
+    };
+    const slider = (key, prop, min, max, step, fmt) => {
+      const val = h("span.ctl-val", { text: fmt(set()[prop]) });
+      const input = h("input.ctl-range", { type: "range", min, max, step, value: set()[prop], "aria-label": t(key) });
+      input.addEventListener("input", () => { change({ [prop]: Number(input.value) }); setText(val, fmt(input.value)); });
+      return line(key, input, val);
+    };
+
+    const cars = Choice([], { label: t("garage.car"), onChange: (v) => hub.setCar(p, Number(v)) });
+    let sig = "";
+    this.fresh.push(() => {
+      const list = Array.from({ length: botSlots() }, (_, n) => ({ value: n, label: String(n + 1), title: carOf(n)?.name }));
+      const now = JSON.stringify([list, list.map((o) => carOf(o.value)?.color), p.slot]);
+      if (now === sig) return;
+      sig = now;
+      cars.setOptions(list);
+      cars.value = p.slot ?? "";
+      [...cars.el.children].forEach((b, n) => b.style.setProperty("--car", carOf(n)?.color || "#30333a"));
     });
-    this._padsSig = padsSig;
+    const leave = h("button.btn.danger", { type: "button", text: t("bots.ctl.leave"), onclick: () => hub.remove(p) });
+
+    if (isKeys(p.input)) {
+      const mode = Segmented(["hold", "updown"].map((value) => ({ value, label: t(`bots.ctl.km_${value}`) })), set().mode,
+        (v) => { change({ mode: v }); mode.set(v); }, t("bots.ctl.keymode"));
+      const key = (prop) => line(`bots.ctl.${prop}`, captured(() => keyLabel(set()[prop]), (code) => ({ [prop]: code })));
+      const down = key("down");
+      this.fresh.push(() => { down.hidden = set().mode !== "updown"; });
+      return [line("garage.car", cars.el), key("up"), down, key("lane"), line("bots.ctl.keymode", mode.el),
+        slider("bots.ctl.ramp", "ramp", 100, 1500, 50, (v) => `${v} ms`), leave];
+    }
+    const names = (list) => list.map((n) => buttonLabel(n, hub.padOf(p))).join(" \u00b7 ");
+    const gas = () => { const g = set().gas; return !g ? "?" : g.button != null ? names([g.button]) : t("bots.ctl.axis", { n: g.axis + 1 }); };
+    return [line("garage.car", cars.el),
+      line("bots.ctl.up", button(() => (p.run.learn ? t("bots.ctl.learning") : gas()), () => hub.learn(p))),
+      line("bots.ctl.lane", captured(() => names(set().lane), (n) => ({ lane: [n] }))),
+      line("bots.ctl.estop", captured(() => names([set().estop]), (n) => ({ estop: n }))),
+      slider("bots.ctl.deadzone", "deadzone", 0, 0.4, 0.01, (v) => `${Math.round(v * 100)}%`),
+      slider("bots.ctl.curve", "curve", 0.6, 2, 0.1, (v) => Number(v).toFixed(1)), leave];
   }
 }

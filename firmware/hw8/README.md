@@ -31,10 +31,11 @@ Deliberate differences from V339:
 
 | Item | Here | Why |
 |---|---|---|
-| version answer | `8400` | hardware 8; RaceLab tells it from the stock 8339 by the number (400 and up), and apps that only compare the firmware number see it as up to date |
+| version answer | `8401` | hardware 8; RaceLab tells it from the stock 8339 by the number (400 and up), and apps that only compare the firmware number see it as up to date |
 | status phase during an overcurrent | 10 (rails off), 11 (cars held) | what the stock hw8 firmware sends and RaceLab's short-circuit event expects (V339: 0) |
+| `C` table | a 7th entry drives address 6 (car 7), in the place of the second ACT word; until it is used the rails are V339's, bit for bit | V339 sends address 6 no word ([`docs/ghost-car-research.md`](docs/ghost-car-research.md)); whether a Carrera car obeys one is to be tried on the track |
 | event queue | 16, in order | V339's 8-record ring overwrites out of order |
-| incoming checksums | not checked | as V339 |
+| incoming checksums | not checked, but for a `C` table with a 7th entry | as V339 |
 | `G` other than `GB`, `E` stream | ignored | the rail update stream has no use here |
 | rail edges | TIM1 compare interrupt at priority 0, PA8 driven as a GPIO | PA8 is TIM1_CH1, but what its stage does to the rails is not measured yet |
 | overcurrent detection | shunt R49 current, and a rail voltage collapse (either cuts) | V339 measures a voltage drop; which hw8 ADC line is the current is not settled |
@@ -75,9 +76,14 @@ make boot-test     # update path end to end, frames exactly as RaceLab sends the
 BOARD_MAPPED=1` gives `build/full.bin` (bootloader + application) for the first SWD flash of a board;
 without `BOARD_MAPPED=1` it refuses.
 
+`make combined BOARD_MAPPED=1 B=build/remap7 EXTRA_CFLAGS=-DTEST_REMAP7=1` gives the smallest trial of a
+car at address 6 instead of the 7th `C` entry: slot 5's words go out with address 6, the rest and the
+version answer stay 8400's (`make test` checks both). Its own folder, because objects do not follow
+`EXTRA_CFLAGS`.
+
 ## RaceLab
 
-The firmware answers `08400`; the bootloader answers `#` to `0`, which RaceLab reads as "stuck in
+The firmware answers `08401`; the bootloader answers `#` to `0`, which RaceLab reads as "stuck in
 update mode" and offers the recovery flash. RaceLab drives bots on it through the `C` table on a
 serial link, through `E` ("A" + the table as F blocks) over the Carrera BLE module, which drops `C`,
 or through a controller interface (the Pico). It only offers it images built here (first record at

@@ -113,6 +113,7 @@ export const GATE_LABEL = {
   link: t("gate.link"),
   lights: t("gate.lights"),
   session: t("gate.session"),
+  short: t("gate.short"),
   finished: t("gate.finished"),
   agent: t("gate.agent"),
   deadman: t("gate.deadman"),

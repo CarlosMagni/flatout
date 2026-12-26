@@ -153,6 +153,8 @@ static uint16_t compose(uint8_t a)   /* 9 bits, wire order A2 A1 A0 SW G3 G2 G1 
     for (uint8_t i = 0; i < 4; i++)
         w = (uint16_t)(w << 1 | (thr >> i & 1u));
     w = (uint16_t)(w << 1 | (sw & 1u));
+    if (TEST_REMAP7 && a == 5)
+        a = 6;
     for (uint8_t i = 0; i < 3; i++)
         w = (uint16_t)(w << 1 | (a >> i & 1u));
     return w;
@@ -261,6 +263,28 @@ static uint16_t controller(uint8_t i)   /* §4.2 */
     return compose(i);
 }
 
+/* Car 7 (address 6), once per cycle: true = its word goes out in the place of the second ACT word, which only repeats
+ * what the cars' own words have said. The 7th `C` entry alone drives it: no controller, no fuel model, no false start.
+ * It has a word while its entry is set, then CAR7_STOP more at throttle 0: no controller takes over after the host, and
+ * a car whose words just stop could keep its last throttle. Also while it is being coded or the rails are off (a short
+ * circuit), and 19 s more: a host on the rails' radio node loses power with them and needs a few seconds to come back,
+ * while cars 1-6 have their word as soon as the power is. */
+static bool car7(void)
+{
+    slot_t *s = &cu.slot[6];
+    s->throttle = cu.ctl[6] & 15u;
+    s->sw = !(cu.ctl[6] & 0x10u);       /* also without an entry: 0 is "pressed", Code would pick car 7 */
+    if (cu.ctl[6])
+        cu.car7 = CAR7_STOP;
+    else if ((cu.target == 6 && cu.state >= 12 && cu.state <= 22) || (cu.car7 && cu.rail_off))
+        cu.car7 = 0xFF;
+    else if (cu.car7)
+        cu.car7--;
+    else
+        return false;
+    return !TEST_REMAP7;
+}
+
 /* ---- the word step ---- */
 
 static rail_word_t build(uint8_t id)
@@ -277,6 +301,8 @@ static rail_word_t build(uint8_t id)
         w.bits = prog_slot();
         w.nbits = 12;
         w.gap_us = 6300;
+    } else if (id == 8 && car7()) {
+        w.bits = compose(6);
     } else if (id == 9 && cu.ack) {     /* acknowledge of the accessory replies (§4.6) */
         w.bits = cu.ack;
         w.nbits = 8;
