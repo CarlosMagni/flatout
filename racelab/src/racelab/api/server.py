@@ -246,6 +246,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
         except ValueError:
             hz = app.cfg.api.state_hz
         client = WSClient(ws, name, hz)
+        app.page_seen = app.page_seen or "agent" not in request.query  # an agent says its name, a page does not
         unsubscribe = {"state": app.subscribe(client.push)}  # + "raw", "radio" on request
         pump = asyncio.create_task(client.pump())
         await ws.send_json({"type": "hello", "client": name, "meta": app.meta(),

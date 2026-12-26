@@ -18,6 +18,8 @@ import wave
 from pathlib import Path
 from typing import Any
 
+from .update import certificates
+
 logger = logging.getLogger(__name__)
 
 VOICE = "fr_FR-siwis-medium"
@@ -127,7 +129,7 @@ class Tts:
         if dest.is_file():
             return
         tmp = dest.with_name(dest.name + ".part")
-        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as r, open(tmp, "wb") as out:
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S, context=certificates()) as r, open(tmp, "wb") as out:
             self.install_state["total"] = int(r.headers.get("Content-Length") or 0)
             self.install_state["done"] = 0
             while chunk := r.read(1 << 16):

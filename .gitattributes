@@ -1,4 +1,6 @@
 * text=auto eol=lf
+# GitHub writes the commit in it when it makes a zip: a download knows its version (racelab/update.py)
+VERSION export-subst
 *.bat text eol=crlf
 *.png binary
 *.ico binary
