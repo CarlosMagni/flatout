@@ -50,6 +50,7 @@ class BotSlot:
     manual_lane: bool = False  # the person driving holds the lane button down
     manual_t: float = 0.0  # when these two were last told (dead man)
     manual_by: str | None = None  # the client that told them: it leaving lets go of both
+    manual_cut: bool = False  # let go for the player (dead man, STOP, link back): nothing counts until their 0
     profile: Profile = field(default_factory=default_profile)
     agent: str | None = None
     api_value: int = 0
@@ -60,8 +61,9 @@ class BotSlot:
     gate: str | None = None
     lane_pending_until: float = 0.0
 
-    def let_go(self) -> None:
-        """Nobody holds the trigger nor the lane button any more."""
+    def let_go(self, cut: bool = False) -> None:
+        """Nobody holds the trigger nor the lane button any more. `cut`: a hand may still, on a page that does not know."""
+        self.manual_cut = cut and bool(self.manual_cut or self.manual or self.manual_lane)
         self.manual, self.manual_lane = 0, False
 
 
@@ -132,17 +134,22 @@ class BotManager:
             if s.driver is not None:
                 self.release(s.slot)
 
-    def set_manual(self, slot: int, value: int, client: str | None = None, lane: bool = False) -> None:
-        """All the person driving holds: the throttle, and the lane button (`lane`) until told otherwise."""
+    def set_manual(self, slot: int, value: int, client: str | None = None, lane: bool | None = None) -> None:
+        """All the person driving holds: the throttle, and the lane button (`lane`) until told otherwise. A player says
+        both, the slider and scripts no `lane`: after a cut, only a player's hand has to be seen empty first."""
         s = self._slot(slot)
         if s.driver != "manual":
             raise ValueError("the slot is not under manual control")
+        if s.manual_by not in (None, client):
+            raise ValueError("this car is driven from another screen")
         value = _clamp(value)
-        if self.estopped:
-            value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the STOP
+        if lane is not None:
+            s.manual_cut = s.manual_cut and bool(value or lane)
+        if self.estopped or (s.manual_cut and lane is not None):
+            value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the cut
         s.manual = value
         s.manual_t, s.manual_by = self._clock(), client
-        pressed, s.manual_lane = lane and not s.manual_lane, lane
+        pressed, s.manual_lane = bool(lane) and not s.manual_lane, bool(lane)
         self._push(s)
         if pressed and s.gate is None:
             self.lane(slot)  # a tap let go before the next frame still goes out
@@ -192,7 +199,7 @@ class BotManager:
         self.estopped = True
         self._link.estop()
         for s in self.slots:
-            s.let_go()
+            s.let_go(cut=True)
             s.api_value = 0
             self._reset(s)
             if s.driver == "api" and s.agent is not None:
@@ -294,7 +301,7 @@ class BotManager:
             # docs/bot-protocol.md §1: after an outage, throttle 0 before resuming
             self._reconnected = False
             for s in self.slots:
-                s.let_go()
+                s.let_go(cut=True)
                 s.api_value = 0
                 self._reset(s)
             self._link.resume_bots()
@@ -471,7 +478,7 @@ class BotManager:
         if self._phase in SHORT_PHASES:
             return "short"
         if s.driver == "manual" and (s.manual or s.manual_lane) and now - s.manual_t > MANUAL_DEADMAN_S:
-            s.let_go()  # the page went silent (tablet off, browser gone): never resume at the old value
+            s.let_go(cut=True)  # the page went silent (tablet off, browser gone): never resume at the old value
             return "deadman"
         car = self._cars.get(s.slot, {})
         if s.driver in ("profile", "api"):

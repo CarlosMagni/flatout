@@ -174,11 +174,17 @@ hub.setSinks({
   // that the computer or a program drives, or whose driver is off, has to be asked for on the card.
   async claim(slot, asked = false) {
     const b = botOf(slot);
-    if (!b || b.driver === "manual" || (!asked && (b.driver || !idle() || !driverOn(slot)))) return;
+    if (!b || b.driver === "manual") return;
+    if (!asked && (b.driver || !idle() || !driverOn(slot))) { // the card says it; elsewhere nothing would
+      const why = b.driver === "api" ? "program" : b.driver ? "computer" : driverOn(slot) ? "session" : "driver_off";
+      if (!hub.open) toast(t(`bots.ctl.bad.${why}`, { n: slot + 1 }), "warn", 6000);
+      return;
+    }
     try {
-      if (!b.driver) await request("drivers.update", { drivers: [{ slot, enabled: true, driven_by: "bot" }] });
-      await request("bot.take", { slot, driver: "manual" });
-      await request("bot.throttle", { slot, value: 0 }); // this page's: no other gives it to its next player
+      // all at once: gone between the first two (tab closed, network), the page would leave the car to the computer
+      await Promise.all([!b.driver && request("drivers.update", { drivers: [{ slot, enabled: true, driven_by: "bot" }] }),
+        request("bot.take", { slot, driver: "manual" }),
+        request("bot.throttle", { slot, value: 0 })]); // this page's: no other gives it to its next player
       if (!hub.open) toast(t("ctl.yours", { n: slot + 1 })); // the card shows it already
     } catch (e) {
       if (asked && e.code !== "session") toast(e.message, "error"); // the card says that one

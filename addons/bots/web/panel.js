@@ -124,7 +124,8 @@ class BotCard {
     this.seg.set(driver || "profile");
     // left manual (another mode, car off, bots off), STOP or a lost link (which leave it at 0 afterwards): stop the
     // slider's resend at once, nothing more goes out
-    if (driver !== "manual" || state.estop || !connected) { this.stopKeepalive(); this.held = 0; this.queued = null; }
+    const taken = !!hub.playerFor(this.slot)?.run.here || (bot.manual_by && bot.manual_by !== store.client); // a player's
+    if (driver !== "manual" || state.estop || !connected || taken) { this.stopKeepalive(); this.held = 0; this.queued = null; }
     toggle(this.seg.el, "dim-off", !driver);
     this.seg.buttons.forEach((b) => (b.disabled = !usable || !connected || !isBot));
     const enabled = car?.enabled !== false;
@@ -137,7 +138,7 @@ class BotCard {
     this.gasValue.nodeValue = driver ? String(shown) : "–";
     setText(this.gasLabel, driver ? t("bots.gas") : "");
     if (driver === "manual") {
-      this.fader.setMode(state.estop ? "disabled" : "edit");
+      this.fader.setMode(state.estop || taken ? "disabled" : "edit");
       this.fader.set(bot.manual);
     } else {
       this.fader.setMode(driver ? "readonly" : "disabled");

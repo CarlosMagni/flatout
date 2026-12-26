@@ -1036,6 +1036,8 @@ class RaceLabApp:
                 if want and not driven:
                     self.bots.take(d.slot, "profile")
                 elif driven and not want:
+                    if d.slot in self._by_hand():
+                        d.driven_by = "human"  # switched on again, it is not the computer's either
                     self.bots.release(d.slot)
             except ValueError as e:
                 logger.warning("slot %d: %s", d.slot + 1, e)
@@ -1316,7 +1318,7 @@ class RaceLabApp:
         self._op_drivers({"drivers": [{"slot": int(args["slot"]), "driven_by": "human"}]}, client)
 
     def _op_bot_throttle(self, args, client):
-        self.bots.set_manual(int(args["slot"]), args["value"], client, bool(args.get("lane")))
+        self.bots.set_manual(int(args["slot"]), args["value"], client, args["lane"] is True if "lane" in args else None)
 
     def _op_bot_lane(self, args, client):
         self.bots.lane(int(args["slot"]))

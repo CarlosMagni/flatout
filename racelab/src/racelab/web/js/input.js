@@ -95,6 +95,7 @@ export class PlayerHub {
   start() {
     addEventListener("keydown", this._key);
     addEventListener("keyup", this._key);
+    addEventListener("contextmenu", () => this.keys.clear()); // while a menu is open, it gets the keys' release
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.letGo(); });
     addEventListener("blur", () => {
       if (this.players.some((p) => p.run.sent.v)) this.sinks.status("ctl.no_focus");
@@ -253,7 +254,7 @@ export class PlayerHub {
   }
 
   _drive(p, pads, live, dt) {
-    const r = p.run, pad = this.padOf(p, pads), set = this.setup(p.input, pad);
+    const r = p.run, learning = r.learn, pad = this.padOf(p, pads), set = this.setup(p.input, pad);
     r.live = 0;
     r.lane = false;
     if (isKeys(p.input)) {
@@ -262,7 +263,8 @@ export class PlayerHub {
       r.live = Math.round(r.raw * 15);
       r.lane = this.keys.has(set.lane);
     } else {
-      if (r.here && !pad) this.sinks.status("ctl.pad_gone", { name: padName(p.input) });
+      if (r.here && !pad) { r.gone = true; this.sinks.status("ctl.pad_gone", { name: padName(p.input) }); }
+      if (r.gone && pad) { r.gone = false; if (p.slot != null) this.sinks.status("ctl.yours", { n: p.slot + 1 }); } // two alike may have swapped
       r.here = !!pad;
       if (pad) {
         if (!set.gas && !r.learn) this.learn(p);
@@ -271,7 +273,7 @@ export class PlayerHub {
         r.lane = set.lane.some((n) => pad.buttons[n]?.pressed);
       }
     }
-    if (!live || !r.here) r.released = false;
+    if (!live || !r.here || learning) r.released = false;
     else if (!r.live && !r.lane) r.released = true;
     const drives = live && r.released && this.playerFor(p.slot) === p;
     this._send(p, drives ? r.live : 0, drives && r.lane);
@@ -289,10 +291,14 @@ export class PlayerHub {
       a.min = Math.min(a.min, v);
       a.max = Math.max(a.max, v);
       if (Math.abs(v - a.v) > 0.05) { a.v = v; a.since = this.t; }
+      if (Math.abs(v) > 0.1) a.from ??= v;  // the side it left the middle for, or where it was when the browser first told
       a.far = Math.max(a.max - a.v, a.v - a.min);
       if (!best || a.far > best.far) best = a;
     });
-    const atRest = best && (Math.abs(best.v) < 0.1 || (best.v < -0.7 && best.max > LEARN_MOVE));
+    // -1 is a trigger's rest. Not that of a stick held up (every axis of a pad the browser knows, the first two of the
+    // others), nor of a pedal on the floor (it rests at +1, or left the middle downwards)
+    const trigger = best && !pad.mapping && best.i > 1 && (best.from < -0.7 || (best.from > 0 && best.from < 0.9));
+    const atRest = best && (Math.abs(best.v) < 0.1 || (trigger && best.v < -0.7 && best.max > LEARN_MOVE));
     if (atRest && best.far >= LEARN_MOVE && this.t - best.since >= LEARN_STILL_MS) {
       const button = best.i - pad.axes.length + 6;
       this.change(p.input, { gas: button >= 6 ? { button }

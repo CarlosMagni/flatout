@@ -481,7 +481,8 @@ export class SetupView {
     const busy = !IDLE_STATES.has(sess.state);
     const advanced = state.mode === "advanced";
     // who drives each car (`driven_by`, the Race view's toggle too) and the bots' profile summaries
-    const driven = state.driven_by || [];
+    // (a player's car is a bot slot for the server: here, a human's)
+    const driven = (state.driven_by || []).map((who, n) => (state.bots?.[n]?.driver === "manual" ? "human" : who));
     const profiles = (state.bots || []).map((b) => b.profile);
     const n = botSlots();
     const sig = `${sess.state}|${advanced}|${state.link?.state}|${n}|${this.enabledSlots().length}|${driven}|${JSON.stringify(profiles)}`;
