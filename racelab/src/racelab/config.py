@@ -483,7 +483,8 @@ def save_overrides(cfg: Config, by_hand: Collection[int] = ()) -> Path:
         # 8 are in a file of their own, which it never opens
         data["drivers"][6:] = [dataclasses.asdict(d) | {"driven_by": "human"} for d in cfg.spare]
         _write_json(cfg.data_path / "eight-cars.json",
-                    {"drivers": [dataclasses.asdict(d) for d in cfg.drivers[6:]], "full_trigger": cfg.full_trigger})
+                    {"drivers": [dataclasses.asdict(d) | ({"driven_by": "human"} if d.slot in by_hand else {}) for d in cfg.drivers[6:]],
+                     "full_trigger": cfg.full_trigger})
     sim_default = SimConfig()
     sim = {k: getattr(cfg.sim, k) for k in SIM_KNOBS if getattr(cfg.sim, k) != getattr(sim_default, k)}
     if sim:

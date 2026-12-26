@@ -456,6 +456,21 @@ def test_the_switch_changes_drivers_7_and_8_and_gives_them_back(tmp_path):
     run(main())
 
 
+def test_car_8_driven_by_hand_is_not_left_to_the_computer(tmp_path):
+    async def main():
+        app, client = await started(config(tmp_path, eight=True))
+        try:
+            assert await wait_until(lambda: app.link_info["eight"])
+            await op(client, "drivers.update", drivers=[{"slot": s, "driven_by": "bot"} for s in (6, 7)])
+            await op(client, "bot.take", slot=7, driver="manual")
+            saved = json.loads((tmp_path / "eight-cars.json").read_text())["drivers"]
+            assert [d["driven_by"] for d in saved] == ["bot", "human"]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
 def test_a_race_of_eight_on_the_virtual_cu(tmp_path):
     async def main():
         app, client = await started(config(tmp_path, eight=True))
