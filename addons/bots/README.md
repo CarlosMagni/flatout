@@ -71,9 +71,9 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   teaches nothing.
 - **A car's measured grip seeds its pilot** (`corners.grip_seed`): on a real track the manager hands the pilot what
   the garage holds of the slot's car; from the IMU add-on's `physics` section the grip prior is 0.85 x the p95 of
-  the grip held in its curve passes, the ceiling of the learning 1.15 x the grip it leaves the track at (never under
-  that p95). Known to 15 %, a measurement only lowers `a_lat` and `a_lat` x `f_max`² (the saved settings stay as
-  they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
+  the grip held in its curve passes by hand (the bots' only without 50 of those: `grip_by_hand`), the ceiling of the learning
+  1.15 x the grip it leaves the track at (never under that p95). Known to 15 %, a measurement only lowers `a_lat` and
+  `a_lat` x `f_max`² (the saved settings stay as they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
   they are of (`a_lat` in the learned file) and keep their speeds under another one; the ceiling cuts neither a
   corner the bot proved (confidence 0.8+, never crashed at) nor the humans' floor; the per-setting motor and
   `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.

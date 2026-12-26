@@ -58,21 +58,26 @@ LOST_SHARE, FOUND_CONF = 0.9, 0.5
 PROVEN_CONF = 0.8  # a reloaded corner this sure, never crashed at, keeps its limit over the measured ceiling
 
 
-def grip_seed(sections: dict[str, Any] | None, a_lat: float = 10.0, f_max: float = F_MAX) -> tuple[float, float] | None:
+def grip_seed(sections: dict[str, Any] | None, a_lat: float = 10.0, f_max: float = F_MAX, by_hand: bool = True) -> tuple[float, float] | None:
     """(a_lat, ceiling of the corner factors) from a garage car's measured physics, or None (none, too few passes,
     or an accelerometer whose scale is off: `calibration.scale_ok` false).
 
     The prior is the grip the car holds when pushed: SEED_SHARE x the p95 of the grip held in its curve passes (the
-    median is a typical pass, not a limit: the Ferrari's 6.1 m/s² against the 10 its bots drive well on), of the driver
-    kind with the most passes. The ceiling is where it leaves the track: the median lateral acceleration just before
-    its offs in curves, never under that p95 (held cleanly, so under the limit), times SEED_SLACK. A measurement known
-    to 15 % only ever makes the pilot more careful than its settings (`a_lat`, `a_lat` x `f_max`²): a car measured
-    with more grip starts from them and its learning finds the rest (the Ferrari's 10.4 m/s² raised to the prior gave
-    14 offs in 200 closed-loop laps against 1)."""
+    median is a typical pass, not a limit: the Ferrari's 6.1 m/s² against the 10 its bots drive well on), by hand (`by_hand`
+    False: of the driver kind with the most passes), by the bots only where no hand has enough of them: a bot shows what its
+    pilot asks for, not what the car holds. On 2026-12-26 the Audi's bots had come to more passes than its drivers: its prior
+    would have gone from 8.4 to 6.7 at the next start, and with it every share its table reads up by 12 %. The ceiling is
+    where it leaves the track: the median lateral acceleration just before its offs in curves, never under that p95 (held
+    cleanly, so under the limit), times SEED_SLACK. A measurement known to 15 % only ever makes the pilot more careful than
+    its settings (`a_lat`, `a_lat` x `f_max`²): a car measured with more grip starts from them and its learning finds the
+    rest (the Ferrari's 10.4 m/s² raised to the prior gave 14 offs in 200 closed-loop laps against 1)."""
     data = ((sections or {}).get("physics") or {}).get("data") or {}
     if data.get("schema") != 1 or not (data.get("calibration") or {}).get("scale_ok"):
         return None
-    d = max((data.get(w) or {} for w in ("human", "bot")), key=lambda x: x.get("curve_passes") or 0)
+    kinds = [data.get(w) or {} for w in ("human", "bot")]
+    d = max(kinds, key=lambda x: x.get("curve_passes") or 0)
+    if by_hand and (kinds[0].get("curve_passes") or 0) >= SEED_MIN_PASSES:
+        d = kinds[0]
     p95 = (d.get("grip_held_ms2") or {}).get("p95")
     if not isinstance(p95, (int, float)) or p95 <= 0 or (d.get("curve_passes") or 0) < SEED_MIN_PASSES:
         return None
@@ -129,6 +134,7 @@ class CornersProfile(TargetLapProfile):
     # and cannot restart. The speed (m/s) to carry over them at least; 0 = no such rule
     switch_speed: float = 1.0
     car_data: bool = True  # start from what this car's other drivers showed (the speeds they hold in each corner)
+    grip_by_hand: bool = True  # the measured grip is what its drivers showed; False: of whoever has the most passes, the bots too (grip_seed)
 
     _src = None  # shape the tables were computed from (a cache: survives reset())
     _geo = None
@@ -272,7 +278,7 @@ class CornersProfile(TargetLapProfile):
         """What the garage holds of the car (the manager, at each session start): its measured physics, if any, sets
         the grip prior and the ceiling of the learning in place of `a_lat` / `f_max` (which stay the saved settings).
         What was learnt is kept in m/s: its factors are rescaled to the new prior when they are applied."""
-        seed = grip_seed(sections, self.a_lat, self.f_max)
+        seed = grip_seed(sections, self.a_lat, self.f_max, self.grip_by_hand)
         if seed != self._seed:
             old, self._seed, self._key = self._a, seed, None
             r = math.sqrt(old / self._a)  # limits already learnt this session: the same m/s under the new prior

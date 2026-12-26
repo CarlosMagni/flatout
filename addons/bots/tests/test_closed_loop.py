@@ -144,6 +144,20 @@ def test_a_measurement_only_ever_makes_the_pilot_more_careful():
         assert r._seed is None and r._a == 10
 
 
+def test_the_laps_of_a_bot_do_not_become_the_grip_of_its_car():
+    """The figures of the Audi, 2026-12-26 in the evening: its bots had passed 1577 corners at the pace their pilot allows, its
+    drivers 1519. Nobody touched a setting, and the next start would have taken 6.7 m/s² instead of 8.4 for its grip."""
+    audi = physics(9.85, 7.0, 1519, 97)
+    audi["physics"]["data"]["bot"] = physics(7.85, 7.1, 1577, 59)["physics"]["data"]["human"]
+    p, before = pilot(), pilot(grip_by_hand=False)
+    p.car_sections(audi)
+    before.car_sections(audi)
+    assert p._a == pytest.approx(0.85 * 9.85, abs=1e-3) and before._a == pytest.approx(0.85 * 7.85, abs=1e-3)
+    audi["physics"]["data"]["human"]["curve_passes"] = 20  # hardly driven by hand: the bots' is better than nothing
+    p.car_sections(audi)
+    assert p._a == pytest.approx(0.85 * 7.85, abs=1e-3)
+
+
 def test_what_was_learnt_keeps_its_speeds_under_the_measured_prior():
     """The learnt corner factors are of the prior they were learnt under (saved with them): under the measured one
     they give the same speeds, except over the measured ceiling (the grip the car leaves the track at). A corner the
