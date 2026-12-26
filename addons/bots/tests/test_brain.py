@@ -356,6 +356,18 @@ def test_no_lane_change_beside_a_car_whose_place_is_doubtful(env):
         assert link.lanes == asked
 
 
+def test_a_car_that_nobody_can_place_is_not_overtaken(env):
+    """2026-12-26: a fifth car without a sensor, told standing on the track at confidence 0, made both bots change lane at every lap."""
+    bots, link, _ = env
+    for conf, asked in ((0.3, [0]), (0.1, [])):
+        drive(bots, brain_profile({"policy": "overtake"}, pilot="mpc"))
+        link.lanes.clear()
+        feed = positions(ME, (2, 0.33, 0, 0.0))
+        feed["cars"][-1]["conf"] = conf
+        bots.tick(engine(), feed, geo())
+        assert link.lanes == asked
+
+
 def test_one_request_per_changer_with_old_positions(env):
     """A connector feed 300 ms old: the window uses where the car is now, and the same changer is
     never asked for twice while the car closes in on it."""

@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from racelab.bots.profiles import (MIN_CONF, PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, maybe_same_lane, moving,
+from racelab.bots.profiles import (MIN_CONF, OTHER_CONF, PROFILE_LABELS, PROFILES, Context, TargetLapProfile, _conf, maybe_same_lane, moving,
                                    pos_sigma)
 
 from .corners import CornersProfile
@@ -690,8 +690,8 @@ class BrainProfile:
         held = getattr(self._model, "_following", False)
         for o in ctx.others:
             v = o.get("v")
-            if o.get("off") or not _fraction(o.get("s")) or not _speed(v):
-                continue
+            if o.get("off") or not _fraction(o.get("s")) or not _speed(v) or _conf(o.get("conf")) < OTHER_CONF:
+                continue  # (nor is one that nobody can place ahead of us: a car without a sensor is told standing where it was last put)
             ahead = ((o["s"] - view["s"]) % 1.0) * view["length"]
             if own:
                 hit = o.get("lane_known") is not False and o.get("lane", 0) == lane and (
