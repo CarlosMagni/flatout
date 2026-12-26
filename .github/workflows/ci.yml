@@ -47,6 +47,47 @@ jobs:
           py=.venv/bin/python; [ -f .venv/Scripts/python.exe ] && py=.venv/Scripts/python.exe
           "$py" -c "import sys, racelab.app; from racelab.plugins import discover; ids = sorted(discover()); assert {'bots', 'camera', 'imu'} <= set(ids), ids; print('RaceLab imports on Python', sys.version.split()[0], '- plugins:', ids)"
 
+  update:
+    name: Update — ${{ matrix.os }}
+    if: github.event_name == 'push' # the commit must be on GitHub, as for a user
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      # as GitHub's page gives them: this version, and one whose updater can no longer be changed
+      - name: Download RaceLab as a user does
+        shell: bash
+        run: |
+          for commit in $GITHUB_SHA f173e2b772927286abdbf8a1b4f5a2dde7e8bd0d; do
+            curl -sSfL -o "$RUNNER_TEMP/$commit.zip" "https://github.com/$GITHUB_REPOSITORY/archive/$commit.zip"
+            python -m zipfile -e "$RUNNER_TEMP/$commit.zip" "$RUNNER_TEMP/Race Lab"
+          done
+      - name: An older version updates itself to this one
+        shell: bash
+        run: python tools/try_update.py "$RUNNER_TEMP/Race Lab/flatout-f173e2b772927286abdbf8a1b4f5a2dde7e8bd0d" $GITHUB_SHA --older --ble
+      # Python only knows the authorities this PC has already met: without this one RaceLab saw new versions, and could not
+      # download them
+      - name: Forget the authority that signs github.com
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot | Where-Object { $_.Subject -match 'USERTrust|Sectigo|COMODO' } | Remove-Item -ErrorAction SilentlyContinue
+          python -c "import urllib.request as u; u.urlopen('https://github.com')" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "Python still trusts github.com: this check proves nothing" }
+          exit 0
+      - name: This version updates itself, and says so when it cannot
+        shell: bash
+        run: python tools/try_update.py "$RUNNER_TEMP/Race Lab/flatout-$GITHUB_SHA" $GITHUB_SHA --ble
+
   front:
     name: Front — syntax + serve smoke test
     runs-on: ubuntu-latest
