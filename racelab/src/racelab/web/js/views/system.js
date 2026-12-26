@@ -453,51 +453,54 @@ export class SystemView {
     this.updateSince = Date.now();  // no answer for UPDATE_WAIT_MS: say so instead of "looking…" forever
     this.updateBtn = h("button.btn.primary.hidden", { type: "button", onclick: () => this.applyUpdate() }, t("sys.update_apply"));
     this.checkBtn = h("button.btn.sm", { type: "button", onclick: () => this.checkUpdate() }, t("sys.update_check"));
-    this.updatePanel = panel(t("sys.update"), [this.updateText, this.updateBtn], this.checkBtn);
+    this.updateFill = h("div.fw-fill");
+    this.updateBar = h("div.fw-bar.hidden", { role: "progressbar", "aria-label": t("sys.update") }, this.updateFill);
+    this.updateWhy = h("p.mono.update-why.hidden");
+    this.updatePanel = panel(t("sys.update"), [this.updateText, this.updateBar, this.updateWhy, this.updateBtn], this.checkBtn);
+    this.updatePanel.id = "updates"; // where the banner of app.js leads
+    this.updateText.setAttribute("aria-live", "polite");
   }
 
-  // the server checks at launch and every 6 h (state.update); the button checks now. A RaceLab that never answers
-  // (an older engine still running behind newer pages, a check stuck on the network) is said after UPDATE_WAIT_MS.
-  updateUpdate(info) {
-    if (this.updating) return;
-    const short = (sha) => (sha ? sha.slice(0, 7) : "?");
+  // the server checks at launch and every 6 h; the button checks now. All of it is drawn from the state (update.py, app.py):
+  // the page can be closed, reloaded or another one, the update goes on and its failure stays readable. A RaceLab that never
+  // answers (an older engine still running behind newer pages, a check stuck on the network) is said after UPDATE_WAIT_MS.
+  updateUpdate(state) {
+    const info = state.update, step = info?.step;
+    const when = (date, sha) => (date ? new Date(date).toLocaleString(locale, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })
+      : sha?.slice(0, 7) || "?");
+    const versions = { current: when(info?.current_date, info?.current), latest: when(info?.latest_date, info?.latest) };
+    const racing = !IDLE_STATES.has(state.session.state);
     const waited = Date.now() - this.updateSince > UPDATE_WAIT_MS;
-    setText(this.updateText, !info ? (waited ? t("sys.update_cant_check", { error: t("sys.update_no_answer") }) : t("sys.update_checking"))
+    setText(this.updateText, this.checking ? t("sys.update_checking")
+      : !info ? (waited ? t("sys.update_cant_check", { error: t("sys.update_no_answer") }) : t("sys.update_checking"))
+      : step ? t(`sys.update_step.${step}`)
+      : info.failed ? t(info.as_before === false ? "sys.update_unfinished" : "sys.update_failed")
       : info.error ? t("sys.update_cant_check", { error: info.error })
-      : t(info.available ? "sys.update_available" : "sys.update_latest", { current: short(info.current), latest: short(info.latest) }));
-    toggle(this.updateBtn, "hidden", !info?.available);
+      : !info.available ? t("sys.update_latest", versions)
+      : t(racing ? "sys.update_session" : info.current ? "sys.update_available" : "sys.update_available_new", versions));
+    setText(this.updateWhy, info?.failed || "");
+    toggle(this.updateWhy, "hidden", !info?.failed || !!step);
+    toggle(this.updateBar, "hidden", !step);
+    this.updateFill.style.width = `${{ download: 25, install: 60, restart: 90 }[step] || 0}%`;
+    toggle(this.updateBtn, "hidden", !!step || info?.as_before === false || !(info?.available || info?.failed));
+    setText(this.updateBtn, t(info?.failed ? "sys.update_retry" : "sys.update_apply"));
+    this.updateBtn.disabled = racing;
+    this.checkBtn.disabled = !!step || this.checking;
   }
 
   async checkUpdate() {
-    try {
-      this.updateUpdate(await request("update.check", {}, 30000));
-    } catch (e) {
-      setText(this.updateText, t("sys.update_error", { error: e.message }));
-    }
+    this.checking = true;
+    try { await request("update.check", {}, 30000); } catch (e) { toast(e.message, "error", 8000); }
+    this.checking = false;
   }
 
   async applyUpdate() {
     if (!(await confirmModal({ title: t("sys.update_apply"), text: t("sys.update_confirm") }))) return;
-    this.updating = true;
-    this.updateBtn.disabled = true;
-    setText(this.updateText, t("sys.update_running"));
-    try {
-      await request("update.apply", {}, 900000);
-    } catch (e) {
-      this.updating = false;
-      this.updateBtn.disabled = false;
-      setText(this.updateText, t("sys.update_error", { error: e.message }));
-      return;
-    }
-    setText(this.updateText, t("sys.update_restarting"));
-    // reload once the server has gone down and come back: the new version's page
-    let down = false;
-    const timer = setInterval(async () => {
-      try {
-        await fetch("/api/state", { cache: "no-store" });
-        if (down) { clearInterval(timer); location.reload(); }
-      } catch { down = true; }
-    }, 1000);
+    // the state tells the steps and the failure (it follows the reply), and a new version reloads the page (app.js): only a
+    // refusal is said here
+    request("update.apply", {}, 900000).catch((e) => setTimeout(() => {
+      if (store.online && !store.state?.update?.failed) toast(e.message, "error", 8000);
+    }, 500));
   }
 
   // ------------------------------------------------------------ full debug log (debuglog.py)
@@ -566,12 +569,13 @@ export class SystemView {
     const meta = store.meta;
     if (!meta) return;
     this.metaRef = meta;
-    setText(this.footVersion, `RaceLab ${meta.version ? "v" + meta.version : ""}`.trim());
+    setText(this.footVersion, ["RaceLab", meta.version && `v${meta.version}`, meta.code && `(${meta.code.slice(0, 7)})`].filter(Boolean).join(" "));
     setText(this.footConfig, meta.config_file || t("foot.config_none"));
     setText(this.footData, meta.data_dir || "—");
-    // race brain (bots extension): one quiet line, with the install command only when it is missing
+    // race brain (bots extension): one quiet line, with the place that installs it when it is missing (a pip command was
+    // typed from the user's own folder, 2026-12-26: it only works in RaceLab's, with RaceLab's Python)
     if (meta.extensions?.bots === false) {
-      this.footBots.replaceChildren(t("foot.bots_missing"), h("code.mono", { text: 'pip install -e "addons/bots[mpc]"' }));
+      this.footBots.replaceChildren(`${t("foot.bots_missing")} `, h("a", { href: "#/settings", text: t("foot.bots_where") }));
     } else this.footBots.replaceChildren(t("foot.bots_ok"));
 
     this.garageRows.forEach((row, slot) => {
@@ -620,7 +624,7 @@ export class SystemView {
     this.slot.update(state);
     toggle(this.radioPanel, "hidden", !state.radio?.hub && !state.radio?.devices?.length);
     if (!this.radioPanel.classList.contains("hidden")) this.radio.update(state);
-    this.updateUpdate(state.update);
+    this.updateUpdate(state);
 
     const sess = state.session || {};
     const busy = !IDLE_STATES.has(sess.state);

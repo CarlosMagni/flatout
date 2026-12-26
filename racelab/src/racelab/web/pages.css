@@ -469,6 +469,7 @@ a.hrow:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .fw-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
 .fw-stage { font-weight: 600; }
 .fw-bar { height: 6px; margin: 10px 0 8px; border-radius: 3px; background: #0d0e11; overflow: hidden; }
+.update-why { font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; user-select: text; }
 .fw-fill { height: 100%; width: 0; background: var(--caution); transition: width .2s; }
 .fw-detail { font-size: 12.5px; color: var(--text-2); }
 .fw-progress.verifying .fw-fill { animation: pulse 1s infinite; }

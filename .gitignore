@@ -21,6 +21,6 @@ internal/
 firmware/build/
 strategist/out/
 
-# in-app update (racelab/update.py): the commit of a download, the Windows installer output
-/VERSION
-/update.log
+# in-app update under way (racelab/update.py)
+/.update/
+/.update.lock

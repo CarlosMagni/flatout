@@ -46,6 +46,11 @@ class Manifest:
     garage_sections: list[str] = dataclasses.field(default_factory=list)  # what it writes on the garage's cars
 
     @property
+    def target(self) -> str:
+        """What `pip install -e` takes."""
+        return f"{self.path}[{','.join(self.extras)}]" if self.extras else str(self.path)
+
+    @property
     def kind(self) -> str:
         return "process" if self.process else "python"
 
@@ -150,11 +155,10 @@ class PluginRunner:
         try:
             if m.path is None or not (m.path / "pyproject.toml").is_file():
                 raise RuntimeError(f"{m.path} not found: install it by hand")
-            target = f"{m.path}[{','.join(m.extras)}]" if m.extras else str(m.path)
             self.log_dir.mkdir(parents=True, exist_ok=True)
             log = self.log_dir / f"{pid}-install.log"
             with open(log, "w", encoding="utf-8") as out:
-                code = subprocess.call([sys.executable, "-m", "pip", "install", "-e", target],
+                code = subprocess.call([sys.executable, "-m", "pip", "install", "-e", m.target],
                                        stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        timeout=INSTALL_TIMEOUT_S)
             importlib.invalidate_caches()

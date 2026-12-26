@@ -343,6 +343,24 @@ cars may stop for a moment, and a lap whose reply is lost is not counted. Keep t
 the line under the Radio choice and the API's `state.link` (`loss_pct`, `timeouts`, `late`, `rtt_p95_ms`) say how it goes. The hub
 unplugged or the CU switched off: the link is lost, bots held at 0, and it reconnects by itself.
 
+## Updating RaceLab
+
+**System → Updates**. RaceLab looks for a new version when it starts and every 6 hours; nothing is installed until you
+press **Update and restart** (outside a session). It downloads the version from GitHub, checks it, restarts, and the open
+pages come back by themselves: a few seconds, or up to 2 minutes when a new version needs new components. You can close the
+window meanwhile: RaceLab opens it again.
+
+- Only versions that passed every test on GitHub are offered, including a real update on Windows and on macOS.
+- It is all or nothing: if the download is cut, a file is locked, a component cannot be installed or the new version does
+  not start, the version you had comes back and the card says why. If the computer is switched off half way, the next start
+  ends the update first (up to 2 minutes before the window opens). **Try again**, or install by hand: download the
+  [zip](https://github.com/CarlosMagni/flatout/archive/refs/heads/main.zip), unzip it over the folder, run the installer.
+- Your settings, garage, tracks and sessions live in `~/.racelab` (Windows: `C:\Users\<you>\.racelab`): an update never
+  touches them. On Windows, `racelab.log` in that folder tells what happened.
+- Versions older than 27 December 2026 wipe the reason of a failure at once. If one of them offers a new version that never
+  installs, Windows may be missing the certificate of github.com: open a Command Prompt, run `curl -I https://github.com`
+  once, and update again; or install by hand one last time. Newer versions bring their own list.
+
 ## Updating the CU firmware
 
 **Which CU do I have?** System → Connection shows its version, e.g. `5339`: the first digit

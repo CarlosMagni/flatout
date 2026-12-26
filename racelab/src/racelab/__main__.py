@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -24,8 +25,6 @@ import urllib.request
 import time
 import webbrowser
 from pathlib import Path
-
-from aiohttp import web
 
 from . import __version__, update
 from .config import ConfigError, load_config
@@ -45,6 +44,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--host", help="listen interface (default 127.0.0.1)")
     p.add_argument("--port", type=int, help="HTTP port (default 8130)")
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    p.add_argument("--back", type=float, metavar="S", help=argparse.SUPPRESS)  # --back=20: started by itself (open_if_alone)
     p.add_argument("--window", action="store_true",
                    help="open the UI in a dedicated window (Chrome/Brave/Edge in app mode) instead of a tab")
     p.add_argument("--data-dir", metavar="DIR", help="sessions and UI settings (default ~/.racelab)")
@@ -148,19 +148,35 @@ def stop_older(host: str, port: int) -> bool:
     return False
 
 
-async def serve(cfg, *, window: bool = False) -> bool:
+async def open_if_alone(app, show, wait_s: float) -> None:
+    """RaceLab started again by itself: a page left open finds it within seconds. If none did, its window was closed: open one."""
+    await asyncio.sleep(wait_s)
+    if not app.page_seen:
+        show()
+
+
+def again(wait_s: float) -> list[str]:
+    """The command that starts this RaceLab again, its window opened after `wait_s` if no page came back. One word, `--back=`:
+    racelab.update looks for it."""
+    return [sys.executable, "-m", "racelab", *(a for a in sys.argv[1:] if not a.startswith("--back=")), f"--back={wait_s:g}"]
+
+
+async def serve(cfg, *, window: bool = False, back: float | None = None) -> bool:
+    from aiohttp import web  # here: an update cut short may have left it half installed (main)
+
     from .api.server import create_web_app
     from .app import RaceLabApp
 
     host = "localhost" if cfg.app.host in ("127.0.0.1", "0.0.0.0") else cfg.app.host
     url = f"http://{host}:{cfg.app.port}/"
+    show = functools.partial(open_ui, url, window=window, profile_dir=cfg.data_path / "window")
     running = running_instance(host, cfg.app.port)
     if running is not None:
         mine = update.code_id()
         if mine is not None and running.get("code") == mine:  # this very code: just show it
             print(f"RaceLab is already running: {url}")
             if cfg.app.open_browser:
-                open_ui(url, window=window, profile_dir=cfg.data_path / "window")
+                show()
             return
         # an older RaceLab left running (an update, or new files copied over the folder): its pages would come
         # from the new files but its commands from the old code ("unknown command: ..."), so it makes way
@@ -171,13 +187,16 @@ async def serve(cfg, *, window: bool = False) -> bool:
             return
 
     app = RaceLabApp(cfg)
-    runner = web.AppRunner(create_web_app(app), access_log=None)
+    runner = web.AppRunner(create_web_app(app), access_log=None, shutdown_timeout=1.0)  # the open pages: not waited for
     await runner.setup()
     site = web.TCPSite(runner, cfg.app.host, cfg.app.port)
     try:
         await site.start()
     except OSError as e:
         await runner.cleanup()
+        if cfg.app.open_browser and running_instance(host, cfg.app.port) is not None:  # launched twice: the other was faster
+            show()
+            return
         raise SystemExit(f"cannot listen on {cfg.app.host}:{cfg.app.port} ({e.strerror})")
     await app.start()
     update_check = asyncio.create_task(app.check_updates())  # noqa: F841 (kept alive) in the background: GitHub may be slow
@@ -188,7 +207,10 @@ async def serve(cfg, *, window: bool = False) -> bool:
     print(f"  API  {url.replace('http', 'ws')}ws   (see docs/api.md)")
     print("  Ctrl+C to quit (bots are stopped cleanly)")
     if cfg.app.open_browser:
-        open_ui(url, window=window, profile_dir=cfg.data_path / "window")
+        if back is None:
+            show()
+        else:
+            late = asyncio.create_task(open_if_alone(app, show, back))  # noqa: F841 (kept alive)
 
     stop = asyncio.Event()
     app.request_quit = stop.set
@@ -239,6 +261,10 @@ def setup_logging(verbose: bool, data_dir: Path | None) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.back is None and update.unfinished():  # cut short (Quit, a power cut): its end first
+        print("Ending the last update first…")
+        update.resume(again(1))
+        return
     if args.scan:
         setup_logging(args.verbose, None)
         scan()
@@ -249,11 +275,11 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"config: {e}")
     setup_logging(args.verbose, cfg.data_path)
     try:
-        restart = asyncio.run(serve(cfg, window=args.window))
+        restart = asyncio.run(serve(cfg, window=args.window, back=args.back))
     except KeyboardInterrupt:
         return  # Windows: Ctrl+C; the clean shutdown (bots stopped) is done in serve()
-    if restart:  # after an in-app update: the same command, the page already open reconnects
-        argv = [sys.executable, "-m", "racelab", *(a for a in sys.argv[1:] if a != "--window"), "--no-browser"]
+    if restart:  # after an in-app update or an extension installed: the same command, the page already open reconnects
+        argv = again(20)
         if sys.platform == "win32":
             # a new process (os.execv does not quote paths with spaces here), which first waits for this
             # one to exit and runs the installer: Windows locks a running program's files

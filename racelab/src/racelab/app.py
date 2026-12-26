@@ -196,7 +196,11 @@ class RaceLabApp:
         self.interface: ControllerInterface | None = None
         self.request_quit: Callable[[], None] | None = None  # set by the launcher
         self.restart = False  # the launcher starts RaceLab again once it has stopped (after an update)
-        self.update_info: dict[str, Any] | None = None  # the last update check
+        # the last update check; `step` while an update runs (download, install, restart); `failed`: why the last one did not
+        # work, `as_before`: the version of before is back
+        self.update_info: dict[str, Any] | None = None
+        self._updating: asyncio.Task[str] | None = None
+        self.page_seen = False  # a page has connected since the launch (__main__.open_if_alone)
         self.layouts = LayoutStore(cfg.data_path / "layouts")  # the track assembler's saved layouts
         self.garage = GarageStore(cfg.data_path / "garage")  # the cars, with their photos
         self._layout_plan, self._layout_geo = self._assembled_geometry()
@@ -1881,44 +1885,72 @@ class RaceLabApp:
         """From launch (__main__), then every UPDATE_EVERY_S: a newer RaceLab is announced once in the
         log, and shown on every page (snapshot `update`) until installed. Silent when it cannot tell."""
         announced = None
+        if failed := update.settled():
+            self._update_failed(**failed)
         while True:
             try:
-                self.update_info = await asyncio.get_running_loop().run_in_executor(None, update.check)
+                info = await asyncio.get_running_loop().run_in_executor(None, update.check)
             except UPDATE_ERRORS as e:  # said, not hidden: else the page would read "checking…" forever
-                self.update_info = {"error": str(e) or type(e).__name__, "available": False}
-            else:
-                if self.update_info["available"] and self.update_info["latest"] != announced:
-                    announced = self.update_info["latest"]
-                    self._log("info", "A new RaceLab version is available: System → Updates", "update_available")
+                info = {"error": str(e) or type(e).__name__, "available": False}
+            if info["available"] and info["latest"] != announced:
+                announced = info["latest"]
+                self._log("info", "A new RaceLab version is available: System → Updates", "update_available")
+            if self._updating is None or self._updating.done():
+                self.update_info = {**info, **{k: v for k, v in (self.update_info or {}).items() if k in ("failed", "as_before")}}
             await asyncio.sleep(UPDATE_EVERY_S)
+
+    def _update_failed(self, reason: str, back: bool) -> None:
+        self.update_info = {"available": True, **(self.update_info or {}), "step": None, "failed": reason, "as_before": back}
+        self._log("error", f"The update did not work: {reason}", "update_failed", error=reason)
 
     async def _op_update_check(self, args, client):
         try:
-            self.update_info = await self.loop.run_in_executor(None, update.check)
+            info = await self.loop.run_in_executor(None, update.check)
         except UPDATE_ERRORS as e:
             raise OpError(f"cannot check for updates: {e}") from None
-        return self.update_info
+        if self._updating is None or self._updating.done():
+            self.update_info = info
+        return info
 
     async def _op_update_apply(self, args, client):
+        """The page that asked may go away (closed, reloaded): the update goes on, and every page follows it in the state."""
+        if self._updating is None or self._updating.done():
+            self._check_updatable()
+            self._updating = self.loop.create_task(self._update())
+            self._updating.add_done_callback(lambda t: t.cancelled() or t.exception())  # said by _update_failed
+        return {"version": await asyncio.shield(self._updating)}
+
+    def _check_updatable(self) -> None:
         if self.request_quit is None:
             raise OpError("updating from the interface is unavailable")
         if self.engine.state not in IDLE_STATES:
             raise OpError("end the session before updating")
         if self.fw.busy:
             raise OpError("firmware update in progress")
+
+    async def _update(self) -> str:
+        def step(name: str) -> None:
+            if not self._running:  # Quit during the download, whose thread lives on: nothing is replaced behind the next launch
+                raise RuntimeError("RaceLab was closed during the download")
+            self.update_info = {**(self.update_info or {}), "step": name, "failed": None}
+
         self._log("info", "Updating RaceLab…", "update_start")
+        step("download")
         self._hand_back()  # the CU is let go first, cleanly, not after minutes of download
         await self._stop_interface()
         await self.loop.run_in_executor(None, self.link.stop)
         try:
-            sha = await self.loop.run_in_executor(None, update.apply)
-        except UPDATE_ERRORS as e:
+            sha = await self.loop.run_in_executor(None, update.apply, step)
+        except Exception as e:  # whatever it is: said, and the CU taken back
+            reason = str(e) or type(e).__name__
+            self._update_failed(reason, getattr(e, "back", True))
             await self._relink(lambda: None)  # still the old version: back on the CU
-            raise OpError(f"update failed: {e}") from None
+            raise OpError(f"update failed: {reason}") from None
+        step("restart")
         self._log("info", f"Updated to {sha[:7]}: restarting", "update_done", version=sha[:7])
         self.restart = True
         self.loop.call_later(0.5, self.request_quit)  # time for the reply to go out
-        return {"version": sha}
+        return sha
 
     def _op_voice_status(self, args, client):
         """The natural voice (Piper): `{available, installed, voice, installing, stage, done, total, error}`."""

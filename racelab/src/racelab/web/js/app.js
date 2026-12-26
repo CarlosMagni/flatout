@@ -61,6 +61,11 @@ radioChip.addEventListener("click", () => openRadioDrawer());
 let offlineBanner = null;
 const fwBanner = h("a.fw-banner.hidden", { href: "#/system" });
 document.body.append(fwBanner);
+fwBanner.addEventListener("click", () => { // a new version: down to its card, at the bottom of System
+  if (store.state?.update?.available) setTimeout(() => document.getElementById("updates")?.scrollIntoView({ block: "center" }), 60);
+});
+
+const updating = () => !!store.state?.update?.step; // RaceLab went away on purpose, and comes back
 
 function updateTopbar(state) {
   if (!store.online || !state) {
@@ -68,7 +73,7 @@ function updateTopbar(state) {
     setText(pillLabel, t("topbar.server_down"));
     pill.setAttribute("aria-label", pillLabel.textContent);
     if (!offlineBanner) {
-      offlineBanner = h("div.offline", { text: t("topbar.offline_banner") });
+      offlineBanner = h("div.offline", { text: t(updating() ? "topbar.updating_banner" : "topbar.offline_banner") });
       document.body.append(offlineBanner);
     }
     return;
@@ -97,7 +102,7 @@ function updateTopbar(state) {
   // firmware update, then a new RaceLab version: banner on every screen (System has both)
   const fw = state.firmware || {};
   const flashing = fw.state === "running" || fw.state === "verifying";
-  const newVersion = !!state.update?.available;
+  const newVersion = !!state.update?.available && !state.update.step;
   toggle(fwBanner, "hidden", !flashing && !newVersion);
   toggle(document.body, "fw-on", flashing || newVersion);
   if (flashing) {
@@ -179,8 +184,11 @@ onState((state) => {
   if (state) current?.update?.(state);
 });
 // first hello: load the plugins (their slots must exist before a view is built), then route
-let routed = false;
+let routed = false, code = null;
 onEvent("hello", async () => {
+  // RaceLab was updated since this page was loaded: its files too
+  if (code && store.meta.code && store.meta.code !== code) { location.reload(); return; }
+  code = store.meta.code;
   await loadPlugins(store.meta, store.state);
   if (routed) current?.hello?.();
   else { routed = true; route(); }
@@ -189,7 +197,7 @@ onEvent("connection", async () => {
   try { await refreshMeta(); } catch { /* reconnection in progress */ }
   current?.hello?.();
 });
-onEvent("offline", () => toast(t("toast.offline"), "error"));
+onEvent("offline", () => { if (!updating()) toast(t("toast.offline"), "error"); });
 onEvent("false_start", () => toast(t("state.false_start"), "error", 5000));
 window.addEventListener("hashchange", route);
 
