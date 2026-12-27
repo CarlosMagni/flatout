@@ -70,7 +70,12 @@ LANE_DEFAULTS: dict[str, Any] = {
     # BMW's node went silent on 79 of 177 passes at 7.1 m on the lane that ends, 21 of 214 on the other (2026-12-21 to 23), and a
     # car that was silent brakes too early for the next corner. 0: only the length and the clock count, as before
     "merge_s": 0.4,
+    # m after the line: the lane changers where it never asks to change lane (it goes straight on there and overtakes at the others). A car that
+    # crosses over can stop on the piece with no current and nobody but a hand gets it out: bots, 2026-12-21 to 27, stopped so 38 times in 1130
+    # changes of lane, 51 in 4637 straight passes; 13 in 201 at the worst changer (14 in 766 straight)
+    "avoid_m": [],
 }
+AVOID_M = 0.3  # ... a changer this near one of them
 PIT_DEFAULTS: dict[str, Any] = {
     "policy": "auto", "reserve_laps": 2.0, "last_laps": 1, "min_laps": 5, "throttle": 5,
     "max_stop_s": 12.0, "zone": None, "lane": None,
@@ -154,6 +159,8 @@ def _section(name: str, given: Any, defaults: dict[str, Any], policies: tuple[st
             v = out[key]
             if isinstance(v, bool) or not isinstance(v, int if whole else (int, float)) or not lo <= v <= hi:
                 raise ValueError(f"{name}.{key}: {'integer' if whole else 'number'} between {lo} and {hi} expected")
+    if "avoid_m" in out and not (isinstance(out["avoid_m"], (list, tuple)) and all(_speed(m) for m in out["avoid_m"])):
+        raise ValueError(f"{name}.avoid_m: a list of metres after the line expected")
     return out
 
 
@@ -245,7 +252,10 @@ class BrainProfile:
         self.reset()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": self.kind, **asdict(self)}
+        d = {"kind": self.kind, **asdict(self)}
+        if not d["lane"].get("avoid_m"):  # saved only where it is used: a RaceLab from before it refuses the whole profile (an update undone)
+            d["lane"].pop("avoid_m", None)
+        return d
 
     @property
     def source(self) -> str | None:
@@ -518,6 +528,8 @@ class BrainProfile:
         moves = list(geo.get("changer_moves") or [])
         moves = moves if len(moves) == len(raw) else ["both"] * len(raw)  # one-way changers: to_left / to_right
         pairs = sorted(((c - finish) % 1.0, m) for c, m in zip(raw, moves))
+        avoid = self.lane["avoid_m"]
+        pairs = [(c, m) for c, m in pairs if all(abs((c * length - a + length / 2) % length - length / 2) > AVOID_M for a in avoid)]
         changers = [c for c, _ in pairs]
         zone = self.pit["zone"]
         pit = geo.get("pit")

@@ -300,6 +300,26 @@ def test_overtake_asks_behind_a_slower_car_only_when_the_other_lane_is_free(env)
         assert link.lanes == []
 
 
+def test_a_changer_to_avoid_is_driven_straight_on_and_the_others_still_overtake():
+    """Live 2026-12-27: the Audi crossed over at 12.07 m to pass a car, stopped on the piece with no current and stood there two minutes."""
+    def changed(avoid):
+        r = Race(brain_profile({"policy": "alternate", "avoid_m": avoid}), pit_lane=False)
+        r.run(lambda r: r.laps >= 6)
+        return r
+    view, _ = BrainProfile(lane={"policy": "overtake"})._view(ctx := brain_ctx(geometry=make_sim().track_geometry(), pos={"s": 0.1, "lane": 0, "v": 1.0}))
+    first, length = view["changers"][0], view["length"]
+    left, _ = BrainProfile(lane={"policy": "overtake", "avoid_m": [first * length + 0.1]})._view(ctx)
+    assert left["changers"] == view["changers"][1:] and len(left["moves"]) == len(left["changers"])
+    none, _ = BrainProfile(lane={"policy": "overtake", "avoid_m": [c * length for c in view["changers"]]})._view(ctx)
+    assert none["changers"] == []
+    changed([c * length for c in view["changers"]])  # with none left it drives on, and never fails
+    for bad in (3, ["a"], [-1], [None]):
+        with pytest.raises(ValueError):
+            BrainProfile(lane={"avoid_m": bad})
+    assert "avoid_m" not in BrainProfile().to_dict()["lane"]  # an older RaceLab still reads the settings
+    assert BrainProfile(lane={"avoid_m": [12.07]}).to_dict()["lane"]["avoid_m"] == [12.07]
+
+
 def test_overtake_asks_when_held_back_at_the_speed_of_the_car_ahead(env):
     """Live 2026-12-22: 1.2 m behind the BMW and at its speed, the Audi never asked to pass it."""
     bots, link, _ = env
