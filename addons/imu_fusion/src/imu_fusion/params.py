@@ -29,6 +29,8 @@ class Params:
     still_accel_ms2: float = 1.5      # |a| within this of 1 g = standing
     still_min_s: float = 0.5
     bias_tau_s: float = 2.0           # gyro bias learning time constant
+    acc_stuck: int = 1                # a sample with an acceleration at the end of its range is not heard: the accelerometer is stuck there;
+                                      # 0: heard, and the car told standing, or flying, for as long, as until 2026-12-26
     # EKF [s, v, gyro z bias]
     accel_sigma: float = 1.0          # m/s per sqrt(s), process noise on the speed (white acceleration, any step size)
     pos_walk: float = 0.1             # m per sqrt(s), what the model leaves out (lane ratio, map error)

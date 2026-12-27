@@ -366,6 +366,8 @@ class ImuSource(_Base):
 
     def ingest(self, raw: RawSample) -> None:
         hub, p = self.hub, self.hub.p
+        if p.acc_stuck and (max(raw.a) == 32767 or min(raw.a) == -32768):
+            return  # the mean of 5 readings at the end of the range: a knock, 10 ms, or an accelerometer that is stuck, for seconds. Silent is what it is
         node = self.nodes.get(raw.node)
         if node is None:
             node = self.nodes[raw.node] = Node(raw.node)

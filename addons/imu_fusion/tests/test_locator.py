@@ -3,6 +3,7 @@ a crash, a silent car stands still, the CU's clock restart, a rebooted node."""
 
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -371,6 +372,20 @@ def test_a_sensor_that_starts_again_is_not_a_car_off_the_track(world):
     car = hub.cars[0]
     hub.tick(car.imu_t + 1.08)
     assert not car.position(car.imu_t + 1.08)["off"] and car.position(car.imu_t + 1.2)["off"]
+
+
+@pytest.mark.parametrize("stuck", [(-32768, -32768, -32768), (32767, 0, 8192)])
+def test_a_stuck_accelerometer_is_a_silent_sensor_not_a_car_that_stands_or_flies(world, stuck):
+    """2026-12-26, twice in the races while its gyro turned: three axes at -32768 for 44 s, the Porsche was told standing on the track, surely,
+    and both bots waited for it, 43 s in all; one axis at 32767 for 6 s, it was told at 5 m/s all over the track."""
+    def driven(then, **settings):  # `then`: what the accelerometer reads from the 6th second on (None: nothing is heard)
+        hub = hub_for(world)
+        hub.p.update(settings)
+        hear = hub.ingest
+        hub.ingest = lambda s: hear(s) if s.rx < 6 else then and hear(replace(s, a=then))
+        run(hub, world, T=9.0, fixes=False)
+        return hub.cars[0].position(9.0)
+    assert driven(stuck) == driven(None) != driven(stuck, acc_stuck=0)  # (0: as it was)
 
 
 def test_a_car_put_back_by_hand_is_not_sure_of_its_place_before_two_turns_or_the_line():
