@@ -2,7 +2,7 @@
 // pad, a keyboard or the on-screen slider of this page, following what the server says of them, and the words the car
 // cards (views/cars.js) and sheets (views/car.js) show. The pads' arrival is views/hello.js.
 import { GATE_LABEL, IDLE_STATES } from "./dom.js";
-import { t, tOr } from "./i18n.js";
+import { t } from "./i18n.js";
 import { attended, decide, hub, isKeys, keyLabel, padList, padName, place } from "./input.js";
 import { provider } from "./plugins.js";
 import { carOf, driverOn, onEvent, onState, request, store } from "./store.js";
@@ -17,8 +17,6 @@ export const isMine = (slot) => !!store.client && store.state?.bots?.[slot]?.man
 
 // ------------------------------------------------------------ taking, leaving
 
-const why = (e) => (e.code ? tOr(`car.why.${e.code}`, e.message, e.params) : e.message);
-
 // The car for a pad or a keyboard of this page (`input` null: its on-screen slider). `sure`: the person said yes to taking
 // it from the computer or a program. -> null, or why not, in words
 export async function take(slot, input, index = null, sure = false) {
@@ -28,7 +26,7 @@ export async function take(slot, input, index = null, sure = false) {
     const left = hub.give(input, index, slot, since);
     if (left != null) leave(left);
     return null;
-  } catch (e) { return why(e); }
+  } catch (e) { return e.message; }
 }
 
 // Its player leaves: to its Carrera controller, or standing until the end of the session (the server knows which)
@@ -44,7 +42,7 @@ export async function hand(slot, who) {
     await request("car.drive", { slot, who });
     const p = hub.playerFor(slot);
     if (p) hub.drop(p);
-  } catch (e) { toast(why(e), "error"); }
+  } catch (e) { toast(e.message, "error"); }
 }
 
 // ------------------------------------------------------------ the players and the server

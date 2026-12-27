@@ -43,7 +43,7 @@ def test_refusal_codes_translated():
     for source in ("app.py", "hwtest.py"):
         tree = ast.parse((PKG / source).read_text())
         for f in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
-            family = codes["car.why." if f.name in ("_op_car_drive", "_check_drivable", "_bots_why") else "hw.why."]
+            family = codes["car.why." if f.name in ("_op_car_drive", "_check_drivable", "_bots_why", "_require_free") else "hw.why."]
             if f.name == "_bots_why":  # what it returns is a code, passed on by the others
                 family |= {n.value for r in ast.walk(f) if isinstance(r, ast.Return) for n in ast.walk(r)
                            if isinstance(n, ast.Constant) and re.fullmatch("no_[a-z]+|old_cu|wait", str(n.value))}

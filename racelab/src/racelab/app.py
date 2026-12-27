@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, update
 from .bots.learned import LearnedStore
-from .bots.manager import BotManager
+from .bots.manager import MANUAL_DEADMAN_S, BotManager
 from .bots.reference import ReferenceRecorder, ReferenceStore
 from .bots.profiles import PROFILE_LABELS, PROFILES, load_extensions
 from .config import BOT_SOURCES, DEFAULT_NAMES, DRIVEN_BY, Config, ConfigError, apply_connection_choice, check_layout_rule, save_overrides
@@ -69,6 +69,7 @@ from .track import TrackError, TrackFeed, normalize_geometry
 logger = logging.getLogger(__name__)
 
 TICK_S = 0.05
+PAGE_GONE_S = 10.0  # the page of a car driven by hand is closed for this long: not being loaded again, the car is its controller's
 BUTTONS = {
     "pace": BUTTON_PACE, "start": BUTTON_START, "speed": BUTTON_SPEED,
     "brake": BUTTON_BRAKE, "fuel": BUTTON_FUEL, "code": BUTTON_CODE,
@@ -201,6 +202,7 @@ class RaceLabApp:
         self.update_info: dict[str, Any] | None = None
         self._updating: asyncio.Task[str] | None = None
         self.page_seen = False  # a page has connected since the launch (__main__.open_if_alone)
+        self.clients: set[str] = set()  # the pages and agents connected now, by name (api/server.py)
         self.layouts = LayoutStore(cfg.data_path / "layouts")  # the track assembler's saved layouts
         self.garage = GarageStore(cfg.data_path / "garage")  # the cars, with their photos
         self._layout_plan, self._layout_geo = self._assembled_geometry()
@@ -609,6 +611,7 @@ class RaceLabApp:
             self._learn_lap(data)
         if name == "session":
             if data["state"] == "grid":
+                self._let_gone(0.0)
                 self._begin_recording()
             elif data["state"] == "finished" and self._recording:
                 self._end_recording()
@@ -705,6 +708,7 @@ class RaceLabApp:
                 self.engine.tick(now)  # also advances the position tower
                 self.fw.tick(now)
                 positions, geometry = self._track_inputs()
+                self._let_gone(PAGE_GONE_S)
                 if self.mode == "advanced":
                     self.bots.tick(self.engine.snapshot(), positions, geometry)
                 if self._learning() and positions and not positions.get("stale"):
@@ -993,12 +997,14 @@ class RaceLabApp:
     def _op_start(self, args, client):
         if self.link_info["transport"] == "none":
             raise OpError("no CU chosen: choose one before starting")
+        self._require_link()
         self.engine.start()
 
     def _op_pause(self, args, client):
         self.engine.pause()
 
     def _op_resume(self, args, client):
+        self._require_link()
         self.engine.resume()
 
     def _op_stop(self, args, client):
@@ -1008,7 +1014,14 @@ class RaceLabApp:
         button = args["button"]
         if button not in BUTTONS:
             raise OpError(f"unknown button: {button}")
+        self._require_link()
         self.link.press(BUTTONS[button])
+
+    def _require_link(self) -> None:
+        """A button pressed during a cut would wait, and go out by itself once the link is back: a race that starts with
+        nobody expecting it, two CODE at once (a car that drives by itself)."""
+        if self.link_info["state"] != "connected":
+            raise OpError("the connection to the CU is lost", "link")
 
     # drivers
     def _op_drivers(self, args, client):
@@ -1389,6 +1402,24 @@ class RaceLabApp:
         if self.bots.slots[d.slot].driver is not None:
             self.bots.release(d.slot)
 
+    def _let_gone(self, after_s: float) -> None:
+        """The cars left by a hand whose client is no longer connected: a page closed, or a script that sent commands over
+        REST, which holds a car only while it speaks. The car is nobody's then, and outside a session its Carrera
+        controller's `after_s` later."""
+        if self.hwtest.busy:
+            return  # it drives a car in nobody's name
+        for d in self.cfg.drivers[:self.link_info["bot_slots"]]:
+            s = self.bots.slots[d.slot]
+            if s.driver != "manual" or s.last_by in self.clients:
+                continue
+            quiet = time.monotonic() - s.manual_t
+            if s.manual_by is not None and quiet >= MANUAL_DEADMAN_S:
+                s.let_go(cut=True)
+                s.manual_by = None
+            if s.manual_by is None and quiet >= after_s and self.engine.state in IDLE_STATES:
+                self._give_back(d)
+                self._save()
+
     # bots (advanced mode)
     def _require_enabled(self, slot: int) -> None:
         # the CU excludes disabled drivers from timing: a bot would drive there without being counted
@@ -1401,13 +1432,19 @@ class RaceLabApp:
         """A car is the computer's only when its slot is set to "bot" (`drivers.update driven_by`)."""
         if slot in range(self.link_info["bot_slots"]) and self.driven_by(slot) != "bot":
             raise OpError(f"slot {slot + 1} is driven by a human: set it to bot first "
-                          "(drivers.update driven_by, or Session → Drivers)", "slot_human", car=slot + 1)
+                          "(car.drive, or the car's card on the Race page)", "slot_human", car=slot + 1)
+
+    def _require_free(self, slot: int, client: str) -> None:
+        """No car is taken out of a person's hand by a program or another page."""
+        if slot in range(self.link_info["bot_slots"]) and self.bots.slots[slot].manual_by not in (None, client):
+            raise OpError(f"a person is driving car {slot + 1}", "held", car=slot + 1)
 
     def _op_bot_take(self, args, client):
         """Pick how a bot slot is driven: `profile` (the computer), `manual` (the fader) or `api` (a program)."""
         slot = int(args["slot"])
         self._require_bot(slot)
         self._require_enabled(slot)
+        self._require_free(slot, client)
         self.bots.take(slot, args.get("driver", "manual"))
         self._save()
 
@@ -1427,9 +1464,12 @@ class RaceLabApp:
         self.bots.lane(int(args["slot"]))
 
     def _op_bot_claim(self, args, client):
-        self._require_bot(int(args["slot"]))
-        self._require_enabled(int(args["slot"]))
-        self.bots.api_claim(int(args["slot"]), client, free=bool(args.get("free", False)))
+        slot = int(args["slot"])
+        self._require_bot(slot)
+        self._require_enabled(slot)
+        self._require_free(slot, client)
+        self.bots.api_claim(slot, client, free=bool(args.get("free", False)))
+        self._save()  # whose it is once nobody drives it: _by_hand
 
     def _op_bot_act(self, args, client):
         actions = args.get("actions") or [args]
@@ -1444,8 +1484,9 @@ class RaceLabApp:
         return self.engine.reset_episode(slot)
 
     def _op_bot_unclaim(self, args, client):
+        """The car as it was before the claim: the computer's, else it stands until somebody takes it."""
         self.bots.api_release(int(args["slot"]), client)
-        self._sync_driven_by()  # the slot stays a bot: back to its profile
+        self._save()
 
     def _op_estop(self, args, client):
         self.bots.estop()
@@ -2145,9 +2186,9 @@ class RaceLabApp:
         self._save()
 
     def _by_hand(self) -> set[int]:
-        """The bot slots a person drives (fader, pad, keyboard). The setting is not theirs to leave behind: a car taken
-        by a child's pad would drive by itself at the next start."""
-        return {s.slot for s in self.bots.slots if s.driver == "manual"}
+        """The bot slots a person drives (fader, pad, keyboard) or that a program has, the computer's lent to one aside. The
+        setting is not theirs to leave behind: a car taken by a child's pad would drive by itself at the next start."""
+        return {s.slot for s in self.bots.slots if s.driver == "manual" or (s.driver == "api" and s.lent != "profile")}
 
     def _hand_back(self) -> None:
         """Every car to its controller; for good those that a person drove, whatever takes the bots back afterwards."""

@@ -15,6 +15,7 @@ import ipaddress
 import itertools
 import json
 import logging
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ MAX_STATE_HZ = 20.0
 MAX_UPLOAD = 512 * 1024
 MAX_NODE_UPLOAD = 2 * 1024 * 1024  # an ESP32 node image (radio/images.py checks it further)
 _ids = itertools.count(1)
+_LAUNCH = secrets.token_hex(3)  # a page may outlive this process: another must never get the name it had, and its cars with it
 
 
 def _json(data: Any, status: int = 200) -> web.Response:
@@ -127,7 +129,7 @@ class WSClient:
 
 def create_web_app(app: RaceLabApp) -> web.Application:
     token = app.cfg.api.token
-    names: set[str] = set()
+    names = app.clients
 
     @web.middleware
     async def origin_guard(request: web.Request, handler):
@@ -235,7 +237,7 @@ def create_web_app(app: RaceLabApp) -> web.Application:
     async def websocket(request: web.Request):
         ws = web.WebSocketResponse(heartbeat=10.0, max_msg_size=1 << 20)
         await ws.prepare(request)
-        base = request.query.get("agent") or f"ui-{next(_ids)}"
+        base = request.query.get("agent") or f"ui-{_LAUNCH}-{next(_ids)}"
         name = base
         n = 2
         while name in names:

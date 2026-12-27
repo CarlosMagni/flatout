@@ -36,11 +36,13 @@ def test_bot_slot_is_taken_on_the_virtual_cu_and_bot_ops_need_it(tmp_path):
             await op(client, "bot.throttle", slot=0, value=5)
             assert await wait_until(lambda: app.sim.host_throttle(0) == 5)
             assert (await op(client, "bot.take", slot=1, driver="manual"))["ok"] is False
-            # an agent giving up its claim leaves a bot slot a bot
-            await op(client, "bot.claim", slot=0, free=True)
-            assert app.bots.slots[0].driver == "api"
-            await op(client, "bot.unclaim", slot=0)
-            assert app.bots.slots[0].driver == "profile"
+            # an agent giving up its claim leaves the slot as it was before
+            for before in ("manual", "profile"):
+                await op(client, "bot.take", slot=0, driver=before)
+                await op(client, "bot.claim", slot=0, free=True)
+                assert app.bots.slots[0].driver == "api"
+                await op(client, "bot.unclaim", slot=0)
+                assert app.bots.slots[0].driver == before
             # human again: released, the controller is back
             assert (await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "human"}]))["ok"]
             assert app.bots.slots[0].driver is None

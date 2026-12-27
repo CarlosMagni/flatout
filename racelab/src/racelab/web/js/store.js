@@ -109,8 +109,8 @@ export function connect() {
         if (!p) break;
         pending.delete(msg.id);
         clearTimeout(p.timer);
-        // `code` + `params`: the reason of a refusal, for the page that words it (docs/api.md)
-        msg.ok ? p.resolve(msg.result) : p.reject(Object.assign(new Error(msg.error || t("err.generic")), { code: msg.code, params: msg.params }));
+        // a refusal with a reason code (docs/api.md) is said in the page's language, any other in the server's English
+        msg.ok ? p.resolve(msg.result) : p.reject(Object.assign(new Error(refusal(msg) || t("err.generic")), { code: msg.code }));
         break;
       }
     }
@@ -143,6 +143,8 @@ export function request(op, args = {}, timeout = 4000) {
     ws.send(JSON.stringify({ id, op, ...args }));
   });
 }
+
+const refusal = ({ code, error, params }) => (code ? tOr(`car.why.${code}`, tOr(`hw.why.${code}`, error, params), params) : error);
 
 export function subscribe(args) {
   return request("subscribe", args);

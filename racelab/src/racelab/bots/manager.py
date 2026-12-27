@@ -50,9 +50,11 @@ class BotSlot:
     manual_lane: bool = False  # the person driving holds the lane button down
     manual_t: float = 0.0  # when these two were last told (dead man)
     manual_by: str | None = None  # the client that told them: it leaving lets go of both
+    last_by: str | None = None  # the same, kept when its page lets the car go: that page closed, the car is nobody's (app.py)
     manual_cut: bool = False  # let go for the player (dead man, STOP, link back): nothing counts until their 0
     profile: Profile = field(default_factory=default_profile)
     agent: str | None = None
+    lent: str | None = None  # an agent claimed the car: who drove it before, and does again afterwards
     api_value: int = 0
     api_last: float = 0.0
     api_free: bool = False  # agent allowed outside a session (RL test bench)
@@ -111,11 +113,12 @@ class BotManager:
         if driver not in DRIVERS:
             raise ValueError(f"unknown driver: {driver}")
         s = self._slot(slot)
-        if driver == "api" and s.driver != "api":
+        if driver != "api" or s.driver != "api":
             s.agent, s.api_value = None, 0
         s.driver = driver
         s.let_go()
-        s.manual_by = None
+        s.manual_by = s.last_by = s.lent = None
+        s.manual_t = self._clock()
         self._reset(s)
         self._push(s, force=True)
         self._on_event("bot", {"slot": slot, "driver": driver})
@@ -148,7 +151,7 @@ class BotManager:
         if self.estopped or (s.manual_cut and lane is not None):
             value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the cut
         s.manual = value
-        s.manual_t, s.manual_by = self._clock(), client
+        s.manual_t, s.manual_by, s.last_by = self._clock(), client, client
         pressed, s.manual_lane = bool(lane) and not s.manual_lane, bool(lane)
         self._push(s)
         if pressed and s.gate is None:
@@ -219,7 +222,9 @@ class BotManager:
         if s.driver == "api" and s.agent not in (None, agent):
             raise ValueError(f"slot {slot} already driven by agent {s.agent}")
         if s.driver != "api":
+            before = s.driver
             self.take(slot, "api")
+            s.lent = before
         s.agent, s.api_value, s.api_free = agent, 0, free
         s.api_last = self._clock()
 
@@ -236,17 +241,21 @@ class BotManager:
         self._push(s)
 
     def api_release(self, slot: int, agent: str) -> None:
+        """The agent is done with the car: the computer's again if it was before the claim, else it stands."""
         s = self._slot(slot)
         if s.driver == "api" and s.agent == agent:
-            self.release(slot)
+            s.agent, s.api_value = None, 0
+            self.take(slot, s.lent or "api")
 
     def agent_gone(self, agent: str) -> None:
         """Agent (or UI client) disconnected: its slots drop to 0 (the bot stays in charge of the slot)."""
         for s in self.slots:
-            if s.driver == "manual" and s.manual_by == agent:
-                s.let_go()
-                s.manual_by = None
-                self._push(s)  # the lane button: at the next tick
+            if s.driver == "manual" and s.last_by == agent:
+                s.manual_t = self._clock()  # gone since now
+                if s.manual_by == agent:
+                    s.let_go()
+                    s.manual_by = None
+                    self._push(s)  # the lane button: at the next tick
             if s.driver == "api" and s.agent == agent:
                 s.api_value = 0
                 s.agent = None
