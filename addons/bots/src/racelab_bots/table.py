@@ -26,7 +26,7 @@ import numpy as np
 from racelab.bots.profiles import pos_sigma
 from racelab.calibration import CORNER_STEP_M, PUSH_MAX, corners
 
-from .mpc import CUT_END_M, CUT_V, START_V
+from .mpc import CUT_END_M, CUT_V
 from .net import FreeRoad
 
 logger = logging.getLogger(__name__)
@@ -252,7 +252,7 @@ class TableProfile(FreeRoad):
         told, s = now - pos.get("age_ms", 0) / 1000 - LATE_V, pos["s"] * length - v * LATE_V
         s_told = s
         lanes = (int(pos.get("lane") == 1),) if pos.get("lane_known") is not False else (0, 1)
-        if self._own is not None and 0 < told - self._own[0] < 1.5 and v >= START_V:  # (told standing it stands: its motor would have it drive on, into the next corner)
+        if self._own is not None and 0 < told - self._own[0] < 1.5 and not self._stands(now):  # (held, it stands: its motor would have it drive on, into the next corner)
             s1, v1 = self._go(geo, lanes[0], self._own[1], self._own[2], self._own[0], told)
             off = (s - s1 + length / 2) % length - length / 2
             if abs(off) < LOST_M:

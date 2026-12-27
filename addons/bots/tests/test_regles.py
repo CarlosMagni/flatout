@@ -92,3 +92,15 @@ def test_it_lets_go_when_it_is_stuck_says_so_until_it_rolls_and_never_in_the_pit
     for how in ({"in_pit": True}, {"stuck_s": 0}):  # a stop to refuel is no stall; as before
         q = pilot()
         assert all(stand(q, 1.0 + 0.05 * k, **how) > 0 and q.why is None for k in range(100)), how
+
+
+def test_a_start_is_reckoned_by_its_motor_and_a_car_that_is_held_is_seen_to_be_wherever_it_stands():
+    """Told standing for its first 0.15 s, a car that starts is faster than told: forgetting that cost 1 off in 100 laps (simulated, 24 sessions of the BMW)."""
+    for place in range(0, 100, 7):
+        p, said = pilot(), None
+        for k in range(60):
+            u = p.output(Context(now=1.0 + 0.05 * k, since_cross_s=None, laps=0, geometry=GEO, pos={"s": place / 100, "lane": 0, "v": 0.0, "off": False, "age_ms": 0, "conf": 0.9}))
+            if k == 9 and p._kick_t == 1.0:
+                assert p._own[2] > 0.3  # half a second of throttle: by its motor it drives
+            said = said or (0.05 * k if p.why else None)
+        assert said is not None and said < 2.2 and p._own[2] == 0.0, place  # held: it stands, and says so 2 s after it began to push
