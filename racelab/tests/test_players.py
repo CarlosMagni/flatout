@@ -547,6 +547,17 @@ test("one pad that the browser lists twice drives one car", () => {
   z.hub.sinks.press = (input) => { plan = ask(z, input, race()); };
   press(z, a, b, 3);
   assert.deepEqual(plan, { back: 4 });
+  // however short the tap and whatever the lag, one is heard: neither both nor none. With a car or without
+  for (const hold of [20, 60, 100, 110, 120, 130, 250]) for (const lag of [0, 16, 32, 64, 96]) for (const swap of [false, true]) for (const car of [false, true]) {
+    const w = table(), p = pad(0), q = pad(1), [m, n] = swap ? [q, p] : [p, q];
+    env.pads = [p, q];
+    if (car) { env.pads = [p]; w.join(p, 0); env.pads = [p, q]; w.log.pressed.length = 0; w.run(300); }
+    for (let i = 0; i < 3; i++) {
+      const at = [[0, m, 1], [lag, n, 1], [hold, m, 0], [hold + lag, n, 0]];
+      for (let ms = 0; ms < 500; ms += 16) { for (const e of at) if (e[0] >= ms && e[0] < ms + 16) e[1].set(3, e[2]); w.run(16); }
+    }
+    assert.deepEqual(w.log.pressed, car ? [] : [[SONY, 0], [SONY, 0], [SONY, 0]], `tap ${hold} ms, lag ${lag} ms, ${swap ? "the copy first" : "the pad first"}${car ? ", with a car" : ""}`);
+  }
   // taken for a second one all the same (its first press came late), it takes no second car with the lane change of the first
   const v = table(), first = v.join(pad(0), 0), copy = pad(1), said = [];
   env.pads[1] = copy;
@@ -554,7 +565,11 @@ test("one pad that the browser lists twice drives one car", () => {
   assert.deepEqual(v.log.pressed.at(-1), [SONY, 1]);
   v.hub.choose(1, (k) => said.push(k)); v.run(100);
   press(v, first, copy, 0);
-  assert.deepEqual([said, v.hub.doubled(first)], [["gone"], true]);
+  assert.deepEqual([said, v.hub.doubled(first)], [["gone"], false]);
+  v.hub.choose(null); v.run(50);
+  const heard = v.log.pressed.length;
+  press(v, first, copy, 0);
+  assert.deepEqual([v.log.pressed.length, v.hub.doubled(first)], [heard, true]);   // twice in a row: known
   v.hub.choose(1, (k) => said.push(k)); v.run(100);
   first.set(7, 1); v.run(300); v.press(copy);                      // a real second hand, while the first one drives
   assert.deepEqual(said, ["gone", "ok"]);
@@ -563,6 +578,11 @@ test("one pad that the browser lists twice drives one car", () => {
   env.pads = [c, d];
   c.set(0, 1); y.run(16); d.set(0, 1); y.run(200); c.set(0, 0); y.run(300); d.set(0, 0); y.run(100);
   assert.deepEqual(y.log.pressed, [[SONY, 0], [SONY, 1]]);
+  press(y, c, d, 3, 0);                                            // together to the end, once: its next press is heard
+  assert.equal(y.log.pressed.length, 3);
+  y.press(d);
+  assert.deepEqual(y.log.pressed.at(-1), [SONY, 1]);
+  y.log.pressed.length = 2;
   y.hub.give(SONY, 0, 0, 0); y.run(50);
   c.set(7, 0.7); y.run(500); y.press(d);                           // and while the other one drives
   assert.deepEqual(y.log.pressed.at(-1), [SONY, 1]);

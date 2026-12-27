@@ -29,7 +29,7 @@ const LEARN_STILL_MS = 1500; // ...then still this long where such a thing rests
 const LEARN_KNOWN_MS = 300;  // the same where the rest is known to be 0 (buttons; the sticks of a pad the browser knows)
 const LEARN_MS = 10000;      // a control asked for in the car's sheet: as before if none came
 const SAME_MS = 120;         // two pads that go down and up this close together are one in the hands
-const ALONE = 3;             // one known to be the same as another is heard again after so many presses that were only its own
+const TWICE = 2, ALONE = 3;  // together so many times in a row, they are known as one; the second is heard again after so many presses of its own
 const SILENT_MS = 1000;      // a pad heard all the time, moving or not, that is not heard for this long: gone
 const LATE_MS = 500;         // the server answers this late: a car would go on that long after its trigger is let go
 const RESTED_MS = 1500;      // a car standing for this long is not being driven: its pad may be the one a sheet waits for
@@ -119,8 +119,8 @@ export class PlayerHub {
     this.paused = false;      // E-STOP engaged
     this.keys = new Set();    // keys down
     // pad index -> { id, down: a button is, at, up: when it last went down and up, held: the E-STOP one has been (ms), ask: a
-    // press to tell, n: order of its first one, echo: the index of the pad it seems to be, sure: it is, alone: its presses
-    // that were not that one's; mute, still, worst, beat: _heard }
+    // press to tell, n: order of its first one, echo: the index of the pad it seems to be, sure: how many presses said so,
+    // alone: its presses since that were not that one's; mute, still, worst, beat: _heard }
     this.pads = new Map();
     this.count = 0;
     this.menu = null;         // choose()
@@ -187,7 +187,7 @@ export class PlayerHub {
   // the pads in the hands, each once; `known`: those that were pressed
   real() { return padList().filter((g) => this.pads.get(g.index)?.echo == null); }
   known() { return this.real().filter((g) => this.pads.get(g.index)?.n); }
-  doubled(pad) { return !!pad && [...this.pads.values()].some((g) => g.echo === pad.index && g.sure); }
+  doubled(pad) { return !!pad && [...this.pads.values()].some((g) => g.echo === pad.index && g.sure >= TWICE); }
 
   // "pad 2": its place among those of the same model, in the order they were first pressed; 0 when it is the only one
   twin(pad) {
@@ -346,7 +346,7 @@ export class PlayerHub {
         this.sinks.estop();
       }
       const down = pad.buttons.some((b) => b.value > (was.down ? 0.25 : 0.5)); // a trigger held half way does not flicker
-      const now = { id: pad.id, held, down, n: was.n || 0, ...(pads.some((g) => g.index === was.echo) ? { echo: was.echo, sure: was.sure, alone: was.alone } : { echo: null }), ...this._heard(pad, was, dt),
+      const now = { id: pad.id, held, down, n: was.n || 0, ...(pads.some((g) => g.index === was.echo) ? { echo: was.echo, sure: was.sure, alone: was.alone } : { echo: null, sure: 0, alone: 0 }), ...this._heard(pad, was, dt),
         at: down && !was.down ? this.t : was.at, up: !down && was.down ? this.t : was.up,
         ask: down && !was.down ? attended() && this.menu?.index !== pad.index && this.learn?.index !== pad.index && this._free(pad) : was.ask };
       this.pads.set(pad.index, now);
@@ -358,9 +358,9 @@ export class PlayerHub {
     for (const pad of pads) {
       const me = this.pads.get(pad.index);
       if (!me.ask) continue;
-      const same = this._same(pad, pads.filter((o) => !this.pads.get(o.index).ask || o.index < pad.index));
+      const same = this._same(pad, pads.filter((o) => o.index < pad.index || !this.pads.get(o.index).ask));
       if (same) me.ask = false;
-      else if (same === false && me.sure && ++me.alone < ALONE) me.ask = false; // one of the two came late, or just missed it
+      else if (same === false && me.sure >= TWICE && ++me.alone < ALONE) me.ask = false; // one of the two came late, or just missed it
       else if (same === false) { me.echo = null; told.push(pad); }
     }
     for (const pad of told) {
@@ -374,11 +374,11 @@ export class PlayerHub {
   _same(pad, others) {
     const me = this.pads.get(pad.index);
     for (const o of others) {
-      const same = o === pad ? false : together(me, this.pads.get(o.index), this.t);
+      const it = this.pads.get(o.index), same = o === pad || it.echo === pad.index ? false : together(me, it, this.t); // (not the copy of its copy)
       if (same === false) continue;
-      if (me.echo !== o.index) me.sure = false;
+      if (me.echo !== o.index) me.sure = 0;
       me.echo = o.index;
-      if (same) Object.assign(me, { sure: true, alone: 0 });
+      if (same) Object.assign(me, { sure: me.sure + 1, alone: 0 });
       return same;
     }
     return this.t - me.at < SAME_MS ? null : false;
