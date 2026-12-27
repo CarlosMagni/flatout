@@ -45,7 +45,7 @@ the computer should drive: in **Auto**, a bot waits for the race to start, then
 drives on its own. The other cars stay on their controllers. **Turn bots off**
 hands every car back.
 
-Nothing to install on a hardware 5 CU with firmware V338 or V339 and a USB-serial cable. The other cases:
+Nothing to install on a hardware 5 CU with firmware V338 or V339 and a cable. Which cable, and the other cases:
 [Flash the Control Unit](flash-the-cu.md#do-you-need-this).
 
 ## 6. Quit

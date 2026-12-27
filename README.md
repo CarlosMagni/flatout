@@ -34,8 +34,9 @@ For going further, the V339 firmware is rebuilt from C, byte for byte, with an o
 ## Hardware 8 CU (STM32)
 
 Through the Carrera Bluetooth module, its stock firmware takes no bot command: the module drops `C` (see
-below). On a USB-serial cable plugged into the PC-Unit socket, the stock 8339 most likely takes `C` like the
-hardware 5 does: untested, our 8339 was erased before we found out it was the module. Two sure ways meanwhile:
+below). On a cable in the PC UNIT socket ([not any cable](docs/flash-the-cu.md#do-you-need-this)), the stock 8339 most
+likely takes `C` like the hardware 5 does: untested, our 8339 was erased before we found out it was the module. Two sure
+ways meanwhile:
 
 - **build your own controller**: anything plugged into a controller socket can play a hand controller, and
   the CU stays stock. Everything is described ([`docs/controller-interface.md`](docs/controller-interface.md)),

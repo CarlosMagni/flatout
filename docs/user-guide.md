@@ -319,7 +319,8 @@ window meanwhile: RaceLab opens it again.
 ## Updating the CU firmware
 
 **[Flash the Control Unit](flash-the-cu.md)** says which CU needs an update, what it brings, and how to do it, step by
-step. In short: nobody needs one to race, and a V338/V339 CU takes bots as it is on a USB-serial cable.
+step. In short: nobody needs one to race, and a V338/V339 CU takes bots as it is on a cable
+([not any cable](flash-the-cu.md#do-you-need-this)).
 
 What the panel does (**System → Advanced options**, folded by default; it opens by itself during an update or a
 recovery):

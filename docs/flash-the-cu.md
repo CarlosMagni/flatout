@@ -16,7 +16,8 @@ Flashing only matters for **bots**, the cars that the computer drives. The compu
   for this yet. **Never plug in an ordinary USB to RS-232 cable.** The socket works between 0 and 5 V (measured on a
   hardware 8), RS-232 goes well beyond and could damage it.
 - **A small box** that you solder ([parts and wiring](../controller_interfaces/pico/README.md)). It plays the hand
-  controllers, so the CU's firmware does not matter. It has driven cars on one `8339`.
+  controllers, so the CU's firmware does not matter. It has driven cars on one `8339`, and was never tried on a real
+  hardware 5.
 
 What to do depends on your CU's version ([how to find it](#find-your-version)). The first digit is the hardware, 5 or 8:
 
@@ -242,7 +243,7 @@ Before you touch a wire: unplug the probe, switch the CU off and unplug it. Then
 
 | You see | What to do |
 |---|---|
-| `No debug probe detected`, `DEV_CONNECT_ERR` | The computer lost the probe, or another program holds it (a web browser held ours once). Close the other programs, replug the probe, look |
+| `No debug probe detected`, `DEV_CONNECT_ERR`, `has not answered for 60 seconds` | The computer lost the probe, or another program holds it (a web browser held ours once). Close the other programs, replug the probe, look |
 | `the probe sees 0.00 V` | Wire 4 does not touch: fix it |
 | `the probe sees` about 5 V | Wire 4 is on IC4: move it to IC2 |
 | `Unable to get core ID`, `DEV_USB_COMM_ERR`, `pipe is stalled` | The probe does not reach the chip. With its old firmware, ours did this at nearly every try. Check step 3, then the wires. Switch the CU off for 10 seconds, then on. Replug the probe, look |
@@ -256,7 +257,7 @@ start. As long as the CU is on, a new erase stores all of it again (deduced from
 | You see | What to do |
 |---|---|
 | `the erase did not finish`, `has not answered for 60 seconds`, or a message of the table above | Replug the probe, run step 10 again at once. A look cannot tell you if it is safe to switch off: it shows what the chip loaded at its last start, not what is stored |
-| The same, five times in a row | Close the other programs, try another USB port. A wire came off? Unplug the probe, put the wire back with the CU still on, touch nothing else. Then five more tries |
+| The same, five times in a row | Close the other programs, try another USB port, five more tries. A wire came off? Unplug the probe. With the CU still on, clip the wire back or push it into its hole, and touch nothing else. **Never solder on a CU that is on**: if the wire only holds with solder, go to the next row |
 | Still the same | The last resort, **and the risk named above**: switch the CU off for 10 seconds, then on. We did it twice, and it went well. The CU starts as before? Nothing was erased, go back to step 8. It stays silent? Look: if the chip is open, run step 10 |
 | It stays silent, and no look works | A bad wire does this too. Switch the CU off and do the wires again. Try another USB port, another cable, another probe of the same kind. If it is none of these, the chip may have locked itself: no program can repair that |
 | `has confirmed the erase`, `the image is not written` | Carrera's firmware is gone, so the CU is silent. Replug the probe, run step 10 again, as often as needed |
