@@ -1347,6 +1347,9 @@ class RaceLabApp:
         (or it is car 7, which no Carrera controller reaches)."""
         s = self.bots.slots[slot]
         if s.driver is None:
+            if self.preferred_mode == "advanced" and self.link_info["state"] != "connected" and self._bots_why() in (None, "wait") and any(
+                    d.slot == slot and d.enabled and d.driven_by == "bot" for d in self.cfg.drivers):
+                return "computer"  # it has the car as soon as the CU answers (_sync_driven_by)
             return "carrera" if slot in BOT_SLOTS else "nobody"
         if s.driver == "manual" and s.manual_by is None:
             return "nobody"

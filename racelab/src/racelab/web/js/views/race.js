@@ -123,7 +123,7 @@ export class RaceView {
   updateBar(state, sess) {
     const type = sessionInfo(sess.type);
     setText(this.typeLabel, sess.state === "idle" ? "RaceLab" : sessionLabel(sess.type));
-    setText(this.title, sess.state === "idle" ? t("race.idle_title") : sess.title);
+    setText(this.title, sess.state === "idle" ? t(state.link.state === "connected" ? "race.idle_title" : "race.idle_no_cu") : sess.title);
     const shorted = (state.cu?.phase ?? 0) >= 10;
     this.stateChip.className = `chip ${STATE_CHIP[sess.state] || ""}`;
     setText(this.stateChip, shorted ? t("state.short_circuit")

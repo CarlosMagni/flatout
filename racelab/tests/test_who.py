@@ -70,6 +70,28 @@ def test_one_word_per_car_whoever_changes_it(tmp_path):
     run(main())
 
 
+def test_before_the_cu_answers_the_computer_s_cars_are_said_to_be_its_own(tmp_path):
+    """The page said "Carrera controller" on the cars set to the computer, until the CU was there."""
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            app.link_info.update(state="connecting", bots_supported=None)
+            for d in app.cfg.drivers[1:4]:
+                d.driven_by = "bot"
+            app.cfg.drivers[3].enabled = False  # a car switched off has no computer either
+            app.preferred_mode, app.mode = "advanced", "classic"  # as at the start: the mode follows once the CU has answered
+            assert [app.who(s) for s in range(6)] == ["carrera", "computer", "computer", "carrera", "carrera", "carrera"]
+            assert (await drive(client, 1, "carrera"))["ok"] and app.who(1) == "carrera" and saved(tmp_path)[1] == "human"
+            app.link_info["bots_supported"] = False  # an old CU
+            assert app.who(2) == "carrera"
+            app.link_info["bots_supported"], app.preferred_mode = None, "classic"  # bots switched off by choice
+            assert app.who(2) == "carrera"
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
 def test_the_first_hand_switches_driving_on_and_starts_nobody_elses_car(tmp_path):
     """With the bots off, a car once given to the computer is on its Carrera controller: a child's pad on car 1 must not
     make car 3 drive by itself."""

@@ -152,7 +152,7 @@ export function carWords(slot, state = store.state) {
   }
   if (!w.on) return say(t("state.off"));
   if (who === "carrera") return w;
-  if (!bot.driver && !p) return say(t("state.no_controller")); // car 7
+  if (!bot.driver && !p) return who === "computer" ? w : say(t("state.no_controller")); // the CU has not answered yet; car 7
   if (state.estop) return say(t("state.stop"), "stop");
   if (!linked) return say(t("state.link"), "caution");
   if (p && !attended()) return say(t("state.focus"), "caution");
