@@ -66,7 +66,7 @@ export class GaragePanel {
         const open = h("button.garage-card", { type: "button", title: t("garage.edit", { name: c.name }), onclick: () => this.edit(c) },
           carThumb(c.name) || h("span.car-thumb.empty", { "aria-hidden": "true" }),
           h("span.roster-name", { text: c.name }),
-          h("span.faint", { text: [c.scale, c.driver].filter(Boolean).join(" · ") }));
+          h("span.faint", { text: [c.scale, c.driver].filter(Boolean).join(", ") }));
         const del = h("button.icon-btn", { type: "button", title: t("garage.delete", { name: c.name }),
           "aria-label": t("garage.delete", { name: c.name }), onclick: () => this.remove(c), text: "×" });
         return h("div.garage-item", {}, open, del);
@@ -158,7 +158,7 @@ export class GarageView {
     const sec = physicsOf(c), measured = sec?.rev != null;
     const edit = h("button.garage-card", { type: "button", title: t("garage.edit", { name: c.name }), onclick: () => this.panel.edit(c) },
       carThumb(c.name) || h("span.car-thumb.empty", { "aria-hidden": "true" }),
-      h("span.gcar-id", {}, h("span.roster-name", { text: c.name }), h("span.faint", { text: [c.scale, c.driver].filter(Boolean).join(" · ") })));
+      h("span.gcar-id", {}, h("span.roster-name", { text: c.name }), h("span.faint", { text: [c.scale, c.driver].filter(Boolean).join(", ") })));
     const del = h("button.icon-btn", { type: "button", title: t("garage.delete", { name: c.name }),
       "aria-label": t("garage.delete", { name: c.name }), onclick: () => this.panel.remove(c), text: "×" });
     return h(`article.gcar${measured ? "" : ".unmeasured"}`, {}, h("div.gcar-head", {}, edit, del),

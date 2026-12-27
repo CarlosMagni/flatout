@@ -191,7 +191,7 @@ export class SystemView {
       setText(this.ifaceChip, t(`sys.iface.state_${state}`));
     }
     if (device) this.ifaceMethod.value = isBluetoothPort({ device, label: "" }) ? "bt" : "usb";  // the box in use
-    setText(this.ifaceDevice, device ? device + (link.interface_error ? ` · ${link.interface_error}` : "") : t("sys.iface.none"));
+    setText(this.ifaceDevice, device ? device + (link.interface_error ? ` (${link.interface_error})` : "") : t("sys.iface.none"));
     toggle(this.ifaceDevice, "mono", !!device);
     toggle(this.ifaceRemove, "hidden", !device);
     // what the device says about itself (its report line, key=value): shown as it comes
@@ -528,7 +528,7 @@ export class SystemView {
   paintDebug(st) {
     this.debugToggle.input.checked = !!st.on;
     this.debugPath = st.path || st.folder;
-    const size = st.bytes ? ` · ${(st.bytes / 1048576).toFixed(1)} MB` : "";
+    const size = st.bytes ? ` (${(st.bytes / 1048576).toFixed(1)} MB)` : "";
     setText(this.debugInfo, st.on ? t("debug.writing", { path: st.path, size }) : t("debug.folder", { path: st.folder }));
     this.debugCopy.hidden = !this.debugPath;
   }

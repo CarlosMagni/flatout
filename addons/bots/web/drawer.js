@@ -349,7 +349,7 @@ function brainPanel(v, slot, current) {
     const referencePick = (spec) => {
       const known = new Set(refs.map((r) => r.key));
       const options = [{ value: "best", label: t("bots.ai.ref.best") },
-        ...refs.map((r) => ({ value: r.key, label: `${r.driver} · ${lapTime(r.ms)}` }))];
+        ...refs.map((r) => ({ value: r.key, label: `${r.driver}, ${lapTime(r.ms)}` }))];
       if (v.pilot_params[spec.key] !== "best" && !known.has(v.pilot_params[spec.key])) {
         options.push({ value: v.pilot_params[spec.key], label: t("bots.ai.ref.missing", { key: v.pilot_params[spec.key] }), disabled: true });
       }

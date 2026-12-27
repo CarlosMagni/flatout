@@ -52,7 +52,7 @@ function defaultTitle(type, v, durationS) {
   else if (params.includes("elim_every")) detail = v.elim_every === 1 ? t("setup.title_detail.every_lap") : t("setup.title_detail.every_n_laps", { n: v.elim_every });
   else if (params.includes("episode_laps")) detail = t("setup.title_detail.episodes", { n: v.episode_laps });
   const label = sessionLabel(type.key);
-  return detail ? `${label} · ${detail}` : label;
+  return detail ? `${label}, ${detail}` : label;
 }
 
 // Radio button group: a single tab stop, arrow keys to change.
@@ -634,7 +634,7 @@ export class SetupView {
   refreshRival() {
     if (!this.rivalSelect) return;
     const slots = this.enabledSlots();
-    this.rivalSelect.setOptions(slots.map((s) => ({ value: s, label: `${s + 1} · ${this.rows[s].model.name}` })));
+    this.rivalSelect.setOptions(slots.map((s) => ({ value: s, label: `${s + 1}. ${this.rows[s].model.name}` })));
     if (!slots.includes(this.v.rival_slot)) this.v.rival_slot = slots[0] ?? null;
     if (this.v.rival_slot != null) this.rivalSelect.value = String(this.v.rival_slot);
     this.rivalSelect.disabled = slots.length === 0;
@@ -809,7 +809,7 @@ class DriverRow {
     this.paint();
   }
 
-  // a car the computer drives, still on its default name, shows "Computer · <car>" (display only: the name saved stays
+  // a car the computer drives, still on its default name, shows "Computer (<car>)" (display only: the name saved stays
   // the default, and the field shows it again as soon as it is edited)
   paintNameText() {
     const shown = this.computer && this.model.name === t("driver.n", { n: this.slot + 1 }) && document.activeElement !== this.name;

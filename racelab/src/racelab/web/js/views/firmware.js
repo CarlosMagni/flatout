@@ -101,9 +101,9 @@ export class FirmwarePanel {
       h("span.type-text", {},
         h("span.type-label", { text: img.label }),
         h("span.type-desc", {},
-          `${t("fw.lines", { n: img.lines })} · ${kib(img.size)} · ${isLocalSource(img.source) ? t("fw.source_local") : t("fw.source_imported")} · `,
-          img.tag ? h("span.mono", { text: img.tag }) : null, img.tag ? " · " : null,
-          h("span.mono", { text: img.sha256.slice(0, 12) }), " · ",
+          `${t("fw.lines", { n: img.lines })}, ${kib(img.size)}, ${isLocalSource(img.source) ? t("fw.source_local") : t("fw.source_imported")}, `,
+          img.tag ? h("span.mono", { text: img.tag }) : null, img.tag ? ", " : null,
+          h("span.mono", { text: img.sha256.slice(0, 12) }), ", ",
           h(`span.fw-status.${img.status}`, { text: t(`fw.status.${img.status}`) })),
         warningOf(img) ? h("span.fw-warn", { text: warningOf(img) }) : null));
       toggle(item, "on", img.id === this.selected);
@@ -237,7 +237,7 @@ export class FirmwarePanel {
       const r = fw.result || {};
       setText(p.stage, t("fw.done"));
       const bots = r.bot_module ? t("fw.bots_detected") : r.bot_module === false ? t("fw.bots_absent") : t("fw.bots_unknown");
-      setText(p.detail, `${t("fw.cu_version", { version: r.version ?? "?", bots })} · ${fw.image?.name ?? ""}`);
+      setText(p.detail, `${t("fw.cu_version", { version: r.version ?? "?", bots })}, ${fw.image?.name ?? ""}`);
     } else if (fw.state === "failed") {
       setText(p.stage, t("fw.failed"));
       setText(p.detail, fw.error || "");

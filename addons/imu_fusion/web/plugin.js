@@ -10,8 +10,8 @@ const CSS = `
 .imu-sources svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .imu-sources .on svg { color: var(--go); } .imu-sources .off svg { color: var(--text-3); }
 .imu-sources .why { display: block; color: var(--text-2); font-size: 12.5px; }
-.imu-tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text-2); white-space: nowrap; }
-.imu-sources .on .imu-tag { color: var(--go); border-color: rgba(48, 209, 88, .4); }
+.imu-tag { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.imu-sources .on .imu-tag { color: var(--go); }
 .imu-more { margin: 10px 0 0; font-size: 12.5px; color: var(--text-2); }
 .imu-more button { background: none; border: 0; padding: 0; min-height: 44px; color: var(--info); text-decoration: underline; cursor: pointer; font: inherit; }
 `;
@@ -24,7 +24,7 @@ export default function register(ui) {
       "src.cu_why": "from the CU, always there",
       "src.cu_none": "no CU connected",
       "src.imu": "IMU",
-      "src.imu_car": "Car {n} · {name}, by radio (ESP32 no. {node})",
+      "src.imu_car": "Car {n}, {name}, by radio (ESP32 no. {node})",
       "src.imu_car_plain": "Car {n}, by radio (ESP32 no. {node})",
       "src.imu_none": "no car sensor heard by the radio",
       "src.imu_no_hub": "no radio hub plugged in",
@@ -40,7 +40,7 @@ export default function register(ui) {
       "more": "for the signal and the updates of the sensors.",
       "open": "See the radio devices",
       "garage": "See the cars' profiles",
-      "garage_more": "grip and speed in corners, measured from these sensors.",
+      "garage_more": "for the grip and speed in corners, measured from these sensors.",
     },
     fr: {
       "src.title": "Sources de position",
@@ -48,7 +48,7 @@ export default function register(ui) {
       "src.cu_why": "par la CU, toujours là",
       "src.cu_none": "pas de CU connectée",
       "src.imu": "IMU",
-      "src.imu_car": "Voiture {n} · {name}, par radio (ESP32 n°{node})",
+      "src.imu_car": "Voiture {n}, {name}, par radio (ESP32 n°{node})",
       "src.imu_car_plain": "Voiture {n}, par radio (ESP32 n°{node})",
       "src.imu_none": "aucun capteur de voiture entendu par la radio",
       "src.imu_no_hub": "pas de hub radio branché",
@@ -64,7 +64,7 @@ export default function register(ui) {
       "more": "pour le signal et les mises à jour des capteurs.",
       "open": "Voir les appareils radio",
       "garage": "Voir les profils des voitures",
-      "garage_more": "adhérence et vitesse en virage, mesurées avec ces capteurs.",
+      "garage_more": "pour l'adhérence et la vitesse en virage, mesurées avec ces capteurs.",
     },
   });
 

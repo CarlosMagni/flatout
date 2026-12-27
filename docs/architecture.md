@@ -373,7 +373,7 @@ can change it (the status reports it, `cu.fuel_mode`). `SESSION_TYPES`: metadata
 
 ```json
 {
-  "session": {"id": "20261010-171200-race", "type": "race", "title": "Race · 20 laps",
+  "session": {"id": "20261010-171200-race", "type": "race", "title": "Race, 20 laps",
               "state": "running", "laps": 20, "duration_s": null,
               "elapsed_s": 83.2, "remaining_s": null, "leader_lap": 7,
               "best": {"slot": 2, "ms": 5123, "lap": 4},

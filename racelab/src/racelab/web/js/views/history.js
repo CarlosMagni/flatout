@@ -632,7 +632,7 @@ class LapChart {
     if (hasNeutral) key.push(t("history.chart.key_neutral"));
     if (best) key.push(t("history.chart.key_best"));
     if (hasClipped) key.push(t("history.chart.key_clipped"));
-    setText(this.keyEl, key.join(" · "));
+    setText(this.keyEl, key.join(". "));
   }
 
   hover(ev, svg) {

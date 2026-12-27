@@ -44,7 +44,7 @@ export function deviceName(d) {
   if (d.role === "imu-node" && d.slot == null) return t("radio.new");
   if (d.slot == null) return t("radio.device", { n: d.node });
   const { car, name } = driverOf(d.slot) || {};
-  if (car) return name ? `${car} · ${name}` : car;
+  if (car) return name ? `${car}, ${name}` : car;
   return name ? t("radio.car_driver", { n: d.node, name }) : t("radio.car", { n: d.node });
 }
 
@@ -267,7 +267,7 @@ export class RadioPanel {
     this.hubDot.className = `dot${hub ? " ok" : ""}`;
     setText(this.hubText, hub
       ? [t("radio.hub"), hub.channel != null ? t("radio.hub_channel", { n: hub.channel }) : null,
-        hub.loss_pct != null ? t("radio.hub_loss", { pct: hub.loss_pct.toLocaleString(locale) }) : null].filter(Boolean).join(" · ")
+        hub.loss_pct != null ? t("radio.hub_loss", { pct: hub.loss_pct.toLocaleString(locale) }) : null].filter(Boolean).join(", ")
       : t("radio.no_hub"));
 
     const devices = [...(radio.devices || [])].sort((a, b) => a.node - b.node || a.mac.localeCompare(b.mac));
@@ -291,7 +291,7 @@ export class RadioPanel {
 
     const latest = Object.values(radio.latest || {});
     setText(this.imagesText, latest.length
-      ? latest.map((i) => t("radio.image_latest", { role: t(`radio.role.${i.role}`), when: versionText(i.built) })).join(" · ")
+      ? latest.map((i) => t("radio.image_latest", { role: t(`radio.role.${i.role}`), when: versionText(i.built) })).join(", ")
       : t("radio.images_none"));
     const build = radio.build || {};
     toggle(this.buildBtn, "hidden", !radio.can_build);

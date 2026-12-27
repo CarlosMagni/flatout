@@ -131,7 +131,7 @@ const RACE_WAITS = new Set(["grid", "starting"]);
 export const keysText = (input) => { const { up, lane } = hub.setup(input); return `${keyLabel(up)} ${keyLabel(lane)}`; };
 export function padText(p, pad = hub.padOf(p)) {
   const k = pad ? hub.twin(pad) : 0;
-  return padName(p.input) + (k ? ` · ${t("pad.number", { k })}` : "");
+  return padName(p.input) + (k ? `, ${t("pad.number", { k })}` : "");
 }
 
 // { who, icon, label, detail, text and tone: its state line, live: the throttle its driver asks for (null: not known), lane,

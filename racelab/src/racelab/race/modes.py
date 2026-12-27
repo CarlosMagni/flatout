@@ -147,7 +147,7 @@ class SessionSettings:
             raise ValueError("Title: must be text of at most 80 characters")
 
     def default_title(self) -> str:
-        """Title derived from the type and settings, e.g. 'Race · 20 laps'."""
+        """Title derived from the type and settings, e.g. 'Race, 20 laps'."""
         label = SESSION_TYPES[self.type]["label"]
         detail = ""
         if self.type in LAP_TARGET_TYPES:
@@ -158,7 +158,7 @@ class SessionSettings:
             detail = "every lap" if self.elim_every == 1 else f"every {self.elim_every} laps"
         elif self.type == "training":
             detail = f"{self.episode_laps}-lap episodes"
-        return f"{label} · {detail}" if detail else label
+        return f"{label}, {detail}" if detail else label
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

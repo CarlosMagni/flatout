@@ -158,7 +158,7 @@ export class ConnectChooser {
           h("button.btn.primary.sm", { onclick: () => this.connect(d.transport, d.device) }, t("connect.connect"))))
         : [h("p.faint", { text: kind === "ble" ? t("connect.none_ble") : t("connect.none_serial") })]));
       if (errors.length) {
-        setText(this.message, errors.join(" · "));
+        setText(this.message, errors.join(", "));
         toggle(this.message, "hidden", false);
       }
     } catch (e) {

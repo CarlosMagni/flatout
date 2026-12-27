@@ -52,7 +52,7 @@ export function calibLine(car) {
   const parts = ["sensor", "motor"], done = parts.filter((k) => sec.summary?.[k]), left = parts.filter((k) => !done.includes(k));
   const names = (ks) => ks.map((k) => t(`gcal.${k}`)).join(", ");
   const text = [done.length ? t("gcal.done", { parts: names(done), ago: ago(sec.updated) }) : "",
-    left.length ? t("gcal.todo", { parts: names(left) }) : ""].filter(Boolean).join(" · ");
+    left.length ? t("gcal.todo", { parts: names(left) }) : ""].filter(Boolean).join(", ");
   return h(`p.gsrc.${left.length ? "frozen" : "live"}`, { title: t("gcal.why") },
     h("i.gsrc-dot", { "aria-hidden": "true" }), h("span", { text }));
 }
@@ -177,7 +177,7 @@ function bars(g, cars) {
   const same = g.abs && vals.length > 1 && Math.max(...vals) / Math.min(...vals) <= 1 + TOL;
   const pct = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
   return h("div.cmp-group", {},
-    h("h3", {}, t(`gphys.cmp.${g.id}`), g.unit ? h("span.faint", { text: ` · ${g.unit}` }) : null),
+    h("h3", {}, t(`gphys.cmp.${g.id}`), g.unit ? h("span.faint", { text: ` (${g.unit.trim()})` }) : null),
     h("p.dim.small", { text: t(`gphys.cmp.${g.id}_hint`) }),
     ...items.map(({ c, f, grey }) => {
       const ci = f.ci95 != null && !grey;

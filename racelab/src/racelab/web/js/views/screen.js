@@ -264,7 +264,7 @@ export class ScreenView {
     const fastest = sess.best?.slot === car.slot;
     const best = fastest ? "sb" : car.last_pb ? "pb" : "";
     const who = car.controller === "api" ? t("tag.program") : car.controller === "bot" ? t("tag.computer") : "";
-    const tag = status || [best && t(`screen.mark.${best}`), who].filter(Boolean).join(" · ");
+    const tag = status || [best && t(`screen.mark.${best}`), who].filter(Boolean).join(", ");
     setText(r.tag, tag.toUpperCase());
     r.tag.className = `bs-tag ${car.eliminated ? "stop" : car.pit ? "caution" : car.finished ? "done" : status ? "" : best}`;
     toggle(r.el, "out", car.eliminated);
@@ -303,7 +303,7 @@ export class ScreenView {
     const rows = (data.records[data.layout] || []).slice(0, 5);
     toggle(this.records, "hidden", !rows.length);
     this.records.replaceChildren(
-      h("div.bs-records-title", { text: `${t("screen.records")} · ${data.layout || t("records.unnamed")}` }),
+      h("div.bs-records-title", { text: `${t("screen.records")}, ${data.layout || t("records.unnamed")}` }),
       ...rows.map((r, i) => h("div.bs-record", {},
         h("span.bs-record-pos", { text: i + 1 }),
         h("span.bs-record-name", {}, h("i", { style: { background: r.color } }), r.name),

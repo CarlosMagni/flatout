@@ -240,7 +240,7 @@ export class TrackView {
   label(p) { return p.name?.[lang] || p.name?.en || p.id; }
   refs(p) { return p.parts?.length ? `${t("track.refs")} ${p.parts.join(", ")}` : ""; }
   dims(p) {
-    const arc = p.radius_mm && p.angle_deg ? `R ${cm(p.radius_mm)} · ${p.angle_deg}°` : "";
+    const arc = p.radius_mm && p.angle_deg ? `R ${cm(p.radius_mm)}, ${p.angle_deg}°` : "";
     if (arc && p.length_mm) return `${cm(p.length_mm)} + ${arc}`;
     return arc || cm(p.length_mm);
   }
@@ -508,7 +508,7 @@ export class TrackView {
     this.selBox.replaceChildren(...[
       h("button.btn.ghost.tp-sel-close", { type: "button", text: "×", title: t("common.close"), "aria-label": t("common.close"), onclick: () => this.select(-1) }),
       h("p.tp-sel-title", {}, h("strong", { text: `${i + 1}. ${p ? this.label(p) : it.piece}` }),
-        it.turn ? h("span.dim", { text: ` · ${t(it.turn === "left" ? "track.turn_left" : "track.turn_right")}` }) : null),
+        it.turn ? h("span.dim", { text: `, ${t(it.turn === "left" ? "track.turn_left" : "track.turn_right")}` }) : null),
       p?.parts?.length ? h("p.dim.small", { text: this.refs(p) }) : null,
       built ? h("p.dim.small.num", { text: t("track.piece_lanes", { a: cm(built.lanes_mm[0]), b: cm(built.lanes_mm[1]) }) }) : null,
       h("div.tp-acts", { role: "group", "aria-label": t("track.place") },

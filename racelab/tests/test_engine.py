@@ -456,7 +456,7 @@ def test_external_pause_then_go_resumes_and_neutralizes_laps():
     assert h.named("lap")[0]["neutralized"] is False
     h.status(1, at=16.0)  # someone presses Start on the CU
     assert h.engine.state == "paused"
-    assert h.named("session")[-1] == {"state": "paused", "prev": "running", "type": "race", "title": "Race · 10 laps"}
+    assert h.named("session")[-1] == {"state": "paused", "prev": "running", "type": "race", "title": "Race, 10 laps"}
     assert h.snap()["session"]["flag"] == "red"
     h.now = 20.0
     assert h.snap()["session"]["elapsed_s"] == 9.0  # 16 - 7: frozen during the pause
@@ -1198,7 +1198,7 @@ def test_configure_resets_everything_and_announces_session():
     assert h.engine.laps()
     h.configure(type="race", laps=5)  # from finished
     assert h.engine.state == "grid" and h.engine.laps() == []
-    assert h.named("session")[-1] == {"state": "grid", "prev": "finished", "type": "race", "title": "Race · 5 laps"}
+    assert h.named("session")[-1] == {"state": "grid", "prev": "finished", "type": "race", "title": "Race, 5 laps"}
     snap = h.snap()
     assert snap["session"]["best"] is None and snap["session"]["laps"] == 5
     assert all(c["position"] is None and c["laps"] == 0 for c in snap["cars"])
@@ -1211,7 +1211,7 @@ def test_session_id_and_title():
     h.configure(type="race", laps=20)
     s = h.snap()["session"]
     assert re.fullmatch(r"\d{8}-\d{6}-race", s["id"])
-    assert s["title"] == "Race · 20 laps"
+    assert s["title"] == "Race, 20 laps"
     first = s["id"]
     h.configure(type="race", laps=20, title="Final")  # same second: distinct id
     assert h.snap()["session"]["id"] != first and h.snap()["session"]["title"] == "Final"
@@ -1487,17 +1487,17 @@ def test_settings_from_dict_rejects_non_objects():
 @pytest.mark.parametrize(
     ("settings", "title"),
     [
-        ({"type": "race", "laps": 20}, "Race · 20 laps"),
-        ({"type": "race", "laps": 1}, "Race · 1 lap"),
-        ({"type": "endurance", "duration_s": 900}, "Endurance · 15 min"),
-        ({"type": "qualifying", "duration_s": 300}, "Qualifying · 5 min"),
+        ({"type": "race", "laps": 20}, "Race, 20 laps"),
+        ({"type": "race", "laps": 1}, "Race, 1 lap"),
+        ({"type": "endurance", "duration_s": 900}, "Endurance, 15 min"),
+        ({"type": "qualifying", "duration_s": 300}, "Qualifying, 5 min"),
         ({"type": "practice"}, "Practice"),
-        ({"type": "practice", "duration_s": 90}, "Practice · 1 min 30 s"),
-        ({"type": "endurance", "duration_s": 5400}, "Endurance · 1 h 30 min"),
-        ({"type": "elimination", "elim_every": 3}, "Elimination · every 3 laps"),
-        ({"type": "elimination", "elim_every": 1}, "Elimination · every lap"),
-        ({"type": "rival", "laps": 8, "rival_slot": 3}, "Beat the bot · 8 laps"),
-        ({"type": "training", "episode_laps": 5}, "AI training · 5-lap episodes"),
+        ({"type": "practice", "duration_s": 90}, "Practice, 1 min 30 s"),
+        ({"type": "endurance", "duration_s": 5400}, "Endurance, 1 h 30 min"),
+        ({"type": "elimination", "elim_every": 3}, "Elimination, every 3 laps"),
+        ({"type": "elimination", "elim_every": 1}, "Elimination, every lap"),
+        ({"type": "rival", "laps": 8, "rival_slot": 3}, "Beat the bot, 8 laps"),
+        ({"type": "training", "episode_laps": 5}, "AI training, 5-lap episodes"),
     ],
 )
 def test_default_titles(settings, title):

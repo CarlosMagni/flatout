@@ -155,7 +155,7 @@ export class RaceView {
     this.lights.update(state.cu, sess.state);
     // lights are only useful for a lights-start session, or if the CU lights them itself
     const lightsUseful = type?.uses_lights || state.cu.phase !== 0 || sess.state === "idle";
-    this.lights.el.style.visibility = lightsUseful ? "" : "hidden";
+    toggle(this.lights.el, "unlit", !lightsUseful); // keeps its room, except on a phone
     this.renderActions(sess.state, state.cu?.phase === 1);
   }
 

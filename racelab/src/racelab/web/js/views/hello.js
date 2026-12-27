@@ -236,7 +236,7 @@ class Sheet {
     if (!state || !pad) return;
     setText(this.title, this.view === "done" ? t("done.title", { n: this.slot + 1 }) : this.move ? t("sheet.change_car")
       : this.gone != null ? t("pad.gone", { n: this.gone + 1 }) : t("pad.hello"));
-    const name = this.move ? padText(this.move) : `${padName(pad.id)}${hub.twin(pad) ? ` · ${t("pad.number", { k: hub.twin(pad) })}` : ""}`;
+    const name = this.move ? padText(this.move) : `${padName(pad.id)}${hub.twin(pad) ? `, ${t("pad.number", { k: hub.twin(pad) })}` : ""}`;
     setText(this.who, name);
     this.queue.hidden = !queue.length;
     this[`paint_${this.view}`]?.(state, pad);

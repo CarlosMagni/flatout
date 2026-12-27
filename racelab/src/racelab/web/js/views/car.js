@@ -211,7 +211,7 @@ class CarSheet {
     const about = (g) => [padName(g.id), hub.twin(g) && t("pad.number", { k: hub.twin(g) }), hub.playerOf(g.id, g.index) && t("sheet.has_car", { n: hub.playerOf(g.id, g.index).slot + 1 })];
     return [h("p.car-line", { text: t(navigator.getGamepads ? "pad.none" : "pad.unseen") }),
       pads.length && h("div.hand-rows", {}, h("p.note", { text: t("sheet.connected") }), pads.map((g) => h("div.hand-row", {}, icon("pad"),
-        h("strong", { text: about(g).filter(Boolean).join(" · ") }),
+        h("strong", { text: about(g).filter(Boolean).join(", ") }),
         h("button.btn", { type: "button", onclick: () => { this.unwant(); join({ id: g.id, index: g.index }, this.slot, this.sure).then(() => this.paint()); } }, t("sheet.give"))))),
       h("p.note", { text: t("pad.or_keys") }),
       h("div.hand-ways", {}, Object.keys(KEYBOARDS).map((k) => h("button.btn", { type: "button", onclick: () => this.takeWith(k) }, icon("keys"), t("who.keys", { keys: keysText(k) }))))];
@@ -243,7 +243,7 @@ class CarSheet {
 
   draw_carrera() { return []; }
   draw_hand() { return []; }  // another screen: the lock line says it
-  draw_program({ detail }) { return [h("p.car-line", { text: `${t("who.program")}${detail ? ` · ${detail}` : ""}` })]; }
+  draw_program({ detail }) { return [h("p.car-line", { text: `${t("who.program")}${detail ? `, ${detail}` : ""}` })]; }
   draw_nobody(w, _, state) { return [h("p.car-line", { text: w.text }), !idle(state) && this.slot < 6 && h("p.note", { text: t("lost.session") })]; }
   draw_slider() {
     const slider = new Slider();

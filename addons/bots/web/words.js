@@ -10,11 +10,11 @@ import { levelOf } from "./drawer.js";
 export function profileText(p) {
   if (!p) return "";
   const label = profileKindLabel(p.kind);
-  if (p.kind === "constant") return `${label} · ${p.value}`;
-  if (p.kind === "target") return `${label} · ${lapTime(p.target_ms)}`;
-  if (p.kind === "rival") return `${label} · #${(p.rival_slot ?? 0) + 1} ${p.margin_pct >= 0 ? "+" : ""}${t("fmt.pct", { v: p.margin_pct })}`;
-  if (p.kind === "corners") return `${label} · ${p.a_lat} m/s² · ${t("bots.cap", { n: p.cap })}`;
-  if (p.kind === "brain") return [label, pilotLabel(p.pilot), t(`brain.lane.${p.lane?.policy}`), t(`brain.pit.${p.pit?.policy}`)].join(" · ");
+  if (p.kind === "constant") return `${label}, ${p.value}`;
+  if (p.kind === "target") return `${label}, ${lapTime(p.target_ms)}`;
+  if (p.kind === "rival") return `${label}, #${(p.rival_slot ?? 0) + 1} ${p.margin_pct >= 0 ? "+" : ""}${t("fmt.pct", { v: p.margin_pct })}`;
+  if (p.kind === "corners") return `${label}, ${p.a_lat} m/s², ${t("bots.cap", { n: p.cap })}`;
+  if (p.kind === "brain") return [label, pilotLabel(p.pilot), t(`brain.lane.${p.lane?.policy}`), t(`brain.pit.${p.pit?.policy}`)].join(", ");
   return label;
 }
 
@@ -49,7 +49,7 @@ export function doing(bot, state) {
   const args = { ...(brain.intent_args || {}) };
   if (args.slot != null) args.name = state.cars.find((c) => c.slot === args.slot)?.name || t("car.n", { n: args.slot + 1 });
   const text = t(brain.intent_key, args);
-  return args.why ? [`${text} · ${t(args.why)}`, "caution"] : [text, ""];
+  return args.why ? [`${text} (${t(args.why)})`, "caution"] : [text, ""];
 }
 
 // the brain's pilots come from meta.pilots (a registry on the server): never a hard-coded list here
