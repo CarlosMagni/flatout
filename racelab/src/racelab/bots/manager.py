@@ -299,7 +299,7 @@ class BotManager:
     def on_engine_event(self, name: str, data: dict[str, Any]) -> None:
         if name == "lap":
             s = self._slot_or_none(data["slot"])
-            if s is not None and s.driver is None and s.slot in BOT_SLOTS:  # nobody holds car 7: a ghost's laps
+            if s is not None and (s.driver == "manual" or s.driver is None and s.slot in BOT_SLOTS):  # nobody holds car 7: a ghost's laps
                 self._keep_held(s.slot)  # a human's lap: what it showed of the car is kept for its bots
             if s is not None and s.driver == "profile":
                 # empty tank: the car crawls, this lap teaches the profile nothing
@@ -341,9 +341,9 @@ class BotManager:
         self._see_wrecks(fresh.values(), now)
         self._see_pits(fresh, now)
         for s in self.slots:
+            if s.driver in (None, "manual") and (fresh or s.slot in self._watch._cur):
+                self._watch.observe(s.slot, fresh.get(s.slot), geometry)  # a person drives, Carrera controller or game pad: its corner speeds
             if s.driver is None:
-                if fresh or s.slot in self._watch._cur:
-                    self._watch.observe(s.slot, fresh.get(s.slot), geometry)  # a human drives: its corner speeds
                 continue
             self._push(s, now=now, force=True)  # every tick: the link's watchdog sees the manager alive
             # a bot that is free to drive (no gate), whatever its throttle right now: 0 is its brake, used in every

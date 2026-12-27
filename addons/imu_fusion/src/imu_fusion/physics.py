@@ -9,7 +9,7 @@ Per IMU node (samples already levelled and de-biased by inputs.Node), as car_phy
   the sensor dropped out (ESP alive); else the node rebooted: under 1 s of silence while moving = a power cut, 1 s+
   = an off, unless another node went silent within 0.3 s of it (the track's power). In a curve if a pass ended
   within 0.3 s before; its grip = the highest |a_y| of the last 40 samples;
-- laps from RaceLab's lap events; human or bot from RaceLab's `driven_by`, the car from its `cars[].car`.
+- laps from RaceLab's lap events; human or bot from RaceLab's `who`, the car from its `cars[].car`.
 
 What is known of a car is a state: per driver kind, fixed-bin histograms of each figure (mergeable: a session adds to
 what was known before) and counters; per car, sums for vibration, reliability and calibration. Median, p95 and max,
@@ -370,7 +370,9 @@ class Physics:
         for c in state.get("cars") or []:
             if isinstance(c, dict) and isinstance(c.get("car"), str) and isinstance(c.get("slot"), int):
                 self.car_of[c["slot"]] = c["car"].strip()
-        if isinstance(state.get("driven_by"), list):
+        if isinstance(state.get("who"), list):  # a game pad's car is a person's, though RaceLab drives it (`driven_by` says "bot")
+            self.who_of = {i: "bot" if w in ("computer", "program") else "human" for i, w in enumerate(state["who"])}
+        elif isinstance(state.get("driven_by"), list):  # an older RaceLab
             self.who_of = {i: "bot" if w == "bot" else "human" for i, w in enumerate(state["driven_by"])}
 
     def _st(self, car: str) -> dict | None:

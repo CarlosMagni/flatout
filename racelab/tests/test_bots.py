@@ -623,6 +623,23 @@ def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_c
     assert bots.store.load("Home", "Audi")["profile"]["held_at"] == sorted(held)
 
 
+def test_a_car_driven_with_a_game_pad_shows_its_corners_like_any_persons(env):
+    bots, _link, clock = env
+    seen = []
+    bots._watch.observe = lambda slot, pos, geometry: pos and seen.append(slot)
+    bots.take(1, "manual")
+    bots.take(2, "profile")
+    clock.t += 0.05
+    bots.tick(snap(cars=[{"slot": i, "laps": 3} for i in range(3)]), {"source": "imu", "age_ms": 0, "stale": False, "cars": [
+        {"slot": i, "s": 0.2 + i / 10, "lane": 0, "v": 1.0, "off": False, "conf": 0.9} for i in range(3)]}, {"points": [[0, 0]], "length_m": 20.0})
+    assert seen == [0, 1]  # a Carrera controller, a game pad; not the bot
+    kept = []
+    bots._keep_held = kept.append
+    for slot in range(3):
+        bots.on_engine_event("lap", {"slot": slot, "lap": 4, "ms": 9000})
+    assert kept == [0, 1]
+
+
 def test_a_pilot_is_told_when_its_car_is_a_real_one(tmp_path):
     """The layouts of the virtual CU are "sim:<name>": anything else is a real track, whose cars do not have the
     simulator's motor. The pilot is told at each session start and when its profile is set."""

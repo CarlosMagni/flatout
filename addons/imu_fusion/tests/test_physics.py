@@ -314,3 +314,14 @@ def test_the_connector_seeds_the_garage_on_connect_and_pushes_at_the_end_of_a_se
             await server.close()
 
     asyncio.run(asyncio.wait_for(main(), 20))
+
+
+def test_the_laps_of_a_game_pad_are_a_persons():
+    """2026-12-27: 56 laps of the BMW driven with a PlayStation pad were filed as the bot's."""
+    p = Physics()
+    cars = [{"slot": i, "car": c} for i, c in enumerate(("Audi", "BMW", "Ferrari", "Porsche"))]
+    p.set_state({"cars": cars, "driven_by": ["bot", "bot", "human", "bot"], "who": ["computer", "hand", "carrera", "program"]})
+    for slot in range(4):
+        p.lap(slot, 9000 + slot)
+    got = p.take()
+    assert {c: (got[c]["human"]["laps"], got[c]["bot"]["laps"]) for c in got} == {"Audi": (0, 1), "BMW": (1, 0), "Ferrari": (1, 0), "Porsche": (0, 1)}
