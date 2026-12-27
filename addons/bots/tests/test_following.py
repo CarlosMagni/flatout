@@ -236,6 +236,18 @@ def test_no_bot_stands_beside_a_wreck_it_has_passed():
     assert all(slow_road(gap)[1] for gap in range(int(lap)))  # never less than what 5 drives at
 
 
+def test_nor_does_the_mpc_pilot_beside_a_car_that_may_stand_there():
+    """Asked for 1 m/s where its lowest throttle drives at 1.8, a standing car had better stay (as by a wreck, before)."""
+    lap = GEO["length_m"][0]
+    for gap_m in (0.6, 0.2, -0.5):
+        p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)
+        p.real_car(True)
+        others = [{"slot": 1, "s": (0.3 + gap_m / lap) % 1.0, "lane": 0, "v": 0.0, "off": True, "conf": 0.0, "doubt": True}]
+        out = [p.output(Context(now=1.0 + 0.05 * k, since_cross_s=None, laps=0, geometry=GEO, others=others, pos={"s": 0.3, "lane": 0, "v": 0.0, "off": False, "age_ms": 0}))
+               for k in range(20)]
+        assert min(out[5:]) >= 5, gap_m
+
+
 def test_the_mpc_slows_to_pass_a_wreck_in_the_other_lane_or_off_the_road():
     def throttle(**wreck):
         p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)

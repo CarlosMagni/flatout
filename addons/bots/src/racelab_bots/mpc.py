@@ -699,19 +699,18 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
-            if o.get("doubt") and (maybe_same_lane(ctx.pos, o) or _in_zones(self._zones(ctx), o["s"])):  # it stands about there, or it does not: walking pace
-                out.append(((((o["s"] + geo["finish"]) % 1.0) * length - WRECK_M["unknown"]) % length, 2 * WRECK_M["unknown"], 1.0))
-                continue
-            if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF:
+            doubt = o.get("doubt") and (maybe_same_lane(ctx.pos, o) or _in_zones(self._zones(ctx), o["s"]))  # it stands about there, or it does not
+            if not doubt and (not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF):
                 continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")
             kind = "unknown" if not isinstance(blocks, list) else "beside" if blocks else "out"
             if kind != "unknown" and lane in blocks:
                 continue
             at, m = ((o["s"] + geo["finish"]) % 1.0) * length, WRECK_M[kind]
-            span = [int(((at + d) % length) / ds) % geo["n"] for d in np.arange(-m, WRECK_END_M, ds)]
+            end = m if doubt else WRECK_END_M
+            span = [int(((at + d) % length) / ds) % geo["n"] for d in np.arange(-m, end, ds)]
             slowest = float(self._dyn(np.float64(1.0), moving(1, self.min_move, rising=True), float(self._kd[lane][span].max()), 5.0))
-            out.append(((at - m) % length, m + WRECK_END_M, max(WRECK_SHARE[kind] * float(env[span].min()), slowest)))
+            out.append(((at - m) % length, m + end, slowest if doubt else max(WRECK_SHARE[kind] * float(env[span].min()), slowest)))
         return out
 
     def _prepare_room(self, geometry: dict[str, Any], n: int) -> None:
