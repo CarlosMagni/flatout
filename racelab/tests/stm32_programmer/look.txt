@@ -1,0 +1,93 @@
+[36m[01m      -------------------------------------------------------------------
+[39;49m[0m[36m[01m                        STM32CubeProgrammer v2.21.0                  
+[39;49m[0m[36m[01m      -------------------------------------------------------------------
+
+[39;49m[0m[90mST-LINK SN  : 000000000000000000000000
+[39;49m[0m[90mST-LINK FW  : V3J16M8B5S1
+[39;49m[0m[90mBoard       : STLINK-V3SET
+[39;49m[0m[90mVoltage     : 3.25V
+[39;49m[0m[90mSWD freq    : 3300 KHz
+[39;49m[0m[90mConnect mode: Normal
+[39;49m[0m[90mReset mode  : Software reset
+[39;49m[0m[90mDevice ID   : 0x466
+[39;49m[0m[90mRevision ID : Rev 1.1
+[39;49m[0m[39;49mDevice name : STM32G03x/STM32G04x
+[39;49m[0m[39;49mFlash size  : 32 KBytes
+[39;49m[0m[39;49mDevice type : MCU
+[39;49m[0m[39;49mDevice CPU  : Cortex-M0+
+[39;49m[0m[39;49mBL Version  : 0x53
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49mUPLOADING OPTION BYTES DATA ...
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m  Bank          : 0x00
+[39;49m[0m[39;49m  Address       : 0x40022020 
+[39;49m[0m[39;49m  Size          : 108 Bytes
+[39;49m[0m[39;49m
+[39;49m[0m[00;32m[==================================================] 100% [39;49m[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m  Bank          : 0x01
+[39;49m[0m[39;49m  Address       : 0x40022080 
+[39;49m[0m[39;49m  Size          : 4 Bytes
+[39;49m[0m[39;49m
+[39;49m[0m[00;32m[==================================================] 100% [39;49m[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49mOPTION BYTES BANK: 0
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   Read Out Protection:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     RDP          : 0xBB (or any value other than 0xAA and 0xCC: Level 1, read protection) 
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   BOR Level:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     BOR_EN       : 0x1 (Configurable brown out reset enabled, values of BORR_LEV and BORF_LEV taken into account) 
+[39;49m[0m[39;49m     BORF_LEV     : 0x3 (BOR falling level 4 with threshold around 2.8 V) 
+[39;49m[0m[39;49m     BORR_LEV     : 0x3 (BOR rising level 4 with threshold around 2.9 V) 
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   User Configuration:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     nRST_STOP    : 0x1 (No reset generated when entering Stop mode) 
+[39;49m[0m[39;49m     nRST_STDBY   : 0x1 (No reset generated when entering Standby mode) 
+[39;49m[0m[39;49m     nRST_SHDW    : 0x1 (No reset generated when entering the Shutdown mode) 
+[39;49m[0m[39;49m     IWDG_SW      : 0x1 (Software independent watchdog) 
+[39;49m[0m[39;49m     IWDG_STOP    : 0x1 (IWDG counter active in stop mode) 
+[39;49m[0m[39;49m     IWDG_STDBY   : 0x1 (IWDG counter active in standby mode) 
+[39;49m[0m[39;49m     WWDG_SW      : 0x1 (Software window watchdog) 
+[39;49m[0m[39;49m     RAM_PARITY_CHECK: 0x1 (SRAM parity check disable) 
+[39;49m[0m[39;49m     nBOOT_SEL    : 0x1 (BOOT0 signal is defined by nBOOT0 option bit) 
+[39;49m[0m[39;49m     nBOOT1       : 0x1 (Boot from Flash if BOOT0 = 1, otherwise system memory) 
+[39;49m[0m[39;49m     nBOOT0       : 0x1 (nBOOT0=1) 
+[39;49m[0m[39;49m     NRST_MODE    : 0x3 (Bidirectional reset: NRST pin configured in reset input/output mode (legacy mode)) 
+[39;49m[0m[39;49m     IRHEN        : 0x1 (Internal resets drives NRST pin low until it is seen as low level) 
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   PCROP Protection:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     PCROP1A_STRT : 0x7F  (0x800FE00) 
+[39;49m[0m[39;49m     PCROP1A_END  : 0x0  (0x8000200) 
+[39;49m[0m[39;49m     PCROP_RDP    : 0x0 (PCROP zone is kept when RDP is decreased) 
+[39;49m[0m[39;49m     PCROP2A_STRT : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     PCROP2A_END  : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     PCROP1B_STRT : 0x7F  (0x800FE00) 
+[39;49m[0m[39;49m     PCROP1B_END  : 0x0  (0x8000200) 
+[39;49m[0m[39;49m     PCROP2B_STRT : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     PCROP2B_END  : 0x0  (0x8000200) 
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   Write Protection:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     WRP1A_STRT   : 0x1F  (0x800F800) 
+[39;49m[0m[39;49m     WRP1A_END    : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     WRP1B_STRT   : 0x1F  (0x800F800) 
+[39;49m[0m[39;49m     WRP1B_END    : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     WRP2A_STRT   : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     WRP2A_END    : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     WRP2B_STRT   : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     WRP2B_END    : 0x0  (0x8000000) 
+[39;49m[0m[39;49mOPTION BYTES BANK: 1
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m   FLASH security:
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m     BOOT_LOCK    : 0x0 (Boot based on the pad/option bit configuration) 
+[39;49m[0m[39;49m     SEC_SIZE     : 0x0  (0x8000000) 
+[39;49m[0m[39;49m     SEC_SIZE2    : 0x0  (0x8000000) 
+[39;49m[0m

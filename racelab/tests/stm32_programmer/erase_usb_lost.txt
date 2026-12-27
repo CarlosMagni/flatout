@@ -1,0 +1,62 @@
+[36m[01m      -------------------------------------------------------------------
+[39;49m[0m[36m[01m                        STM32CubeProgrammer v2.21.0                  
+[39;49m[0m[36m[01m      -------------------------------------------------------------------
+
+[39;49m[0mlibusb: info [darwin_claim_interface] no interface found; setting configuration: 1
+[90mST-LINK SN  : 000000000000000000000000
+[39;49m[0m[90mST-LINK FW  : V3J15M6B5S1
+[39;49m[0m[90mBoard       : STLINK-V3SET
+[39;49m[0m[90mVoltage     : 3.25V
+[39;49m[0m[90mSWD freq    : 8000 KHz
+[39;49m[0m[90mConnect mode: Normal
+[39;49m[0m[90mReset mode  : Software reset
+[39;49m[0m[90mDevice ID   : 0x466
+[39;49m[0m[90mRevision ID : Rev 1.1
+[39;49m[0m[39;49mDevice name : STM32G03x/STM32G04x
+[39;49m[0m[39;49mFlash size  : 32 KBytes
+[39;49m[0m[39;49mDevice type : MCU
+[39;49m[0m[39;49mDevice CPU  : Cortex-M0+
+[39;49m[0m[39;49mBL Version  : 0x53
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49mUPLOADING OPTION BYTES DATA ...
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m  Bank          : 0x00
+[39;49m[0m[39;49m  Address       : 0x40022020 
+[39;49m[0m[39;49m  Size          : 108 Bytes
+[39;49m[0m[39;49m
+[39;49m[0m[00;32m[==================================================] 100% [39;49m[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m  Bank          : 0x01
+[39;49m[0m[39;49m  Address       : 0x40022080 
+[39;49m[0m[39;49m  Size          : 4 Bytes
+[39;49m[0m[39;49m
+[39;49m[0m[00;32m[==================================================] 100% [39;49m[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m
+[39;49m[0m[39;49mPROGRAMMING OPTION BYTES AREA ...
+[39;49m[0m[39;49m
+[39;49m[0m[39;49m  Bank          : 0x00
+[39;49m[0m[39;49m  Address       : 0x40022020 
+[39;49m[0m[39;49m  Size          : 108 Bytes
+[39;49m[0m[39;49m
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0mlibusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+[39;49m[0mlibusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+[39;49m[0mlibusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+[39;49m[0mlibusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+libusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+[39;49m[0m[00;32m[==================================================] 100% [39;49mlibusb: error [submit_bulk_transfer] bulk transfer failed (dir = Out): pipe is stalled (code = 0xe000404f)
+[39;49m
+
+[39;49m[0m[39;49m
+
+[39;49m[0m[39;49mReconnecting...
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0mlibusb: warning [darwin_transfer_status] transfer error: device not responding (value = 0xe00002ed)
+[39;49m[0m[00;31mError: failed to reconnect after reset !
+[39;49m[0m[00;31mError: Unable to reconnect after setting the Option Bytes
+[39;49m[0m
