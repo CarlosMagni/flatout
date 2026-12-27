@@ -568,7 +568,7 @@ export function decide(input, ctx) {
   const lost = players.filter((p) => p.input === input && p.index == null);
   if (lost.length) return lost.length === 1 ? { back: lost[0].slot } : { ask: lost[0].slot, why: "twin_again" };
   const slots = state.who.map((_, slot) => slot), can = (slot) => at(slot)[1];
-  const first = slots.find(free) ?? slots.find((slot) => can(slot) && at(slot)[0] !== "pad") ?? slots.find(can) ?? null; // another pad's: last
+  const first = slots.find(free) ?? slots.find((slot) => can(slot) && !["pad", "lost"].includes(at(slot)[0])) ?? slots.find(can) ?? null; // another pad's: last
   const had = cars.filter((c) => c.input === input && c.slot < slots.length && !players.some((p) => p.input === input && p.slot === c.slot));
   const twins = pads.filter((g) => g.id === input && !players.some((p) => p.input === input && p.index === g.index));
   const idle = IDLE_STATES.has(state.session.state);

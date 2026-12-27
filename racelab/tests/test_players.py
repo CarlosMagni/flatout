@@ -767,6 +767,9 @@ test("a new pad is asked, a known one finds its car again, after a reload or a r
   assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand", 4: "computer" }, session: "running" })), { ask: 4, why: null });  // another pad's car comes last
   assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" } })), { ask: 1, why: null });
   assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" }, session: "running" })), { wait: "full" });  // nobody loses a car in a race
+  env.pads = []; z.run(50);                                       // that pad's battery is dead: its car may go on, offered after the computer's
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "nobody", 4: "computer" }, session: "running" })), { ask: 4, why: null });
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "nobody" }, session: "running" })), { ask: 0, why: null });
   // no track, or one too old
   assert.deepEqual(ask(y, SONY, race({ transport: "none", state: "idle" })), { wait: "no_cu" });
   assert.deepEqual(ask(y, SONY, race({ state: "lost" })), { wait: "link" });

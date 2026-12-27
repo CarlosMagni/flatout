@@ -123,7 +123,7 @@ class Sheet {
     const plan = move ? {} : decideFor(pad.id);
     if (plan.why === "busy") this.gone = plan.slot;
     const taken = this.gone != null && this.askFirst(this.gone);
-    if (taken && taken !== "pad") this.go("confirm", { slotAsked: this.gone, taken, at: 0 }); // only that is to ask
+    if (taken && taken !== "pad" && taken !== "lost") this.go("confirm", { slotAsked: this.gone, taken, at: 0 }); // only that is to ask
     else this.go("cars");
   }
 
@@ -195,7 +195,7 @@ class Sheet {
   // whom a car is taken from only after a yes
   askFirst(slot) {
     const [who] = placeOf(slot);
-    return who === "computer" && !idle() ? "computer_race" : ["computer", "program", "pad"].includes(who) ? who : null;
+    return who === "computer" && !idle() ? "computer_race" : ["computer", "program", "pad", "lost"].includes(who) ? who : null;
   }
 
   async take(slot, sure = false) {
