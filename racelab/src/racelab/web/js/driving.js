@@ -150,6 +150,8 @@ export function carWords(slot, state = store.state) {
     if (!bot.gate && !bot.fuel_empty && words) return say(...words.doing(bot, state));
   }
   if (who === "program") w.detail = bot.agent || "";
+  // a session over, the CU goes on holding every car with its lights: the page has a button for that
+  if (bot.gate === "lights" && ["idle", "finished"].includes(state.session.state)) return say(t("state.lights"), "caution");
   if (bot.gate) return say(GATE_LABEL[bot.gate] || bot.gate, "caution");
   if (bot.fuel_empty) return say(t("state.fuel"), "stop");
   return say(t("state.ready"), "go");
