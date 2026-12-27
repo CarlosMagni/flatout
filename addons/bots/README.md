@@ -28,12 +28,12 @@ RaceLab's core keeps what a bot needs to be safe and to run: the bot manager (ga
 to the CU), the profile interface and the simple profiles (constant throttle, target pace, rival, throttle
 map), the learned store and the reference laps. It finds this package through the `racelab.bots` entry point
 (`racelab.bots.profiles.load_extensions`); importing it registers its kinds. It is a plugin
-(`plugin.json`): RaceLab downloads it the first time the Bots switch is turned on (Settings › Extensions),
-then restarts. `racelab_bots.register(api)` adds the bots-only ops (`bot.profile`, `bot.brain`,
+(`plugin.json`): RaceLab downloads it the first time a car is given to the computer (or its switch, **Driving by
+RaceLab**, is turned on in Settings › Extensions), then restarts. `racelab_bots.register(api)` adds the bots-only ops (`bot.profile`, `bot.brain`,
 `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`), `meta.pilots` and the rival and training
 session types, present only while the plugin is on ([api.md](../../docs/api.md#writing-a-plugin)); `web/`
-holds its screens (`plugin.js` entry: the bots panel on Race, the profile drawer, the controllers under the
-Bots switch in Settings, their texts). The driving ops, E-STOP, the mode and the STOP button stay in the core.
+holds its screens (`plugin.js` entry: the profile drawer, the words about what the computer does, their texts). Who drives
+each car, the driving ops, E-STOP, the mode and the STOP button are the core's.
 By hand, for development:
 
 ```bash

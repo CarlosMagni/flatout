@@ -36,6 +36,7 @@ export const KEYBOARDS = {
 // and no E-STOP before that (its button 9 may be anything).
 const PAD = { deadzone: 0.08, curve: 1 };
 const STANDARD = { ...PAD, gas: { button: 7 }, lane: [0, 2], estop: 9 };
+const NINTENDO = { ...STANDARD, gas: { axis: 1, rest: 0, full: -1 } }; // its triggers are on or off: the left stick, up
 const ODD = { ...PAD, gas: null, lane: null, estop: null };
 
 export const isKeys = (input) => input in KEYBOARDS;
@@ -56,6 +57,8 @@ const NAMES = {
   xbox: ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS", ...ARROWS, "Xbox"],
 };
 const brand = (id) => (/\b0?54c\b|dualsense|dualshock|playstation/i.test(id) ? "sony" : /\b0?57e\b|nintendo|joy-?con/i.test(id) ? "nintendo" : "xbox");
+// the buttons that say yes and back, where the hands expect them: A is on the right of a Nintendo pad
+export const yesBack = (pad) => (brand(pad.id) === "nintendo" ? [1, 0] : [0, 1]);
 export const buttonLabel = (n, pad) => (pad.mapping !== "" && NAMES[brand(pad.id)][n]) || `#${n + 1}`;
 // `gas`: a trigger or a button, or a stick and its direction ("L \u2191")
 export function gasLabel(gas, pad) {
@@ -133,7 +136,8 @@ export class PlayerHub {
   save() { writeJson(STORAGE_KEY, { cars: this.cars, setups: this.setups }); }
 
   setup(input, pad) {
-    return { ...(KEYBOARDS[input] || (pad?.mapping === "" ? ODD : STANDARD)), ...this.setups[input] };
+    const own = KEYBOARDS[input] || (pad?.mapping === "" ? ODD : brand(input) === "nintendo" ? NINTENDO : STANDARD);
+    return { ...own, ...this.setups[input] };
   }
 
   change(input, patch) {
@@ -325,9 +329,9 @@ export class PlayerHub {
       }
       return;
     }
-    const down = (n) => pad.buttons[n] && isDown(pad.buttons[n]);
+    const down = (n) => pad.buttons[n] && isDown(pad.buttons[n]), [yes, back] = yesBack(pad);
     const stick = !push ? null : Math.abs(x) > Math.abs(y) ? (x < 0 ? "left" : "right") : y < 0 ? "up" : "down";
-    const now = down(12) ? "up" : down(13) ? "down" : down(14) ? "left" : down(15) ? "right" : down(0) ? "ok" : down(1) ? "back" : stick;
+    const now = down(12) ? "up" : down(13) ? "down" : down(14) ? "left" : down(15) ? "right" : down(yes) ? "ok" : down(back) ? "back" : stick;
     const before = m.last;
     m.last = now;
     m.push = push;

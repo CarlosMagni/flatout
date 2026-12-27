@@ -48,8 +48,15 @@ bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `t
   (`race.panels`, `settings.under.<id>`, `system.panels`);
 - the bots plugin (`addons/bots`) is the example: the race brain and its pilots, ops `bot.profile`, `bot.brain`,
   `bot.params`, `ai.references`, `ai.reference.delete`, `ai.record`, meta `pilots`, the rival and training
-  sessions, and the Bots panel, profile drawer and players card. Reading the pads and keyboards
-  (`web/js/input.js`) and sending what they hold (`web/js/app.js`) is the core's.
+  sessions, the profile drawer and the words about what the computer does (`bots.profile`).
+
+**Who drives each car** is the core's, on or off: one word per car (`state.who`), one command that changes it with all
+that goes with it (`car.drive`, `RaceLabApp._op_car_drive`). `web/js/input.js` reads the
+pads and keyboards and sends what their players hold; it also decides, without the DOM, what a pad without a car is
+offered (`decide`, tested in node: `tests/test_players.py`). `web/js/driving.js` gives and takes cars and puts a car's
+state in words. `web/js/views/`: `hello.js` (the sheet a pad moves), `cars.js` (the cards of the Race page), `car.js` (the
+sheet of a car, its coding guide). A player exists in the page only once the server gave it the car, and is dropped as
+soon as the state says somebody else has it.
 
 The ESP32 radio network (the hub on USB, the cars' IMU nodes, the CU's own node) is hardware management
 and belongs to the core, not to a plugin: the CU link goes through it too (transport `radio`). The imu plugin ("Tracking without a
@@ -57,10 +64,10 @@ camera") is one user of it: a position source that gets the hub's IMU lines from
 
 ## App modes
 
-The UI shows advanced mode as the **Bots** extension, a switch in Settings → Extensions;
-classic is that switch off.
+Advanced mode is the switch **Driving by RaceLab** in Settings → Extensions; the first car given to a game pad, the
+computer or a program (`car.drive`) switches it on, every other car staying on its Carrera controller.
 
-| | Classic (Bots off) | Advanced (Bots on) |
+| | Classic (off) | Advanced (on) |
 |---|---|---|
 | CU | any | one that takes software drivers: stock V338/V339 (`C`) or the bot firmware module (`B`, probed at startup) |
 | Sessions | practice, qualifying, race, endurance, elimination | + rival, training |

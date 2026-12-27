@@ -3,7 +3,7 @@
 // stays free, the pads that drive go on driving; a second pad waits its turn. What the pad is offered: decide (input.js).
 import { h, inkOn, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { buttonLabel, gasLabel, hub, isKeys, padList, padName } from "../input.js";
+import { buttonLabel, gasLabel, hub, isKeys, padList, padName, yesBack } from "../input.js";
 import { decideFor, idle, padText, placeOf, take } from "../driving.js";
 import { carOf, onState, store } from "../store.js";
 import { toast } from "../ui/components.js";
@@ -150,6 +150,7 @@ class Sheet {
   step(k) {
     const n = this.tiles.length, row = this.tiles.filter((tile) => tile.offsetTop === this.tiles[0].offsetTop).length;
     const by = { left: -1, up: -row, down: row }[k] ?? 1;
+    this.no = null;  // why the car before was refused: read
     for (let at = this.slot, i = 0; i < n; i++) {
       at = (((at ?? (by < 0 ? n : -1)) + by) % n + n) % n;
       if (!this.tiles[at].disabled) { this.slot = at; break; }
@@ -227,12 +228,11 @@ class Sheet {
       }
       Object.assign(plan, { ask: plan.back, why: null });
     }
-    this.el.classList.toggle("asking", !plan.wait);
     if (plan.wait) return this.paintWait(plan.wait);
-    const k = hub.twin(pad);
+    const k = hub.twin(pad), [ok, back] = yesBack(pad).map((n) => buttonLabel(n, pad));
     this.say(this.no || t(plan.why === "busy" ? "pad.busy" : plan.why === "twin_again" ? "pad.twin_again" : "pad.which", { n: plan.slot + 1 }),
       k && plan.why !== "twin_again" && !this.move ? t("pad.twin", { k }) : "",
-      this.odd ? t("pad.legend_odd") : t("pad.legend", { ok: buttonLabel(0, pad), back: buttonLabel(1, pad) }));
+      this.odd ? t("pad.legend_odd") : t("pad.legend", { ok, back }));
     if (this.tiles.length !== state.who.length || !this.tiles[0]?.isConnected) {
       this.tiles = state.who.map((_, slot) => h("button.pad-tile", { type: "button", onclick: () => { this.slot = slot; this.pick(slot); } },
         h("span.no", { text: slot + 1 }), h("span.name"), h("span.has")));

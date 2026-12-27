@@ -6,15 +6,10 @@ update (the stock firmware's `C` command, see [bot-protocol.md](bot-protocol.md)
 A WebSocket/REST API lets an agent (RL) drive one or several of the 6 cars,
 without a controller.
 
-The app runs a race as the official app does, everyone with a controller.
-Extras appear only once switched on, in Settings → **Extensions**:
-
-- **Bots**: the computer can drive any of the 6 cars (autopilot, manual
-  fader, or an agent through the API), next to the hand controllers; also "Beat
-  the bot" and "AI training" sessions and a diagnostic console. Available on a
-  CU with firmware V339 (the current one) or V338, or one flashed with the bot
-  module. An older CU can be updated to the stock V339 from System → Advanced
-  options.
+The app runs a race as the official app does, everyone with a Carrera controller. Any car can be given another
+driver, one tap away on the Race page: a game pad or the keyboard, the computer, or a program through the API
+([Who drives each car](#who-drives-each-car)). It takes a CU with firmware V339 (the current one) or V338, or one
+flashed with the bot module; an older CU can be updated to the stock V339 from System → Advanced options.
 
 Screens: **Race**, **Session**, **History** and **System**.
 
@@ -95,62 +90,72 @@ All the configuration is documented in
 - Live ranking: laps, last lap (green = personal best, purple = best lap of
   the session), best lap, gap, interval, fuel (15 steps, like the Driver
   Display), pit stops.
-- **Bots**: switch them on in Settings → Extensions; a **BOTS** chip and a
-  **STOP** button then sit at the top of every screen. Then one switch per car: on, the
-  computer drives it; off, its controller does. A car you switch on starts
-  in **Manual** (throttle 0: it takes the car, nothing moves until you push the
-  fader). How it drives: **Auto** (autopilot: constant throttle, target lap time,
-  throttle map, rival or corner speed — **Settings**, see
-  [Auto driver profiles](#auto-driver-profiles); it waits for the race to start),
-  **Manual** (0–15 fader with a safety detent above 12) or **API** (an external agent). The Lane button
-  = lane change at the next switch. **Turn bots off** hands every car back.
+- **The cars**: one card per car, with who drives it, the throttle and the lane button as they are held, and
+  one line that says how it is ("Ready", "Game pad lost. The car is stopped."). A tap on it opens the car's
+  sheet: see [Who drives each car](#who-drives-each-car).
 - Pit stops: only the **Race brain** profile goes to refuel by itself (see
   [Race brain](#race-brain)). With the other profiles, in the CU's fuel mode a bot
   runs dry (flagged as out of fuel; bring it in with Lane at the pit entrance,
   or turn off the CU's fuel mode for long sessions with bots). The fuel mode is the fuel
   switch on the CU (off, on, real): RaceLab cannot change it and follows it.
-- `STOP` (or `Esc`): emergency stop, throttle 0 on every bot. It works from every
-  screen, also with a drawer or a dialog open (`Esc` closes it and stops). It can
+- `STOP` (or `Esc`): emergency stop of the cars RaceLab drives (game pads, keyboard, computer, programs), not of
+  those on Carrera controllers. The button is there as soon as RaceLab may drive a car. It works from every screen, also with a drawer or a dialog open (`Esc` closes it and stops). It can
   only be cleared with the mouse; `Esc` while it is on only says so.
 - **Big screen**: a view of the ranking readable from across the room.
 
-## Players: console controllers and keyboards
+## Who drives each car
 
-One player per car, with a PlayStation, Xbox or other pad (USB or Bluetooth) or on one of two keyboard layouts, next to
-the Carrera controllers and the bots. It needs the **Bots** extension on, and a CU that takes bots.
+Three answers, on the car's sheet (tap its card on the Race page): its **Carrera controller**, a **game pad** (or the
+keyboard), the **computer**.
 
-1. Open **Settings**: the players are under the Bots switch (**Controllers**, above the cars of the Race page, leads there).
-2. Press the trigger or a button of a pad: it appears with the next free car and its colour, and the gauge follows the trigger.
-   A car the computer drives is not a free one; if none is left, the card asks which. The keyboards have a button each.
-3. From then on the pad has its car, on every page and after a reload: a press is enough. It takes the car from its
-   Carrera controller, so only outside a session. After a restart of RaceLab, or with the bots off and on again, the car
-   is its controller's until the next press: never the computer's.
+**A game pad.** Press any button of a PlayStation, Xbox, Nintendo or other pad (USB or Bluetooth), on any page: RaceLab
+says hello and asks which car. Choose with the pad itself (its cross or its stick, then ✕ / A; ○ / B is "later"), with a
+finger or with the mouse, let go of everything, and it drives. The next time, on any page, after a reload or a restart, its
+first press gives it its car back; it is asked again when somebody else has the car, when it was put down on purpose ("Stop
+using this game pad"), and when two pads of the same model could each be the one: nobody guesses. A car driven by the
+computer, a program or another pad is only taken after a "yes".
 
-| | Pad | Keyboard 1 | Keyboard 2 |
+| | Game pad | Keyboard 1 | Keyboard 2 |
 |---|---|---|---|
-| Throttle | R2 / RT | ↑ | D |
-| Lane | cross or square / A or X | → | S |
-| Emergency stop, every car the app drives | Options / Menu held for 1 s | Esc | Esc |
+| Throttle | R2 / RT (Nintendo: the left stick, its triggers are on or off) | ↑ | D |
+| Lane | ✕ or □ / A or X | → | S |
+| Emergency stop | Options / Menu held for 1 s | Esc | Esc |
+
+The car's sheet has everything about its pad: how it is, a test bar, its buttons (**Change**, then press the new one: any
+trigger, button or stick direction can be the throttle), another car, and in the **advanced** corner its dead zone and curve.
+What is changed is kept for that model of pad. A pad the browser does not know (no "standard mapping") is asked to show its
+throttle and its lane button first; it has no emergency stop until one is chosen.
 
 **Lane**: a changer reads the button while the car passes over it, so keep it down until the car is through.
 
-A car stops (throttle 0, lane button up) when its pad goes away, when RaceLab is not the window in front, when the page is
-hidden, frozen or closed, when a link is lost (the CU's, or the page's to RaceLab), and at the emergency stop. After any of
-these the trigger has to be let go before it drives again.
-Each line of the card says what is wrong, if anything.
+**When a car stops by itself** (throttle 0, lane button up): its pad goes away, RaceLab is no longer the window in front, the
+page is hidden, frozen or closed, a link is lost (the CU's, or the page's to RaceLab), and at the emergency stop. After any of
+these, and after a pad gets a car, everything has to be let go before it drives.
 
-The button at the end of a line has the car, the buttons, the dead zone and the curve; they are kept for that model of pad.
-A pad the browser does not know (no "standard mapping") first asks to squeeze its trigger, or push a stick, all the way and let go. On a pad
-whose triggers are plain buttons (Nintendo Switch) the throttle is all or nothing: **Throttle**, then push a stick, gives
-the travel back.
+**During a session** a car is neither taken from its Carrera controller nor given back to it. A player who stops leaves the
+car standing, free for another pad; it goes back to its Carrera controller at the end, never to the computer.
+
+**The computer** drives during a session only; **Computer settings** on the car's sheet has its level and the rest (see below).
+The first time, RaceLab offers to download it (Settings › Extensions › **Driving by RaceLab**, which is also the master
+switch: off, every car is on its Carrera controller; the next pad or the next car given to the computer switches it on again).
+
+**The advanced corner** of the sheet also has an on-screen slider (0 to 15, with a safety detent above 12; it drives as long as
+the sheet is open) and **a program**, for the [API](api.md).
+
+**Several screens**: a car driven from one device is not driven from another. Two windows of RaceLab on the same computer
+(the Race page and the big screen): the one in front has the pads.
+
+**A car that does not move** may have no number yet, or another one: **Give a car the number N**, on its sheet, goes through it
+in three steps (CODE on the CU, then the lane button of the pad or of the Carrera controller). RaceLab cannot see the CU's
+lights, so it asks you.
 
 How many pads is up to the browser, which also shows them only after a press of a button: 8 in Chrome, Brave and Edge from
-version 155 on, 4 before; Safari and Firefox set no limit of their own. For more, open RaceLab on a second computer: each
-has its own players.
+version 155 on, 4 before; Safari and Firefox set no limit of their own. Connect them to the computer RaceLab runs on: a browser
+may refuse to show pads to a page that comes from another machine without https.
 
 ## Auto driver profiles
 
-The profile of an **Auto** car is chosen in **Settings** (the gear next to the switch):
+How the computer drives a car: its **profile**, chosen in **Computer settings** on the car's sheet, under Advanced settings:
 
 | Profile | What it does |
 |---|---|
@@ -220,14 +225,13 @@ the car whatever the brain plans, also while it is stopped in the pits.
 ## The other screens
 
 - **Session**: prepare a session. Pick the type (Practice, Qualifying, Race,
-  Endurance, Elimination; with bots also "Beat the bot" and "AI
+  Endurance, Elimination; with the computer also "Beat the computer" and "AI
   training"), set its parameters (laps, duration…) and the drivers, then
   "Put on grid". The rules of each type are in
   [architecture.md](architecture.md#session-types-racemodespy).
 - **History**: the recorded sessions, with their results and lap charts.
-- **Settings**: car setup (speed, brake, tank through the CU keys), the
-  [players](#players-console-controllers-and-keyboards) (with bots on) and **Extensions**: one switch per
-  plugin (Bots, Camera, Tracking without a camera), drawn from each plugin's `plugin.json`. The first
+- **Settings**: car setup (speed, brake, tank through the CU keys), voice and **Extensions**: one switch per
+  plugin (Driving by RaceLab, Camera, Tracking without a camera), drawn from each plugin's `plugin.json`. The first
   time one is switched on, a window says what it adds and what gets downloaded; RaceLab then installs
   it and switches it on (the bots restart RaceLab once). Afterwards it stays on across restarts until
   switched off. A plugin with its own page shows a link on its card.
@@ -300,10 +304,10 @@ supply during the first tests.
 
 ### A 7th car (our hardware 8 firmware, 8401 and up)
 
-With that firmware the bots can also take slot 7, which stays the CU's Ghost on any other CU: switch it on and to
-**Bot** in Session → Drivers, then it has its card on the Race page like the six others (computer, on screen, keyboard
-or gamepad, program), with the lane button and STOP. No controller reaches it, and the CU counts no fuel for it. The
-car must first be coded to it: alone on the track, CODE on the CU, then **Lane** on card 7. Whether a Carrera car
+With that firmware RaceLab can also drive car 7, which stays the CU's Ghost on any other CU: it has its card on the Race
+page like the six others (a game pad, the keyboard, the computer, a program), with the lane button and STOP. No Carrera
+controller reaches it, and the CU counts no fuel for it. The car must first be coded to it: alone on the track, CODE on
+the CU, then the lane button of the pad that has car 7. Whether a Carrera car
 then follows is not known yet: it may take itself for a ghost and drive on its own, and **STOP does not stop a
 ghost** (cut the track's power).
 
@@ -312,7 +316,7 @@ ghost** (cut the track's power).
 Before racing against bots on a real track — and after every firmware flash —
 check with the **car lifted**, wheels in the air:
 
-1. Car 1 switched on, **Manual**, fader at 3: the wheels turn slowly; at 6,
+1. Car 1, on its sheet: **Advanced**, the on-screen slider at 3: the wheels turn slowly; at 6,
    faster; at 0, they stop.
 2. Throttle 1 = the minimum, not a cut-off; the slot's physical controller is
    ignored while the bot is active, and takes over again afterwards.

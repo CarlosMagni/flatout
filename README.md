@@ -7,15 +7,16 @@ Run a Carrera Digital 124/132 slot-car track from a laptop, and let software dri
 ## What it can do
 
 - Run races: start lights, live timing, qualifying, race, fuel and pit stops, position tower, big screen.
-- Drive any car by software: a fader, autopilots, or your own AI agent through an API.
+- Drive any car with a game pad (PlayStation, Xbox or another): press a button, choose a car, go.
+- Give any car to the computer, or to your own AI agent through an API.
 - Work on both Control Units Carrera makes: hardware 5 (AVR) and hardware 8 (STM32).
 - Know where each car is on the track: lap sensors, an IMU in the car, or a camera.
 - Try all of it without a track, on a simulated one.
 
 ## The app
 
-RaceLab talks to the CU over Bluetooth or a serial cable and shows everything in a browser page. Bots are
-switched on per car with one click; the car you don't switch on stays with its hand controller. Agents
+RaceLab talks to the CU over Bluetooth or a serial cable and shows everything in a browser page. A tap on a
+car says who drives it: its Carrera controller, a game pad or the keyboard, or the computer. Agents
 connect over WebSocket/REST, with a Python client and a Gymnasium-style environment
 ([`docs/api.md`](docs/api.md)).
 

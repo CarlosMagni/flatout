@@ -61,6 +61,14 @@ def test_refusal_codes_translated():
         assert {prefix + code for code in wanted} <= en, sorted(wanted)
 
 
+def test_every_text_the_pages_ask_for_is_there_in_both_languages():
+    keys = {name: i18n_keys(name, "") for name in ("en", "fr")}
+    assert keys["en"] == keys["fr"], sorted(keys["en"] ^ keys["fr"])
+    asked = {(f.name, key) for f in (PKG / "web/js").rglob("*.js") if f.name != "i18n.js"
+             for key in re.findall(r'\bt\(\s*"([a-z][a-z0-9_.]+)"', f.read_text(encoding="utf-8"))}
+    assert len(asked) > 500 and not {a for a in asked if a[1] not in keys["en"]}
+
+
 def heads(node):
     """(key, exact) for a literal key, (prefix, False) for a built one ("cu_selected." + transport)."""
     if isinstance(node, ast.Constant):

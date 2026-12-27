@@ -133,7 +133,7 @@ test("a pad that goes stops its car at once; it comes back with a press, whereve
   assert.deepEqual(x.log.lost, [0]);
   env.pads[2] = pad(2);                                        // the same model, lying there: nothing by itself
   x.run(100);
-  assert.equal(x.log.pressed.length, 2);
+  assert.deepEqual([x.log.pressed.length, x.log.lost, x.hub.playerFor(0).run.here], [2, [0], false]);  // said once
   env.pads[3] = Object.assign(a, { index: 3 });                // back in another place, the trigger still squeezed
   x.run(600);
   assert.deepEqual(x.log.pressed.at(-1), [SONY, 3]);           // a press: the one player missing is offered its car
@@ -219,6 +219,9 @@ test("the E-STOP: a hold of one second on any known pad, with or without a car o
   x.hub.setPaused(true);
   assert.equal(x.last(0).v, 0);
   x.run(3000);
+  const n = x.log.sent.length;
+  p.set(7, 0); x.run(100); p.set(7, 1); x.run(100);                // let go and squeezed again during the STOP: nothing goes out
+  assert.equal(x.log.sent.length, n);
   x.hub.setPaused(false);
   x.run(3000);
   assert.equal(x.last(0).v, 0);                                   // released, the trigger still squeezed
@@ -250,6 +253,22 @@ test("a choice on screen, moved with the pad: nothing drives meanwhile, the pres
   x.hub.choose(0, (k) => said.push(k));
   env.pads[0] = null; x.run(50);
   assert.equal(said.at(-1), "gone");
+});
+
+test("a Nintendo pad: A, on the right, says yes, and the stick is the throttle, its triggers being on or off", () => {
+  const PRO = "Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)";
+  const x = table(), p = x.press(pad(0, PRO)), said = [];
+  assert.deepEqual([buttonLabel(1, p), buttonLabel(0, p), gasLabel(x.hub.setup(PRO, p).gas, p)], ["A", "B", "L \u2191"]);
+  x.hub.choose(0, (k) => said.push(k));
+  x.run(50);
+  for (const n of [1, 0]) { p.set(n, 1); x.run(50); p.set(n, 0); x.run(50); }
+  assert.deepEqual(said, ["ok", "back"]);
+  x.hub.choose(null);
+  x.join(p, 0);
+  p.axes[1] = -0.6; x.run(50);
+  assert.equal(x.last(0).v, 8);
+  p.axes[1] = 0.9; p.set(7, 1); x.run(50);                         // pulled back, or a trigger: nothing
+  assert.equal(x.last(0).v, 0);
 });
 
 test("the choice on a pad nobody knows: a tap for the next, a hold of a second to choose", () => {

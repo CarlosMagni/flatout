@@ -4,7 +4,8 @@ One API for both the web UI and agents (RL, scripts): JSON over WebSocket,
 with a REST mirror for simple scripts. By default the server listens on
 `127.0.0.1:8130` only; set `[api] token` in the TOML file to require a token.
 
-- Driving (`bot.*`) only exists in **advanced mode** (the **Bots** switch in Settings → Extensions),
+- Driving (`bot.*`) only exists in **advanced mode** (the **Driving by RaceLab** switch in Settings → Extensions;
+  `car.drive` switches it on),
   on a CU that takes software drivers: a stock V338/V339 (`C` command) or one with the bot
   firmware module (`B`), see [bot-protocol.md](bot-protocol.md).
 - An agent can only drive the slots it has claimed (`bot.claim`).
@@ -558,7 +559,7 @@ the app runs without it and its row shows the error.
 ([`web/js/plugins.js`](../racelab/src/racelab/web/js/plugins.js)). `ui.texts({en, fr})` adds words (keys read as
 `<id>.<key>`); `ui.slot(name, factory)` fills a slot with `factory(ctx)` returning `{el, update(state), destroy()}`,
 shown only while the plugin is on; `ui.provide(name, value)` hands a core screen something it calls in place
-(Setup opens the bots' profile drawer through `bots.profile`). Slots: `race.panels`, `system.panels` and
+(a car's sheet opens the computer's settings through `bots.profile`). Slots: `race.panels`, `system.panels` and
 `settings.under.<id>` (under that plugin's own switch). `ctx` has `store`, `request`, `run`, `t`, `h`,
 `components` and `on()`. A module that throws is logged and skipped; the page keeps working.
 

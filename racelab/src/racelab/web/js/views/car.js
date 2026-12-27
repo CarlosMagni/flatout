@@ -204,7 +204,7 @@ class CarSheet {
 
   // no pad has it yet: the next one pressed, one that is there, or a keyboard
   draw_wait(w, pads) {
-    return [h("p.car-line", { text: t("pad.none") }),
+    return [h("p.car-line", { text: t(navigator.getGamepads ? "pad.none" : "pad.unseen") }),
       pads.length && h("div.hand-rows", {}, h("p.note", { text: t("sheet.connected") }), pads.map((g) => h("div.hand-row", {}, icon("pad"),
         h("strong", { text: padName(g.id) + (hub.twin(g) ? ` · ${t("pad.number", { k: hub.twin(g) })}` : "") }),
         h("button.btn", { type: "button", onclick: () => { this.unwant(); join({ id: g.id, index: g.index }, this.slot, this.sure).then(() => this.paint()); } }, t("sheet.give"))))),
