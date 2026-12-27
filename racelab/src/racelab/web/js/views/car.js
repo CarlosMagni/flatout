@@ -404,12 +404,12 @@ export class Guide {
     this.slot = sheet.slot;
     this.step = 1;
     this.again = codeOut || readJson(CODE_OUT, false); // the CU may still wait since the last time: look at it first
-    this.waits = false;   // it has CODE, no lane button was pressed yet
+    this.waits = null;    // CODE and its answer, as long as no lane button was pressed
   }
 
   end() {
-    if (this.waits) request("cu.press", { button: "pace" }).then(() => doubt(false), () => {});
-    this.waits = false;
+    this.waits?.then(() => request("cu.press", { button: "pace" })).then(() => doubt(false)).catch(() => {});
+    this.waits = null;
   }
 
   go(step, again = false) {
@@ -420,10 +420,10 @@ export class Guide {
 
   async start(button) {
     button.disabled = true;
-    this.waits = true;    // before anything else: closed before the answer, ESC follows it
-    doubt(true);
-    try { await run("cu.press", { button: "code" }); } catch (e) {
-      this.waits = false;
+    doubt(true);          // before anything else
+    this.waits = run("cu.press", { button: "code" });
+    try { await this.waits; } catch (e) {
+      this.waits = null;
       if (e.code === "link") doubt(false);  // refused: it never went out
       return this.go(1, codeOut);
     }
@@ -431,7 +431,7 @@ export class Guide {
   }
 
   pressed() {
-    this.waits = false;
+    this.waits = null;
     doubt(false);
     this.go(4);
   }

@@ -49,7 +49,7 @@ define("addEventListener", () => {});
 const later = setTimeout;
 define("setTimeout", (fn, ms) => later(fn, ms).unref()); // a toast's end is not waited for
 
-// the server: `answer` says what becomes of a button of the CU, null: nothing yet
+// the server: `answer` says what becomes of a button of the CU, null: nothing yet (then one of `held` says it)
 let ws, answer, held = [];
 const YES = { ok: true, result: null }, LOST = { ok: false, code: "no_answer", error: "no response from the CU" }, REFUSED = { ok: false, code: "link", error: "the connection to the CU is lost" };
 define("WebSocket", class {
@@ -59,8 +59,8 @@ define("WebSocket", class {
   send(text) {
     const m = JSON.parse(text), press = m.op === "cu.press", r = press ? answer(m.button) : { ok: true, result: { t: 1e9 } };
     sent.push(press ? m.button : m);
-    const reply = () => this.onmessage({ data: JSON.stringify({ type: "reply", id: m.id, ...(r ?? YES) }) });
-    if (r) queueMicrotask(reply); else held.push(reply);
+    const reply = (how) => this.onmessage({ data: JSON.stringify({ type: "reply", id: m.id, ...how }) });
+    if (r) queueMicrotask(() => reply(r)); else held.push(reply);
   }
 });
 const { connect, store } = await import(`${process.env.JS}/store.js`);
@@ -156,17 +156,21 @@ test("the cut that the CU makes after the lane button: waited for, and doubted o
   }
 });
 
-test("closed before the CU answered: ESC follows CODE, and the late answer does not bring the guide back", async () => {
-  fresh();
-  const x = await open();
-  await x.press("Done");
-  answer = (button) => (button === "code" ? null : YES);
-  await x.press("Start coding");
-  const before = x.text();
-  await x.press("Cancel");
-  held.forEach((reply) => reply());
-  await tick();
-  assert.deepEqual([sent, x.text()], [["code", "pace"], before]);
+test("closed before the CU answered: ESC follows a CODE that it has, not one that was lost, and no guide comes back", async () => {
+  for (const how of [YES, LOST, REFUSED]) {
+    fresh();
+    const x = await open();
+    await x.press("Done");
+    answer = (button) => (button === "code" ? null : YES);
+    await x.press("Start coding");
+    const before = x.text();
+    await x.press("Cancel");
+    assert.deepEqual(sent, ["code"]);              // not on a guess
+    held.forEach((reply) => reply(how));
+    await tick();
+    assert.deepEqual([sent, x.text()], [how === YES ? ["code", "pace"] : ["code"], before]);
+    assert.equal((await open(x)).text().includes(LOOK), how === LOST);
+  }
 });
 
 test("connected again: the car is still its player's, not that of a pad that is gone", async () => {
