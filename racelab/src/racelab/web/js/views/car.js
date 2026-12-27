@@ -6,7 +6,7 @@ import { t } from "../i18n.js";
 import { KEYBOARDS, SCREEN, buttonLabel, gasLabel, hub, isKeys, isPad, keyLabel, padName } from "../input.js";
 import { carWords, hand, idle, keysText, padText, quit, take } from "../driving.js";
 import { install, provider } from "../plugins.js";
-import { onState, request, sessionLabel, store } from "../store.js";
+import { onState, readJson, request, sessionLabel, store, writeJson } from "../store.js";
 import { Fader, Segmented, confirmModal, openDrawer, run, toast } from "../ui/components.js";
 import { Gauge, icon } from "./cars.js";
 import { changeCar, expectNoPad, expectPad, join } from "./hello.js";
@@ -387,66 +387,76 @@ class Help {
 // ------------------------------------------------------------ giving a car its number
 
 // The CU's own procedure: CODE, then the lane button of the controller whose number the car must take, every throttle at 0.
-// CODE goes out once: a second one while the CU still waits would make a car that drives by itself. So "try again" first has
-// a person look at the CU's lights, which RaceLab does not see. ESC goes out once too, and only between CODE and the
-// first lane press: later, it would send the pace car out. Coding cuts the rails, and with them the link of a CU reached by
-// radio: that cut is waited for, and an ESC that it stopped is left to the person too.
-let codeOut = false;      // CODE went out, and neither a lane button nor ESC after it: the CU may still wait
+// CODE goes out once: a second one while the CU still waits would make a car that drives by itself. ESC goes out once too,
+// and only while it waits: later, it would send the pace car out. After the lane button the CU cuts the rails for a moment,
+// and with them its own link when it is reached by radio. Whenever nobody knows what the CU has heard (an answer that did
+// not come, a cut, a page loaded again), nothing is sent: a person looks at its lights, which RaceLab does not see.
+const CODE_OUT = "racelab.code";
+let codeOut = false;
+function doubt(on) {
+  codeOut = on;
+  writeJson(CODE_OUT, on || null);
+}
 
-class Guide {
+export class Guide {
   constructor(sheet) {
     this.sheet = sheet;
     this.slot = sheet.slot;
     this.step = 1;
-    this.again = codeOut;
-    this.waits = false;   // CODE is out, no lane button was pressed yet
+    this.again = codeOut || readJson(CODE_OUT, false); // the CU may still wait since the last time: look at it first
+    this.waits = false;   // it has CODE, no lane button was pressed yet
   }
 
   end() {
-    if (this.waits) request("cu.press", { button: "pace" }).then(() => { codeOut = false; }, () => {});
+    if (this.waits) request("cu.press", { button: "pace" }).then(() => doubt(false), () => {});
     this.waits = false;
   }
 
   go(step, again = false) {
+    if (this.sheet.guide !== this) return;  // closed before the CU answered
     Object.assign(this, { step, again });
     this.paint(store.state);
   }
 
   async start(button) {
     button.disabled = true;
-    this.waits = codeOut = true;    // before anything else: whatever becomes of the answer, it is not sent twice
+    this.waits = true;    // before anything else: closed before the answer, ESC follows it
+    doubt(true);
     try { await run("cu.press", { button: "code" }); } catch (e) {
-      if (e.code) this.waits = codeOut = false;  // refused: it never went out
+      this.waits = false;
+      if (e.code === "link") doubt(false);  // refused: it never went out
       return this.go(1, codeOut);
     }
     this.go(3);
   }
 
   pressed() {
-    this.waits = codeOut = false;
+    this.waits = false;
+    doubt(false);
     this.go(4);
   }
 
-  // the person has looked at the CU
-  looked() {
-    codeOut = false;
-    this.go(2);
+  // a person has looked at the CU, or seen the car drive
+  sure(then) {
+    doubt(false);
+    then();
   }
 
   paint(state) {
     const w = carWords(this.slot, state), p = w.player, byHand = p ? p.run.here && p.input !== SCREEN : w.who === "carrera";
     // (its link lost, the CU hears nothing: what is pressed meanwhile must not reach it later)
-    const blocked = state.link.state !== "connected" ? (this.waits ? "code.cut" : "state.link") : !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
+    const blocked = state.link.state !== "connected" ? (this.step > 2 ? "code.cut" : "state.link") : !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
     const sig = JSON.stringify([blocked, this.step, this.again, w.label, w.detail]);
     if (sig === this.sig && this.el.isConnected) return;
     this.sig = sig;
     this.gauge = null;
+    if (blocked === "code.cut") doubt(true);
     const act = (label, fn, cls = "primary") => h(`button.btn.lg.${cls}`, { type: "button", onclick: (ev) => fn(ev.currentTarget) }, t(label));
     const set = p && hub.setup(p.input, hub.padOf(p));
     const lane = !p ? t("code.lane_carrera", { n: this.slot + 1 }) : isKeys(p.input) ? keyLabel(set.lane) : buttonLabel(set.lane?.[0] ?? 0, hub.padOf(p));
     let body;
     if (blocked) body = [h("p.code-line", { text: t(blocked) })];
-    else if (this.step === 1) body = [this.again && h("p.code-line.caution", { text: t("code.again") }), h("p.code-line", { text: t("code.1") }), act("code.ok", () => this.looked())];
+    else if (this.step === 1) body = [this.again && h("p.code-line.caution", { text: t("code.again") }), h("p.code-line", { text: t("code.1") }), act("code.ok", () => this.sure(() => this.go(2)))];
     else if (this.step === 2) body = [h("p.code-line", { text: t("code.2") }), act("code.start", (b) => this.start(b))];
     else if (this.step === 3) {
       this.lamp = h("span.lamp.big", { "aria-hidden": "true" });
@@ -454,7 +464,7 @@ class Guide {
     } else {
       if (p) (this.gauge = Gauge()).el.classList.add("big");
       body = [h("p.code-line", { text: t("code.check") }), this.gauge?.el,
-        h("div.hand-ways", {}, act("code.yes", () => this.sheet.turn(null)), act("code.retry", () => this.go(1, true), "sm"))];
+        h("div.hand-ways", {}, act("code.yes", () => this.sure(() => this.sheet.turn(null))), act("code.retry", () => this.go(1, true), "sm"))];
     }
     const at = Math.min(3, this.step);
     this.el = h("div.code-guide", {},

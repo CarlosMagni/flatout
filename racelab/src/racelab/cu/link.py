@@ -119,6 +119,7 @@ class _Command:
     label: str
     run: Callable[[RaceControlUnit], object]
     on_done: Callable[[object, Exception | None], None] | None = None
+    keep: bool = True  # still wanted once a lost link is back
 
 
 class CULink:
@@ -286,8 +287,18 @@ class CULink:
 
     # ------------------------------------------------------------ other commands
 
-    def press(self, button: int) -> None:
-        self._queue(self._high, f"T{button}", lambda cu: cu.press(button))
+    def press(self, button: int, on_done: Callable[[object, Exception | None], None] | None = None) -> None:
+        """A button of the CU, pressed now or never: what a cut stopped does not go out by itself once the link is back (a
+        START that nobody expects any more, a second CODE: a car that drives by itself). `on_done` hears how it went."""
+        cmd = _Command(f"T{button}", lambda cu: cu.press(button), on_done, keep=False)
+        with self._lock:
+            now = self.state == "connected"
+            if now:
+                self._high.append(cmd)
+        if now:
+            self._wake.set()
+        else:
+            self._tell(cmd, None, CUConnectionError("the link is down"))
 
     def reset_timer(self) -> None:
         self._queue(self._high, "=", lambda cu: cu.reset())
@@ -409,6 +420,7 @@ class CULink:
                 self._bots.hold_at_zero()
                 self._set_state("lost", "internal error (see the log)")
             finally:
+                self._drop_presses()
                 self._bench_end("link lost")
                 try:
                     conn.close()
@@ -711,11 +723,23 @@ class CULink:
         except CUTimeoutError as e:
             error = e
             logger.warning("no response to %s", cmd.label)
+        self._tell(cmd, result, error)
+
+    @staticmethod
+    def _tell(cmd: _Command, result: object, error: Exception | None) -> None:
         if cmd.on_done is not None:
             try:
                 cmd.on_done(result, error)
             except Exception:
                 logger.exception("command callback")
+
+    def _drop_presses(self) -> None:
+        """Those pressed before the loss was noticed: none is accepted since (`press`)."""
+        with self._lock:
+            late = [cmd for cmd in self._high if not cmd.keep]
+            self._high = deque(cmd for cmd in self._high if cmd.keep)
+        for cmd in late:
+            self._tell(cmd, None, CUConnectionError("the link went down"))
 
     def _shutdown(self, cu: RaceControlUnit) -> None:
         target = self._bots.targets()

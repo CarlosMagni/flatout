@@ -124,7 +124,7 @@ class _IdleLink:
     def estop(self) -> None: ...
     def clear_estop(self) -> None: ...
     def resume_bots(self) -> None: ...
-    def press(self, button) -> None: ...
+    def press(self, button, on_done=None) -> None: ...
     def reset_timer(self) -> None: ...
     def ignore(self, mask) -> None: ...
     def clrpos(self) -> None: ...
@@ -1010,16 +1010,32 @@ class RaceLabApp:
     def _op_stop(self, args, client):
         self.engine.stop()
 
-    def _op_press(self, args, client):
+    async def _op_press(self, args, client):
         button = args["button"]
         if button not in BUTTONS:
             raise OpError(f"unknown button: {button}")
         self._require_link()
-        self.link.press(BUTTONS[button])
+        error = (await self._answer(lambda done: self.link.press(BUTTONS[button], done)))[1]
+        if error is not None:  # a link may be gone for 3 s before it is known: a button that was lost is not said to be pressed
+            raise OpError("no response from the CU", "no_answer")
+
+    async def _answer(self, send: Callable[[Callable], None]) -> tuple[Any, Exception | None]:
+        """What the CU answers to a command queued by `send(on_done)`: (result, error)."""
+        future: asyncio.Future = self.loop.create_future()
+
+        def done(result, error):
+            self.loop.call_soon_threadsafe(
+                lambda: future.done() or future.set_result((result, error)))
+
+        send(done)
+        try:
+            return await asyncio.wait_for(future, 3.0)
+        except asyncio.TimeoutError:
+            raise OpError("no response from the CU", "no_answer") from None
 
     def _require_link(self) -> None:
-        """A button pressed during a cut would wait, and go out by itself once the link is back: a race that starts with
-        nobody expecting it, two CODE at once (a car that drives by itself)."""
+        """During a cut a button cannot reach the CU, and must not later: a race that starts with nobody expecting it, two
+        CODE at once (a car that drives by itself)."""
         if self.link_info["state"] != "connected":
             raise OpError("the connection to the CU is lost", "link")
 
@@ -1614,20 +1630,10 @@ class RaceLabApp:
 
     async def _op_console(self, args, client):
         frame = str(args["frame"]).strip().strip('"').rstrip("$").encode("latin-1")
-        future: asyncio.Future = self.loop.create_future()
-
-        def done(result, error):
-            self.loop.call_soon_threadsafe(
-                lambda: future.done() or future.set_result((result, error)))
-
         try:
-            self.link.send_raw(frame, done)
+            result, error = await self._answer(lambda done: self.link.send_raw(frame, done))
         except ValueError as e:
             raise OpError(str(e)) from None
-        try:
-            result, error = await asyncio.wait_for(future, 3.0)
-        except asyncio.TimeoutError:
-            raise OpError("no response from the CU") from None
         if error is not None:
             raise OpError(f"{type(error).__name__}: {error}")
         return result.decode("latin-1") if isinstance(result, bytes) else result

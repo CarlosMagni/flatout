@@ -507,7 +507,7 @@ const en = {
   "code.yes": "Yes, it drives",
   "code.retry": "No, try again",
   "code.step": "Step {k} of 3",
-  "code.cut": "Coding cuts the power of the track for a moment, and the link with it: that is normal. Wait until it is back.",
+  "code.cut": "Coding cuts the power of the track for a moment, and sometimes the link with it. Wait until it is back.",
   "code.blocked_session": "End the session before coding a car.",
   "code.blocked_stop": "Release the STOP button first.",
   "code.need_hand": "To give a number, first take the car with a game pad, the keyboard or its Carrera controller.",
@@ -521,6 +521,7 @@ const en = {
   "car.why.link": "The link with the track is down: wait until it is back.",
   "car.why.no_cu": "The track is missing: connect it.",
   "car.why.no_iface": "The controller box is missing: plug it in, or choose Automatic in System.",
+  "car.why.no_answer": "The Control Unit did not answer. Look at its lights, then try again.",
   "car.why.old_cu": "RaceLab cannot drive the cars here: the adapter or the Control Unit does not let it through.",
   "car.why.wait": "The track is not ready yet: wait a moment.",
   // ---- cars nobody's hand drives, in the timing
@@ -1977,7 +1978,7 @@ const fr = {
   "code.yes": "Oui, elle roule",
   "code.retry": "Non, recommencer",
   "code.step": "Étape {k} sur 3",
-  "code.cut": "Le codage coupe un instant le courant de la piste, et le lien avec elle : c'est normal. Attends qu'il revienne.",
+  "code.cut": "Le codage coupe un instant le courant de la piste, et parfois le lien avec elle. Attends qu'il revienne.",
   "code.blocked_session": "Termine la séance avant de coder une voiture.",
   "code.blocked_stop": "Relâche d'abord le bouton STOP.",
   "code.need_hand": "Pour donner un numéro, prends d'abord la voiture avec une manette de jeu, le clavier ou sa manette Carrera.",
@@ -1991,6 +1992,7 @@ const fr = {
   "car.why.link": "Le lien avec la piste est coupé : attends qu'il revienne.",
   "car.why.no_cu": "Il manque la piste : connecte-la.",
   "car.why.no_iface": "Il manque le boîtier manettes : branche-le, ou choisis Automatique dans Système.",
+  "car.why.no_answer": "La Control Unit n'a pas répondu. Regarde ses lumières, puis réessaie.",
   "car.why.old_cu": "RaceLab ne peut pas conduire ici : l'adaptateur ou la Control Unit ne le laisse pas passer.",
   "car.why.wait": "La piste n'est pas encore prête : attends un instant.",
   // ---- cars nobody's hand drives, in the timing

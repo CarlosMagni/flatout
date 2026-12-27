@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib
 import json
 
+from carreralib.connection import TimeoutError as CUTimeoutError
+
 from racelab import app as app_mod
 from racelab.api import server
 
@@ -329,7 +331,13 @@ def test_no_button_waits_for_the_link_to_be_back(tmp_path):
     async def main():
         app, client = await started(make_config(tmp_path))
         pressed = []
-        app.link.press = lambda button: pressed.append(button)
+        answer = None  # the CU's: None = it has it
+
+        def press(button, done):
+            pressed.append(button)
+            done(b"T", answer)
+
+        app.link.press = press
         try:
             app.link_info["state"] = "lost"
             for button in ("code", "code", "pace", "start"):
@@ -340,6 +348,10 @@ def test_no_button_waits_for_the_link_to_be_back(tmp_path):
             assert pressed == []
             app.link_info["state"] = "connected"
             assert (await op(client, "cu.press", button="code"))["ok"] and len(pressed) == 1
+            # the link is gone and nobody knows yet: said to have worked, an ESC that was lost let the guide send a second CODE
+            answer = CUTimeoutError("nothing")
+            r = await op(client, "cu.press", button="pace")
+            assert (r["ok"], r["code"]) == (False, "no_answer")
         finally:
             await stopped(app, client)
 

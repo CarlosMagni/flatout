@@ -50,7 +50,7 @@ is `hello.client`),
 | `subscribe` | `state_hz?`, `raw?`, `radio?` | change the rate / subscribe to raw frames / to the radio hub's IMU lines (`radio.lines` events, see [Radio devices](#radio-devices-esp32)) |
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
 | `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights). `race.start` and `race.resume` are refused (`link`) while the CU's link is down |
-| `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button; refused (`link`) while the CU's link is down: it would go out by itself later |
+| `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button. Now or never: refused (`link`) while the CU's link is down, and never sent later. The reply comes once the CU has answered; without an answer it is refused (`no_answer`): a cut takes up to 3 s to be noticed, the CU may have read the button or not |
 | `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6, and 7 on a CU that drives car 7, `state.link.bot_slots`; that one is not kept across restarts, nor is a car driven by hand, `manual`, or by a program, `api`, unless it was the computer's before the claim: after a restart, or once the bots were off, it is its controller's again, never the computer's): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
 | `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}`. A section an add-on declares (`garage_sections`) and has not written yet is there with `rev: null`, `summary: null` and its add-on's `source` |
@@ -519,7 +519,7 @@ curl -X POST localhost:8130/api/estop
 Reply: `{"ok": true, "result": …}` or `{"ok": false, "error": "…"}` (HTTP 400). `error` is English
 text. When the refusal has a stable reason, the reply also has `code` and `params` (the hardware tests'
 refusals: `link`, `bots`, `session`, `mode`, `estop`, `transport`, `bots_active`, `busy`, `slot_api`,
-`slot_bot`, `slot_disabled` and `slot_human` (also from `bot.take` / `bot.claim`, with `held`), `no_throttle`): a page words the
+`slot_bot`, `slot_disabled` and `slot_human` (also from `bot.take` / `bot.claim`, with `held`), `no_throttle`, `no_answer` from `cu.press`): a page words the
 code in its own language, an agent can branch on it.
 With REST the agent's identity is the `X-Agent` header; the dead-man switch
 applies in the same way (send `bot.act` again at least every 600 ms).
