@@ -3,7 +3,7 @@
 // `ui.provide(name, value)` hands a core screen something it calls in place (Setup: the bots' profile drawer).
 // Every call into a plugin is wrapped: a broken plugin is logged and skipped, the page keeps working.
 import { h } from "./dom.js";
-import { addTexts, t } from "./i18n.js";
+import { addTexts, lang, t } from "./i18n.js";
 import { request, store } from "./store.js";
 import * as components from "./ui/components.js";
 
@@ -36,6 +36,24 @@ export async function loadPlugins(meta, state) {
       console.error(`[plugin] ${p.id} failed to load`, err);
     }
   }
+}
+
+// a manifest's words ({"en": …, "fr": …}) in the UI language
+export const words = (byLang) => byLang?.[lang] || byLang?.en || "";
+
+// The first time a plugin is switched on: what it adds and what is downloaded, then it installs itself in the background
+// (state.plugins[].installing). -> false when the person said no
+export async function install(id) {
+  const m = store.meta.plugins.find((p) => p.id === id), adds = m.adds?.[lang] || m.adds?.en || [];
+  const body = h("div.ext-popup", {},
+    h("p", { text: words(m.summary) }),
+    adds.length ? h("p.ext-adds", { text: t("ext.adds") }) : null,
+    adds.length ? h("ul", {}, adds.map((line) => h("li", { text: line }))) : null,
+    h("p.dim", { text: [m.download_mb ? t("ext.download_size", { mb: m.download_mb }) : "",
+      t(m.kind === "python" ? "ext.install_restart" : "ext.install_no_restart")].filter(Boolean).join(" ") }));
+  if (!await components.confirmModal({ title: t("ext.install_title", { name: words(m.name) }), body, confirmLabel: t("ext.install_go") })) return false;
+  await components.run("plugin.set", { plugin: id, on: true });
+  return true;
 }
 
 // What a plugin provides under `name`, while it is on (null otherwise)

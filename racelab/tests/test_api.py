@@ -249,6 +249,7 @@ def test_a_held_lane_button_is_down_on_the_rails_as_long_as_the_page_says_so(tmp
                 t0 = time.monotonic()                                   # then nothing more from the page
                 assert await wait_until(down, 1.0) and await wait_until(lambda: not down(), 3.0)
                 assert 1.3 < time.monotonic() - t0 < 2.2 and app.sim.host_throttle(0) == 0
+                await ws.send_json({"id": 2, "op": "bot.throttle", "slot": 0, "value": 0, "lane": False})  # the hand empty first
                 await hold(True)
                 assert await wait_until(down, 1.0)
                 await ws.close()

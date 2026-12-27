@@ -35,33 +35,33 @@ RaceLab remembers the choice. To change it: System → Connection.
 ## 4. Race
 
 Session → pick the type → "Put on grid" → Race → "Start" (or the Space bar).
-STOP (or Esc) cuts every bot.
+STOP (or Esc) stops every car RaceLab drives, not those on Carrera controllers.
 
-## 5. Race against the computer (bots)
+## 5. Drive with a game pad, race against the computer
 
-Settings → Extensions → switch **Bots** on. The first time, RaceLab downloads
-them (a small download) then restarts by itself. Then switch on the cars
-the computer should drive: in **Auto**, a bot waits for the race to start, then
-drives on its own. The other cars stay on their controllers. **Turn bots off**
-hands every car back.
+Press any button of a PlayStation, Xbox or other pad: RaceLab says hello and asks which car. Choose with the pad, let go,
+drive. On the Race page, a tap on a car says who drives it: its Carrera controller, a game pad (or the keyboard), or the
+computer. The first time the computer is chosen, RaceLab downloads it (a small download) and restarts by itself; it drives
+during a session only. The other cars stay on their Carrera controllers.
 
-Nothing to install on a hardware 5 CU with firmware V338 or V339 and a cable. Which cable, and the other cases:
+Whether it works with your track depends on the Control Unit and on what connects it: on a hardware 5 with firmware V338 or
+V339 and a cable there is nothing to install. Which cable, and the other cases:
 [Flash the Control Unit](flash-the-cu.md#do-you-need-this).
 
 ## 6. Quit
 
-System → **"Quit RaceLab"**: the bots are cut and handed back to the
-controllers. Closing the window is not enough: RaceLab keeps running in the
+System → **"Quit RaceLab"**: the cars RaceLab drives stop and go back to their
+Carrera controllers. Closing the window is not enough: RaceLab keeps running in the
 background.
 
-## Before running bots on the real track
+## Before RaceLab drives a car on the real track
 
-The first time, do a bench test with the car lifted: a car switched on in
-**Manual**, fader at 3, 6, 0; controller ignored while the bot is active; a
+The first time, do a bench test with the car lifted: on the car's sheet, Advanced, the
+on-screen slider at 3, 6, 0; its Carrera controller ignored meanwhile; a
 single lane change per press; STOP really cuts. Details in the
 [user guide](user-guide.md#before-the-first-real-test-the-bench).
 
-If the app says bots are unavailable, it is your CU's version or the adapter:
+If the app says that only the Carrera controllers drive here, it is your CU's version or the adapter:
 [Flash the Control Unit](flash-the-cu.md#do-you-need-this) says which, and what to do.
 
 ## If something goes wrong

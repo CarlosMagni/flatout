@@ -36,11 +36,13 @@ def test_bot_slot_is_taken_on_the_virtual_cu_and_bot_ops_need_it(tmp_path):
             await op(client, "bot.throttle", slot=0, value=5)
             assert await wait_until(lambda: app.sim.host_throttle(0) == 5)
             assert (await op(client, "bot.take", slot=1, driver="manual"))["ok"] is False
-            # an agent giving up its claim leaves a bot slot a bot
-            await op(client, "bot.claim", slot=0, free=True)
-            assert app.bots.slots[0].driver == "api"
-            await op(client, "bot.unclaim", slot=0)
-            assert app.bots.slots[0].driver == "profile"
+            # an agent giving up its claim leaves the slot as it was before
+            for before in ("manual", "profile"):
+                await op(client, "bot.take", slot=0, driver=before)
+                await op(client, "bot.claim", slot=0, free=True)
+                assert app.bots.slots[0].driver == "api"
+                await op(client, "bot.unclaim", slot=0)
+                assert app.bots.slots[0].driver == before
             # human again: released, the controller is back
             assert (await op(client, "drivers.update", drivers=[{"slot": 0, "driven_by": "human"}]))["ok"]
             assert app.bots.slots[0].driver is None
@@ -167,12 +169,13 @@ def test_a_car_driven_by_hand_is_never_left_to_the_computer(tmp_path):
 def test_nor_when_the_cars_are_handed_back_for_another_cu_or_a_flash(tmp_path):
     async def main():
         cfg = make_config(tmp_path)
+        cfg.sim.firmware = "8401"  # car 7 too
         app, client = await started(cfg)
-        cars = [{"slot": s, "driven_by": "bot", "enabled": True} for s in (0, 1, 5)]
+        cars = [{"slot": s, "driven_by": "bot", "enabled": True} for s in (0, 1, 6)]
         try:
             for back in ("cu.connect", "flash"):
                 await op(client, "drivers.update", drivers=cars)
-                for slot in (0, 5):
+                for slot in (0, 6):
                     assert (await op(client, "bot.take", slot=slot, driver="manual"))["ok"]
                 if back == "flash":
                     app.link.firmware_update = lambda lines, recovery: None  # the CU is let go first, then nothing
@@ -182,8 +185,8 @@ def test_nor_when_the_cars_are_handed_back_for_another_cu_or_a_flash(tmp_path):
                     assert (await op(client, back, transport="sim"))["ok"]
                 assert await wait_until(lambda: app.link_info["state"] == "connected" and app.mode == "advanced"
                                         and app.bots.slots[1].driver == "profile"), back
-                assert [app.bots.slots[s].driver for s in (0, 5)] == [None, None], back
-                assert [app.driven_by(s) for s in (0, 1, 5)] == ["human", "bot", "human"], back
+                assert [app.bots.slots[s].driver for s in (0, 6)] == [None, None], back
+                assert [app.driven_by(s) for s in (0, 1, 6)] == ["human", "bot", "human"], back
                 app._save()
                 saved = json.loads((tmp_path / "settings.json").read_text())["drivers"]
                 assert [saved[s]["driven_by"] for s in (0, 1)] == ["human", "bot"], back

@@ -4,6 +4,7 @@ import { logText, t } from "../i18n.js";
 import { onEvent, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
 import { FuelGauge, fillConnectors, Lights, confirmModal, run } from "../ui/components.js";
 import { ConnectChooser } from "./connect.js";
+import { CarsStrip } from "./cars.js";
 import { along, drawTrack } from "./track-draw.js";
 import { mountSlot } from "../plugins.js";
 
@@ -29,6 +30,7 @@ export class RaceView {
 
   destroy() {
     this.off.forEach((f) => f());
+    this.cars.destroy();
     this.slot.destroy();
   }
 
@@ -79,11 +81,12 @@ export class RaceView {
     this.side = h("aside.side", {}, this.best, this.mapBox, this.feedBox);
 
     this.shortBanner = h("div.short-banner", { hidden: true }, t("race.short_banner"));
-    // what the plugins add (the bots panel...): below the timing, in the grid's "bots" area
+    // the cars and who drives them, then what the plugins add: below the timing, in the grid's "cars" area
+    this.cars = new CarsStrip();
     const pluginPanels = h("div.plugin-panels");
     this.slot = mountSlot("race.panels", pluginPanels);
-    this.root.append(
-      h("div.race", {}, this.shortBanner, this.bar, h("div.race-grid", {}, this.timing, pluginPanels, this.side)));
+    this.grid = h("div.race-grid", {}, this.timing, h("div.cars-area", {}, this.cars.el, pluginPanels), this.side);
+    this.root.append(h("div.race", {}, this.shortBanner, this.bar, this.grid));
 
     this.fillFeed();
   }
@@ -111,6 +114,8 @@ export class RaceView {
     this.updateTiming(state, sess);
     this.updateBest(state, sess);
     this.updateMap(state);
+    this.cars.paint(state);
+    toggle(this.grid, "quiet", sess.state === "idle" && state.link.transport !== "none"); // the cars come first then
     this.slot.update(state);
   }
 
@@ -273,8 +278,7 @@ export class RaceView {
       h("div.quick", {},
         quick(sessionLabel("practice"), { type: "practice" }, true),
         quick(t("race.quick.race", { laps: QUICK_RACE_LAPS }), { type: "race", laps: QUICK_RACE_LAPS }),
-        quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 }),
-        h("a.btn.primary", { href: "#/setup" }, t("race.quick.setup"))),
+        quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 })),
       this.freeBox);
   }
 
@@ -307,7 +311,7 @@ export class RaceView {
     const model = sess.state === "grid" && car.grid ? store.meta?.drivers?.find((d) => d.slot === car.slot)?.car : "";
     if (model) tags.push(h("span.faint.grid-car", { text: model })); // which car to put on that place
     if (state.mode === "advanced" && car.controller !== "human") {
-      tags.push(h(`span.who.is-${car.controller}`, { text: car.controller === "api" ? t("bot.driver.api") : t("bot.tag") }));
+      tags.push(h(`span.who.is-${car.controller}`, { text: t(car.controller === "api" ? "tag.program" : "tag.computer") }));
     }
     if (car.finished) tags.push(h("span.flag-done", { title: t("car.finished") }));
     if (car.eliminated) tags.push(h("span.chip.stop", { text: t("car.eliminated") }));

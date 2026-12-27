@@ -38,18 +38,35 @@ def test_log_keys_translated():
 
 
 def test_refusal_codes_translated():
-    en, fr = i18n_keys("en", "hw.why."), i18n_keys("fr", "hw.why.")
-    assert en == fr, sorted(en ^ fr)
-    codes = set()
+    """"hw.why.<code>" for the hardware tests' page, "car.why.<code>" where a player reads it (who drives a car)."""
+    codes = {"hw.why.": set(), "car.why.": set()}
     for source in ("app.py", "hwtest.py"):
         tree = ast.parse((PKG / source).read_text())
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "OpError" and len(n.args) >= 2:
-                assert isinstance(n.args[1], ast.Constant), f"{source} line {n.lineno}: code not checkable"
-                codes.add(n.args[1].value)
-    assert codes >= {"link", "bots", "session", "mode", "estop", "transport", "bots_active", "busy", "slot_api"}
-    for code in codes:
-        assert f"hw.why.{code}" in en, code
+        for f in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
+            family = codes["car.why." if f.name in ("_op_car_drive", "_check_drivable", "_bots_why", "_require_free") else "hw.why."]
+            if f.name == "_bots_why":  # what it returns is a code, passed on by the others
+                family |= {n.value for r in ast.walk(f) if isinstance(r, ast.Return) for n in ast.walk(r)
+                           if isinstance(n, ast.Constant) and re.fullmatch("no_[a-z]+|old_cu|wait", str(n.value))}
+            for n in ast.walk(f):
+                if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "OpError" and len(n.args) >= 2:
+                    if getattr(n.args[1], "id", "") == "why" and f.name == "_check_drivable":
+                        continue  # _bots_why's
+                    assert isinstance(n.args[1], ast.Constant), f"{source} line {n.lineno}: code not checkable"
+                    family.add(n.args[1].value)
+    assert codes["hw.why."] >= {"link", "bots", "session", "mode", "estop", "transport", "bots_active", "busy", "slot_api"}
+    assert codes["car.why."] == {"session", "held", "sure", "slot_disabled", "no_such_car", "link", "no_cu", "no_iface", "old_cu", "wait"}
+    for prefix, wanted in codes.items():
+        en, fr = i18n_keys("en", prefix), i18n_keys("fr", prefix)
+        assert en == fr, sorted(en ^ fr)
+        assert {prefix + code for code in wanted} <= en, sorted(wanted)
+
+
+def test_every_text_the_pages_ask_for_is_there_in_both_languages():
+    keys = {name: i18n_keys(name, "") for name in ("en", "fr")}
+    assert keys["en"] == keys["fr"], sorted(keys["en"] ^ keys["fr"])
+    asked = {(f.name, key) for f in (PKG / "web/js").rglob("*.js") if f.name != "i18n.js"
+             for key in re.findall(r'\bt\(\s*"([a-z][a-z0-9_.]+)"', f.read_text(encoding="utf-8"))}
+    assert len(asked) > 500 and not {a for a in asked if a[1] not in keys["en"]}
 
 
 def heads(node):

@@ -14,7 +14,8 @@ export const store = {
   meta: null,
   log: [],
   online: false,
-  client: null,
+  client: null, // this page's name on the server,
+  was: null,    // and the one before its connection broke
   quit: false,
 };
 
@@ -83,6 +84,7 @@ export function connect() {
     const msg = JSON.parse(ev.data);
     switch (msg.type) {
       case "hello":
+        store.was = store.client;
         store.client = msg.client;
         store.meta = localizeMeta(msg.meta);
         store.state = localizeState(msg.state);
@@ -107,8 +109,8 @@ export function connect() {
         if (!p) break;
         pending.delete(msg.id);
         clearTimeout(p.timer);
-        // `code` + `params`: the reason of a refusal, for the page that words it (docs/api.md)
-        msg.ok ? p.resolve(msg.result) : p.reject(Object.assign(new Error(msg.error || t("err.generic")), { code: msg.code, params: msg.params }));
+        // a refusal with a reason code (docs/api.md) is said in the page's language, any other in the server's English
+        msg.ok ? p.resolve(msg.result) : p.reject(Object.assign(new Error(refusal(msg) || t("err.generic")), { code: msg.code }));
         break;
       }
     }
@@ -142,13 +144,20 @@ export function request(op, args = {}, timeout = 4000) {
   });
 }
 
+const refusal = ({ code, error, params }) => (code ? tOr(`car.why.${code}`, tOr(`hw.why.${code}`, error, params), params) : error);
+
 export function subscribe(args) {
   return request("subscribe", args);
 }
 
 // read helpers
 export const isAdvanced = () => (store.state?.mode ?? store.meta?.mode) === "advanced";
+// how many cars the bots can drive: the six controllers', and car 7 where the CU says so (without bots, the Ghost)
+export const botSlots = () => (isAdvanced() && store.state?.link?.bot_slots) || 6;
 export const driverOf = (slot) => store.meta?.drivers?.find((d) => d.slot === slot);
+export const carOf = (slot) => store.state?.cars?.find((c) => c.slot === slot) || driverOf(slot); // name, color
+// switched on in Session > Drivers, as of now (meta may be older)
+export const driverOn = (slot) => !!store.state?.cars?.some((c) => c.slot === slot && c.enabled);
 // Labels the server also sends: the dictionary wins, the server text is the fallback.
 export const sessionLabel = (type) => tOr(`session.${type}.label`, store.meta?.session_types?.[type]?.label) || type || t("session.fallback");
 export const sessionDescription = (type) => tOr(`session.${type}.description`, store.meta?.session_types?.[type]?.description) || "";

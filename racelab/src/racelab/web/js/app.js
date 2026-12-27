@@ -1,7 +1,8 @@
 // Shell: router, top bar, keyboard shortcuts.
 import { h, setText, toggle } from "./dom.js";
 import { t, translateStatic } from "./i18n.js";
-import { connect, onEvent, onState, refreshMeta, request, store } from "./store.js";
+import { startHands } from "./driving.js";
+import { connect, onEvent, onState, refreshMeta, store } from "./store.js";
 import { estopButton, noteEstop, run, toast } from "./ui/components.js";
 import { RaceView } from "./views/race.js";
 import { SetupView } from "./views/setup.js";
@@ -15,6 +16,7 @@ import { TrackView } from "./views/track.js";
 import { GarageView } from "./views/garage.js";
 import "./voice.js"; // spoken announcements and "stop stop" (Settings > Voice, this device only)
 import { openRadioDrawer, radioSummary } from "./views/radio.js";
+import { arrive } from "./views/hello.js";
 
 // `ecran` is the former (French) name of the big-screen route, kept for old bookmarks
 const ROUTES = { race: RaceView, setup: SetupView, track: TrackView, garage: GarageView, history: HistoryView, settings: SettingsView, system: SystemView, screen: ScreenView, ecran: ScreenView };
@@ -51,7 +53,6 @@ function route() {
 const pill = document.getElementById("link-pill");
 const pillDot = pill.querySelector(".dot");
 const pillLabel = pill.querySelector(".label");
-const botsBadge = document.getElementById("bots-badge");
 const estopBtn = document.getElementById("estop");
 const radioChip = document.getElementById("radio-chip");
 const radioWord = radioChip.querySelector(".word");
@@ -125,7 +126,6 @@ function updateTopbar(state) {
   }
 
   const advanced = state.mode === "advanced";
-  toggle(botsBadge, "hidden", !advanced);
   toggle(estopBtn, "hidden", !advanced || link.transport === "none");
   const live = (state.bots || []).some((b) => b.active);
   toggle(estopBtn, "live", live && !state.estop);
@@ -148,14 +148,15 @@ document.addEventListener("keydown", (ev) => {
 });
 
 // Space = start / pause / resume the session, on the race page and on the big screen. Not on a
-// control (Space presses it) nor while typing; a press right after a change is a double tap.
+// control (Space presses it), nor while typing or when a player drives with it; a press right after a change is a
+// double tap.
 const SPACE_OPS = { grid: "race.start", running: "race.pause", paused: "race.resume" };
 const SPACE_QUIET_MS = 2000;
 let sessionState = null;
 let sessionChangedAt = -Infinity;
 let metaPending = false; // a meta refresh in flight (the mode changed)
 document.addEventListener("keydown", (ev) => {
-  if (ev.key !== " " || ev.repeat || !(current instanceof RaceView || current instanceof ScreenView)) return;
+  if (ev.key !== " " || ev.repeat || hub.usesKey(ev.code) || !(current instanceof RaceView || current instanceof ScreenView)) return;
   if (ev.target.closest("input, textarea, select, button, a, summary, [tabindex], .fader") || document.querySelector(".drawer, .modal")) return;
   const op = SPACE_OPS[store.state?.session.state];
   if (!op) return;
@@ -163,15 +164,8 @@ document.addEventListener("keydown", (ev) => {
   if (performance.now() - sessionChangedAt >= SPACE_QUIET_MS) run(op).catch(() => {});
 });
 
-// external controllers: keyboard / gamepad drive a slot on the manual path
-// (advanced mode: the bot commands are what actually moves the car)
-hub.setSinks({
-  throttle: (slot, value, lane) => { if (store.state?.mode === "advanced") request("bot.throttle", { slot, value, lane }).catch(() => {}); },
-  lane: (slot) => { if (store.state?.mode === "advanced") request("bot.lane", { slot }).catch(() => {}); },
-  estop: () => { if (store.state?.mode === "advanced") run("estop").catch(() => {}); },
-  status: (key) => toast(t(key), "warn"),
-});
-hub.start();
+// the pads and keyboards that drive cars; one without a car is met by the hello sheet, on any page
+startHands(arrive);
 
 // ------------------------------------------------------------ startup
 
@@ -187,7 +181,6 @@ onState((state) => {
     metaPending = true;
     refreshMeta().catch(() => {}).finally(() => { metaPending = false; });
   }
-  if (state) hub.setPaused(!!state.estop);
   if (state) current?.update?.(state);
 });
 // first hello: load the plugins (their slots must exist before a view is built), then route

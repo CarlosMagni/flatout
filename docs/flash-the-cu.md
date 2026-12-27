@@ -7,7 +7,8 @@ To flash the Control Unit (CU, the box with the keys and the lamps) is to replac
 **To race with RaceLab: no.** Timing, start lights, ranking, fuel and pit stops work on every CU as it is, through
 Carrera's AppConnect, the Bluetooth adapter. You can use the adapter today, without any update.
 
-Flashing only matters for **bots**, the cars that the computer drives. The computer can reach them in three ways:
+Flashing only matters for **bots**, the cars that the computer drives. A car you drive with a game pad or the keyboard
+goes the same way: read "bots" for it too. The computer can reach them in three ways:
 
 - **The AppConnect.** With Carrera's firmware in the CU, it drops the command that drives the bots (measured on a hardware
   8, deduced for hardware 5). Updating a hardware 5 does not change that, even when RaceLab proposes it.

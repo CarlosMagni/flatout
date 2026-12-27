@@ -34,6 +34,7 @@ class FakeCU:
         self.timers: list[tuple[int, int, int]] = []
         self.lock = threading.Lock()
         self.broken = False
+        self.silent = False  # out of reach, and nobody knows yet: what is sent is lost, no reply comes
         self.opens = 0
 
     def connect(self):
@@ -66,6 +67,9 @@ class FakeConnection(Connection):
             self.dead = True
             raise ConnectionError("link cut")
         buf = bytes(buf)
+        if self.cu.silent:
+            self.reply = None
+            return time.sleep(0.001)
         with self.cu.lock:
             self.cu.frames.append(buf)
             self.cu.times.append(time.monotonic())
@@ -273,6 +277,34 @@ def test_reconnect_forces_zero_then_holds_until_resume(make_link):
     link.resume_bots()
     link.set_bot(2, 8)
     assert wait_for(lambda: cu.bot_frames()[-1] == b"B28")
+
+
+def test_a_button_is_pressed_now_or_never(make_link):
+    """A cut takes up to 3 s to be noticed. What was pressed meanwhile was kept, and went out by itself once the link was
+    back: a START that nobody expected any more, a second CODE (a car that drives by itself)."""
+    cu = FakeCU()
+    link, events = make_link(cu)
+    told = []
+
+    def press(button):
+        link.press(button, lambda result, error: told.append((button, error is None)))
+
+    press(8)
+    assert wait_for(lambda: told == [(8, True)])  # told once the CU has it
+    cu.silent = True
+    for _ in range(9):  # more than the misses that make a loss: some are still waiting then
+        press(1)
+    assert wait_for(lambda: link.state != "connected")
+    cu.broken = True  # nor is it found any more
+    assert wait_for(lambda: any(isinstance(e, LinkState) and e.error == "no link" for e in events))
+    press(8)
+    link.press(2)  # the race engine asks for no answer
+    assert wait_for(lambda: len(told) == 11) and not any(ok for _, ok in told[1:])
+    n = len(cu.frames)
+    cu.silent = cu.broken = False
+    assert wait_for(lambda: link.state == "connected")
+    time.sleep(0.1)
+    assert [f for f in cu.frames[n:] if f[:1] == b"T"] == []
 
 
 def test_stop_zeroes_and_releases(make_link):

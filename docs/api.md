@@ -4,7 +4,8 @@ One API for both the web UI and agents (RL, scripts): JSON over WebSocket,
 with a REST mirror for simple scripts. By default the server listens on
 `127.0.0.1:8130` only; set `[api] token` in the TOML file to require a token.
 
-- Driving (`bot.*`) only exists in **advanced mode** (the **Bots** switch in Settings → Extensions),
+- Driving (`bot.*`) only exists in **advanced mode** (the **Driving by RaceLab** switch in Settings → Extensions;
+  `car.drive` switches it on),
   on a CU that takes software drivers: a stock V338/V339 (`C` command) or one with the bot
   firmware module (`B`), see [bot-protocol.md](bot-protocol.md).
 - An agent can only drive the slots it has claimed (`bot.claim`).
@@ -20,7 +21,7 @@ with a REST mirror for simple scripts. By default the server listens on
 
 ## WebSocket `ws://localhost:8130/ws`
 
-Query parameters: `agent=<name>` (the agent's identity, default `ui-N`; if the
+Query parameters: `agent=<name>` (the agent's identity, default `ui-<launch>-<n>`, never given twice; if the
 name is already taken the server appends `#2`, `#3`…: the name actually used
 is `hello.client`),
 `state_hz=<n>` (state rate, 0.5..20, default 10), `token=<token>`.
@@ -48,9 +49,9 @@ is `hello.client`),
 | `meta` | | session types, bot profiles, race brain pilots (`pilots`), drivers, saved drivers (`roster`), the garage (`garage`: cars without their photos), safety settings, track geometry (simulator) |
 | `subscribe` | `state_hz?`, `raw?`, `radio?` | change the rate / subscribe to raw frames / to the radio hub's IMU lines (`radio.lines` events, see [Radio devices](#radio-devices-esp32)) |
 | `race.setup` | `settings: {type, laps, duration_s, elim_every, episode_laps, rival_slot, rival_margin_pct, title, grid?, grid_from?}` | new session (state `grid`). `grid`: the starting order (slots, pole first): until a car is classified, `state.cars` comes in that order and each car has its `grid` place; `grid_from`: the recorded session it comes from (kept in the history) |
-| `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights) |
-| `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button |
-| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
+| `race.start` / `race.pause` / `race.resume` / `race.stop` | | session control (including the CU start lights). `race.start` and `race.resume` are refused (`link`) while the CU's link is down |
+| `cu.press` | `button: pace\|start\|speed\|brake\|fuel\|code` | simulate a CU button. Now or never: refused (`link`) while the CU's link is down, and never sent later. The reply comes once the CU has answered; without an answer it is refused (`no_answer`): a cut takes up to 3 s to be noticed, the CU may have read the button or not |
+| `drivers.update` | `drivers: [{slot, name?, color?, enabled?, car?, driven_by?}]` | drivers; refused (`session`) while a session runs. Each named driver of slots 1..6 is also saved in `meta.roster`. `driven_by`: `human` (a controller, default) or `bot` (slots 1..6, and 7 on a CU that drives car 7, `state.link.bot_slots`; that one is not kept across restarts, nor is a car driven by hand, `manual`, or by a program, `api`, unless it was the computer's before the claim: after a restart, or once the bots were off, it is its controller's again, never the computer's): in advanced mode a bot slot is taken with its saved profile, a human one released; in classic mode every slot is human whatever is saved. `state.driven_by` lists it per slot, as in effect |
 | `roster.remove` | `name` | forget a saved driver (case aside); controllers and recorded sessions stay as they are |
 | `garage.list` | | the garage: `[{name, scale, driver, notes, has_photo, updated, sections}]` (no photos; same as `meta.garage`). `sections`: what add-ons contributed to the car, by name (`physics`...), heads only: `{addon, version, ui_url, rev, updated, summary, source}`; `source` = the add-on now: `{addon, name: {en, fr}, installed, on, running}`. A section an add-on declares (`garage_sections`) and has not written yet is there with `rev: null`, `summary: null` and its add-on's `source` |
 | `garage.get` | `name` | one car with its `photo` (JPEG data URL, cropped to the car; trackloc learns the car's look from it) and its section heads |
@@ -60,13 +61,14 @@ is `hello.client`),
 | `garage.save` | `name` (24 chars max, the key: case aside), `scale: "1:24"\|"1:32"`, `photo?` (JPEG data URL, 900 kB max), `driver?` (24), `notes?` (500), `replaces?` (the old name, when renaming) | add or change a car; returns `{name, garage}`; its sections are kept (through a rename too). Refused with a message for a bad name, scale or photo |
 | `garage.delete` | `name` | remove a car; returns `{garage}` |
 | `layout.set` | `name` (40 chars max, `""` = no name) | the track layout in use (`meta.layout`), written in each recorded session; refused (`session`) while a session runs |
-| `bot.claim` | `slot`, `free?` | claim the slot for this agent (turns it into a bot, throttle 0) |
+| `bot.claim` | `slot`, `free?` | claim the slot for this agent (turns it into a bot, throttle 0). Refused (`held`) while a person drives the car, like `bot.take` |
 | `bot.act` | `slot`, `throttle?` (0..15), `lane?` (bool) — or `actions: [{slot, throttle?, lane?}, …]` | agent action; refreshes the dead-man switch (without `throttle` it only refreshes: the throttle is unchanged) |
 | `episode.reset` | `slot` | `training` session (AI training): new episode for this slot; the lap in progress (the one containing the stop) does not count. Returns the episode number |
-| `bot.unclaim` | `slot` | give the slot back to the physical controller |
+| `bot.unclaim` | `slot` | the agent is done with the car: the computer drives it again if it did before the claim, else it stands at throttle 0 until somebody takes it (`car.drive`) |
+| `car.drive` | `slot`, `who: carrera\|hand\|computer\|program\|nobody`, `sure?`, `was?` | who drives a car, in one word (`state.who`), with all that goes with it done in one go, the car at throttle 0: driving switched on if it was off (the other cars stay on their Carrera controllers), the car switched on. `carrera`: its Carrera controller. `hand`: a person through the client that asks, which then sends `bot.throttle`. `computer`: its saved profile. `program`: an agent (`bot.claim`). `nobody`: the person driving leaves it, to its Carrera controller; during a session it stands, free for another hand, and goes back at the end. Works in both modes. Refused with a `code`: `held` (another client drives it; `carrera` still works outside a session), `sure` (the computer or a program drives it: ask the person, then send `sure: true`), `session` (a car is not taken from its Carrera controller, nor given back to it, while one runs), `slot_disabled`, `no_such_car`, `link`, `no_cu`, `no_iface`, `old_cu`, `wait`. `was`: the name this client had before its connection broke, which the server may still believe in. Returns `{t, who}`: a state whose `t` is older does not know of it yet |
 | `bot.take` | `slot`, `driver: manual\|profile\|api` | (UI) how a bot slot is driven; `manual` = Manual, `profile` = Auto, `api` = AI. Refused (`slot_human`) on a slot that is not `driven_by: bot` (also `bot.claim`); `bot.release` sets the slot back to `human` (locked during a session, like `drivers.update`) |
 | `bot.release` | `slot` | give the slot back to the physical controller |
-| `bot.throttle` | `slot`, `value` (0..15), `lane?` (bool) | (UI) everything the person driving by hand (fader, pad, keyboard) holds: the throttle, and the lane button. `lane: true` keeps the button down on the rails until a message without it, which a real changer needs (it reads the button while the car passes; through the `B` module, which has no held button, it is one press). Send it on every change, and again every 500 ms while anything is held: 1.5 s after the last one, or as soon as its client disconnects, both are let go |
+| `bot.throttle` | `slot`, `value` (0..15), `lane?` (bool) | (UI) everything the person driving by hand (fader, pad, keyboard) holds: the throttle, and the lane button. `lane: true` keeps the button down on the rails until a message without it, which a real changer needs (it reads the button while the car passes; through the `B` module, which has no held button, it is one press). Send it on every change, and again every 500 ms while anything is held: 1.5 s after the last one, or as soon as its client disconnects, both are let go. Refused when another client drives the car. A client that is not connected (REST, or a page that was closed) holds a car only while it speaks: 1.5 s later it is nobody's, and outside a session its Carrera controller's after 10 s (at once when a session is put on the grid). After a cut the client may not know of yet (1.5 s of silence, E-STOP, the CU's link back; `bots[].manual_cut`), messages with `lane` count again only once one said 0 and `false`. `hold: false` lets the car go to whoever takes it next (the page is no longer the one in front) |
 | `bot.lane` | `slot` | one-shot lane change: the button down for 0.12 s |
 | `bot.profile` | `slot`, `profile: {kind, …}` | *(bots plugin)* autopilot profile (Auto driver): `constant`, `target`, `rival`, `map`, `corners` or `brain` ([race brain](#race-brain-profile-brain)); the parameters and defaults of each kind are in `meta.profiles` |
 | `bot.brain` | `slot`, `request: pit\|lane` | *(bots plugin)* race brain only (refused otherwise): one-shot test request, `pit` = pit at the next pit entry, `lane` = change lane at the next changer; timed by the brain like its own moves, dropped by a new session, an E-STOP or a reconnection |
@@ -161,6 +163,7 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
   "link": {"state": "connected", "transport": "ble", "version": "5339",
            "bots_supported": true,   // software drivers available on this CU
            "bot_transport": "C",     // "C" (stock CU) | "B" (bot firmware module) | "I" (controller interface) | null
+           "bot_slots": 6,           // how many slots the bots can take, and entries in `bots`: 7 (slot 6 = car 7) on a CU that answers 8401 or more, not published yet
            "interface": null,        // controller interface: "connecting" | "connected" | "lost" | null (none, or virtual CU)
            "interface_kind": null, "interface_device": null, "interface_error": null,
            "interface_info": {},     // the device's last report, key=value (docs/controller-interface.md)
@@ -173,10 +176,14 @@ See [architecture.md](architecture.md) §4 for `session`, `cu`, `cars`. In addit
            "rtt_p50_ms": 34.8, "rtt_p95_ms": 41.2,
            // transport "radio" only: the hub's port (null: no hub) and the CU's ESP32 (node 0) as the hub hears it
            "radio": {"hub": "/dev/cu.usbmodem1101", "node": "cc:68:c7:…", "online": true, "seen_s": 0.1}, …},
+  "who": ["hand", "computer", "carrera", …],  // who drives each car, one word per slot the CU drives (6, or 7), in both modes:
+           // carrera | hand (a person through a page: bots[].manual_by) | computer | program | nobody (it stands, its player gone;
+           // or car 7, which no Carrera controller reaches). `car.drive` changes it. `driven_by` is its older form
   "bots": [{"slot": 0, "active": true, "driver": "api", "throttle": 7, "requested": 7,
             "applied": 7, "gate": null, "agent": "rl-01", "api_age_ms": 40,
             "lane_pending": false, "profile": {…},
             "manual_by": null,   // the client that drives it by hand (`bot.throttle`), null: nobody yet
+            "manual_cut": false, // let go for them meanwhile: their hand has to be seen empty first
             "drive": null,   // corners profile (or a brain's corners pilot): "map" (from the map) | "pace" (fallback), else null
             "brain": null}], // race brain: {intent_key, intent_args, …}, see below; null for the other profiles
   "cars": [{"slot": 0, …, "controller": "api", "car": "Ferrari"}],   // controller: human (a car driven by hand too) | bot | api; car: the garage car on the slot (drivers config, "" = none)
@@ -516,7 +523,7 @@ curl -X POST localhost:8130/api/estop
 Reply: `{"ok": true, "result": …}` or `{"ok": false, "error": "…"}` (HTTP 400). `error` is English
 text. When the refusal has a stable reason, the reply also has `code` and `params` (the hardware tests'
 refusals: `link`, `bots`, `session`, `mode`, `estop`, `transport`, `bots_active`, `busy`, `slot_api`,
-`slot_bot`, `slot_disabled` and `slot_human` (also from `bot.take` / `bot.claim`), `no_throttle`): a page words the
+`slot_bot`, `slot_disabled` and `slot_human` (also from `bot.take` / `bot.claim`, with `held`), `no_throttle`, `no_answer` from `cu.press`): a page words the
 code in its own language, an agent can branch on it.
 With REST the agent's identity is the `X-Agent` header; the dead-man switch
 applies in the same way (send `bot.act` again at least every 600 ms).
@@ -556,7 +563,7 @@ the app runs without it and its row shows the error.
 ([`web/js/plugins.js`](../racelab/src/racelab/web/js/plugins.js)). `ui.texts({en, fr})` adds words (keys read as
 `<id>.<key>`); `ui.slot(name, factory)` fills a slot with `factory(ctx)` returning `{el, update(state), destroy()}`,
 shown only while the plugin is on; `ui.provide(name, value)` hands a core screen something it calls in place
-(Setup opens the bots' profile drawer through `bots.profile`). Slots: `race.panels`, `system.panels` and
+(a car's sheet opens the computer's settings through `bots.profile`). Slots: `race.panels`, `system.panels` and
 `settings.under.<id>` (under that plugin's own switch). `ctx` has `store`, `request`, `run`, `t`, `h`,
 `components` and `on()`. A module that throws is logged and skipped; the page keeps working.
 

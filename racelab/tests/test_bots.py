@@ -500,7 +500,7 @@ def test_the_lane_button_of_a_person_driving_is_down_as_long_as_they_hold_it(env
     assert not held[0] and link.sent[0] == 7         # let go: at once, the throttle stays
     drive(7, True)
     assert held[0] and link.lanes == [0, 0]
-    bots.set_manual(0, 7, "ui-2")                    # a message without it (the fader)
+    bots.set_manual(0, 7, "ui-1")                    # a message without it (the fader)
     assert not held[0]
 
     def again():
@@ -521,8 +521,10 @@ def test_the_lane_button_of_a_person_driving_is_down_as_long_as_they_hold_it(env
     assert not tick() and bots.snapshot()[0]["manual_by"] is None
     again()
     bots.estop()
+    drive(9, True)                                   # a page that does not know yet: not kept for after
+    assert not tick()
     bots.clear_estop()
-    assert not tick()                                # not down again by itself after STOP
+    assert not tick() and link.sent[0] == 0          # nor down again by itself after STOP
     again()
     bots.release(0)
     bots.take(0, "manual")
@@ -531,6 +533,45 @@ def test_the_lane_button_of_a_person_driving_is_down_as_long_as_they_hold_it(env
     drive(5, True)
     bots.tick(snap())
     assert link.sent[0] == 5
+
+
+def test_after_a_cut_a_players_hand_has_to_be_seen_empty_and_a_second_screen_is_refused(env):
+    """The page learns of a cut (dead man, STOP, link back) after the server: what it still says meanwhile moves no car.
+    The slider and scripts, which say no lane button, start again at once, from the value they ask for."""
+    bots, link, clock = env
+
+    def silent():
+        clock.t += 1.6
+
+    def stopped():
+        bots.estop()
+        bots.clear_estop()
+
+    def outage():
+        bots.on_link(LinkState("lost", "ble", bots_supported=True))
+        bots.on_link(LinkState("connected", "ble", bots_supported=True))
+
+    for cut in (silent, stopped, outage):
+        bots.take(0, "manual")
+        bots.set_manual(0, 9, "ui-1", False)
+        cut()
+        bots.tick(snap())
+        bots.set_manual(0, 9, "ui-1", True)                      # still squeezed
+        bots.tick(snap())
+        assert link.sent[0] == 0 and bots.snapshot()[0]["manual"] == 0, cut.__name__
+        bots.set_manual(0, 0, "ui-1", False)                     # seen empty
+        bots.set_manual(0, 9, "ui-1", False)
+        assert link.sent[0] == 9, cut.__name__
+        cut()
+        bots.tick(snap())
+        bots.set_manual(0, 4, "ui-1")                            # the slider
+        assert link.sent[0] == 4, cut.__name__
+    with pytest.raises(ValueError, match="another screen"):
+        bots.set_manual(0, 9, "ui-2", False)
+    assert link.sent[0] == 4
+    bots.agent_gone("ui-1")                                      # that one closed: free
+    bots.set_manual(0, 9, "ui-2", False)
+    assert link.sent[0] == 9
 
 
 def test_the_speeds_a_human_holds_in_the_corners_are_kept_for_the_bots_of_that_car(tmp_path):

@@ -1,4 +1,4 @@
-"""Software driver manager: 6 slots, each human or bot.
+"""Software driver manager: 6 slots, each human or bot, and car 7 on a CU that drives it (LinkState.bot_slots).
 
 A bot slot has a driver:
 - `manual`  : a person: the UI slider, a console controller or a keyboard (like a controller);
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..config import SafetyConfig
-from ..events import BOT_SLOTS, LinkState
+from ..events import BOT_SLOTS, C_SLOTS, LinkState
 from .cardata import CarWatch, merge_held
 from .learned import LearnedStore
 from .profiles import (OTHER_CONF, POS_MAX_AGE_MS, STOP_V, Context, Profile, _conf, _in_zones, _unit_length, default_profile,
@@ -64,8 +64,11 @@ class BotSlot:
     manual_lane: bool = False  # the person driving holds the lane button down
     manual_t: float = 0.0  # when these two were last told (dead man)
     manual_by: str | None = None  # the client that told them: it leaving lets go of both
+    last_by: str | None = None  # the same, kept when its page lets the car go: that page closed, the car is nobody's (app.py)
+    manual_cut: bool = False  # let go for the player (dead man, STOP, link back): nothing counts until their 0
     profile: Profile = field(default_factory=default_profile)
     agent: str | None = None
+    lent: str | None = None  # an agent claimed the car: who drove it before, and does again afterwards
     api_value: int = 0
     api_last: float = 0.0
     api_free: bool = False  # agent allowed outside a session (RL test bench)
@@ -74,8 +77,9 @@ class BotSlot:
     gate: str | None = None
     lane_pending_until: float = 0.0
 
-    def let_go(self) -> None:
-        """Nobody holds the trigger nor the lane button any more."""
+    def let_go(self, cut: bool = False) -> None:
+        """Nobody holds the trigger nor the lane button any more. `cut`: a hand may still, on a page that does not know."""
+        self.manual_cut = cut and bool(self.manual_cut or self.manual or self.manual_lane)
         self.manual, self.manual_lane = 0, False
 
 
@@ -87,7 +91,8 @@ class BotManager:
         self._safety = safety
         self._on_event = on_event
         self._clock = clock
-        self.slots = [BotSlot(i) for i in BOT_SLOTS]
+        self.slots = [BotSlot(i) for i in C_SLOTS]
+        self.bot_slots = len(BOT_SLOTS)  # how many of them the CU in use drives
         self._kept: dict[str, Any] = {}  # saved profiles no installed kind reads (an extension missing): kept as is
         self.enabled = True  # False in classic mode: no B is emitted
         self.estopped = False
@@ -126,11 +131,12 @@ class BotManager:
         if driver not in DRIVERS:
             raise ValueError(f"unknown driver: {driver}")
         s = self._slot(slot)
-        if driver == "api" and s.driver != "api":
+        if driver != "api" or s.driver != "api":
             s.agent, s.api_value = None, 0
         s.driver = driver
         s.let_go()
-        s.manual_by = None
+        s.manual_by = s.last_by = s.lent = None
+        s.manual_t = self._clock()
         self._reset(s)
         self._push(s, force=True)
         self._on_event("bot", {"slot": slot, "driver": driver})
@@ -149,14 +155,22 @@ class BotManager:
             if s.driver is not None:
                 self.release(s.slot)
 
-    def set_manual(self, slot: int, value: int, client: str | None = None, lane: bool = False) -> None:
-        """All the person driving holds: the throttle, and the lane button (`lane`) until told otherwise."""
+    def set_manual(self, slot: int, value: int, client: str | None = None, lane: bool | None = None) -> None:
+        """All the person driving holds: the throttle, and the lane button (`lane`) until told otherwise. A player says
+        both, the slider and scripts no `lane`: after a cut, only a player's hand has to be seen empty first."""
         s = self._slot(slot)
         if s.driver != "manual":
             raise ValueError("the slot is not under manual control")
-        s.manual = _clamp(value)
-        s.manual_t, s.manual_by = self._clock(), client
-        pressed, s.manual_lane = lane and not s.manual_lane, lane
+        if s.manual_by not in (None, client):
+            raise ValueError("this car is driven from another screen")
+        value = _clamp(value)
+        if lane is not None:
+            s.manual_cut = s.manual_cut and bool(value or lane)
+        if self.estopped or (s.manual_cut and lane is not None):
+            value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the cut
+        s.manual = value
+        s.manual_t, s.manual_by, s.last_by = self._clock(), client, client
+        pressed, s.manual_lane = bool(lane) and not s.manual_lane, bool(lane)
         self._push(s)
         if pressed and s.gate is None:
             self.lane(slot)  # a tap let go before the next frame still goes out
@@ -206,7 +220,7 @@ class BotManager:
         self.estopped = True
         self._link.estop()
         for s in self.slots:
-            s.let_go()
+            s.let_go(cut=True)
             s.api_value = 0
             self._reset(s)
             if s.driver == "api" and s.agent is not None:
@@ -226,7 +240,9 @@ class BotManager:
         if s.driver == "api" and s.agent not in (None, agent):
             raise ValueError(f"slot {slot} already driven by agent {s.agent}")
         if s.driver != "api":
+            before = s.driver
             self.take(slot, "api")
+            s.lent = before
         s.agent, s.api_value, s.api_free = agent, 0, free
         s.api_last = self._clock()
 
@@ -243,17 +259,21 @@ class BotManager:
         self._push(s)
 
     def api_release(self, slot: int, agent: str) -> None:
+        """The agent is done with the car: the computer's again if it was before the claim, else it stands."""
         s = self._slot(slot)
         if s.driver == "api" and s.agent == agent:
-            self.release(slot)
+            s.agent, s.api_value = None, 0
+            self.take(slot, s.lent or "api")
 
     def agent_gone(self, agent: str) -> None:
         """Agent (or UI client) disconnected: its slots drop to 0 (the bot stays in charge of the slot)."""
         for s in self.slots:
-            if s.driver == "manual" and s.manual_by == agent:
-                s.let_go()
-                s.manual_by = None
-                self._push(s)  # the lane button: at the next tick
+            if s.driver == "manual" and s.last_by == agent:
+                s.manual_t = self._clock()  # gone since now
+                if s.manual_by == agent:
+                    s.let_go()
+                    s.manual_by = None
+                    self._push(s)  # the lane button: at the next tick
             if s.driver == "api" and s.agent == agent:
                 s.api_value = 0
                 s.agent = None
@@ -267,6 +287,9 @@ class BotManager:
             self._reconnected = True
         self.link_state = st.state
         self.bots_supported = st.bots_supported
+        self.bot_slots = st.bot_slots
+        for s in self.slots[self.bot_slots:]:  # car 7, on a CU that does not drive it: nothing to hand back
+            s.driver = s.agent = s.output = None
 
     def outage(self) -> None:
         """The way to the cars came back after an outage outside the CU link (a controller interface):
@@ -276,7 +299,7 @@ class BotManager:
     def on_engine_event(self, name: str, data: dict[str, Any]) -> None:
         if name == "lap":
             s = self._slot_or_none(data["slot"])
-            if s is not None and s.driver is None:
+            if s is not None and s.driver is None and s.slot in BOT_SLOTS:  # nobody holds car 7: a ghost's laps
                 self._keep_held(s.slot)  # a human's lap: what it showed of the car is kept for its bots
             if s is not None and s.driver == "profile":
                 # empty tank: the car crawls, this lap teaches the profile nothing
@@ -309,7 +332,7 @@ class BotManager:
             # docs/bot-protocol.md §1: after an outage, throttle 0 before resuming
             self._reconnected = False
             for s in self.slots:
-                s.let_go()
+                s.let_go(cut=True)
                 s.api_value = 0
                 self._reset(s)
             self._link.resume_bots()
@@ -428,7 +451,7 @@ class BotManager:
                       laps=car.get("laps", 0), rival_lap_ms=rival_ms,
                       pos=next((c for c in fresh if c["slot"] == s.slot), None), geometry=self._geometry,
                       fuel=car.get("fuel"), in_pit=self._in_pit(s.slot),
-                      fuel_mode=self._fuel_mode, pit_lane=bool(self._cu.get("pit_lane")),
+                      fuel_mode=self._has_tank(s.slot), pit_lane=bool(self._cu.get("pit_lane")),
                       slot=s.slot, position=car.get("position"), settings=car.get("settings"),
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
                       # the pit lane is another road: a car refuelling there is nobody's obstacle on the track,
@@ -532,7 +555,7 @@ class BotManager:
         if self._phase in SHORT_PHASES:
             return "short"
         if s.driver == "manual" and (s.manual or s.manual_lane) and now - s.manual_t > MANUAL_DEADMAN_S:
-            s.let_go()  # the page went silent (tablet off, browser gone): never resume at the old value
+            s.let_go(cut=True)  # the page went silent (tablet off, browser gone): never resume at the old value
             return "deadman"
         car = self._cars.get(s.slot, {})
         if s.driver in ("profile", "api"):
@@ -563,15 +586,19 @@ class BotManager:
             s.output = value
             self._link.set_bot(s.slot, value)
 
+    def _has_tank(self, slot: int) -> bool:
+        """The CU counts fuel for the cars of the 6 controllers: for car 7 it always says 0."""
+        return self._fuel_mode and slot in BOT_SLOTS
+
     def _fuel_empty(self, slot: int) -> bool:
-        return self._fuel_mode and self._cars.get(slot, {}).get("fuel") == 0
+        return self._has_tank(slot) and self._cars.get(slot, {}).get("fuel") == 0
 
     # ------------------------------------------------------------ reading
 
     def snapshot(self, applied: list[int | None] | None = None) -> list[dict[str, Any]]:
         now = self._clock()
         out = []
-        for s in self.slots:
+        for s in self.slots[:self.bot_slots]:
             out.append({
                 "slot": s.slot,
                 "active": s.driver is not None,
@@ -581,6 +608,7 @@ class BotManager:
                 "applied": applied[s.slot] if applied else None,
                 "manual": s.manual,
                 "manual_by": s.manual_by,
+                "manual_cut": s.manual_cut,
                 "gate": s.gate if s.driver else None,
                 "profile": s.profile.to_dict(),
                 "drive": getattr(s.profile, "source", None),  # corners profile: "map" or "pace"
@@ -595,7 +623,7 @@ class BotManager:
     def load_profiles(self, data: dict[str, Any]) -> None:
         for key, value in data.items():
             try:
-                self._slot(int(key)).profile = profile_from_dict(value)
+                self.slots[C_SLOTS.index(int(key))].profile = profile_from_dict(value)  # car 7's too: no CU known yet
             except (ValueError, TypeError) as e:
                 logger.warning("profile of slot %s ignored: %s", key, e)
                 self._kept[str(key)] = value  # saved back untouched: it works again once the extension is back
@@ -619,12 +647,12 @@ class BotManager:
             raise ValueError("the CU firmware does not support the B command")
 
     def _slot(self, slot: int) -> BotSlot:
-        if not isinstance(slot, int) or slot not in BOT_SLOTS:
-            raise ValueError("invalid bot slot (0..5)")
+        if not isinstance(slot, int) or slot not in range(self.bot_slots):
+            raise ValueError(f"invalid bot slot (0..{self.bot_slots - 1})")
         return self.slots[slot]
 
     def _slot_or_none(self, slot: int) -> BotSlot | None:
-        return self.slots[slot] if slot in BOT_SLOTS else None
+        return self.slots[slot] if slot in range(self.bot_slots) else None
 
 
 def _clamp(value: Any) -> int:

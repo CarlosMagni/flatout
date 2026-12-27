@@ -1,4 +1,4 @@
-// Bots plugin: a bot's profile drawer (Race page card, Setup driver row), saved with bot.profile.
+// Bots plugin: a bot's profile drawer (from the car's sheet), saved with bot.profile.
 // A bot drives with the race brain and the MPC pilot by default, and the drawer shows only that: the level
 // (prudent / normal / attaque), pit stops, overtaking, the other drivers' data, a live confidence bar and
 // one line on where the position comes from. Everything else sits in one folded "Réglages avancés" section:
@@ -143,6 +143,11 @@ const PIT_POLICIES = ["off", "auto", "now"];
 // also gets human slips) and, for the MPC, its `risk` ("auto" = from its confidence and the race, or 0..1)
 const BOLD = ["mpc", "table"]; // the pilots that have a `risk`
 const LEVELS = { prudent: { level: 0.8, risk: 0 }, normal: { level: 1, risk: "auto" }, attack: { level: 1, risk: 1 } };
+// which of them a brain profile is at, or "custom"
+export function levelOf({ pilot, pilot_params: p = {} }) {
+  return Object.keys(LEVELS).find((k) => Math.abs((p.level ?? 1) - LEVELS[k].level) < 0.02 && (!BOLD.includes(pilot)
+    || (LEVELS[k].risk === "auto" ? (p.risk ?? "auto") === "auto" : typeof p.risk === "number" && Math.abs(p.risk - LEVELS[k].risk) < 0.05))) || "custom";
+}
 const LOW_CONF = 0.6; // under it (a corner not met yet sits at 0.5, one clean pass brings 0.7) the bar says where it is not sure
 const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" };
 const STACK = { display: "flex", flexDirection: "column", gap: "12px" };
@@ -273,12 +278,6 @@ function brainPanel(v, slot, current) {
     h("div", {}, h("div.faint", { text: t("bots.ai.learn.pilot"), style: { marginBottom: "6px" } }), learned));
 
   // ------------------------------------------------------------ the simple view
-  const levelNow = () => {
-    const p = v.pilot_params;
-    const mpc = BOLD.includes(v.pilot);
-    return Object.keys(LEVELS).find((k) => Math.abs((p.level ?? 1) - LEVELS[k].level) < 0.02 && (!mpc
-      || (LEVELS[k].risk === "auto" ? (p.risk ?? "auto") === "auto" : typeof p.risk === "number" && Math.abs(p.risk - LEVELS[k].risk) < 0.05))) || "custom";
-  };
   // a choice that shows nothing selected, and says so, when the saved value is one only the advanced section sets
   const simpleChoice = (label, options, onChange) => {
     const choice = Choice(options.map(([value, text, title]) => ({ value, label: text, title })), { label, onChange });
@@ -451,7 +450,7 @@ function brainPanel(v, slot, current) {
     const bot = state?.bots?.find((b) => b.slot === slot);
     const running = bot?.driver === "profile" && bot.profile?.kind === "brain" && !!bot.brain;
     const set = (field, value) => { field.choice.value = value ?? "custom"; toggle(field.custom, "hidden", value != null); };
-    set(levelField, levelNow() === "custom" ? null : levelNow());
+    set(levelField, levelOf(v) === "custom" ? null : levelOf(v));
     set(pitField, ["off", "auto"].includes(v.pit.policy) ? v.pit.policy : null);
     set(overtakeField, ["keep", "overtake"].includes(v.lane.policy) ? v.lane.policy : null);
     toggle(carDataRow, "hidden", !("car_data" in v.pilot_params));

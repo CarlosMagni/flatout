@@ -80,8 +80,9 @@ simulator). It normalises the observation and the derailment threshold (1.5 × t
   `estop.clear` (a human decision, a button in the UI). `RaceLabEnv` truncates the
   episode under E-STOP and `reset()` waits for it to be cleared.
 - **Disconnection**: the server sets the throttle of a disconnecting agent to 0.
-  `close()` does not hand the car back to the controller; `close(unclaim=True)` (and
-  `RaceLabEnv.close()`) does so after a throttle 0.
+  `close()` keeps the car for the next agent; `close(unclaim=True)` (and `RaceLabEnv.close()`)
+  gives it back after a throttle 0: to the computer if it drove before the claim, else the car
+  stands until somebody takes it (its card on the Race page, or `car.drive`).
 - Ctrl+C: throttle 0, then close (see `pace_agent.py`). An E-STOP is not needed.
 
 ## From the simulator to the real track

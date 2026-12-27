@@ -54,6 +54,28 @@ the characters after `C`, modulo 16, as a nibble).
 
 The CU answers `C`.
 
+### The 7th entry: car 7 (not available yet)
+
+The hardware 8 firmware of this repository is 8400: six pairs. RaceLab is ready for the next one, **8401**, which has
+never been on a real CU and is not published. It takes a seventh pair, for address 6, which no controller drives:
+
+```
+C <t0><l0> … <t5><l5> <t6><l6> <checksum>
+```
+
+- **Never send seven pairs to a CU that does not answer 8401 or more** (command `0`). A six-pair frame works as
+  on any CU, and hands car 7 back. Through the Carrera Bluetooth module (`E`, "A" + one character per address) the
+  seventh character is what used to be a pad (`0`).
+- While car 7 is driven, its controller word takes the place of the second ACT word of the rail cycle. Lane button,
+  start-light hold and expiry are the others'; the CU has no fuel, no pit stop and no false start for it.
+- When its entry goes (handed back, six pairs, expiry) the CU still sends it throttle 0 for 10 cycles, because no
+  controller takes over; then the ACT word is back and the rails are the stock ones.
+- The CODE key codes the car on the track to address 6 when the lane button pressed is car 7's. It keeps its word (at
+  throttle 0) for 19 s after that: the Code sequence cuts the rails' power, and with it a host on their radio node.
+- The CU checks the checksum of the seventh pair's frame (it checks no other): wrong, car 7 is not driven.
+
+Whether a Carrera car follows a word at address 6 (the ghost car's) is not known yet.
+
 ### Expiry
 
 Each `C` frame reloads a countdown of 60 controller words, i.e. 10 rail cycles
@@ -69,7 +91,7 @@ send a frame well within 750 ms, even if nothing changed (RaceLab: every 300 ms,
 | human (not a bot) | `00` |
 | bot, throttle 0 | `P0` |
 | bot, throttle *n* (1-15) | `'0'`+*n*, then `0` |
-| lane change | `1` as the lane character for one frame (RaceLab holds it 120 ms, then sends the frame again without it) |
+| lane change | `1` as the lane character: 120 ms for a press, or in every frame as long as the button is held (a changer reads it while the car passes) |
 | hand back | `00` |
 
 Examples (without framing):

@@ -28,7 +28,7 @@ function typeConfirmParts(word) {
   return [before, h("b", { text: word }), after];
 }
 
-const GUIDE = "https://github.com/CarlosMagni/flatout/blob/main/docs/flash-the-cu.md";
+export const GUIDE = "https://github.com/CarlosMagni/flatout/blob/main/docs/flash-the-cu.md";
 
 // firmware images found in the project folder (server value "project"; others are "imported")
 const isLocalSource = (source) => source === "project";

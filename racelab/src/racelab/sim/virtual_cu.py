@@ -23,7 +23,7 @@ MAX_SUBSTEP = 0.01  # s, maximum integration step (step() splits longer ones)
 MAX_CATCHUP_S = 0.1  # max real time caught up per loop iteration (suspended machine)
 VERSION = b"5339"  # hardware 5, firmware 339
 EVENT_QUEUE_MAX = 512
-NUM_CARS = 6  # drivable slots 0..5 (6 = ghost, 7 = pace car: no simulated car)
+NUM_CARS = 6  # drivable slots 0..5 (6 = ghost, 7 = pace car: no simulated car; firmware "8401": 6 is car 7)
 
 BUTTON_PACE, BUTTON_START = 1, 2
 GO_DELAY_S = (0.2, 1.2)  # random delay between the 5 lights and lights-out
@@ -51,6 +51,7 @@ class Simulator:
 
     def __init__(self, cfg: SimConfig, *, realtime: bool = True, track: Track | None = None) -> None:
         self.cfg = cfg
+        self.hw8 = cfg.firmware[:1] == "8"  # our hardware 8 firmware (firmware/hw8): the C table, no B module
         self.track = track or (default_track(cfg.grip) if cfg.track_seed is None
                                else track_for(cfg.track_seed, cfg.grip))
         self._lock = threading.RLock()
@@ -58,11 +59,11 @@ class Simulator:
         self._rng = rng
         self.cars = [
             Car(slot, self.track, random.Random(rng.getrandbits(64)),
-                fuel_mode=cfg.fuel_mode, pit_lane=cfg.pit_lane, top_speed=cfg.top_speed,
+                fuel_mode=cfg.fuel_mode and slot < 6, pit_lane=cfg.pit_lane and slot < 6, top_speed=cfg.top_speed,
                 drift_loss=cfg.drift_loss, slip_limit=cfg.slip_limit, switch_m=cfg.lane_switch_m,
                 accel_tau=cfg.accel_tau, marshal_s=cfg.marshal_s,
                 drift_room=cfg.drift_room, fuel_laps=cfg.fuel_laps)
-            for slot in range(NUM_CARS)
+            for slot in range(ControlUnit.ctl_slots(cfg.firmware))
         ]
         self._humans = {slot: Human(self.cars[slot], random.Random(rng.getrandbits(64)), cfg.human_skill,
                         self.cars, cfg.car_length_m if cfg.contacts else 0.0)
@@ -76,7 +77,7 @@ class Simulator:
         self._touching: set[tuple[int, int]] = set()
         self.bot_watchdog_s: float | None = BOT_WATCHDOG_S  # None: no watchdog (low-level tests)
         # stock C table (firmware V339: word_cycle_step reads it instead of the controller)
-        self.ctl_table = [0] * 6  # low nibble throttle, bit 4 lane button, 0 = no host value
+        self.ctl_table = [0] * len(self.cars)  # low nibble throttle, bit 4 lane button, 0 = no host value
         self.press_log: list[int] = []  # every T press, in order (tests)
         self.ctl_expire_at = 0.0
         # CU
@@ -187,7 +188,7 @@ class Simulator:
             self.lane_pending = 0
         if any(self.ctl_table):
             if self.t >= self.ctl_expire_at:  # the stock firmware drops the whole table
-                self.ctl_table = [0] * 6
+                self.ctl_table = [0] * len(self.cars)
             for slot, value in enumerate(self.ctl_table):
                 if value & 0x10:  # C lane button held: the car remembers the request
                     self.cars[slot].armed = True
@@ -195,8 +196,8 @@ class Simulator:
 
         lanes = [car.lane for car in self.cars]
         raw = [self._raw_throttle(car, h) for car in self.cars]
-        if 2 <= self.phase <= 6 and any(raw):
-            self._set_phase(8)  # false start
+        if 2 <= self.phase <= 6 and any(raw[:NUM_CARS]):
+            self._set_phase(8)  # false start (never car 7's)
         hold = self.phase in HOLD_PHASES or self.bootloader  # bootloader: rails cut
         for car, throttle in zip(self.cars, raw):
             back = car.step(h, 0 if hold else throttle, hold=hold, pace=self.pace)
@@ -224,7 +225,7 @@ class Simulator:
         # cars on the road: a slot nobody drives (no human, no bot, no controller, not moving) is not there
         cars = [c for c in self.cars if not c.off and not c.in_pit and not c.absent
                 and (c.slot in self._humans or self.bot_mask >> c.slot & 1 or c.v > 0
-                     or (c.slot < 6 and self.ctl_table[c.slot]))]
+                     or self.ctl_table[c.slot])]
         for a in cars:
             if a.lane == lanes[a.slot]:
                 continue
@@ -330,7 +331,7 @@ class Simulator:
         """Throttle requested before the CU hold: bot, otherwise controller (simulated human or nothing)."""
         if car.absent:
             return 0
-        ctl = self.ctl_table[car.slot] if car.slot < 6 else 0
+        ctl = self.ctl_table[car.slot]
         if ctl and not self.bot_mask >> car.slot & 1:
             return ctl & 0x0F  # the C value replaces the controller (B, if any, rewrites the word later)
         if self.bot_mask >> car.slot & 1:
@@ -347,12 +348,12 @@ class Simulator:
             if self.bot_watchdog_s is not None and self.t - self.bot_fed_at[slot] > self.bot_watchdog_s:
                 return 0
             return self.bot_gas[slot]
-        if slot < 6 and self.ctl_table[slot]:
+        if self.ctl_table[slot]:
             return self.ctl_table[slot] & 0x0F
         return None
 
     def _controller(self, slot: int) -> str:
-        if self.bot_mask >> slot & 1 or (slot < 6 and self.ctl_table[slot]):
+        if self.bot_mask >> slot & 1 or self.ctl_table[slot]:
             return "bot"
         return "human" if slot in self._humans else "none"
 
@@ -409,12 +410,12 @@ class Simulator:
             self._enter_bootloader()
             return b"G"
         if letter == b"0":
-            return protocol.pack("c4sC", b"0", ("5" + self.cfg.firmware).encode())
+            return protocol.pack("c4sC", b"0", self.cfg.firmware.rjust(4, "5").encode())
         if letter == b"?":
             return self._poll()
         if letter == b"B":
             return self._cmd_bot(frame)
-        if letter == b"C" and self.cfg.firmware in ("338", "339"):  # C appeared in V338
+        if letter == b"C" and (self.hw8 or self.cfg.firmware in ("338", "339")):  # C appeared in V338
             return self._cmd_ctl(frame)
         ok = {b"J": self._cmd_program, b"T": self._cmd_button,
               b"=": self._cmd_reset, b":": self._cmd_ignore}.get(letter)
@@ -437,7 +438,7 @@ class Simulator:
             slot, ts, sector = event
             return protocol.pack("cYIYC", b"?", slot + 1, ts, sector)
 
-        fuel = [min(15, int(c.fuel)) for c in self.cars] + [15] * (8 - NUM_CARS)
+        fuel = [min(15, int(c.fuel)) for c in self.cars[:NUM_CARS]] + [0 if self.hw8 else 15] * 2
         mode = ((ControlUnit.Status.FUEL_MODE if self.cfg.fuel_mode else 0)
                 | (ControlUnit.Status.PIT_LANE_MODE if self.cfg.pit_lane else 0))
         pit = sum(1 << c.slot for c in self.cars if c.in_pit)
@@ -445,7 +446,7 @@ class Simulator:
 
     def _cmd_bot(self, frame: bytes) -> bytes:
         """`B<addr><v>`: semantics of the B command (docs/bot-protocol.md)."""
-        if not self.cfg.bot_firmware:
+        if not self.cfg.bot_firmware or self.hw8:
             return b""  # stock firmware: the CU answers `#`
         if len(frame) < 3:
             return b""
@@ -466,16 +467,18 @@ class Simulator:
         return b"B"
 
     def _cmd_ctl(self, frame: bytes) -> bytes:
-        """`C` + 6 × (throttle char, lane char): the stock firmware's host controller table.
+        """`C` + 6 × (throttle char, lane char): the stock firmware's host controller table. "8401" takes a 7th
+        pair for car 7, with the frame's checksum; six hand it back.
 
         Value = (throttle char - '0') | 0x10 if the lane char is '1'; 0 = no host value
         (the controller drives). Only bits 0-4 are used by the firmware (`P` = held at 0)."""
         if len(frame) < 13:
             return b""
-        table = []
-        for i in range(6):
+        table = [0] * len(self.cars)
+        seven = len(frame) == 16 and frame[15] == 0x30 | sum(frame[1:15]) & 15
+        for i in range(min(len(table), 7 if seven else 6)):
             t, lane = frame[1 + 2 * i], frame[2 + 2 * i]
-            table.append(((t - 0x30) & 0xFF) | (0x10 if lane == ord("1") else 0))
+            table[i] = ((t - 0x30) & 0xFF) | (0x10 if lane == ord("1") else 0)
         self.ctl_table = table
         self.ctl_expire_at = self.t + CTL_EXPIRE_S
         return b"C"
@@ -526,7 +529,7 @@ class Simulator:
         self._fw_lines, self._fw_block, self._reboot_at = [], bytearray(), None
         self.bot_mask, self.lane_pending = 0, 0
         self.bot_gas = [0] * 8
-        self.ctl_table = [0] * 6
+        self.ctl_table = [0] * len(self.cars)
         self._events.clear()
         self._repeat = None
 
