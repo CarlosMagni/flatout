@@ -9,7 +9,8 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
 - `table.py`: the MPC pilot with, on a free road, the throttle read in a table (beta): for every place, speed and lane, the one that
   gets the car round soonest, its risk of an off priced in seconds. Worked out in about 2 s from the car's motor sheet, the track map and
   the chance of leaving a corner measured on 7900 real ones; made again when a corner proves to hold less. `risk` sets how much an off
-  costs (12 s careful, 4 s bold) and how unsure of its place and speed the car takes itself to be. No motor sheet: the MPC pilot drives.
+  costs (12 s careful, 4 s bold) and how unsure of its place and speed the car takes itself to be. Left on auto it is `bold` (0.5, 0 to 1)
+  that says so, for the table alone: `risk` is the MPC pilot's too, behind a car and by a wreck. No motor sheet: the MPC pilot drives.
   `as_held` (0, the default, to 1; live with `bot.params`) brings its corners from what they were to what the car's drivers held there,
   by its sheet ([calibration.md](../../docs/calibration.md)), never faster. Real passes whose place and lane were sure, each session
   judged with a sheet made without it: 34 cars lost in 7237 under that bound, 273 in 4415 over it. The bound is there as soon as the
@@ -71,9 +72,9 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   teaches nothing.
 - **A car's measured grip seeds its pilot** (`corners.grip_seed`): on a real track the manager hands the pilot what
   the garage holds of the slot's car; from the IMU add-on's `physics` section the grip prior is 0.85 x the p95 of
-  the grip held in its curve passes, the ceiling of the learning 1.15 x the grip it leaves the track at (never under
-  that p95). Known to 15 %, a measurement only lowers `a_lat` and `a_lat` x `f_max`² (the saved settings stay as
-  they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
+  the grip held in its curve passes by hand (the bots' only without 50 of those: `grip_by_hand`), the ceiling of the learning
+  1.15 x the grip it leaves the track at (never under that p95). Known to 15 %, a measurement only lowers `a_lat` and
+  `a_lat` x `f_max`² (the saved settings stay as they are); none when the car's accelerometer reads far from g at rest. Learnt factors are saved with the prior
   they are of (`a_lat` in the learned file) and keep their speeds under another one; the ceiling cuts neither a
   corner the bot proved (confidence 0.8+, never crashed at) nor the humans' floor; the per-setting motor and
   `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.

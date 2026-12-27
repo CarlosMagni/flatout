@@ -108,6 +108,40 @@ def test_the_manager_saves_each_lap_reloads_on_take_and_forgets(env, tmp_path):
     assert bots.learned(0)["stored"] is None
 
 
+RESETS = {"estop": lambda bots: bots.estop(),
+          "new session": lambda bots: bots.on_engine_event("session", {"state": "grid"}),
+          "link back": lambda bots: [bots.on_link(LinkState(x, "sim", bots_supported=True)) for x in ("lost", "connected")]}
+
+
+@pytest.mark.parametrize("reset", RESETS.values(), ids=RESETS)
+@pytest.mark.parametrize("why", ["crash", "stall"])
+def test_what_threw_the_car_out_is_learnt_once_though_the_bots_are_reset_while_it_lies_there(env, why, reset):
+    """2026-12-26: E-STOP 4 s after the BMW's crash in the first corner. Counted again, its limit went 1.11, 1.02, 0.84, and was saved."""
+    bots, _, clock = env
+    bots.set_profile(0, brain_profile())
+    bots.take(0, "profile")
+    model = bots.slots[0].profile._model
+    use_once(model)
+    laps_through(model, 2, 9.0, 3)
+    where = at_corner(model, 1) if why == "crash" else {**FRESH, "s": (GEO["changers"][0] + 0.01 - model._geo["finish"]) % 1.0}
+
+    def lies(off, ticks=1):
+        for _ in range(ticks):
+            clock.t += 0.05
+            car = {**where, "slot": 0, "v": 0.0 if off else 2.0, "off": off, "why": why if off else None}
+            bots.tick(snap(cars=[{"slot": 0, "laps": 3}]), {"age_ms": 0, "cars": [car]}, GEO)
+        learnt = model.export_learned()
+        return learnt["switch_more"], [(c["lane"], c["c"], c["f"], c["crash"], c["n"]) for c in learnt["corners"]]
+
+    before = lies(False, 40)
+    once = lies(True, 40)
+    assert once != before
+    reset(bots)
+    assert lies(True, 40) == once
+    lies(False, 40)  # put back and driving again: the next one counts
+    assert lies(True) != once
+
+
 def test_without_a_layout_name_nothing_is_stored(env, tmp_path):
     bots, _, _ = env
     bots.layout = lambda: ""
