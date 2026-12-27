@@ -196,6 +196,7 @@ class Sheet {
   // whom a car is taken from only after a yes
   askFirst(slot) {
     const [who] = placeOf(slot);
+    if (who === "carrera" && store.state.session.state === "grid") return who; // from the start on, its controller cannot have it back
     return who === "computer" && !idle() ? "computer_race" : ["computer", "program", "pad", "lost"].includes(who) ? who : null;
   }
 

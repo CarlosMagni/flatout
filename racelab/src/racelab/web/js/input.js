@@ -622,6 +622,6 @@ export function decide(input, ctx) {
   if (!had.length) return { ask: first, why: null };
   const { slot, ask } = had[0], offer = can(slot) ? slot : first;
   if (had.length > 1 || twins.length > 1) return { ask: offer, why: "twin_again" };
-  if (free(slot)) return ask ? { ask: slot, why: null } : { back: slot };
+  if (free(slot)) return ask || (state.session.state === "grid" && at(slot)[0] === "carrera") ? { ask: slot, why: null } : { back: slot };
   return { ask: offer, why: "busy", slot };
 }

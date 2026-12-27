@@ -838,6 +838,16 @@ test("a new pad is asked, a known one finds its car again, after a reload or a r
   assert.deepEqual(ask(y, XBOX, race({ who: all, by: them })), { ask: null, why: null });
 });
 
+test("on the grid, a car on its Carrera controller is asked for, not given: from the start on the controller cannot have it back", () => {
+  const x = table();
+  x.join(pad(0), 3);
+  const y = table({ reload: true });
+  y.press(pad(0));
+  assert.deepEqual(ask(y, SONY, race({ session: "grid" })), { ask: 3, why: null });
+  assert.deepEqual(ask(y, SONY, race()), { back: 3 });
+  assert.deepEqual(ask(y, SONY, race({ who: { 3: "nobody" }, session: "grid" })), { back: 3 });  // no controller to lose
+});
+
 test("two pads of one model: nobody guesses which is whose", () => {
   const x = table(), a = x.join(pad(0), 1), b = x.press(pad(1));
   assert.deepEqual([x.hub.twin(a), x.hub.twin(b), ask(x, SONY, race({ who: { 1: "hand" } }))], [1, 2, { ask: 0, why: null }]);  // the first one's car is not offered
