@@ -579,9 +579,10 @@ class Radio:
         self.updates[mac] = status
         if n["id"] == 0:
             self.journal.reset()  # the CU node comes back with another firmware: with the journal or not
+        queued = dict(status)  # before the radio's thread has it: it may be sending already when this one goes on
+        self.notify("radio.update", queued)
         self.submit(lambda relay: self._run_update(relay, status, image.path))
-        self.notify("radio.update", dict(status))
-        return dict(status)
+        return queued
 
     def _run_update(self, relay: _Relay, st: dict[str, Any], path: Path) -> None:
         node = st["node"]
