@@ -131,6 +131,8 @@ class Params:
     off_silence_s: float = 1.1
     mute_line: int = 1                # a hand-driven car the CU sees cross the line after its last sample, or again and again in its silences, drives, its sensor
                                       # alone is silent: it is not off, unless it tumbled; 0: only if it had been silent for off_silence_s at the line, as until 2026-12-23
+    cut_stays: int = 1                # after a short circuit (the CU cuts all the rails for 7 s) a car is looked for where it rolled out first, and believed as
+                                      # soon as it is sure enough; 0: as one that went off and was put back by hand, after its first turn, as until 2026-12-26
     silent_forget_s: float = 10.0     # the confidence of a silent car's place falls to 0 over this long: after that it
                                       # was most likely picked up or moved, and nobody should wait behind it
     imu_lost_s: float = 3.0           # ... until this long, then the IMU is simply not there

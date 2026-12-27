@@ -412,6 +412,28 @@ def test_a_stuck_accelerometer_is_a_silent_sensor_not_a_car_that_stands_or_flies
     assert driven(stuck) == driven(None) != driven(stuck, acc_stuck=0)  # (0: as it was)
 
 
+def test_a_car_back_after_a_short_circuit_was_not_put_back_by_hand(world):
+    """The CU cuts all the rails for 7 s: 12 times in the race of 2026-12-26 evening. 28 cars of 31 stood within a metre of where they rolled
+    out, and each bot crept to its first turn all the same."""
+    def back(cut_at, **settings):  # `cut_at`: when the CU cut them, after the car's last sample (None: it did not)
+        hub = hub_for(world)
+        hub.p.update(settings)
+        run(hub, world, T=6.0)
+        car = hub.cars[0]
+        t, s, v = car.imu_t, float(car.x[0]), float(car.x[1])
+        for k in range(1, 69):
+            if cut_at is not None and k == round(10 * cut_at) + 1:
+                hub.short_circuit(t + 0.1 * k)
+            hub.tick(t + 0.1 * k)
+        for k in range(20):
+            hub.ingest(raw_sample(1, k, 1000 + 0.01 * k, (0.0, 0.0, 9.8), (0.0, 0.0, 0.03), t + 6.9 + 0.01 * k, hub.p))
+        return car.loc, hub.tm.wrap(car.loc.mean_s - s) - v * v / (2 * hub.p.coast_decel)
+    loc, off = back(0.0)
+    assert not loc.turns_left and 0.7 < loc.near < 0.9 and abs(off) < 0.3  # most likely there, not surely
+    for cut_at, settings in ((None, {}), (3.0, {}), (0.0, {"cut_stays": 0})):  # a crash, a car already off, as before
+        assert back(cut_at, **settings)[0].turns_left == 1
+
+
 def test_a_car_put_back_by_hand_is_not_sure_of_its_place_before_two_turns_or_the_line():
     """One turn and a straight look the same in several places: put back at the end of a U a bot took the straight after
     it for the start straight and accelerated into the next U (live 2026-12-22)."""

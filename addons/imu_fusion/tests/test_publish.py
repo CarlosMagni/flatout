@@ -43,6 +43,7 @@ class FakeRaceLab:
                 for slot, sector in self.crossings:
                     await ws.send_json({"type": "event", "name": "crossing", "t": time.monotonic(),
                                         "data": {"slot": slot, "sector": sector, "cu_ts": 1}})
+                await ws.send_json({"type": "event", "name": "short_circuit", "t": time.monotonic(), "data": {"phase": 10}})
         return ws
 
 
@@ -75,6 +76,7 @@ def test_connector_publishes_positions_and_the_card():
             bot = next(c for c in pos if c["slot"] == 0)  # told by state.bots: driven by the motor model, so it moves
             assert hub.cars[0].info(time.monotonic())["inputs"]["model"] == "motor"
             assert bot["v"] > 0.2
+            assert all(abs(c.cut_t - time.monotonic()) < 10.0 for c in hub.cars.values())  # RaceLab's short_circuit reached every car
             n = len([o for o in fake.ops if o["op"] == "track.positions"])
             await asyncio.sleep(0.5)  # ~20 Hz
             assert 5 <= len([o for o in fake.ops if o["op"] == "track.positions"]) - n <= 14

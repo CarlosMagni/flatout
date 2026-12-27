@@ -37,6 +37,9 @@ DEAD_S = 0.1
 # when an order reaches the motor is known to this much (s): it is heard with RaceLab's state (20 a second), the CU hands it over every 75 ms.
 # In the 40 ms after a change the sheet was more than 3 m/s² off 20 to 57 times in 100, about 5 after 0.1 s (BMW and Audi, 2026-12-22 evening and 23)
 ORDER_EARLY, ORDER_LATE = 0.05, 0.03
+# the CU cuts all the rails for 7 s after a short circuit: a car that is back with the power stands where it rolled out, give or take (m), with
+# this chance (34 cars, 2026-12-21 to 26; 0.9 of 31 in the race that judged it); one that comes back later was in a hand
+CUT_S, CUT_STAYS = 9.0, (0.22, 0.8)
 PUT_BACK_CONF = 0.25  # the most a car put back by hand, or lost, is sure of its place at first (the bots drive on from 0.3)
 APART_M, APART_S = 1.0, 2.0  # the ear and the locator this far apart for this long: one of them is lost, the place is doubtful
 # the car's motor, on the orders it was sent, says over FAST_V, the ear SLOWER less for SLOW_S, and the locator is nearer the motor (over
@@ -96,6 +99,7 @@ class Car:
         self._leave_t = -math.inf  # the locator is published until then
         self._left: deque[float] = deque(maxlen=LEFT_N)  # when it had to be, the last times
         self.lap_s: float | None = None  # the last time between two crossings of the finish line
+        self.cut_t: float | None = None  # the last time the CU cut the rails, all of them (Hub.short_circuit)
         # a car seen crossing the line while its node was silent drives without its IMU (worn braids: the node keeps
         # restarting, the motor keeps pushing): for it a silence is not a stop but a stretch driven on the speed model,
         # and the locator starts wide at each return, used once it has found the car. Until a whole lap with the node alive.
@@ -418,7 +422,10 @@ class Car:
                     # no help: the first packet of a sensor that was stuck is stamped in the middle of the hole)
                     since = self.loc.t - self.imu_t if self.loc.t is not None and self.imu_t is not None else 0.0
                     dt = max(0.0, m.value - max(0.0, since))
-                    self.loc.gap(dt, m.sigma > 0, self._comeback(dt, m.sigma > 0))
+                    # it fell silent with the rails: one silent before went off, and may be what shorted them
+                    cut = p.cut_stays and m.sigma > 0 and dt < CUT_S and None not in (self.cut_t, self.imu_t) and abs(self.cut_t - self.imu_t) < 1.0
+                    guess = (self.loc.mean_v ** 2 / (2 * p.coast_decel), *CUT_STAYS, 0.0, 0.3) if cut else self._comeback(dt, m.sigma > 0)
+                    self.loc.gap(dt, m.sigma > 0, guess, kept=bool(cut))
                 else:
                     self.loc.gap(m.value, m.sigma > 0, self._v_ref())
                 self._located(m.t)

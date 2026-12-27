@@ -268,13 +268,14 @@ class GridLocator:
         self._est()
         return True
 
-    def gap(self, dt: float, rebooted: bool, guess: tuple[float, float, float, float, float] | None = None) -> None:
-        """The samples are back after `dt` s without any (see Locator.gap). `guess`: what comeback.Comeback says of it."""
+    def gap(self, dt: float, rebooted: bool, guess: tuple[float, float, float, float, float] | None = None, kept: bool = False) -> None:
+        """The samples are back after `dt` s without any (see Locator.gap). `guess`: what comeback.Comeback says of it. `kept`: no power, but no
+        hand either as far as is known, however long: the CU had cut the rails."""
         if dt <= 0:  # nothing is left of the hole: the line was crossed as it ended, and the grid is there already
             return
         g, p = GRID, self.p
         self._heard.clear()
-        off = rebooted and dt >= p.off_silence_s  # no power that long: it stopped, or left the slot and was put back
+        off = rebooted and dt >= p.off_silence_s and not kept  # no power that long: it stopped, or left the slot and was put back
         self.jumps += off
         if off:
             self.turns_left, self._turned = OFF_TURNS, 0.0

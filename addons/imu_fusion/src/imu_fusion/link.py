@@ -181,6 +181,9 @@ class Connector:
                     hub.crossing(ev.data["slot"], ev.data.get("sector", 1), t, ev.data.get("cu_ts"))
                 elif ev.name == "cu_lane" and "slot" in ev.data:
                     hub.cu_lane(ev.data["slot"], ev.data.get("sensor", 0))
+                elif ev.name == "short_circuit":
+                    now = time.monotonic()
+                    hub.short_circuit(ev.t if abs(ev.t - now) < SAME_CLOCK_S else now)
                 elif ev.name == "session":
                     hub.session(ev.data.get("state"))
                     if ev.data.get("state") == "grid":  # a sheet may have been measured since

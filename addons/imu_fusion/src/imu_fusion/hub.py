@@ -183,6 +183,11 @@ class Hub:
         if state == "grid":
             self.sources["cu"].restart()
 
+    def short_circuit(self, t: float) -> None:
+        """The CU cut the rails, all of them, at `t` (told up to 7 s late, if its own link went first)."""
+        for c in self.cars.values():
+            c.cut_t = t
+
     def cu_lane(self, slot: int, sensor: int) -> None:
         """The CU's finish-line sensor (0 = A, 1 = B: one per lane) that saw `slot` at its last crossing.
 

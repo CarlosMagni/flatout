@@ -28,7 +28,8 @@ Each car also carries `conf` (0..1, from the position standard deviation: 1 at <
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
 A car put back by hand may be near where it left or anywhere: its `conf` is 0.25 at most until a turn or the line has settled it
-(with `grid` = 0: two turns).
+(with `grid` = 0: two turns). After a short circuit, which cuts every car's power for 7 s, a car is looked for where it rolled out first
+(`cut_stays`): in a race of 12 of them, replayed, the bots were right and sure of their place 0.5 s sooner, and not more often sure and wrong.
 
 A car whose lane is not known is published without `lane`: RaceLab then draws it between the lanes and a bot drives the
 tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
