@@ -25,6 +25,7 @@ from .trackmap import TrackMap
 log = logging.getLogger(__name__)
 RAW_MAX = 15.0  # m/s²: a sample over this is a knock at a joint, not the motor
 CRASH_ROLL, STALL_ROLL, STALL_V = 2.0, 0.6, 1.0  # rad/s, rad/s, m/s: see Car.why_off
+TUMBLE_ROLL = 3.5  # rad/s: over this just before a silence, 84 cars in 100 are off: 362 such silences lasted over 1.1 s, 69 were over by then (2026-12-21 to 26)
 COMEBACK = Comeback()
 HOLE_S = 0.25  # a hole shorter than this needs no guess: the car went on
 SILENT_S = 0.1  # no sample for this long: a hole, the car goes on by its motor's model ...
@@ -182,7 +183,8 @@ class Car:
         if dt <= 0:
             return
         s_old, imu = self.x[0], self.imu_active(t)
-        if imu and self.loc is not None and not self.blind and t - self.imu_t > SILENT_S:
+        lies = self.blind and self.tumbled and not self.mute  # however often it drove unheard before
+        if imu and self.loc is not None and (lies or not self.blind) and t - self.imu_t > SILENT_S:
             imu = False
         if not imu:
             self.ax = 0.0  # a stale reading must not keep accelerating the car
@@ -190,7 +192,7 @@ class Car:
                 self.silent_t = t
                 if self.blind:
                     self.loc = None  # the speed model carries on from here
-            if (self.loc is not None and not self.blind) or self.overdue(t):
+            if (self.loc is not None and not self.blind) or lies or self.overdue(t):
                 # an IMU car gone silent has no power (the rails feed its node): it stands where it stopped, not
                 # where a speed model would drive it. A car with no IMU whose crossing is overdue: the same.
                 # Until the silence is an "off" (off_silence_s) it may be a braid bounce, its node starting again or its sensor
@@ -594,30 +596,43 @@ class Car:
         bot told off stops, and stands about where it is told: the others had better see it (one was hit so, 2026-12-22)."""
         return bool(self.p.mute_line) and self.throttle is None and self.imu_t is not None and self.seen.get("cu0", -math.inf) > self.imu_t
 
+    @property
+    def unheard(self) -> bool:
+        """By hand, it drives without being heard: `mute`, or the CU sees it pass lap after lap with its sensor silent (`blind`), and it did not tumble."""
+        return self.mute or bool(self.p.mute_line) and self.blind and self.throttle is None and not self.tumbled
+
     def off(self, now: float) -> bool:
-        silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and not self.mute and (
-            self.loc is not None or now - self.imu_t < self.p.imu_lost_s)
+        silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and not self.unheard and (
+            self.loc is not None or self.tumbled or now - self.imu_t < self.p.imu_lost_s)
         # a node is powered by the rails: a car really off the track goes silent. A jolt while the samples keep
         # coming is a hard corner or a knock, not a deslot: it only counts for impact_hold_s.
         jolt = self.off_impact and (self.off_t is None or now - self.off_t < self.p.impact_hold_s)
-        return jolt or silent or self.mute and self.overdue(now)  # (a mute one that misses its next pass has stopped somewhere)
+        return jolt or silent or self.unheard and self.overdue(now)  # (one that misses its next pass has stopped somewhere)
+
+    def _last_roll(self) -> float:
+        """The fastest it rolled or pitched in the half second before its last sample (rad/s)."""
+        t1 = self.imu_t if self.imu_t is not None else 0.0
+        return max((x[1] for x in self._roll if t1 - 0.5 <= x[0]), default=0.0)
+
+    @property
+    def tumbled(self) -> bool:
+        return bool(self.p.mute_line) and self._last_roll() > TUMBLE_ROLL
 
     def why_off(self) -> str:
         """Why an IMU car is off, from its last half second before the silence. 1594 silences of 2026-12-21 and 22:
         "crash": it tumbled out of its slot (roll or pitch over 2 rad/s; 2.3 m/s in the median, turning hard);
         "stall": it stood, or crawled, dead calm (0.7 m/s, 6 times in 10 on a switch piece's dead spot);
         "cut": it drove normally: its power, or its node's, went (a braid, a joint, a node stuck at its start)."""
-        t1 = self.imu_t if self.imu_t is not None else 0.0
-        roll = max((x[1] for x in self._roll if t1 - 0.5 <= x[0]), default=0.0)
+        roll = self._last_roll()
         if roll > CRASH_ROLL:
             return "crash"
         return "stall" if roll < STALL_ROLL and self._v_heard < STALL_V else "cut"
 
     def _silent_trust(self, now: float) -> float:
-        """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s; for a mute one that drives, 1.4 s after the line."""
-        if self.mute and now - self.imu_t > self.p.off_silence_s:  # where its motor or its driver's habit takes it: soon nobody knows
-            return min(PUT_BACK_CONF, self.p.conf(HOLE_DRIFT * max(0.0, now - self.seen["cu0"]) ** 1.5))
-        if self.loc is None or self.blind or self.imu_t is None or self.p.silent_forget_s <= 0:
+        """1 for a car that is heard; for a silent IMU car, down to 0 over silent_forget_s; for one that drives unheard, 1.4 s after the last sign of it."""
+        if self.unheard and self.imu_t is not None and now - self.imu_t > self.p.off_silence_s:  # where its driver's habit takes it: soon nobody knows
+            return min(PUT_BACK_CONF, self.p.conf(HOLE_DRIFT * max(0.0, now - max(self.imu_t, self.seen.get("cu0", -math.inf))) ** 1.5))
+        if (self.loc is None or self.blind) and not self.tumbled or self.imu_t is None or self.p.silent_forget_s <= 0:
             return 1.0
         return max(0.0, min(1.0, 1.0 - (now - self.imu_t - self.p.off_silence_s) / self.p.silent_forget_s))
 
@@ -639,7 +654,7 @@ class Car:
         s = (self.x[0] + self.ratio() * (v0 + v) / 2 * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(v, 3), "off": self.off(now),
                "conf": 0.0 if self.overdue(now) else round(min(self._conf(), self._silent_trust(now)), 3)}
-        if out["off"] and self.loc is not None:
+        if out["off"] and (self.loc is not None or self.tumbled):
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes
             out["lane"] = self.lane

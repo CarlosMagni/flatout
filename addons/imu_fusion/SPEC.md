@@ -134,9 +134,11 @@ lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hyp
   it can have driven since the last place it was sure of: from 1 m behind it to 1 m further than its speed takes it;
 - while an IMU car is silent it stands still (`off`), it is not driven by the speed model. Exception: a car seen
   crossing the line while silent drives without its IMU (`blind`): speed model through the silences, a wide locator
-  at each return, used once it has found the car, until a whole lap with the node alive. A hand-driven
-  car whose last sample is older than its crossing, by however little, is not `off` (`mute_line`): it stays where it was
-  told, `conf` 0 from 1.4 s after the line, and its locator takes over again when the samples come back.
+  at each return, used once it has found the car, until a whole lap with the node alive. Driven by hand it is not `off` in
+  its silences, `conf` 0 from 1.4 s after the last sample or line on (`mute_line`; one packet in ten of a car was heard on
+  2026-12-26: told off 114 times while it drove, 36 so), unless it tumbled just before (over 3.5 rad/s: it lies there) or missed its next
+  pass. Nor is one whose last sample is older than its crossing, by however little: it stays where it was told, and its locator takes
+  over again when the samples come back.
 
 - standing: a car whose acceleration does not shake (fast noise over ~0.1 s under `still_vib_ms2`; measured 0.02-0.03
   m/s² standing, over 0.6 as soon as the motor turns) is not moving: every hypothesis is held at speed 0;

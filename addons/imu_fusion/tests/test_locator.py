@@ -226,6 +226,29 @@ def test_a_car_whose_sensor_dies_just_before_the_line_drives_on(world):
             json.dumps([car.position(t + 0.3), car.position(late), car.info(late)])  # (a numpy bool: RaceLab was sent no place any more, of any car)
 
 
+def test_a_car_heard_now_and_then_is_not_told_off_at_each_silence(world):
+    """The Ferrari's radio, 2026-12-26: one packet in ten heard, told off 114 times in a race while it drove, 77 s of it with a place that was
+    believed. By hand it drives and nobody knows where; a bot told off stops, and has to be seen; and one that tumbled is off all the same."""
+    for bot, roll, on in ((False, 0.0, 1), (True, 0.0, 1), (False, 5.0, 1), (False, 0.0, 0)):
+        hub = hub_for(world)
+        hub.p.mute_line = on
+        run(hub, world, T=6.0)
+        car, t = hub.cars[0], hub.cars[0].imu_t
+        for k in range(1, 21):
+            hub.tick(t + 0.1 * k)
+        hub.crossing(0, 1, t + 2.0)  # the line sees it in a long silence ...
+        assert car.blind
+        for k in range(40):  # ... then it is heard for 0.4 s, and no more
+            hub.ingest(raw_sample(1, 700 + k, t + 2.5 + 0.01 * k, (0.3 * (-1) ** k, 0.0, 9.8), (roll, 0.0, 0.03), t + 2.5 + 0.01 * k, hub.p))
+        car.set_throttle(8 if bot else None, t + 2.9)
+        told = [car.position(t + 2.9 + 0.1 * k) for k in range(12, 38) if hub.tick(t + 2.9 + 0.1 * k) is not None]
+        assert not car.mute and [p["off"] for p in told[:15]] == [bot or roll > 0 or not on] * 15
+        if not on:  # as it was: off, and no longer after imu_lost_s
+            assert not told[-1]["off"]
+            continue
+        assert bot or (told[-1]["off"] and told[-1]["s"] == told[0]["s"] and told[-1]["why"] == "crash" if roll else told[4]["conf"] == 0.0)
+
+
 def test_a_car_with_no_imu_whose_crossing_is_overdue_stops_and_is_not_trusted(world):
     hub = hub_for(world)
     for k in range(4):  # laps of 3 s, then nothing: it crashed
