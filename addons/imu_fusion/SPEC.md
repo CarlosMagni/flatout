@@ -52,8 +52,8 @@ Bluetooth directly (no receiver):
 - **Reads:**
   - `meta` → `track` (the assembled map: points, length_m per lane, finish, changers, pit, sectors);
   - the WebSocket events `crossing` / `lap` (slot, sector, cu_ts), plus `state` (cars, bots).
-- **Publishes:** `track.positions` (cars: slot, s from the finish line, lane, v m/s, off, conf 0..1) at
-  20 Hz. Plus `connector.set` with its name, a status line and `ui_url` = its own page.
+- **Publishes:** `track.positions` (cars: slot, s from the finish line, lane, v m/s, off, conf 0..1, heard: s since its
+  sensor's last sample) at 20 Hz. Plus `connector.set` with its name, a status line and `ui_url` = its own page.
 - **The map:** it does NOT send `track.set`. RaceLab's map is the assembled layout.
 
 Camera: trackloc's positions can come in as a second measurement on the add-on's own HTTP API

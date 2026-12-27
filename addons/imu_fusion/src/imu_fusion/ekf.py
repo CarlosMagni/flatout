@@ -654,6 +654,8 @@ class Car:
         s = (self.x[0] + self.ratio() * (v0 + v) / 2 * ahead) % self.tm.L
         out = {"slot": self.slot, "s": round(s / self.tm.L, 5), "v": round(v, 3), "off": self.off(now),
                "conf": 0.0 if self.overdue(now) else round(min(self._conf(), self._silent_trust(now)), 3)}
+        if self._dv:  # by the last sample's own time: imu_t is that of the filtered one, up to 0.1 s before
+            out["heard"] = round(max(0.0, float(now - self._dv[-1][0])), 2)
         if out["off"] and (self.loc is not None or self.tumbled):
             out["why"] = self.why_off()
         if self.lane_known:  # no `lane` = not known: RaceLab's map draws the car between the lanes

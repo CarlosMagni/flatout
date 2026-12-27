@@ -154,6 +154,11 @@ def normalize_positions(cars: Any) -> list[dict[str, Any]]:
             if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
                 raise TrackError("conf: confidence between 0 and 1")
             car["conf"] = round(float(conf), 3)
+        heard = c.get("heard")  # optional: how long ago (s) the car itself was last heard; the rest is worked out from there
+        if heard is not None:
+            if isinstance(heard, bool) or not isinstance(heard, (int, float)) or not math.isfinite(heard):
+                raise TrackError("heard: seconds since the car was last heard")
+            car["heard"] = round(max(0.0, float(heard)), 2)
         if c.get("why") in OFF_WHY:
             car["why"] = c["why"]
         out.append(car)

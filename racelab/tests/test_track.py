@@ -45,6 +45,10 @@ def test_positions_validation():
     for bad in (1.5, -0.1, "x", True):
         with pytest.raises(TrackError):
             normalize_positions([{"slot": 2, "s": 0.5, "conf": bad}])
+    assert normalize_positions([{"slot": 2, "s": 0.5, "heard": 1.234}])[0]["heard"] == 1.23 and "heard" not in normalize_positions([{"slot": 2, "s": 0.5}])[0]
+    for bad in (float("nan"), "x", True):
+        with pytest.raises(TrackError):
+            normalize_positions([{"slot": 2, "s": 0.5, "heard": bad}])
     for bad in ([{"slot": 9, "s": 0}], [{"slot": 1, "s": 1.5}], [{"slot": 1, "s": 0.1, "lane": 2}],
                 [{"slot": 1, "s": 0.1}, {"slot": 1, "s": 0.2}], [{"slot": 1, "s": 0.1, "v": -1}]):
         with pytest.raises(TrackError):

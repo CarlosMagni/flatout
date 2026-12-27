@@ -379,6 +379,7 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     hub.tick(t + 0.35)  # past imu_active_s: no sample, not yet "off"
     pos = car.position(t + 0.35)
     assert min(car.profile.v) - 0.1 < pos["v"] < max(car.profile.v) + 0.1 and not pos["off"]
+    assert pos["heard"] == pytest.approx(t + 0.35 - 6.0, abs=0.011) and type(pos["heard"]) is float  # its place is a guess for that long: whoever reads it can tell
     assert 0.2 * v < hub.tm.wrap(car.x[0] - s) < 0.35 * max(car.profile.v)
     hub.tick(t + hub.p.off_silence_s - 0.05)
     assert float(car.P[0, 0]) > 0.6  # ... and less and less sure of it: 0.8 m, give or take, after 0.95 s
