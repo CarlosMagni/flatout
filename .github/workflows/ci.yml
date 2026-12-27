@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -55,7 +55,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # not macos-latest: on 2026-12-27 it waited for hours, and downloads are only offered commits whose checks all passed
+        os: [windows-latest, macos-26]
     env:
       PYTHONIOENCODING: utf-8
     steps:
