@@ -3,7 +3,7 @@
 import { h, inkOn, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { carWords } from "../driving.js";
-import { store } from "../store.js";
+import { carOf, store } from "../store.js";
 import { openCar } from "./car.js";
 import { GUIDE } from "./firmware.js";
 
@@ -17,6 +17,9 @@ const ICONS = {
   other: "M6 3h12v18H6zM11 18h2",
   nobody: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0",
   open: "M9 6l6 6-6 6",
+  play: "M7 4.5l12 7.5-12 7.5z",
+  flag: "M5 21V4h13l-3 4.5 3 4.5H5",
+  timer: "M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM12 10v4l2.5 1.5M9.5 2.5h5M12 2.5V6",
   ok: "M5 12.5l4.5 4.5L19 7.5",
   no: "M12 5.5v8M12 18h.01",
   ask: "M9 9.2a3 3 0 1 1 4.3 2.7c-.9.5-1.3 1-1.3 2M12 18h.01",
@@ -41,13 +44,14 @@ class Card {
     this.slot = slot;
     this.no = h("span.carno", { text: slot + 1 });
     this.name = h("span.car-name");
+    this.model = h("span.car-model");
     this.icon = h("span.car-icon");
     this.label = h("span.car-label");
     this.detail = h("span.car-detail");
     this.gauge = Gauge();
     this.state = h("span.car-state");
     this.el = h("button.car-card", { type: "button", onclick: () => openCar(slot) },
-      h("span.car-head", {}, this.no, this.name),
+      h("span.car-head", {}, this.no, h("span.car-id", {}, this.name, this.model)),
       h("span.car-who", {}, this.icon, h("span.car-words", {}, this.label, this.detail), icon("open")),
       this.gauge.el, this.state);
   }
@@ -56,7 +60,10 @@ class Card {
     const w = carWords(this.slot, state);
     this.el.style.setProperty("--car", w.color);
     this.no.style.color = inkOn(w.color);
+    const model = carOf(this.slot)?.car || ""; // which real car has this number (Porsche...), as set on the driver
     setText(this.name, w.name);
+    setText(this.model, model);
+    this.model.title = model;
     setText(this.label, w.label);
     setText(this.detail, w.detail);
     this.detail.title = w.detail;
@@ -70,7 +77,7 @@ class Card {
     toggle(this.el, "ours", w.live != null);  // RaceLab drives it
     toggle(this.el, "off", !w.on);
     toggle(this.el, "alarm", !!w.player && !w.player.run.here);
-    const said = [`${t("car.n", { n: this.slot + 1 })}, ${w.name}`, `${w.label} ${w.detail}`.trim(), w.text].filter(Boolean).join(". ");
+    const said = [[t("car.n", { n: this.slot + 1 }), w.name, model].filter(Boolean).join(", "), `${w.label} ${w.detail}`.trim(), w.text].filter(Boolean).join(". ");
     if (said !== this.said) this.el.setAttribute("aria-label", this.said = said);
     if (w.player !== this.player) {  // a hand has just got it
       this.player = w.player;

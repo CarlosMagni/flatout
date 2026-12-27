@@ -1,10 +1,11 @@
 // Race screen: session, live timing, track map (simulator); the plugins' panels (bots...) below the timing.
 import { STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime } from "../dom.js";
 import { logText, t } from "../i18n.js";
-import { onEvent, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
+import { carOf, onEvent, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
 import { FuelGauge, fillConnectors, Lights, confirmModal, run } from "../ui/components.js";
 import { ConnectChooser } from "./connect.js";
-import { CarsStrip } from "./cars.js";
+import { CarsStrip, icon } from "./cars.js";
+import { carName } from "../driving.js";
 import { along, drawTrack } from "./track-draw.js";
 import { mountSlot } from "../plugins.js";
 
@@ -59,13 +60,13 @@ export class RaceView {
       h("div.r", { text: t("race.col.last") }), h("div.r", { text: t("race.col.best") }), h("div.r.gapcol", { text: t("race.col.gap") }),
       h("div.r", { text: t("race.col.int") }), h("div.r", { text: t("race.col.fuel") }));
     this.tbody = h("div");
-    this.emptyBox = h("div.empty.hidden");
+    this.startBox = h("div.start.hidden");
     this.chooser = new ConnectChooser();
     this.welcome = h("div.welcome.hidden", {},
       h("h3", { text: t("race.welcome.title") }),
       h("p", { text: t("race.welcome.text") }),
       this.chooser.el);
-    this.timing = h("section.panel.timing", {}, this.head, this.tbody, this.emptyBox, this.welcome);
+    this.timing = h("section.panel.timing", {}, this.head, this.tbody, this.startBox, this.welcome);
 
     // right column
     this.bestValue = h("div.value", { text: "—" });
@@ -209,7 +210,8 @@ export class RaceView {
     const noCu = state.link.transport === "none";
     const idle = sess.state === "idle" || noCu;
     toggle(this.welcome, "hidden", !noCu);
-    toggle(this.emptyBox, "hidden", !idle || noCu);
+    toggle(this.startBox, "hidden", !idle || noCu);
+    toggle(this.timing, "bare", idle && !noCu); // the start tiles are their own boxes
     toggle(this.head, "hidden", idle);
     toggle(this.tbody, "hidden", idle);
     if (noCu) {
@@ -217,7 +219,7 @@ export class RaceView {
       return;
     }
     if (idle) {
-      this.renderEmpty();
+      this.renderStart(state.link.state);
       this.updateFree(state.free || []);
       return;
     }
@@ -241,44 +243,72 @@ export class RaceView {
     this.reorder(order);
   }
 
-  // free driving without a session: what the CU timed, per car (state.free), shown under the quick starts
+  // free driving without a session: what the CU timed, per car (state.free), shown under the start tiles
   updateFree(free) {
-    const sig = JSON.stringify(free);
+    const names = free.map((f) => carName(f.slot));
+    const sig = JSON.stringify([free, names]);
     if (sig === this.freeSig) return;
     this.freeSig = sig;
     toggle(this.freeBox, "hidden", !free.length);
-    const driver = (slot) => store.meta?.drivers?.find((d) => d.slot === slot);
     this.freeBox.replaceChildren(
-      h("h4", { text: t("race.free.title") }),
-      h("div.free-row.free-head", {}, h("span", { text: "" }), h("span", { text: t("race.free.laps") }),
+      h("h3", { text: t("race.free.title") }),
+      h("div.free-row.free-head", {}, h("span", { text: t("race.col.driver") }), h("span", { text: t("race.free.laps") }),
         h("span", { text: t("race.free.last") }), h("span", { text: t("race.free.best") })),
-      ...free.map((f) => h("div.free-row", {},
-        h("span.free-name", {}, h("span.swatch", { style: { background: driver(f.slot)?.color || "#888" } }),
-          driver(f.slot)?.name || t("driver.n", { n: f.slot + 1 })),
-        h("span.mono", { text: String(f.laps) }),
-        h("span.mono", { text: lapTime(f.last_ms) }),
-        h("span.mono", { text: lapTime(f.best_ms) }))));
+      ...free.map((f, i) => {
+        const color = carOf(f.slot)?.color || "#888";
+        return h("div.free-row", {},
+          h("span.free-name", {}, h("span.carno", { text: String(f.slot + 1), style: { background: color, color: inkOn(color) } }),
+            h("span", { text: names[i] })),
+          h("span.mono", { text: String(f.laps) }),
+          h("span.mono", { text: lapTime(f.last_ms) }),
+          h("span.mono", { text: lapTime(f.best_ms) }));
+      }));
   }
 
-  renderEmpty() {
-    if (this.emptyBox.childElementCount) return;
-    this.freeBox = h("div.free-laps.hidden");
-    const quick = (label, settings, startNow) => h("button.btn", {
+  // no session: one tile per way to drive, the tile is the button. Built once (keyboard focus stays), then only the
+  // link changes it: without a Control Unit nothing can start (race.setup would still answer, and leave a grid that
+  // race.start refuses), so the tiles are off and the line above says what to do
+  renderStart(link) {
+    if (!this.tiles) this.buildStart();
+    if (link === this.startLink) return;
+    this.startLink = link;
+    const off = link !== "connected";
+    for (const tile of this.tiles) {
+      tile.disabled = off;
+      if (off) tile.setAttribute("aria-describedby", "start-why");
+      else tile.removeAttribute("aria-describedby");
+    }
+    // the reason takes the title's place, in the same cell: nothing moves when the link drops or comes back
+    this.startTitle.style.visibility = off ? "hidden" : "";
+    this.startWhy.style.visibility = off ? "" : "hidden";
+    setText(this.startWhy, t(link === "updating" ? "race.start.updating" : "race.start.no_cu"));
+  }
+
+  buildStart() {
+    this.freeBox = h("div.panel.free-laps.hidden");
+    const tile = (cls, pic, name, line, settings, startNow) => h(`button.start-tile${cls}`, {
+      type: "button",
       onclick: async () => {
+        if (this.busy) return; // a double press makes one session
+        this.busy = true;
         try {
-          // the button's label is the title, in the UI language (the server's default title is English)
-          await run("race.setup", { settings: { ...settings, title: label } });
+          // the tile's name is the title, in the UI language (the server's default title is English)
+          await run("race.setup", { settings: { ...settings, title: name } });
           if (startNow) await run("race.start");
-        } catch { /* toast already shown */ }
+        } catch { /* toast already shown */ } finally { this.busy = false; }
       },
-    }, label);
-    this.emptyBox.append(
-      h("h3", { text: t("race.empty.title") }),
-      h("p", { text: t("race.empty.text") }),
-      h("div.quick", {},
-        quick(sessionLabel("practice"), { type: "practice" }, true),
-        quick(t("race.quick.race", { laps: QUICK_RACE_LAPS }), { type: "race", laps: QUICK_RACE_LAPS }),
-        quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 })),
+    }, icon(pic), h("span.start-name", { text: name }), h("span.start-line", { text: line }));
+    this.tiles = [
+      tile(".first", "play", sessionLabel("practice"), t("race.start.practice"), { type: "practice" }, true),
+      tile("", "flag", t("race.quick.race", { laps: QUICK_RACE_LAPS }), t("race.start.race"), { type: "race", laps: QUICK_RACE_LAPS }),
+      tile("", "timer", t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), t("race.start.qualifying"),
+        { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 }),
+    ];
+    this.startTitle = h("h2", { text: t("race.start.title") });
+    this.startWhy = h("p.start-why", { id: "start-why" });
+    this.startBox.append(
+      h("div.cars-head.start-head", {}, this.startTitle, this.startWhy),
+      h("div.start-tiles", {}, ...this.tiles),
       this.freeBox);
   }
 

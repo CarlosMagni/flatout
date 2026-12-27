@@ -507,9 +507,33 @@ h1.page {
 /* no session: the cars are what the page is about */
 .race-grid.quiet { grid-template-areas: "cars side" "timing side"; }
 .quiet .timing { align-self: start; }
-.quiet .empty { padding: 28px 24px; }
+.timing.bare { overflow: visible; background: none; border: 0; }
+/* no session: one big tile per way to drive, the tile is the button; the first one is the go colour */
+.start-head { display: grid; align-items: center; }
+.start-head > * { grid-area: 1 / 1; }
+.start-why { margin: 0; color: var(--caution); font-size: 15px; font-weight: 550; line-height: 1.35; text-wrap: balance; }
+.start-tiles { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; }
+.start-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; min-height: 128px; padding: 18px;
+  border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--raised); text-align: left; cursor: pointer;
+}
+.start-tile .icon { width: 34px; height: 34px; margin-bottom: 10px; }
+.start-name { font-size: 20px; font-weight: 680; line-height: 1.2; }
+.start-line { font-size: 14px; line-height: 1.35; color: var(--text-2); text-wrap: balance; }
+.start-tile:hover { background: var(--hover); border-color: var(--text-3); }
+.start-tile:active { transform: translateY(1px); }
+.start-tile.first { background: var(--go); border-color: var(--go); color: #04170a; }
+.start-tile.first .start-name { font-size: 24px; line-height: 1; } /* same line box as the two others: the three lines under the names stay level */
+.start-tile.first .start-line { color: #04170a; font-weight: 550; }
+.start-tile.first:hover { filter: brightness(1.08); }
+/* off: still readable, no colour, a dashed edge */
+.start-tile:disabled, .start-tile.first:disabled { background: var(--panel); border: 1px dashed var(--line-2); color: var(--text-3); cursor: not-allowed; filter: none; transform: none; }
+.start-tile:disabled .start-line { color: var(--text-3); }
+.free-laps { margin-top: 10px; padding: 14px 18px 8px; }
+.free-laps h3 { margin: 0 0 8px; font-size: 15px; font-weight: 620; }
+@media (prefers-reduced-motion: reduce) { .start-tile:active { transform: none; } }
 /* six or seven in a row, else three; each as tall as what it has to say */
-.cars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: start; gap: 12px; }
+.cars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(142px, 1fr)); gap: 10px; }
 
 /* the whole card is the button; its top takes the car's colour when RaceLab drives it */
 .car-card {
@@ -517,7 +541,7 @@ h1.page {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 11px 11px 12px;
+  padding: 13px 11px 14px;
   border: 1px solid var(--line);
   border-top: 3px solid var(--line-2);
   border-radius: var(--r-lg);
@@ -532,15 +556,22 @@ h1.page {
 .car-card.off > :not(.car-state) { opacity: .5; }
 .car-card.hello { animation: carhello .9s ease-out 2; }
 @keyframes carhello { 40% { box-shadow: 0 0 0 4px var(--car); } }
-.car-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.car-name { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-head { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 40px; } /* two lines, so the rows below line up with or without a car name */
+.car-card .carno { width: 32px; height: 32px; border-radius: 7px; font-size: 16px; }
+.car-id { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.car-name, .car-model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-name { font-size: 16px; font-weight: 620; }
+.car-model { font-size: 13px; color: var(--text-2); }
+.car-model:empty { display: none; }
+.car-card .icon { width: 26px; height: 26px; }
+.car-card .icon-open { width: 17px; height: 17px; }
 .car-who {
   display: grid;
   grid-template-columns: 1fr auto;
   align-content: center;
   gap: 4px 8px;
-  min-height: 56px;
-  padding: 8px 9px;
+  min-height: 66px;
+  padding: 10px 8px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
   background: var(--raised);
@@ -548,8 +579,8 @@ h1.page {
 .car-card:hover .car-who { background: var(--hover); }
 .car-icon { display: flex; }
 .car-words { grid-area: 2 / 1 / 3 / 3; min-width: 0; }
-.car-label { display: block; font-weight: 620; line-height: 1.25; }
-.car-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--text-2); }
+.car-label { display: block; font-size: 15px; font-weight: 620; line-height: 1.25; }
+.car-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.3; color: var(--text-2); }
 .car-detail:empty { display: none; }
 .icon-open { width: 16px; height: 16px; color: var(--text-3); }
 /* what the hand holds; the lane light is lit by its fill, not by a hue */
@@ -566,10 +597,11 @@ h1.page {
 .gauge.big .gauge-bar { height: 26px; border-radius: 7px; }
 .gauge.big .gauge-gas { font-size: 30px; }
 .gauge.big .gauge-lane { padding: 7px; font-size: 15px; }
-.car-state { font-size: 12.5px; font-weight: 550; line-height: 1.35; color: var(--text-2); }
+.car-state { font-size: 13.5px; font-weight: 550; line-height: 1.35; color: var(--text-2); }
 /* room for two lines: what the computer does changes all the time, the row must not jump */
 .car-card .car-state { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; min-height: 2.7em; overflow: hidden; }
 .car-card .car-state[hidden] { display: none; }
+.car-card .gauge-gas { font-size: 21px; }
 .car-state.go { color: var(--go); }
 .car-state.caution { color: var(--caution); }
 .car-state.stop { color: #ff6b61; }
@@ -981,10 +1013,18 @@ body.fw-on main { padding-top: 56px; }
   .trow > :nth-child(5) { display: none; }
 }
 
+/* too narrow for three tiles side by side: one per line, icon at the left */
+@media (max-width: 699px) {
+  .start-tiles { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .start-tile { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-content: center; gap: 2px 14px; min-height: 76px; padding: 14px 16px; }
+  .start-tile .icon { grid-row: 1 / 3; align-self: center; margin: 0; }
+}
+
 /* the cars: three in a row, then one per line */
-@media (max-width: 1279px) { .cars-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1399px) { .cars-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 599px) {
   .cars-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .car-head { min-height: 0; }
   .car-card { display: grid; grid-template-columns: minmax(0, 1fr) 108px; align-items: center; gap: 6px 12px; padding: 10px 12px; border-top-width: 1px; border-left: 4px solid var(--line-2); }
   .car-card.ours, .car-card.ours:hover { border-top-color: var(--line); border-left-color: var(--car); }
   .car-head { grid-area: 1 / 1; }
@@ -1010,6 +1050,18 @@ body.fw-on main { padding-top: 56px; }
    the px sizes to rem would allow one. `zoom` scales vh too, hence no min-height. The big screen
    sizes itself on the viewport and is left alone. */
 @media (min-width: 1800px) { body:not(.bigscreen) { zoom: 1.25; min-height: 0; } }
+/* a wide screen: the cards one more notch */
+@media (min-width: 1800px) {
+  .car-card { padding: 16px 11px 17px; }
+  .car-card .carno { width: 35px; height: 35px; font-size: 17px; }
+  .car-name { font-size: 17px; }
+  .car-model { font-size: 14px; }
+  .car-label { font-size: 16px; }
+  .car-state { font-size: 14px; }
+  .car-who { min-height: 74px; }
+  .car-card .icon { width: 29px; height: 29px; }
+  .car-card .icon-open { width: 19px; height: 19px; }
+}
 @media (min-width: 2400px) { body:not(.bigscreen) { zoom: 1.6; } }
 @media (min-width: 3200px) { body:not(.bigscreen) { zoom: 2; } }
 
