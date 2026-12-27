@@ -16,16 +16,20 @@ const ICONS = {
   other: "M6 3h12v18H6zM11 18h2",
   nobody: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0",
   open: "M9 6l6 6-6 6",
+  ok: "M5 12.5l4.5 4.5L19 7.5",
+  no: "M12 5.5v8M12 18h.01",
+  ask: "M9 9.2a3 3 0 1 1 4.3 2.7c-.9.5-1.3 1-1.3 2M12 18h.01",
 };
 export const icon = (name) => s("svg", { class: `icon icon-${name}`, viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[name] }));
 
-// The throttle and the lane button as they are held, for a card and for the sheet
+// The throttle and the lane button as they are held, for a card and for the sheet. While the car is held back (`cut`) the bar
+// shows the hand, in grey, and the number what the car gets: 0
 export function Gauge() {
   const fill = h("i"), gas = h("span.gauge-gas"), lane = h("span.gauge-lane", { text: t("sheet.lane") });
   return { el: h("span.gauge", { "aria-hidden": "true" }, h("span.gauge-bar", {}, fill), gas, lane),
     set({ live, lane: down, cut }) {
       fill.style.transform = `translateX(${((live ?? 0) / 15 - 1) * 100}%)`;
-      setText(gas, live ?? 0);
+      setText(gas, cut ? 0 : live ?? 0);
       toggle(lane, "on", down);
       toggle(this.el, "cut", cut);
     } };

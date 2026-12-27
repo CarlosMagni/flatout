@@ -3,15 +3,16 @@
 // stays free, the pads that drive go on driving; a second pad waits its turn. What the pad is offered: decide (input.js).
 import { h, inkOn, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { buttonLabel, gasLabel, hub, isKeys, padList, padName, yesBack } from "../input.js";
-import { decideFor, idle, padText, placeOf, take } from "../driving.js";
+import { buttonLabel, gasLabel, hub, padList, padName, yesBack } from "../input.js";
+import { carName, decideFor, idle, padText, placeOf, take } from "../driving.js";
 import { carOf, onState, store } from "../store.js";
 import { toast } from "../ui/components.js";
 import { openCar } from "./car.js";
 import { icon } from "./cars.js";
 
 const PATIENCE_MS = 30000; // nobody answers: the pad was pressed by a cushion
-const DONE_MS = 3000;
+const DONE_MS = 7000;      // the time to squeeze the trigger, and to see that the car does not move
+const NEXT_MS = 3000;      // less when another pad waits its turn
 
 let sheet = null;          // the one on screen
 let expected = null;       // the car sheet waits for a pad for its car: { slot, sure, done }
@@ -33,7 +34,7 @@ export function arrive(input, pad) {
   if (coming.has(me.index) || queue.some((q) => same(q, me))) return;
   if (expected) {
     const { slot, sure, done } = expected;
-    expected = null;
+    expectNoPad();
     join(me, slot, sure).then(done);
   } else if (sheet && decideFor(input).back == null) {  // one at a time; one that finds its car again needs no sheet
     queue.push(me);
@@ -58,9 +59,18 @@ async function comeBack(input, index, slot) {
   toast(t("toast.back", { n: slot + 1 }), "info", 6000, { label: t("toast.change"), run: () => openCar(slot) });
 }
 
-// The car `slot` for the next pad that is pressed, or for one that is there. done(): it has it, or it said why not
-export function expectPad(slot, sure, done) { expected = { slot, sure, done }; }
-export function expectNoPad() { expected = null; }
+// The car `slot` for the next pad that is pressed, or for one that is there. done(): it has it, or it said why not.
+// Between two sessions, the pad of another car may be the one that is pressed: its owner is changing car.
+export function expectPad(slot, sure, done) {
+  expected = { slot, sure, done };
+  hub.expect(idle());
+  queue.length = 0;  // whoever was being asked for a car is asked here
+  sheet?.close();
+}
+export function expectNoPad() {
+  expected = null;
+  hub.expect(false);
+}
 export async function join(pad, slot, sure = false) {
   if (!hub.setup(pad.id, here(pad)).gas) { sheet?.close(); new Sheet(pad, { slot, sure }); return; }
   const no = await take(slot, pad.id, pad.index, sure);
@@ -74,6 +84,15 @@ export function changeCar(p) {
   new Sheet({ id: p.input, index: p.index }, { move: p });
 }
 
+// The Race page asks how the track is plugged in, Bluetooth to start with: "yes" goes there, then presses its button.
+function connectTrack() {
+  const button = document.querySelector(".race .welcome:not(.hidden) .cx-row:not(.hidden) .cx-actions .btn");
+  if (button) button.click();
+  else location.hash = "#/race";
+}
+
+const WAITS_FOR_TRACK = new Set(["no_cu", "link"]); // the sheet stays, and goes on by itself once the track is there
+
 class Sheet {
   // `move`: the player who wants another car | `slot`, `sure`: the car is chosen, its throttle is to show
   constructor(pad, { move = null, slot = null, sure = false } = {}) {
@@ -82,6 +101,7 @@ class Sheet {
     this.move = move;
     this.odd = here(pad)?.mapping === "";
     this.slot = move?.slot ?? null;
+    this.gone = null;      // the car it had, that somebody else drives now
     this.tiles = [];
     this.title = h("h2", { id: "pad-title" });
     this.who = h("span.pad-name");
@@ -99,7 +119,11 @@ class Sheet {
     document.addEventListener("keydown", this.onKey, true);
     this.off = onState(() => this.paint());
     buzz(pad);
-    if (slot != null) this.teach(slot, sure);
+    if (slot != null) return void this.teach(slot, sure);
+    const plan = move ? {} : decideFor(pad.id);
+    if (plan.why === "busy") this.gone = plan.slot;
+    const taken = this.gone != null && this.askFirst(this.gone);
+    if (taken && taken !== "pad") this.go("confirm", { slotAsked: this.gone, taken, at: 0 }); // only that is to ask
     else this.go("cars");
   }
 
@@ -126,7 +150,7 @@ class Sheet {
 
   wait() {
     clearTimeout(this.timer);
-    const ms = this.view === "done" ? DONE_MS : this.plan?.wait === "no_cu" ? Infinity : PATIENCE_MS;
+    const ms = this.view === "done" ? (queue.length ? NEXT_MS : DONE_MS) : WAITS_FOR_TRACK.has(this.plan?.wait) ? Infinity : PATIENCE_MS;
     const held = () => this.view === "done" && !store.state?.estop && hub.playerFor(this.slot)?.run.released === false;
     if (ms !== Infinity) this.timer = setTimeout(() => (held() ? this.wait() : this.close()), ms);
   }
@@ -136,13 +160,13 @@ class Sheet {
   key(k) {
     if (k === "gone") return this.close();
     this.wait();
-    if (k === "back") return this.view === "confirm" ? this.go("cars") : this.close();
+    if (k === "back") return this.view === "confirm" && this.listed ? this.go("cars") : this.close();
     if (this.view === "confirm") {
       if (k === "ok") return this.answers[this.at].click();
       this.at = 1 - this.at;
       return this.paintAnswers();
     }
-    if (this.plan?.wait) return k === "ok" ? this.body.querySelector("a")?.click() : undefined;
+    if (this.plan?.wait) return k === "ok" ? this.body.querySelector(".btn")?.click() : undefined;
     if (k === "ok") return this.pick(this.slot);
     this.step(k);
   }
@@ -163,11 +187,15 @@ class Sheet {
   pick(slot) {
     if (slot == null || this.tiles[slot].disabled) return;
     if (this.move && slot === this.move.slot) return this.close();
-    const [who] = placeOf(slot), other = hub.playerFor(slot);
-    const taken = who === "computer" ? (idle() ? "computer" : "computer_race") : who === "program" ? who
-      : other && (isKeys(other.input) || other.run.here) ? "pad" : null;  // a pad that is gone gives its car up
+    const taken = this.askFirst(slot);
     if (taken) this.go("confirm", { slotAsked: slot, taken, at: 0 });
     else this.take(slot);
+  }
+
+  // whom a car is taken from only after a yes
+  askFirst(slot) {
+    const [who] = placeOf(slot);
+    return who === "computer" && !idle() ? "computer_race" : ["computer", "program", "pad"].includes(who) ? who : null;
   }
 
   async take(slot, sure = false) {
@@ -204,7 +232,8 @@ class Sheet {
   paint() {
     const state = store.state, pad = here(this.pad);
     if (!state || !pad) return;
-    setText(this.title, t(this.view === "done" ? "done.title" : this.move ? "sheet.change_car" : "pad.hello", { n: (this.slot ?? 0) + 1 }));
+    setText(this.title, this.view === "done" ? t("done.title", { n: this.slot + 1 }) : this.move ? t("sheet.change_car")
+      : this.gone != null ? t("pad.gone", { n: this.gone + 1 }) : t("pad.hello"));
     const name = this.move ? padText(this.move) : `${padName(pad.id)}${hub.twin(pad) ? ` · ${t("pad.number", { k: hub.twin(pad) })}` : ""}`;
     setText(this.who, name);
     this.queue.hidden = !queue.length;
@@ -222,17 +251,18 @@ class Sheet {
   paint_cars(state, pad) {
     const waited = this.plan?.wait, plan = this.plan = this.move ? { ask: this.slot, why: null } : decideFor(this.pad.id);
     if (plan.back != null) {
-      if (waited === "no_cu") {  // the track has just come, and its car with it: no press for that
+      if (WAITS_FOR_TRACK.has(waited)) {  // the track has just come, and its car with it: no press for that
         this.close();
         return void comeBack(this.pad.id, this.pad.index, plan.back);
       }
       Object.assign(plan, { ask: plan.back, why: null });
     }
-    if (plan.wait) return this.paintWait(plan.wait);
-    const k = hub.twin(pad), [ok, back] = yesBack(pad).map((n) => buttonLabel(n, pad));
-    this.say(this.no || t(plan.why === "busy" ? "pad.busy" : plan.why === "twin_again" ? "pad.twin_again" : "pad.which", { n: plan.slot + 1 }),
-      k && plan.why !== "twin_again" && !this.move ? t("pad.twin", { k }) : "",
-      this.odd ? t("pad.legend_odd") : t("pad.legend", { ok, back }));
+    if (plan.wait) return this.paintWait(plan.wait, pad);
+    // two alike: the one that is asked says so itself, in the hands or by moving the choice
+    const twins = hub.twin(pad) && plan.why !== "twin_again" && !this.move;
+    this.say(this.no || (plan.why === "busy" ? `${t(`has.${placeOf(plan.slot)[0]}`)} ${t("pad.other_car")}` : t(plan.why === "twin_again" ? "pad.twin_again" : "pad.which")),
+      twins ? t(pad.vibrationActuator ? "pad.twin_buzz" : "pad.twin") : "", this.legendText(pad));
+    this.listed = true;
     if (this.tiles.length !== state.who.length || !this.tiles[0]?.isConnected) {
       this.tiles = state.who.map((_, slot) => h("button.pad-tile", { type: "button", onclick: () => { this.slot = slot; this.pick(slot); } },
         h("span.no", { text: slot + 1 }), h("span.name"), h("span.has")));
@@ -243,38 +273,45 @@ class Sheet {
     this.paintTiles();
   }
 
+  legendText(pad) {
+    const [ok, back] = yesBack(pad).map((n) => buttonLabel(n, pad));
+    return this.odd ? t("pad.legend_odd") : t("pad.legend", { ok, back });
+  }
+
   paintTiles() {
     this.tiles.forEach((tile, slot) => {
-      const car = carOf(slot), [who, ok] = placeOf(slot), own = this.move?.slot === slot, color = car?.color || "#888";
+      const [who, free] = placeOf(slot), own = this.move?.slot === slot, ok = free || own, color = carOf(slot)?.color || "#888";
       tile.disabled = !ok;
       tile.style.setProperty("--car", color);
       tile.firstChild.style.color = inkOn(color);
-      setText(tile.children[1], car?.name || t("car.n", { n: slot + 1 }));
-      setText(tile.children[2], t(`tile.${own ? "mine" : who}`));
+      setText(tile.children[1], carName(slot));
+      setText(tile.children[2], t(`tile.${own ? "mine" : who === "pad" && !ok ? "taken" : who}`));
       toggle(tile, "at", slot === this.slot);
       if (slot === this.slot) tile.setAttribute("aria-current", "true");
       else tile.removeAttribute("aria-current");
     });
   }
 
-  paintWait(why) {
+  // nothing to choose yet: why, and the one thing to do about it, which the pad's "yes" does too
+  paintWait(why, pad) {
     if (this.sig === why) return;
     this.sig = why;
     this.tiles = [];
     this.wait();
-    const link = { no_cu: ["pad.no_cu", "#/race", "pad.connect"], cu_old: ["pad.cu_old", "#/system", "nav.system"], no_iface: ["car.why.no_iface", "#/system", "nav.system"] }[why];
-    this.say(t(link ? link[0] : "pad.wait_session"));
-    this.body.replaceChildren(...(link ? [h("a.btn.primary", { href: link[1] }, t(link[2]))] : []));
+    const system = [t("pad.system"), () => { location.hash = "#/system"; this.close(); }];
+    const act = { no_cu: [t("pad.connect"), connectTrack], cu_old: system, no_iface: system }[why], [ok, back] = yesBack(pad).map((n) => buttonLabel(n, pad));
+    this.say(t(why === "no_iface" ? "car.why.no_iface" : `pad.${why}`), "", act && !this.odd ? t("pad.legend_act", { ok, act: act[0][0].toLowerCase() + act[0].slice(1), back }) : "");
+    this.body.replaceChildren(...(act ? [h("button.btn.primary", { type: "button", onclick: act[1] }, act[0])] : []));
   }
 
   paint_confirm() {
     if (this.sig) return;
     this.sig = "confirm";
     this.tiles = [];
-    const slot = this.slotAsked, [no, yes] = this.answers = [
+    const slot = this.slotAsked, own = this.gone === slot && idle(), [no, yes] = this.answers = [
       h("button.btn", { type: "button", onclick: () => this.go("cars") }, t("confirm.no")),
       h("button.btn", { type: "button", onclick: () => this.take(slot, true) }, t("confirm.yes"))];
-    this.say(t(`confirm.${this.taken}`, { n: slot + 1 }), "", this.legend.textContent);
+    this.say(own ? `${t(`has.${this.taken}`)} ${t("confirm.again")}` : t(`confirm.${this.taken}`, { n: slot + 1 }), "", this.legendText(here(this.pad)));
     this.body.replaceChildren(h("div.pad-answers", {}, no, yes));
     this.paintAnswers();
   }
@@ -294,14 +331,13 @@ class Sheet {
   }
 
   paint_done(state, pad) {
-    const p = hub.playerFor(this.slot), set = hub.setup(this.pad.id, pad);
+    const p = hub.playerFor(this.slot), set = hub.setup(this.pad.id, pad), { slot } = this;
     const words = { gas: gasLabel(set.gas, pad), lane: set.lane.map((n) => buttonLabel(n, pad)).join(" / "), stop: set.estop == null ? "" : buttonLabel(set.estop, pad) };
     this.say(t(set.estop == null ? "done.hint_odd" : "done.hint", words), state.estop ? t("state.stop") : p?.run.released ? "" : t("state.release"));
     if (this.sig) return;
     this.sig = "done";
-    const { slot } = this;
     this.body.replaceChildren();
-    if (slot < 6) this.later.before(h("button.btn.ghost", { type: "button", onclick: () => { this.close(); openCar(slot, "code"); } }, t("done.code")));
+    this.later.before(h("button.btn.ghost", { type: "button", onclick: () => { this.close(); openCar(slot, "help"); } }, t("help.title")));
     setText(this.later, "OK");
   }
 }

@@ -1,9 +1,10 @@
 // The sheet of one car, opened from its card: who drives it, and everything about that driver (the pad's state, test bar,
-// buttons; the computer's settings), the guide that gives a car its number, and an advanced corner. One place for all.
+// buttons; the computer's settings), what to look at when it does not move, the guide that gives a car its number, and an
+// advanced corner. One place for all.
 import { h, inkOn, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { KEYBOARDS, buttonLabel, gasLabel, hub, isKeys, keyLabel, padList, padName } from "../input.js";
-import { carWords, hand, idle, isMine, keysText, padText, quit, take } from "../driving.js";
+import { KEYBOARDS, SCREEN, buttonLabel, gasLabel, hub, isKeys, isPad, keyLabel, padName } from "../input.js";
+import { carWords, hand, idle, keysText, padText, quit, take } from "../driving.js";
 import { install, provider } from "../plugins.js";
 import { onState, request, sessionLabel, store } from "../store.js";
 import { Fader, Segmented, confirmModal, openDrawer, run, toast } from "../ui/components.js";
@@ -25,7 +26,7 @@ class CarSheet {
   constructor(slot, page) {
     this.slot = slot;
     this.want = false;    // "game pad" was answered, no pad has it yet
-    this.guide = page === "code" ? new Guide(this) : null;
+    this.guide = page === "code" ? new Guide(this) : page === "help" ? new Help(this) : null; // the page in front of this one
     this.gauges = [];     // painted with the hands
     this.choices = ["carrera", "pad", "computer"].map((who) => {
       const el = h("button.car-choice", { type: "button", onclick: () => this.choose(who) }, icon(who),
@@ -56,7 +57,7 @@ class CarSheet {
     if (open === this) open = null;
     this.off();
     clearInterval(this.timer);
-    this.slider?.stop();
+    this.hideSlider();
     this.guide?.end();
     if (this.want) expectNoPad();
     if (this.asking) hub.stopShow();
@@ -69,7 +70,7 @@ class CarSheet {
     const none = [false, false, false], quiet = idle(state);
     if (state.link.bots_supported === false) return [[true, false, false], "line.cu_old"];
     if (state.link.state !== "connected") return [none, "state.link"];
-    if (w.who === "hand" && !isMine(this.slot)) return [[quiet, false, false], "sheet.other"];
+    if (w.who === "hand" && !w.player) return [[quiet, false, false], "sheet.other"];
     if (quiet) return [[true, true, true], ""];
     if (!w.on) return [none, "car.why.slot_disabled"];
     if (store.state.bots[this.slot]?.driver) return [[false, true, true], "lock.to_carrera"];
@@ -79,7 +80,7 @@ class CarSheet {
   async choose(who) {
     const { slot } = this, w = carWords(slot);
     if (who === "pad") {
-      if (w.player || this.want) return;
+      if ((w.player && w.player.input !== SCREEN) || this.want) return;
       this.sure = await this.sureOf(w);
       if (this.sure === null) return;
       this.want = true;
@@ -111,6 +112,7 @@ class CarSheet {
   async takeWith(input, index = null) {
     const no = await take(this.slot, input, index, this.sure);
     if (no) toast(no, "error");
+    if (!this.pages.isConnected) return this.hideSlider();  // closed meanwhile
     this.unwant();
     this.paint();
   }
@@ -121,8 +123,8 @@ class CarSheet {
     const state = store.state;
     if (!state || !this.pages.isConnected) return;
     if (this.guide) return this.guide.paint(state);
-    const w = this.w = carWords(this.slot, state), p = w.player, ours = p || (w.who === "hand" && isMine(this.slot));
-    const at = this.want ? "pad" : ours ? "pad" : w.who, [allowed, why] = this.may(w, state);
+    const w = this.w = carWords(this.slot, state), p = w.player;
+    const at = this.want || p ? "pad" : w.who, [allowed, why] = this.may(w, state);
     this.choices.forEach(({ who, el }, i) => {
       el.hidden = who === "carrera" && this.slot > 5;  // none reaches car 7
       el.disabled = !allowed[i] && who !== at;
@@ -131,16 +133,18 @@ class CarSheet {
     setText(this.lock, why ? t(why) : state.estop && w.who !== "carrera" ? t("stop.note") : "");
     this.lock.hidden = !this.lock.textContent;
     // the block of the answer: drawn again when what it shows changes, not ten times a second
-    const kind = this.want ? "wait" : p ? (!p.run.here ? "lost" : isKeys(p.input) ? "keys" : "pad") : ours ? "slider" : w.who;
-    const pads = padList().filter((g) => hub.pads.get(g.index)?.n && !hub.playerOf(g.id, g.index));
-    const sig = JSON.stringify([kind, p && [p.input, p.index, p.since], idle(state), allowed, kind === "wait" && pads.map((g) => [g.id, g.index]), this.asking, p && hub.setup(p.input)]);
+    const kind = this.want ? "wait" : !p ? w.who : !p.run.here ? "lost" : isPad(p.input) ? "pad" : isKeys(p.input) ? "keys" : "slider";
+    if (kind !== "slider") this.hideSlider();
+    const pads = this.want ? hub.known() : [];
+    const sig = JSON.stringify([kind, p && [p.input, p.index, p.since, hub.doubled(hub.padOf(p))], idle(state), allowed, pads.map((g) => [g.id, g.index, hub.playerOf(g.id, g.index)?.slot]), this.asking, p && hub.setup(p.input)]);
     if (sig !== this.sig) {
       this.sig = sig;
       this.gauges = [];
-      if (kind !== "slider") { this.slider?.stop(); this.slider = null; }
       const focused = this.block.contains(document.activeElement);
+      // one that a hand drives and that stands: what to look at, a number comes last. Any other: its number
+      const page = p && p.run.here && p.input !== SCREEN ? ["help", t("help.title")] : this.slot < 6 && state.link.bots_supported !== false ? ["code", t("sheet.code", { n: this.slot + 1 })] : null;
       this.block.replaceChildren(...this[`draw_${kind}`](w, pads, state).flat().filter(Boolean),
-        ...(this.slot < 6 && state.link.bots_supported !== false ? [h("button.btn.ghost.car-code", { type: "button", onclick: () => this.code() }, t("sheet.code", { n: this.slot + 1 }))] : []));
+        ...(page ? [h("button.btn.ghost.car-code", { type: "button", onclick: () => this.turn(page[0]) }, page[1])] : []));
       if (focused) this.block.querySelector(".waits, button")?.focus();
       this.advanced.replaceChildren(...this.drawAdvanced(w, allowed).filter(Boolean));
     }
@@ -182,7 +186,7 @@ class CarSheet {
 
   draw_pad({ player: p }) {
     const pad = hub.padOf(p), set = hub.setup(p.input, pad), stop = set.estop == null ? "?" : t("sheet.stop_hold", { key: buttonLabel(set.estop, pad) });
-    return [this.hand(padText(p), "pad"),
+    return [this.hand(padText(p), "pad"), hub.doubled(pad) && h("p.note", { text: t("pad.double") }),
       h("div.hand-rows", {},
         this.row(p, "gas", "sheet.gas", gasLabel(set.gas, pad), (gas) => ({ gas })),
         this.row(p, "lane", "sheet.lane", set.lane?.map((n) => buttonLabel(n, pad)).join(" / ") || "?", (n) => ({ lane: [n] })),
@@ -202,11 +206,12 @@ class CarSheet {
       h("div.hand-ways", {}, this.leave(p, "sheet.leave_keys"))];
   }
 
-  // no pad has it yet: the next one pressed, one that is there, or a keyboard
+  // no pad has it yet: the next one pressed, one that is there (it may leave another car for this one), or a keyboard
   draw_wait(w, pads) {
+    const about = (g) => [padName(g.id), hub.twin(g) && t("pad.number", { k: hub.twin(g) }), hub.playerOf(g.id, g.index) && t("sheet.has_car", { n: hub.playerOf(g.id, g.index).slot + 1 })];
     return [h("p.car-line", { text: t(navigator.getGamepads ? "pad.none" : "pad.unseen") }),
       pads.length && h("div.hand-rows", {}, h("p.note", { text: t("sheet.connected") }), pads.map((g) => h("div.hand-row", {}, icon("pad"),
-        h("strong", { text: padName(g.id) + (hub.twin(g) ? ` · ${t("pad.number", { k: hub.twin(g) })}` : "") }),
+        h("strong", { text: about(g).filter(Boolean).join(" · ") }),
         h("button.btn", { type: "button", onclick: () => { this.unwant(); join({ id: g.id, index: g.index }, this.slot, this.sure).then(() => this.paint()); } }, t("sheet.give"))))),
       h("p.note", { text: t("pad.or_keys") }),
       h("div.hand-ways", {}, Object.keys(KEYBOARDS).map((k) => h("button.btn", { type: "button", onclick: () => this.takeWith(k) }, icon("keys"), t("who.keys", { keys: keysText(k) }))))];
@@ -220,9 +225,9 @@ class CarSheet {
   }
 
   draw_computer(w, _, state) {
-    const words = provider("bots.profile"), bot = state.bots[this.slot], doing = h("p.car-line");
+    const words = provider("bots.profile"), level = words?.short(state.bots[this.slot]), doing = h("p.car-line");
     this.gauges.push((now) => setText(doing, now.text));
-    return [words && h("p.note", { text: words.text(bot.profile) }), doing,
+    return [level && h("p.car-line", { text: t("sheet.level", { level }) }), doing,
       h("div.hand-ways", {},
         words && h("button.btn", { type: "button", onclick: () => { this.shut(); words.open(this.slot, store.state.bots[this.slot]?.profile); } }, t("sheet.computer_settings")),
         idle(state) && h("button.btn", { type: "button", onclick: () => this.practice() }, t("sheet.practice")))];
@@ -241,16 +246,15 @@ class CarSheet {
   draw_program({ detail }) { return [h("p.car-line", { text: `${t("who.program")}${detail ? ` · ${detail}` : ""}` })]; }
   draw_nobody(w, _, state) { return [h("p.car-line", { text: w.text }), !idle(state) && this.slot < 6 && h("p.note", { text: t("lost.session") })]; }
   draw_slider() {
-    this.slider?.stop();
-    this.slider = new Slider(this.slot);
-    this.gauges.push((w) => this.slider?.follow(w));
-    return [this.slider.el, h("p.note.live", { text: t("sheet.live") })];
+    const slider = new Slider();
+    this.gauges.push((w) => slider.follow(w));
+    return [slider.el, h("p.note.live", { text: t("sheet.live") })];
   }
 
   // ------------------------------------------------------------ the advanced corner
 
   drawAdvanced(w, allowed) {
-    const p = w.player, set = p && hub.setup(p.input, hub.padOf(p)), may = allowed[1];
+    const p = w.player, set = p && hub.setup(p.input, hub.padOf(p)), may = allowed[1], slides = p?.input === SCREEN, words = provider("bots.profile");
     const range = (label, prop, min, max, step, text) => {
       const val = h("span.range-val", { text: text(set[prop]) });
       const input = h("input", { type: "range", min, max, step, value: set[prop], "aria-label": t(label) });
@@ -258,81 +262,125 @@ class CarSheet {
       input.addEventListener("change", () => hub.change(p.input, { [prop]: Number(input.value) }));
       return h("div.hand-row", {}, h("span.hand-what", { text: t(label) }), input, val);
     };
-    const own = !p ? [] : isKeys(p.input)
+    const own = !p || slides ? [w.who === "computer" && words && h("p.note", { text: words.text(store.state.bots[this.slot]?.profile) })] : isKeys(p.input)
       ? [range("sheet.ramp", "ramp", 100, 1500, 50, (v) => `${v} ms`),
         h("div.hand-row", {}, h("span.hand-what", { text: t("sheet.keymode") }), Segmented([{ value: "hold", label: t("sheet.keys_one") }, { value: "updown", label: t("sheet.keys_two") }], set.mode,
           (mode) => { hub.change(p.input, { mode }); this.paint(); }, t("sheet.keymode")).el)]
       : [range("sheet.deadzone", "deadzone", 0, 0.4, 0.01, (v) => `${Math.round(v * 100)} %`), range("sheet.curve", "curve", 0.6, 2, 0.1, (v) => v.toFixed(1))];
-    const slides = !p && w.who === "hand" && isMine(this.slot);
     return [...own,
       h("button.btn", { type: "button", disabled: !may || slides, onclick: async () => {
         const sure = await this.sureOf(this.w);
         if (sure === null) return;
         this.sure = sure;
-        this.takeWith(null);
+        this.takeWith(SCREEN);
       } }, icon("screen"), t("sheet.slider")),
       h("button.btn", { type: "button", disabled: !may || w.who === "program", onclick: () => { this.unwant(); hand(this.slot, "program").then(() => this.paint()); } }, icon("program"), t("sheet.program"))];
   }
 
-  code() {
+  // the on-screen slider drives as long as it is on screen
+  hideSlider() {
+    const p = hub.playerFor(this.slot);
+    if (p?.input === SCREEN) quit(p);
+  }
+
+  // another page in front of this one, or back to it (null)
+  turn(page) {
     this.unwant();
-    this.guide = new Guide(this);
+    this.hideSlider();
+    this.guide?.end();
+    this.guide = page === "code" ? new Guide(this) : page === "help" ? new Help(this) : null;
+    if (!this.guide) {
+      this.sig = null;
+      this.pages.replaceChildren(this.main);
+    }
     this.paint();
   }
 }
 
 // ------------------------------------------------------------ the on-screen slider
 
-const SAY_AGAIN_MS = 400; // the server lets go 1.5 s after the last word
-
-// drives the car while the sheet is open: closed, the car stands and is anybody's
+// A hand like the others (input.js), which drives while the sheet is open; it only does not come back to 0 by itself.
 class Slider {
-  constructor(slot) {
-    this.slot = slot;
-    this.lane = false;
+  constructor() {
     const limit = store.meta?.safety?.confirm_throttle_above ?? 12;
-    this.fader = Fader({ limit, onChange: () => this.say() });
+    this.fader = Fader({ limit, onChange: (v) => { hub.slider.value = v; } });
     this.fader.el.setAttribute("aria-label", t("sheet.gas"));
     this.fader.zero.setAttribute("aria-label", t("sheet.zero"));
     this.gas = h("strong.slider-gas", { text: "0" });
-    const press = (on) => () => { if (on !== this.lane) { this.lane = on; toggle(lane, "on", on); this.say(); } };
+    const press = (on) => () => { hub.slider.lane = on; toggle(lane, "on", on); };
     const lane = h("button.btn.slider-lane", { type: "button", onpointerdown: press(true), onpointerup: press(false), onpointercancel: press(false), onpointerleave: press(false), onblur: press(false),
       onkeydown: (ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); press(true)(); } }, onkeyup: press(false) }, t("sheet.lane"));
     this.unlock = h("button.btn", { type: "button", "aria-pressed": "false", onclick: () => this.toggleUnlock() }, t("sheet.unlock"));
     this.el = h("div.car-slider", {}, h("div.fader-col", {}, this.fader.el, this.fader.zero), h("div", {}, this.gas, lane, this.unlock));
-    this.zero = () => { this.lane = false; toggle(lane, "on", false); this.fader.set(0); this.say(); };
-    addEventListener("blur", this.zero);
-    this.timer = setInterval(() => { if (this.fader.value || this.lane) this.say(); }, SAY_AGAIN_MS);
+    this.zero = () => { press(false)(); this.fader.set(0); hub.slider.value = 0; };
   }
 
-  say(hold = true) {
-    request("bot.throttle", { slot: this.slot, value: this.fader.value, lane: this.lane, hold }).catch(() => {});
-  }
-
-  // STOP or a lost link: at 0, and it stays there
-  follow(w) {
-    const state = store.state, off = !!state.estop || state.link.state !== "connected";
+  // the car was let go (window behind, page hidden, STOP, a link lost): at 0, even with the mouse still on it, and it stays there
+  follow({ player, live }) {
+    const off = !player?.run.released || store.state.link.state !== "connected";
     this.fader.setMode(off ? "disabled" : "edit");
-    if (off && (this.fader.value || this.lane)) this.zero();
-    setText(this.gas, w.live ?? 0);
+    if (off) this.zero();
+    setText(this.gas, off ? 0 : live);
   }
 
   async toggleUnlock() {
     const on = !this.fader.unlocked;
     if (on && !await confirmModal({ title: t("sheet.unlock_title"), text: t("sheet.unlock_text"), confirmLabel: t("sheet.unlock"), danger: true })) return;
     this.fader.setUnlocked(on);
-    if (!on && this.fader.value > 12) { this.fader.set(0); this.say(); }
+    if (!on && this.fader.value > 12) this.zero();
     this.unlock.setAttribute("aria-pressed", String(on));
     toggle(this.unlock, "on", on);
   }
+}
 
-  stop() {
-    clearInterval(this.timer);
-    removeEventListener("blur", this.zero);
-    this.fader.setMode("disabled");
-    this.fader.set(0);
-    this.lane = false;
-    if (isMine(this.slot) && !hub.playerFor(this.slot)) this.say(false);
+// ------------------------------------------------------------ "the car does not move"
+
+// What holds a car, the likeliest first. What RaceLab knows it says, as it is now; the rest it asks. A number comes last: a
+// car just off its slot does not need one.
+class Help {
+  constructor(sheet) {
+    this.sheet = sheet;
+    this.felt = false;  // its trigger has moved the bar since this page is open
+    const { slot } = sheet;
+    this.gauge = Gauge();
+    this.gauge.el.classList.add("big");
+    this.list = h("ul.checks", { "aria-live": "polite" });
+    this.title = h("h4", { text: t("help.title"), tabindex: -1 });
+    this.el = h("div.car-help", {}, this.title, this.list,
+      slot < 6 && h("div.car-last", {}, h("p.note", { text: t("help.number") }),
+        h("button.btn", { type: "button", onclick: () => sheet.turn("code") }, t("sheet.code", { n: slot + 1 }))),
+      h("button.btn.ghost", { type: "button", onclick: () => sheet.turn(null) }, t("common.back")));
+  }
+
+  end() {}
+
+  paint(state) {
+    const { slot, pages } = this.sheet, p = hub.playerFor(slot), linked = state.link.state === "connected", lights = state.bots[slot]?.gate === "lights";
+    const over = ["idle", "finished"].includes(state.session.state); // no session: nothing will put the lights out by itself
+    const rows = [
+      linked ? null : ["no", "state.link"],
+      state.estop ? ["no", "help.stop_on"] : ["ok", "help.stop_off"],
+      linked ? (lights ? ["no", over ? "help.lights_on" : "state.grid_wait"] : ["ok", "help.lights_off"]) : null,
+      p && !p.run.here ? ["no", "state.lost"] : this.felt ? ["ok", "help.gas_ok"] : ["ask", "help.gas"],
+      ["ask", "help.slot"],
+      ["ask", "help.rails"],
+    ].filter(Boolean), sig = JSON.stringify(rows);
+    if (sig !== this.sig) {
+      this.sig = sig;
+      this.list.replaceChildren(...rows.map(([mark, key]) => h(`li.${mark}`, {}, icon(mark), h("div", {}, t(key),
+        key.startsWith("help.gas") && this.gauge.el,
+        key === "help.lights_on" && h("button.btn", { type: "button", onclick: () => run("cu.press", { button: "pace" }).catch(() => {}) }, t("race.act.free"))))));
+    }
+    if (this.el.isConnected) return;
+    pages.replaceChildren(this.el);
+    this.title.focus();  // no button: "give the number" is not the first thing to do
+  }
+
+  live(w) {
+    this.gauge.set(w);
+    if (this.felt || !w.live) return;
+    this.felt = true;
+    this.paint(store.state);
   }
 }
 
@@ -356,14 +404,6 @@ class Guide {
     this.waits = false;
   }
 
-  leave() {
-    this.end();
-    this.sheet.guide = null;
-    this.sheet.sig = null;
-    this.sheet.pages.replaceChildren(this.sheet.main);
-    this.sheet.paint();
-  }
-
   go(step, again = false) {
     Object.assign(this, { step, again });
     this.paint(store.state);
@@ -382,8 +422,9 @@ class Guide {
   }
 
   paint(state) {
-    const w = carWords(this.slot, state), p = w.player, byHand = p ? p.run.here : w.who === "carrera";
-    const blocked = !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
+    const w = carWords(this.slot, state), p = w.player, byHand = p ? p.run.here && p.input !== SCREEN : w.who === "carrera";
+    // (its link lost, the CU hears nothing: what is pressed meanwhile must not reach it later)
+    const blocked = state.link.state !== "connected" ? "state.link" : !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
     const sig = JSON.stringify([blocked, this.step, this.again, w.label, w.detail]);
     if (sig === this.sig && this.el.isConnected) return;
     this.sig = sig;
@@ -401,14 +442,14 @@ class Guide {
     } else {
       if (p) (this.gauge = Gauge()).el.classList.add("big");
       body = [h("p.code-line", { text: t("code.check") }), this.gauge?.el,
-        h("div.hand-ways", {}, act("code.yes", () => this.leave()), act("code.retry", () => this.go(1, true), "sm"))];
+        h("div.hand-ways", {}, act("code.yes", () => this.sheet.turn(null)), act("code.retry", () => this.go(1, true), "sm"))];
     }
     const at = Math.min(3, this.step);
     this.el = h("div.code-guide", {},
       h("h4", { text: t("sheet.code", { n: this.slot + 1 }) }),
       !blocked && h("div.code-dots", { role: "img", "aria-label": t("code.step", { k: at }) }, [1, 2, 3].map((k) => h(`i${k === at ? ".on" : k < at ? ".done" : ""}`, { text: k }))),
       ...body.filter(Boolean),
-      h("button.btn.ghost", { type: "button", onclick: () => this.leave() }, t(blocked ? "common.close" : "common.cancel")));
+      h("button.btn.ghost", { type: "button", onclick: () => this.sheet.turn(null) }, t(blocked ? "common.close" : "common.cancel")));
     this.sheet.pages.replaceChildren(this.el);
     this.el.querySelector(".btn.lg")?.focus();
   }

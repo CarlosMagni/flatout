@@ -19,12 +19,12 @@ import assert from "node:assert/strict";
 
 const env = { pads: [], focus: true, store: {}, on: {} };
 const define = (o, k, value) => Object.defineProperty(o, k, { value, configurable: true, writable: true });
-define(globalThis, "document", { hidden: false, hasFocus: () => env.focus, documentElement: {}, addEventListener() {} });
+define(globalThis, "document", { hidden: false, hasFocus: () => env.focus, documentElement: {}, addEventListener(name, fn) { if (name === "visibilitychange") env.hidden = fn; } });
 define(globalThis, "navigator", { language: "en", getGamepads: () => env.pads });
 define(globalThis, "localStorage", { getItem: (k) => env.store[k] ?? null, setItem: (k, v) => { env.store[k] = v; }, removeItem: (k) => { delete env.store[k]; } });
 define(globalThis, "requestAnimationFrame", () => {});
 define(globalThis, "addEventListener", (name, fn) => { env.on[name] = fn; });
-const { PlayerHub, buttonLabel, decide, gasLabel, padName, place } = await import(process.env.HUB);
+const { PlayerHub, SCREEN, buttonLabel, decide, gasLabel, padName, place } = await import(process.env.HUB);
 
 const SONY = "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)";
 const XBOX = "Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)";
@@ -38,19 +38,32 @@ const pad = (index, id = SONY, mapping = id === ODD ? "" : "standard") => ({
 // a hub on a table, the time in our hands: run(ms) makes the frames of a 60 Hz page
 function table({ reload = false } = {}) {
   Object.assign(env, { focus: true, on: {} }, reload ? {} : { pads: [], store: {} });
-  const hub = new PlayerHub(), log = { sent: [], pressed: [], lost: [], unfocused: 0, stops: 0 };
+  const hub = new PlayerHub(), log = { sent: [], pressed: [], lost: [], unfocused: 0, stops: 0, elsewhere: 0 };
   let now = 1000;
-  const x = { hub, log, now: () => now,
+  const x = { hub, log, now: () => now, shown: true, lag: 0, replies: [],
+    // the same, the network's answers and the promises let through at each picture
+    async live(ms) {
+      for (const end = now + ms; now < end;) {
+        now += 16;
+        for (; x.replies[0]?.[0] <= now;) x.replies.shift()[1]();
+        await new Promise((r) => setImmediate(r));
+        hub._frame(now);
+      }
+      return x;
+    },
     run(ms) { for (const end = now + ms; now < end;) { now += 16; hub._frame(now); } return x; },
     skip(ms) { now += ms; },
     last: (slot) => log.sent.findLast((m) => m.slot === slot),
     value: (slot) => { const m = x.last(slot); return m ? [m.v, m.lane] : null; },
     key: (type, code, more = {}) => hub._key({ type, code, key: code, preventDefault() {}, stopPropagation() {}, ...more }),
-    press(p, n = 0) { env.pads[p.index] = p; p.set(n, 1); x.run(50); p.set(n, 0); x.run(50); return p; },
+    press(p, n = 0) { env.pads[p.index] = p; p.set(n, 1); x.run(100); p.set(n, 0); x.run(100); return p; },
     // pressed, and given car `slot` by the server
     join(p, slot) { x.press(p); hub.give(p.id, p.index, slot, 0); x.run(50); return p; } };
   hub.setSinks({
-    send: (slot, v, lane, hold = true) => log.sent.push({ slot, v, lane, hold, t: now }),
+    // answered `x.lag` ms later, by live()
+    send: (slot, v, lane, hold = true) => { log.sent.push({ slot, v, lane, hold, t: now }); return x.lag && new Promise((done) => x.replies.push([now + x.lag, done])); },
+    shown: () => x.shown,
+    elsewhere: () => { log.elsewhere++; },
     press: (input, p) => log.pressed.push([input, p?.index ?? null]),
     lost: (p) => log.lost.push(p.slot), unfocused: () => { log.unfocused++; },
     estop: () => { log.stops++; hub.setPaused(true); },
@@ -64,7 +77,7 @@ test("a pad without a car says so at its first press, and the squeeze that joine
   env.pads = pads;
   x.run(100);
   assert.deepEqual(x.log.pressed, []);                        // there, not touched
-  for (const p of pads) p.set(7, 1);
+  for (const p of pads) { p.set(7, 1); x.run(100); }
   x.run(300);
   assert.deepEqual(x.log.pressed, [[SONY, 0], [SONY, 1], [XBOX, 2]]);  // once each, however long it is held
   pads.forEach((p, slot) => x.hub.give(p.id, p.index, slot, 0));
@@ -130,7 +143,7 @@ test("a pad that goes stops its car at once; it comes back with a press, whereve
   env.pads[0] = null;                                          // its battery
   x.run(16);
   assert.deepEqual([x.value(0), x.value(1)], [[0, false], [15, true]]);
-  assert.deepEqual(x.log.lost, [0]);
+  assert.deepEqual([x.log.lost, x.last(0).hold], [[0], false]);  // the car is anybody's meanwhile: the page may be in another room
   env.pads[2] = pad(2);                                        // the same model, lying there: nothing by itself
   x.run(100);
   assert.deepEqual([x.log.pressed.length, x.log.lost, x.hub.playerFor(0).run.here], [2, [0], false]);  // said once
@@ -483,8 +496,214 @@ test("a trigger that never quite rests is no press", () => {
   x.run(500);
   assert.equal(x.log.pressed.length, 0);
   p.set(0, 1);
-  x.run(50);
+  x.run(100);
   assert.equal(x.log.pressed.length, 1);
+});
+
+test("one pad that the browser lists twice drives one car", () => {
+  const V360 = "Xbox 360 Controller (XInput STANDARD GAMEPAD)";
+  // the same hand at two places, the second a picture or two later (its cable and Bluetooth, or Steam's virtual pad)
+  const both = (x, a, b, n, v, lag = 32) => { a.set(n, v); x.run(lag); b.set(n, v); x.run(16); };
+  const press = (x, a, b, n, lag) => { both(x, a, b, n, 1, lag); x.run(120); both(x, a, b, n, 0, lag); x.run(120); };
+  for (const [id, first] of [[SONY, 0], [V360, 0], [SONY, 1], [V360, 1]]) {   // whichever of the two has the car
+    const x = table(), [a, b] = first ? [pad(1), pad(0, id)] : [pad(0), pad(1, id)];
+    x.join(a, 0);
+    env.pads[b.index] = b;                                         // the cable is plugged in
+    x.run(300);
+    const n = x.log.pressed.length;
+    for (let i = 0; i < 3; i++) { press(x, a, b, 7); press(x, a, b, 0); press(x, b, a, 0); }
+    a.set(7, 0.6); b.set(7, 0.6); x.run(300);
+    for (const v of [0.502, 0.498, 0.505, 0.499]) { b.set(7, v); x.run(200); }   // half throttle: one of the two reads just under
+    assert.equal(x.log.pressed.length, n, `${id} ${first}`);        // no sheet, no car for the second
+    assert.deepEqual([x.log.sent.every((m) => m.slot === 0), x.last(0).v > 0], [true, true]);
+    assert.ok(x.hub.doubled(a) && !x.hub.doubled(b) && x.hub.twin(a) === 0);
+    assert.deepEqual(x.hub.known().map((g) => g.index), [a.index]);
+    // the first place goes (Bluetooth gives way to the cable): its car stops, the other place takes over with a press
+    env.pads[a.index] = null; x.run(50);
+    b.set(7, 0); x.run(100);
+    assert.deepEqual([x.value(0), x.hub.doubled(b)], [[0, false], false]);
+    x.press(b, 0);
+    assert.deepEqual(x.log.pressed.at(-1), [id, b.index]);
+  }
+  // first use, none has a car: one of the two speaks, and what it had comes back without a question
+  const x = table(), a = pad(0), b = pad(1);
+  env.pads = [a, b];
+  press(x, a, b, 3);
+  press(x, b, a, 3);
+  assert.deepEqual(x.log.pressed, [[SONY, 0], [SONY, 0]]);
+  x.hub.give(SONY, 0, 4, 0);
+  const z = table({ reload: true });
+  let plan;
+  z.hub.sinks.press = (input) => { plan = ask(z, input, race()); };
+  press(z, a, b, 3);
+  assert.deepEqual(plan, { back: 4 });
+  // two hands that happen to press together are two hands: the second is heard as it lets go apart from the first
+  const y = table(), c = pad(0), d = pad(1);
+  env.pads = [c, d];
+  c.set(0, 1); y.run(16); d.set(0, 1); y.run(200); c.set(0, 0); y.run(300); d.set(0, 0); y.run(100);
+  assert.deepEqual(y.log.pressed, [[SONY, 0], [SONY, 1]]);
+  y.hub.give(SONY, 0, 0, 0); y.run(50);
+  c.set(7, 0.7); y.run(500); y.press(d);                           // and while the other one drives
+  assert.deepEqual(y.log.pressed.at(-1), [SONY, 1]);
+  assert.equal(y.log.pressed.length, 3);
+});
+
+test("the on-screen slider is a hand like the others: cut, the car does not go on, whatever still holds the knob", () => {
+  const cuts = {
+    "window behind": [(x) => { env.focus = false; env.on.blur(); }, () => { env.focus = true; }],
+    "page hidden": [(x) => { document.hidden = true; env.hidden(); }, () => { document.hidden = false; }],
+    "page frozen": [(x) => x.skip(4000), () => {}],
+    "STOP": [(x) => x.hub.setPaused(true), (x) => x.hub.setPaused(false)],
+    "the CU's link": [(x) => x.hub.letGo(), () => {}],
+  };
+  for (const [name, [cut, back]] of Object.entries(cuts)) {
+    const x = table();
+    x.hub.give(SCREEN, null, 3, 0);
+    x.run(50);
+    x.hub.slider.value = 9;
+    x.run(2000);
+    assert.deepEqual([x.value(3), x.log.sent.filter((m) => m.v).length], [[9, false], 4], name);  // said again: nobody holds a slider
+    cut(x);
+    x.run(16);
+    assert.equal(x.last(3).v, 0, name);
+    const n = x.log.sent.length;
+    x.run(3000);
+    back(x);
+    x.run(3000);
+    assert.ok(x.log.sent.slice(n).every((m) => !m.v), name);        // the mouse still has it at 9: nothing
+    x.hub.slider.value = 0; x.run(50);
+    x.hub.slider.value = 4; x.hub.slider.lane = true; x.run(50);
+    assert.deepEqual(x.value(3), [4, true], name);
+  }
+});
+
+test("a pad that takes the slider's car finds it at 0, and the slider says nothing more", () => {
+  const x = table(), p = x.press(pad(0));
+  x.hub.give(SCREEN, null, 0, 0);
+  x.run(50);
+  x.hub.slider.value = 8;
+  x.run(500);
+  p.set(7, 1);                                                     // squeezed, and kept so
+  x.run(100);
+  x.hub.give(SONY, 0, 0, 0);
+  assert.deepEqual(x.value(0), [0, false]);                        // at once, not when the server gives up on the slider
+  x.run(3000);
+  assert.deepEqual(x.value(0), [0, false]);
+  assert.deepEqual(x.hub.players.map((q) => q.input), [SONY]);
+  assert.deepEqual(x.hub.cars, [{ input: SONY, slot: 0 }]);        // a slider is not remembered
+  p.set(7, 0); x.run(50); p.set(7, 1); x.run(50);
+  assert.equal(x.last(0).v, 15);
+});
+
+test("the keys drive only where a car is on screen", () => {
+  const x = table();
+  x.hub.give("keys0", null, 1, 0);
+  x.run(50);
+  x.shown = false;                                                 // the Session page, History, Settings...
+  x.run(50);
+  const n = x.log.sent.length;
+  let scrolled = true;
+  for (let i = 0; i < 3; i++) { x.key("keydown", "ArrowUp", { preventDefault() { scrolled = false; } }); x.run(900); x.key("keyup", "ArrowUp"); x.run(100); }
+  assert.ok(scrolled && x.log.elsewhere === 3);                    // the page scrolls, and says why the car does not go
+  assert.ok(x.log.sent.slice(n).every((m) => !m.v));
+  x.shown = true; x.run(50);
+  x.key("keydown", "ArrowUp"); x.run(700);
+  assert.equal(x.last(1).v, 15);
+  x.shown = false; x.run(16);                                      // another page, the key still down
+  assert.equal(x.last(1).v, 0);
+  x.run(500);
+  x.shown = true; x.run(1000);
+  assert.equal(x.last(1).v, 0);                                    // and back: let go first
+  x.key("keyup", "ArrowUp"); x.run(50); x.key("keydown", "ArrowUp"); x.run(700);
+  assert.equal(x.last(1).v, 15);
+  // typed on a slider or a range, they move it
+  x.key("keyup", "ArrowUp"); x.run(50);
+  x.key("keydown", "ArrowUp", { target: { closest: (what) => /role=slider/.test(what) || null } }); x.run(300);
+  assert.equal(x.last(1).v, 0);
+});
+
+test("a key let go stops the car at once; with two keys it stays", () => {
+  const x = table();
+  x.hub.give("keys0", null, 0, 0); x.run(50);
+  x.key("keydown", "ArrowUp"); x.run(320);
+  assert.ok(x.last(0).v > 5 && x.last(0).v < 10);                  // it comes up in 0.6 s
+  x.run(400);
+  x.key("keyup", "ArrowUp"); x.run(16);
+  assert.deepEqual([x.last(0).v, x.last(0).t], [0, x.now()]);
+  x.hub.change("keys0", { mode: "updown" });
+  x.key("keydown", "ArrowUp"); x.run(320); x.key("keyup", "ArrowUp");
+  const v = x.last(0).v;
+  x.run(1000);
+  assert.equal(x.last(0).v, v);
+  x.key("keydown", "ArrowDown"); x.run(700);
+  assert.equal(x.last(0).v, 0);
+});
+
+test("a pad heard all the time, moving or not, that falls silent is gone; one that only tells what moves is not", () => {
+  const tick = (x, p, ms, on = true) => { for (let i = 0; i < ms; i += 16) { if (on) p.timestamp = x.now() + 16; x.run(16); } };
+  const x = table(), p = x.join(pad(0), 0);
+  p.timestamp = x.now();
+  tick(x, p, 2000);                                                // its reports go on while nothing moves
+  p.set(7, 1); tick(x, p, 1500);
+  assert.equal(x.last(0).v, 15);
+  tick(x, p, 1100, false);                                         // out of reach, its last values still there
+  assert.deepEqual([x.value(0), x.log.lost], [[0, false], [0]]);
+  tick(x, p, 500);                                                 // heard again, still squeezed: it says so with a press
+  assert.equal(x.last(0).v, 0);
+  p.set(7, 0); tick(x, p, 200);
+  const n = x.log.pressed.length;
+  p.set(7, 1); tick(x, p, 200);
+  assert.equal(x.log.pressed.length, n + 1);
+  // held still for ten seconds by a child, a pad that tells only what changes
+  const y = table(), q = y.join(pad(0), 0);
+  q.timestamp = y.now(); y.run(3000);
+  for (const v of [0.3, 0.6, 1]) { q.set(7, v); q.timestamp = y.now(); y.run(50); }
+  y.run(10000);
+  assert.deepEqual([y.last(0).v, y.log.lost], [15, []]);
+});
+
+test("a slow network: no car goes on long after its trigger, and it is said", async () => {
+  const x = table(), p = x.join(pad(0), 0);
+  x.lag = 20;
+  p.set(7, 1);
+  await x.live(500);
+  assert.deepEqual([x.last(0).v, x.hub.late], [15, false]);
+  x.lag = 2000;                                                    // a second each way
+  await x.live(1200);
+  assert.deepEqual([x.last(0).v, x.hub.late], [0, true]);          // the last answer is half a second late
+  await x.live(4000);
+  assert.ok(x.hub.late && x.log.sent.filter((m) => m.v).at(-1).t < x.now() - 4000);
+  env.focus = false; env.on.blur();
+  const n = x.log.sent.length;
+  await x.live(2000);
+  assert.deepEqual([x.log.sent.length, x.last(0).hold], [n, false]);  // behind another window it asks nothing: the car is that one's
+  env.focus = true;
+  x.lag = 60;
+  await x.live(3000);
+  assert.deepEqual([x.hub.late, x.last(0).v], [false, 0]);         // it answers again, the trigger still squeezed
+  p.set(7, 0); await x.live(50); p.set(7, 1); await x.live(50);
+  assert.equal(x.last(0).v, 15);
+  x.lag = 300;                                                     // slow, but bearable
+  await x.live(3000);
+  assert.deepEqual([x.hub.late, x.last(0).v], [false, 15]);
+});
+
+test("a sheet that waits for a pad: one that has another car, at rest, is one like the others; one that drives is not", () => {
+  const x = table(), rest = x.join(pad(0), 0), busy = x.join(pad(1), 1);
+  x.run(2000);
+  busy.set(7, 0.8); x.run(100);
+  const n = x.log.pressed.length;
+  x.hub.expect(true);
+  rest.set(7, 1); x.run(100);
+  assert.deepEqual(x.log.pressed.slice(n), [[SONY, 0]]);           // squeezed as the sheet says
+  assert.equal(x.last(0).v, 0);                                    // and its car stands
+  rest.set(7, 0);
+  busy.set(0, 1); x.run(300); busy.set(0, 0); busy.set(7, 0); x.run(100); busy.set(7, 1); x.run(100);
+  assert.deepEqual([x.log.pressed.length, x.last(1).v], [n + 1, 15]);   // the one who races changes lane, not car
+  assert.equal(x.hub.give(SONY, 0, 4, 0), 0);                      // it leaves its car for the one of the sheet
+  x.hub.expect(false); x.run(50);
+  rest.set(7, 1); x.run(50);
+  assert.equal(x.last(4).v, 15);
 });
 
 // ------------------------------------------------------------ what a pad without a car leads to
@@ -497,14 +716,16 @@ function race({ who = {}, by = {}, off = [], session = "idle", ...link } = {}) {
     bots: words.map((w, slot) => ({ slot, driver: driver[w] ?? null, manual_by: w === "hand" ? by[slot] ?? "me" : null })),
     cars: words.map((_, slot) => ({ slot, enabled: !off.includes(slot) })) };
 }
-const ask = (x, input, state) => decide(input, { state, me: "me", players: x.hub.players, cars: x.hub.cars, pads: env.pads.filter(Boolean) });
+const ask = (x, input, state) => decide(input, { state, me: "me", players: x.hub.players, cars: x.hub.cars, pads: x.hub.real() });
 
 test("what each car is for a hand that wants one", () => {
   const state = race({ who: { 1: "hand", 2: "hand", 3: "computer", 4: "nobody", 5: "program" }, by: { 2: "ui-7" } });
-  const at = (s, more = {}) => place(s, { state: { ...state, ...more }, me: "me", players: [{ slot: 1 }] });
+  const at = (s, more = {}, player = {}) => place(s, { state: { ...state, ...more }, me: "me", players: [{ slot: 1, input: SONY, run: { here: true }, ...player }] });
   assert.deepEqual([0, 1, 2, 3, 4, 5].map((s) => at(s)), [["carrera", true], ["pad", true], ["other", false], ["computer", true], ["free", true], ["program", true]]);
   const session = { session: { state: "running" } };
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map((s) => at(s, session)), [["locked", false], ["pad", true], ["other", false], ["computer", true], ["free", true], ["program", true]]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((s) => at(s, session)), [["locked", false], ["pad", false], ["other", false], ["computer", true], ["free", true], ["program", true]]);
+  // its pad is gone: its car may go on with another, in a race too. The slider's is the page's own
+  for (const more of [{}, session]) assert.deepEqual([at(1, more, { run: { here: false } }), at(1, more, { input: SCREEN })], [["lost", true], ["free", true]]);
   const off = race({ off: [0] });
   assert.deepEqual([place(0, { state: off, players: [] }), place(0, { state: { ...off, ...session }, players: [] })], [["off", true], ["off", false]]);
 });
@@ -525,21 +746,28 @@ test("a new pad is asked, a known one finds its car again, after a reload or a r
   assert.deepEqual(ask(y, SONY, race({ off: [3] })), { ask: 3, why: "busy", slot: 3 });
   // a session runs: not from its Carrera controller
   assert.deepEqual(ask(y, SONY, race({ session: "running" })), { wait: "session" });
-  assert.deepEqual(ask(y, XBOX, race({ session: "running" })), { wait: "session" });
+  assert.deepEqual(ask(y, XBOX, race({ session: "running" })), { wait: "full" });
   assert.deepEqual(ask(y, XBOX, race({ who: { 4: "computer" }, session: "running" })), { ask: 4, why: null });
   const z = table();
   z.join(pad(1), 0);
   assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand", 4: "computer" }, session: "running" })), { ask: 4, why: null });  // another pad's car comes last
-  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" }, session: "running" })), { ask: 0, why: null });
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" } })), { ask: 1, why: null });
+  assert.deepEqual(ask(z, XBOX, race({ who: { 0: "hand" }, session: "running" })), { wait: "full" });  // nobody loses a car in a race
   // no track, or one too old
   assert.deepEqual(ask(y, SONY, race({ transport: "none", state: "idle" })), { wait: "no_cu" });
-  assert.deepEqual(ask(y, SONY, race({ state: "lost" })), { wait: "no_cu" });
+  assert.deepEqual(ask(y, SONY, race({ state: "lost" })), { wait: "link" });
   assert.deepEqual(ask(y, SONY, race({ bots_supported: false })), { wait: "cu_old" });
   // put down on purpose: it comes back only when asked
   y.hub.give(SONY, 0, 3, 0);
   y.hub.drop(y.hub.players[0]);
   assert.deepEqual(ask(y, SONY, race()), { ask: 3, why: null });
   assert.deepEqual(ask(table({ reload: true }), SONY, race()), { ask: 3, why: null });
+  // it drove car 7 last, and this Control Unit has none
+  const seven = table();
+  seven.join(pad(0), 6);
+  const six = table({ reload: true });
+  six.press(pad(0));
+  assert.deepEqual(ask(six, SONY, race()), { ask: 0, why: null });
   // everything is driven from elsewhere
   const all = Object.fromEntries([0, 1, 2, 3, 4, 5].map((s) => [s, "hand"])), them = Object.fromEntries([0, 1, 2, 3, 4, 5].map((s) => [s, "ui-7"]));
   assert.deepEqual(ask(y, XBOX, race({ who: all, by: them })), { ask: null, why: null });
@@ -579,7 +807,8 @@ test("a keyboard goes on only with a car its page left standing: the arrows also
   y.key("keydown", "ArrowUp");
   assert.deepEqual(y.log.pressed, [["keys0", null]]);
   assert.deepEqual(ask(y, "keys0", race({ who: { 2: "nobody" } })), { back: 2 });
-  for (const state of [race(), race({ who: { 2: "computer" } }), race({ who: { 2: "hand" }, by: { 2: "ui-7" } })]) assert.equal(ask(y, "keys0", state), null);
+  // nor from this page's slider, moved with these very keys
+  for (const state of [race(), race({ who: { 2: "computer" } }), race({ who: { 2: "hand" }, by: { 2: "ui-7" } }), race({ who: { 2: "hand" } })]) assert.equal(ask(y, "keys0", state), null);
   y.key("keydown", "KeyD");
   assert.equal(y.log.pressed.length, 1);                          // never played with
 });

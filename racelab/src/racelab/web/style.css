@@ -503,8 +503,12 @@ h1.page {
 .cars-head h2 { margin: 0; font-size: 15px; font-weight: 620; }
 .cars-old { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0 2px 10px; color: var(--caution); }
 .cars-old[hidden] { display: none; }
-/* six or seven in a row under the timing, else three */
-.cars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+/* no session: the cars are what the page is about */
+.race-grid.quiet { grid-template-areas: "cars side" "timing side"; }
+.quiet .timing { align-self: start; }
+.quiet .empty { padding: 28px 24px; }
+/* six or seven in a row, else three; each as tall as what it has to say */
+.cars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: start; gap: 12px; }
 
 /* the whole card is the button; its top takes the car's colour when RaceLab drives it */
 .car-card {
@@ -625,6 +629,7 @@ h1.page {
 .pad-answers { display: flex; flex-wrap: wrap; gap: 14px; padding: 4px; }
 .pad-answers .btn { flex: 1 1 160px; height: 56px; font-size: 16px; }
 .pad-sheet footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.pad-sheet footer .ghost { margin: 0 auto 0 -26px; }
 .pad-legend, .pad-queue { margin: 0; font-size: 13px; color: var(--text-2); }
 .pad-queue { color: var(--info); }
 .pad-sheet .btn { flex: none; min-height: 44px; }
@@ -632,8 +637,9 @@ h1.page {
 .lamp { display: inline-block; width: 30px; height: 30px; border: 2px solid var(--line-2); border-radius: 50%; background: #1b1d22; }
 .lamp.on { border-color: var(--go); background: var(--go); box-shadow: 0 0 16px rgba(48, 209, 88, .6); }
 .lamp.big { width: 64px; height: 64px; align-self: center; }
-/* the toasts are where the sheet comes: they go up */
-body:has(.pad-sheet) .toasts { top: calc(var(--topbar) + 12px); bottom: auto; }
+/* the toasts are where the sheet comes: beside it when there is room, else they go up */
+@media (max-width: 1239px) { body:has(.pad-sheet) .toasts { top: calc(var(--topbar) + 12px); bottom: auto; } }
+@media (min-width: 1240px) { body:has(.pad-sheet) .toast { max-width: calc((100vw - 720px) / 2 - 32px); } }
 body.bigscreen .pad-sheet { bottom: 9vh; } /* above the big screen's STOP */
 
 /* ------------------------------------------------------------ the sheet of a car (views/car.js) */
@@ -701,6 +707,19 @@ body.bigscreen .pad-sheet { bottom: 9vh; } /* above the big screen's STOP */
 .slider-lane { min-height: 72px; font-size: 17px; touch-action: none; user-select: none; }
 .slider-lane.on, .slider-lane.on:hover { background: var(--text); border-color: var(--text); color: #0b0c0e; }
 .car-slider .btn[aria-pressed="true"] { background: var(--caution); border-color: var(--caution); color: #000; }
+.car-help { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
+.checks { margin: 0; padding: 0; list-style: none; }
+.checks li { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.45; }
+.checks li:first-child { border-top: 0; }
+.checks .icon { padding: 3px; border-radius: 50%; stroke-width: 2.6; background: var(--raised); color: var(--text-2); }
+.checks .ok .icon { background: rgba(48, 209, 88, .16); color: var(--go); }
+.checks .no .icon { background: var(--caution); color: #000; }
+.checks .no { color: var(--caution); font-weight: 600; }
+.checks li > div { flex: 1; }
+.checks .btn { display: flex; margin-top: 8px; }
+.checks .gauge { margin-top: 10px; }
+.car-help h4 { outline: none; }
+.car-last { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
 .code-guide { display: flex; flex-direction: column; gap: 18px; }
 .code-guide > .btn { align-self: stretch; }
 .code-line { margin: 0; font-size: 18px; line-height: 1.45; }
@@ -928,6 +947,7 @@ body.fw-on main { padding-top: 56px; }
 @media (max-width: 1100px) {
   .cx-row { flex-direction: column; align-items: stretch; }
   .race-grid { grid-template-columns: 1fr; grid-template-areas: "timing" "cars" "side"; }
+  .race-grid.quiet { grid-template-areas: "cars" "timing" "side"; }
   .side { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .session-bar { grid-template-columns: 1fr auto auto; gap: 18px; }
   .session-bar .clock { display: none; }
@@ -960,10 +980,9 @@ body.fw-on main { padding-top: 56px; }
   .trow > :nth-child(5) { display: none; }
 }
 
-/* the cars: three in a row, then one per line, above the timing while no session runs */
+/* the cars: three in a row, then one per line */
 @media (max-width: 1279px) { .cars-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 599px) {
-  .race-grid.quiet { grid-template-areas: "cars" "timing" "side"; }
   .cars-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .car-card { display: grid; grid-template-columns: minmax(0, 1fr) 108px; align-items: center; gap: 6px 12px; padding: 10px 12px; border-top-width: 1px; border-left: 4px solid var(--line-2); }
   .car-card.ours, .car-card.ours:hover { border-top-color: var(--line); border-left-color: var(--car); }
@@ -1181,7 +1200,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 
 /* ------------------------------------------------------------ touch screens: 44 px targets */
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 860px) {
   .btn { height: 44px; }
   .btn.sm { height: 40px; }
   .btn.lg { height: 48px; }

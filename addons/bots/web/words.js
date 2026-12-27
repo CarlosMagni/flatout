@@ -1,6 +1,8 @@
 // The bots plugin's words about a car the computer drives, for the car's card and sheet on the Race page
-// (`bots.profile`, provided by plugin.js): its settings in a line, in a word or two, and what it is doing.
+// (`bots.profile`, provided by plugin.js): its settings in a line (for the advanced corner), in a word, and what it is doing,
+// said so that a child reads it.
 import { lapTime } from "/ui/js/dom.js";
+import { carName } from "/ui/js/driving.js";
 import { t, tOr } from "/ui/js/i18n.js";
 import { profileLabel as profileKindLabel, store } from "/ui/js/store.js";
 import { levelOf } from "./drawer.js";
@@ -16,21 +18,34 @@ export function profileText(p) {
   return label;
 }
 
-// its level and its pilot; in a trial two pilots take turns at this wheel, lap by lap: whoever watches must know which it is
+// its level; in a trial two pilots take turns at this wheel, lap by lap: whoever watches must know which it is
 export function short(bot) {
   const p = bot.profile;
   if (p?.kind !== "brain") return p ? profileKindLabel(p.kind) : "";
   if (bot.brain?.arm) return t("bots.trial_lap", { name: pilotLabel(bot.brain.arm) });
   const level = levelOf(p);
-  return [level === "custom" ? "" : t(`bots.ai.lv.${level}`), pilotLabel(p.pilot)].filter(Boolean).join(" · ");
+  return t(level === "custom" ? "bots.ai.lv.custom" : `bots.ai.lv.${level}`);
 }
 
-// what it is doing, and why it cannot do more: [text, tone]
+const WAITS_M = 2.5;
+const DRIVES = new Set(["brain.intent.map", "brain.intent.pace", "brain.intent.copy"]); // nothing special: how, the settings say
+
+// the car that one standing waits behind: the closest in front, in its lane before the other (bots/profiles.py stops it there)
+function inFront(car, cars) {
+  const length = [store.meta?.track?.length_m].flat()[0] || 0, gap = (o) => ((o.s - car.s + 1) % 1) * length;
+  const near = cars.filter((o) => o.slot !== car.slot && gap(o) < WAITS_M).sort((a, b) => (a.lane !== car.lane) - (b.lane !== car.lane) || gap(a) - gap(b));
+  return near[0];
+}
+
+// what it is doing, and why it stands or cannot do more: [text, tone]
 export function doing(bot, state) {
-  const { profile: p, brain } = bot;
-  if (p?.kind === "corners" && bot.drive) return [t(`bots.drive.${bot.drive === "map" ? "map" : "pace"}`), bot.drive === "map" ? "" : "caution"];
-  if (p?.kind !== "brain" || !brain) return [t("state.ready"), "go"];
-  if (brain.pilot_why === "pilot.why.stalled_switch") return [t(brain.pilot_why), "stop"];
+  const { profile: p, brain } = bot, car = state.positions?.stale ? null : state.positions?.cars?.find((c) => c.slot === bot.slot);
+  if (car?.off) return [t("state.off_track"), "caution"];
+  if (brain?.pilot_why === "pilot.why.stalled_switch") return [t(brain.pilot_why), "stop"];
+  if (p?.kind !== "brain" || !brain || (DRIVES.has(brain.intent_key) && !brain.pilot_why)) {
+    const front = car && !bot.throttle && !(car.v > 0.05) && inFront(car, state.positions.cars);
+    return front ? [t("state.car_ahead", { name: carName(front.slot) }), ""] : [t("state.drives"), "go"];
+  }
   const args = { ...(brain.intent_args || {}) };
   if (args.slot != null) args.name = state.cars.find((c) => c.slot === args.slot)?.name || t("car.n", { n: args.slot + 1 });
   const text = t(brain.intent_key, args);

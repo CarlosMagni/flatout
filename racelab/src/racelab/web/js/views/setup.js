@@ -2,7 +2,7 @@
 // manage the drivers (name, color, car).
 import { IDLE_STATES, STATE_LABEL, dateTime, h, inkOn, lapTime, s, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
-import { botSlots, isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
+import { botSlots, driverOn, isAdvanced, refreshMeta, request, sessionDescription, sessionLabel, store } from "../store.js";
 import { Choice, run, Segmented, Stepper, toast, Toggle } from "../ui/components.js";
 import { GaragePanel, carThumb } from "./garage.js";
 
@@ -483,9 +483,11 @@ export class SetupView {
     const busy = !IDLE_STATES.has(sess.state);
     const advanced = state.mode === "advanced";
     const n = botSlots(); // who drives each car is said on the Race page: here, only the computer's take its name
-    const sig = `${sess.state}|${advanced}|${state.link?.state}|${n}|${this.enabledSlots().length}|${state.who}`;
+    const sig = `${sess.state}|${advanced}|${state.link?.state}|${n}|${this.enabledSlots().length}|${state.who}|${this.rows.map((r) => r && driverOn(r.slot))}`;
     if (sig === this.sig) return;
     this.sig = sig;
+    // switched on from the Race page meanwhile, by the pad that took it: the switch follows, unless it was just touched here
+    if (!this.saving && this.rows.filter((r) => r && !this.dirty.has(r.slot) && r.follow(driverOn(r.slot))).length) this.refreshRival();
     // car 7 is a driver like the others where the CU drives it, else its Ghost, among the special cars
     const car7 = this.rows[6]?.el, list = n > 6 ? this.mainList : this.extraList;
     if (car7 && car7.parentNode !== list) list[n > 6 ? "append" : "prepend"](car7);
@@ -845,6 +847,13 @@ class DriverRow {
     this.paint();
   }
 
+  follow(on) {
+    if (on === this.saved.enabled) return false;
+    this.saved.enabled = this.model.enabled = this.toggle.input.checked = on;
+    this.paint();
+    return true;
+  }
+
   renderSwatches() {
     const options = PALETTE.slice();
     const custom = this.customColor || (PALETTE.some((p) => p.hex === this.model.color) ? null : this.model.color);
@@ -905,13 +914,14 @@ class DriverRow {
       // which is not saved as a driver profile
       name: name === t("driver.n", { n: this.slot + 1 }) ? `Driver ${this.slot + 1}` : name,
       color: this.model.color,
-      enabled: this.model.enabled,
+      // only when its switch was touched: a name written here must not switch off the car a pad has just taken
+      ...(this.model.enabled !== this.saved.enabled && { enabled: this.model.enabled }),
       car: this.model.car.trim(),
     };
   }
 
   markSaved(payload) {
     const name = payload.name === `Driver ${this.slot + 1}` ? t("driver.n", { n: this.slot + 1 }) : payload.name;
-    this.saved = { name, color: payload.color, enabled: payload.enabled, car: payload.car };
+    this.saved = { name, color: payload.color, enabled: payload.enabled ?? this.saved.enabled, car: payload.car };
   }
 }

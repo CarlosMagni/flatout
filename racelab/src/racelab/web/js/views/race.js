@@ -115,7 +115,7 @@ export class RaceView {
     this.updateBest(state, sess);
     this.updateMap(state);
     this.cars.paint(state);
-    toggle(this.grid, "quiet", sess.state === "idle"); // a phone then has the cars first
+    toggle(this.grid, "quiet", sess.state === "idle" && state.link.transport !== "none"); // the cars come first then
     this.slot.update(state);
   }
 
@@ -278,8 +278,7 @@ export class RaceView {
       h("div.quick", {},
         quick(sessionLabel("practice"), { type: "practice" }, true),
         quick(t("race.quick.race", { laps: QUICK_RACE_LAPS }), { type: "race", laps: QUICK_RACE_LAPS }),
-        quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 }),
-        h("a.btn.primary", { href: "#/setup" }, t("race.quick.setup"))),
+        quick(t("race.quick.qualifying", { min: QUICK_QUALIFYING_MIN }), { type: "qualifying", duration_s: QUICK_QUALIFYING_MIN * 60 })),
       this.freeBox);
   }
 

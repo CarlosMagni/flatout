@@ -2,8 +2,6 @@
 export const texts = {
   en: {
     "trial_lap": "This lap: {name}",
-    "drive.map": "From the map",
-    "drive.pace": "Fallback: lap pace",
     "cap": "cap {n}",
     "ai.loc.title": "Localisation",
     "ai.pilot.title": "Pilot",
@@ -53,6 +51,7 @@ export const texts = {
     "ai.lv.normal_hint": "Full speed, and the pilot chooses how bold to be from its confidence and the race.",
     "ai.lv.attack": "Attack",
     "ai.lv.attack_hint": "Full speed and always as bold as it gets.",
+    "ai.lv.custom": "Custom",
     "ai.custom": "Custom setting (see Advanced settings).",
     "ai.pit_title": "Pit stops",
     "ai.pit.off": "Never",
@@ -78,8 +77,6 @@ export const texts = {
   },
   fr: {
     "trial_lap": "Ce tour : {name}",
-    "drive.map": "D'après la carte",
-    "drive.pace": "Repli : temps au tour",
     "cap": "plafond {n}",
     "ai.loc.title": "Localisation",
     "ai.pilot.title": "Pilote",
@@ -129,6 +126,7 @@ export const texts = {
     "ai.lv.normal_hint": "Pleine vitesse, et le pilote choisit son audace selon sa confiance et la course.",
     "ai.lv.attack": "Attaque",
     "ai.lv.attack_hint": "Pleine vitesse et toujours aussi audacieux que possible.",
+    "ai.lv.custom": "Sur mesure",
     "ai.custom": "Réglage personnalisé (voir Réglages avancés).",
     "ai.pit_title": "Arrêts au stand",
     "ai.pit.off": "Jamais",

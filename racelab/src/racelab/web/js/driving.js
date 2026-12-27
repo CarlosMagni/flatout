@@ -3,26 +3,30 @@
 // cards (views/cars.js) and sheets (views/car.js) show. The pads' arrival is views/hello.js.
 import { GATE_LABEL, IDLE_STATES } from "./dom.js";
 import { t } from "./i18n.js";
-import { attended, decide, hub, isKeys, keyLabel, padList, padName, place } from "./input.js";
+import { SCREEN, attended, decide, hub, isKeys, isPad, keyLabel, padName, place } from "./input.js";
 import { provider } from "./plugins.js";
 import { carOf, driverOn, onEvent, onState, request, store } from "./store.js";
 import { run, toast } from "./ui/components.js";
 import { keepAwake } from "./wakelock.js";
 
 export const idle = (state = store.state) => IDLE_STATES.has(state?.session.state);
-const seen = () => ({ state: store.state, me: store.client, players: hub.players, cars: hub.cars, pads: padList() });
+const seen = () => ({ state: store.state, me: store.client, players: hub.players, cars: hub.cars, pads: hub.real() });
 export const placeOf = (slot) => place(slot, seen());
 export const decideFor = (input) => decide(input, seen());
-export const isMine = (slot) => !!store.client && store.state?.bots?.[slot]?.manual_by === store.client;
+
+// what a car is called: its driver's name, or its number as long as nobody gave it one ("Driver 1" is for the timing)
+export function carName(slot) {
+  const name = carOf(slot)?.name;
+  return !name || name === t("driver.n", { n: slot + 1 }) || (slot === 6 && name === "Ghost") ? t("car.n", { n: slot + 1 }) : name;
+}
 
 // ------------------------------------------------------------ taking, leaving
 
-// The car for a pad or a keyboard of this page (`input` null: its on-screen slider). `sure`: the person said yes to taking
-// it from the computer or a program. -> null, or why not, in words
+// The car for a pad, a keyboard or the on-screen slider of this page. `sure`: the person said yes to taking it from the
+// computer or a program. -> null, or why not, in words
 export async function take(slot, input, index = null, sure = false) {
   try {
     const { t: since } = await request("car.drive", { slot, who: "hand", sure });
-    if (input == null) { if (hub.playerFor(slot)) hub.drop(hub.playerFor(slot)); return null; }
     const left = hub.give(input, index, slot, since);
     if (left != null) leave(left);
     return null;
@@ -56,8 +60,9 @@ const standsForUs = (slot) => {
 function follow(state) {
   for (const p of [...hub.players]) {
     if (state.t <= p.since || standsForUs(p.slot)) continue;
-    hub.drop(p, attended() && state.who[p.slot] === "carrera");
-    if (attended()) toast(t("toast.taken", { n: p.slot + 1 }), "warn", 6000);
+    const who = state.who[p.slot];
+    hub.drop(p, attended() && p.run.here && who === "carrera"); // given back on purpose, not because its pad was gone
+    if (attended() && p.input !== SCREEN) toast(goneText(p.slot, who === "hand" ? "other" : who), "warn", 6000);
   }
 }
 
@@ -69,6 +74,9 @@ function reconnected() {
     else request("car.drive", { slot: p.slot, who: "hand", was: store.was }).then((r) => { p.since = r.t; }, () => hub.drop(p, false));
   }
 }
+
+// "You no longer have car 3. The computer drives it."; `who`: as `place` says it
+export const goneText = (slot, who) => `${t("pad.gone", { n: slot + 1 })}. ${t(`has.${who}`)}`;
 
 const lostToasts = new Map(); // slot -> closes its toast
 function sayLost() {
@@ -87,9 +95,12 @@ function stayAwake() {
 // `arrive(input, pad)`: one without a car is pressed (views/hello.js)
 export function startHands(arrive) {
   const on = () => store.state?.mode === "advanced"; // else nothing of ours drives
+  let told = null; // the page where the keys were said to scroll, not to drive
   hub.setSinks({
-    send: (slot, value, lane, hold) => { if (on()) request("bot.throttle", { slot, value, lane, ...(hold === false && { hold }) }).catch(() => {}); },
+    send: (slot, value, lane, hold) => (on() ? request("bot.throttle", { slot, value, lane, ...(hold === false && { hold }) }) : null),
     press: arrive,
+    shown: () => !!document.querySelector(".race, .bs, .car-sheet"),
+    elsewhere: () => { if (told !== location.hash) toast(t("toast.keys_elsewhere"), "info", 6000); told = location.hash; },
     lost: sayLost,
     unfocused: () => toast(t("state.focus"), "warn", 6000),
     estop: () => { if (on()) run("estop").catch(() => {}); },
@@ -111,6 +122,8 @@ export function startHands(arrive) {
 
 // ------------------------------------------------------------ what a card and a sheet say of a car
 
+const RACE_WAITS = new Set(["grid", "starting"]);
+
 export const keysText = (input) => { const { up, lane } = hub.setup(input); return `${keyLabel(up)} ${keyLabel(lane)}`; };
 export function padText(p, pad = hub.padOf(p)) {
   const k = pad ? hub.twin(pad) : 0;
@@ -121,17 +134,18 @@ export function padText(p, pad = hub.padOf(p)) {
 // cut: the hand moves, the car does not }
 export function carWords(slot, state = store.state) {
   const who = state.who[slot], bot = state.bots[slot] || {}, p = hub.playerFor(slot), car = carOf(slot);
-  const w = { slot, who, name: car?.name || t("car.n", { n: slot + 1 }), color: car?.color || "#888", on: driverOn(slot), player: p,
+  const w = { slot, who, name: carName(slot), color: car?.color || "#888", on: driverOn(slot), player: p,
     icon: who === "hand" ? "other" : who, label: t(`who.${who === "hand" ? "other" : who}`), detail: "", text: "", tone: "",
     live: bot.driver ? bot.throttle ?? 0 : null, lane: !!bot.lane_pending, cut: false };
   const say = (text, tone = "") => Object.assign(w, { text, tone });
   const linked = state.link.state === "connected";
   if (p) {
     const r = p.run;
-    Object.assign(w, isKeys(p.input) ? { icon: "keys", label: t("who.keys", { keys: keysText(p.input) }) } : { icon: "pad", label: t("who.pad"), detail: padText(p) });
-    Object.assign(w, { live: r.live, lane: r.lane, cut: !r.released });
+    Object.assign(w, isKeys(p.input) ? { icon: "keys", label: t("who.keys", { keys: keysText(p.input) }) }
+      : isPad(p.input) ? { icon: "pad", label: t("who.pad"), detail: padText(p) } : { icon: "screen", label: t("who.screen") });
+    Object.assign(w, { live: r.live, lane: r.lane, cut: !r.released || !linked || !!bot.gate });
     if (!r.here) return say(t("state.lost"), "caution");
-  } else if (who === "hand" && isMine(slot)) Object.assign(w, { icon: "screen", label: t("who.screen") });
+  }
   if (!w.on) return say(t("state.off"));
   if (who === "carrera") return w;
   if (!bot.driver && !p) return say(t("state.no_controller")); // car 7
@@ -139,6 +153,7 @@ export function carWords(slot, state = store.state) {
   if (!linked) return say(t("state.link"), "caution");
   if (p && !attended()) return say(t("state.focus"), "caution");
   if (p && hub.busy(p)) return w;
+  if (p && hub.late) return say(t("state.slow"), "caution");
   if (p && (!p.run.released || bot.manual_cut)) return say(t("state.release"), "caution");
   if (who === "nobody" && !p) return say(t("state.orphan"), "caution");
   if (who === "computer") {
@@ -152,5 +167,6 @@ export function carWords(slot, state = store.state) {
   if (bot.gate === "lights" && ["idle", "finished"].includes(state.session.state)) return say(t("state.lights"), "caution");
   if (bot.gate) return say(GATE_LABEL[bot.gate] || bot.gate, "caution");
   if (bot.fuel_empty) return say(t("state.fuel"), "stop");
+  if (p && RACE_WAITS.has(state.session.state)) return say(t("state.grid_wait"), "caution"); // it can be driven to its place, no more
   return say(t("state.ready"), "go");
 }
