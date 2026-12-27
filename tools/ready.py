@@ -262,7 +262,8 @@ async def _drive(url: str, child: subprocess.Popen, cars: dict[int, str], extens
 
         while (await state())["link"]["state"] != "connected":
             pass
-        await op("drivers.update", drivers=[{"slot": s, "driven_by": "bot"} for s in cars])
+        # a driver switched on without a car stood on the grid for good, and every bot waited behind it
+        await op("drivers.update", drivers=[{"slot": s, "driven_by": "bot"} if s in cars else {"slot": s, "enabled": False} for s in range(6)])
         await op("race.setup", settings={"type": "practice"})
         await op("race.start")
         best: dict[int, int | None] = {}  # the first lap, from the grid, never counts: a whole one is wanted
