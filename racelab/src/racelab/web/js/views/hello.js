@@ -257,6 +257,7 @@ class Sheet {
       }
       Object.assign(plan, { ask: plan.back, why: null });
     }
+    this.gone = plan.why === "busy" ? plan.slot : null;
     if (plan.wait) return this.paintWait(plan.wait, pad);
     // two alike: the one that is asked says so itself, in the hands or by moving the choice
     const twins = hub.twin(pad) && plan.why !== "twin_again" && !this.move;

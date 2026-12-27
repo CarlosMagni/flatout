@@ -99,8 +99,12 @@ export function startHands(arrive) {
   hub.setSinks({
     send: (slot, value, lane, hold) => (on() ? request("bot.throttle", { slot, value, lane, ...(hold === false && { hold }) }) : null),
     press: arrive,
-    shown: () => !!document.querySelector(".race, .bs, .car-sheet"),
-    elsewhere: () => { if (told !== location.hash) toast(t("toast.keys_elsewhere"), "info", 6000); told = location.hash; },
+    // a car's sheet, or the Race page and the big screen with nothing over them: a drawer or a dialog has the keys to itself
+    shown: () => !!document.querySelector(".car-sheet") || (!!document.querySelector(".race, .bs") && !document.querySelector(".drawer, .modal")),
+    elsewhere: () => {
+      if (told !== location.hash && !document.querySelector(".race, .bs")) toast(t("toast.keys_elsewhere"), "info", 6000);
+      told = location.hash;
+    },
     lost: sayLost,
     unfocused: () => toast(t("state.focus"), "warn", 6000),
     estop: () => { if (on()) run("estop").catch(() => {}); },

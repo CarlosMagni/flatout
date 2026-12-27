@@ -158,8 +158,8 @@ class RaceLabClient:
     async def close(self, *, unclaim: bool = False) -> None:
         """Close the connection. By default the slots are not handed back: the server sets
         their throttle to 0 on disconnect and the slot stays under the bot's control.
-        `unclaim=True` first sets the throttle to 0 then hands the claimed slots back to
-        the physical controller."""
+        `unclaim=True` first sets the throttle to 0 then gives the claimed slots back (see
+        `unclaim`)."""
         if unclaim and not self.closed:
             for slot in sorted(self._claimed):
                 with contextlib.suppress(RaceLabError, OSError):
@@ -323,7 +323,7 @@ class RaceLabClient:
             self._last_act[a["slot"]] = now
 
     async def unclaim(self, slot: int) -> None:
-        """Hand the slot back to the physical controller."""
+        """Done with the slot: the computer drives it again if it did before the claim, else the car stands."""
         await self.request("bot.unclaim", slot=slot)
         self._claimed.discard(slot)
         self._last_act.pop(slot, None)

@@ -288,7 +288,7 @@ class RaceLabEnv(_Base):
         return self._obs(frame), reward, terminated, truncated, info
 
     def close(self) -> None:
-        """Throttle 0, hand the slot back to the physical controller, close the connection. Idempotent."""
+        """Throttle 0, give the slot back (`RaceLabClient.unclaim`), close the connection. Idempotent."""
         client, self.client, self._active = self.client, None, False
         if client is None:
             return

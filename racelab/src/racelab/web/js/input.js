@@ -126,7 +126,8 @@ export class PlayerHub {
     this.menu = null;         // choose()
     this.learn = null;        // show()
     this.slider = { value: 0, lane: false }; // what the on-screen one holds
-    this.waiting = new Set(); // expect()
+    this.expecting = false;   // expect()
+    this.waiting = new Set(); // the players who may answer it
     this.words = new Set();   // what the server has not answered yet: { at }
     this.late = false;        // it answers too late to drive
     this.shown = true;        // a car is on screen: the keys drive
@@ -235,9 +236,12 @@ export class PlayerHub {
     return this.waiting.has(p) || (p.index != null && (this.menu?.index === p.index || this.learn?.index === p.index));
   }
 
-  // The sheet of a car waits for a pad. One that has another car may be the one, and says so with a press, its car standing:
-  // unless it is being driven just then, a lane change is no answer.
-  expect(on) { this.waiting = new Set(on ? this.players.filter((p) => isPad(p.input) && this.t - p.run.moved > RESTED_MS) : []); }
+  // The sheet of a car waits for a pad. One that has another car may be the one, once it has let that car stand for a moment:
+  // it then says so with a press. The lane change of one who is driving is no answer.
+  expect(on) {
+    this.expecting = on;
+    this.waiting.clear();
+  }
 
   usesKey(code) {
     return this.players.some((p) => {
@@ -320,6 +324,7 @@ export class PlayerHub {
     this.shown = this.sinks.shown();
     if (!this.shown) this.keys.clear();  // one still down when the page comes back: to press again
     this._lateness(t);
+    if (this.expecting) for (const p of this.players) if (isPad(p.input) && t - p.run.moved > RESTED_MS) this.waiting.add(p);
     const pads = padList();
     this._watch(pads, dt);
     if (this.menu && attended()) this._choose(pads, dt);
@@ -437,7 +442,7 @@ export class PlayerHub {
   }
 
   _drive(p, pads, live, dt) {
-    const r = p.run, found = isPad(p.input) ? this.padOf(p, pads) : null, pad = found && !this._silent(found) ? found : null, set = this.setup(p.input, pad);
+    const r = p.run, pad = isPad(p.input) ? this.padOf(p, pads) : null, set = this.setup(p.input, pad);
     r.live = 0;
     r.lane = false;
     if (isKeys(p.input)) {
@@ -451,14 +456,15 @@ export class PlayerHub {
       r.live = this.slider.value;
       r.lane = this.slider.lane;
     } else {
-      if (r.here && !pad) {
+      if (pad && set.gas) r.live = toThrottle(travel(pad, set.gas), set);
+      if (pad) r.lane = !!set.lane?.some((n) => pad.buttons[n]?.pressed);
+      const here = !!pad && !((r.live || r.lane) && this._silent(pad));
+      if (r.here && !here) {
         p.index = null;  // whichever pad of this model is pressed next is not surely this one
         this._tell(p, 0, false, false);  // anybody may go on with its car: this page may be in another room
         this.sinks.lost(p);
       }
-      r.here = !!pad;
-      if (pad && set.gas) r.live = toThrottle(travel(pad, set.gas), set);
-      if (pad) r.lane = !!set.lane?.some((n) => pad.buttons[n]?.pressed);
+      if (!(r.here = here)) r.live = r.lane = 0;
     }
     if (r.live || r.lane) r.moved = this.t;
     if (!live || !r.here || this.busy(p) || (isKeys(p.input) && !this.shown)) r.released = false;

@@ -489,7 +489,7 @@ test("a press nobody could hear yet, the page still loading, is not lost", () =>
   assert.deepEqual(x.log.pressed, [[SONY, 0]]);
 });
 
-test("a trigger that never quite rests is no press", () => {
+test("a trigger that never quite rests is no press, one held half way is one", () => {
   const x = table(), p = pad(0);
   env.pads = [p];
   p.buttons[7] = { value: 0.02, pressed: true };                  // some browsers: pressed as soon as it is not 0
@@ -498,6 +498,9 @@ test("a trigger that never quite rests is no press", () => {
   p.set(0, 1);
   x.run(100);
   assert.equal(x.log.pressed.length, 1);
+  p.set(0, 0); x.run(100);
+  for (const v of [0.6, 0.49, 0.52, 0.47, 0.55, 0.45, 0.6]) { p.set(7, v); x.run(150); }
+  assert.equal(x.log.pressed.length, 2);
 });
 
 test("one pad that the browser lists twice drives one car", () => {
@@ -514,6 +517,9 @@ test("one pad that the browser lists twice drives one car", () => {
     for (let i = 0; i < 3; i++) { press(x, a, b, 7); press(x, a, b, 0); press(x, b, a, 0); }
     a.set(7, 0.6); b.set(7, 0.6); x.run(300);
     for (const v of [0.502, 0.498, 0.505, 0.499]) { b.set(7, v); x.run(200); }   // half throttle: one of the two reads just under
+    a.set(7, 0); b.set(7, 0); x.run(300);
+    for (let i = 0; i < 3; i++) { a.set(7, 0.48); b.set(7, 0.53); x.run(300); a.set(7, 0); b.set(7, 0); x.run(300); }
+    a.set(7, 0.6); b.set(7, 0.6); x.run(300);
     assert.equal(x.log.pressed.length, n, `${id} ${first}`);        // no sheet, no car for the second
     assert.deepEqual([x.log.sent.every((m) => m.slot === 0), x.last(0).v > 0], [true, true]);
     assert.ok(x.hub.doubled(a) && !x.hub.doubled(b) && x.hub.twin(a) === 0);
@@ -551,6 +557,7 @@ test("one pad that the browser lists twice drives one car", () => {
 test("the on-screen slider is a hand like the others: cut, the car does not go on, whatever still holds the knob", () => {
   const cuts = {
     "window behind": [(x) => { env.focus = false; env.on.blur(); }, () => { env.focus = true; }],
+    "window behind, no event": [() => { env.focus = false; }, () => { env.focus = true; }],
     "page hidden": [(x) => { document.hidden = true; env.hidden(); }, () => { document.hidden = false; }],
     "page frozen": [(x) => x.skip(4000), () => {}],
     "STOP": [(x) => x.hub.setPaused(true), (x) => x.hub.setPaused(false)],
@@ -568,6 +575,7 @@ test("the on-screen slider is a hand like the others: cut, the car does not go o
     assert.equal(x.last(3).v, 0, name);
     const n = x.log.sent.length;
     x.run(3000);
+    if (/window|hidden|STOP/.test(name)) { x.hub.slider.value = 0; x.run(50); x.hub.slider.value = 9; x.run(500); } // moved meanwhile
     back(x);
     x.run(3000);
     assert.ok(x.log.sent.slice(n).every((m) => !m.v), name);        // the mouse still has it at 9: nothing
@@ -654,6 +662,11 @@ test("a pad heard all the time, moving or not, that falls silent is gone; one th
   const n = x.log.pressed.length;
   p.set(7, 1); tick(x, p, 200);
   assert.equal(x.log.pressed.length, n + 1);
+  // on the table, nothing held, it may be silent as long as it likes
+  const z = table(), idle = z.join(pad(0), 0);
+  tick(z, idle, 100); idle.set(0, 1); tick(z, idle, 100); idle.set(0, 0);
+  tick(z, idle, 2000); assert.ok(z.hub.pads.get(0).beat); tick(z, idle, 5000, false);
+  assert.deepEqual([z.log.lost, z.hub.playerFor(0).run.here], [[], true]);
   // held still for ten seconds by a child, a pad that tells only what changes
   const y = table(), q = y.join(pad(0), 0);
   q.timestamp = y.now(); y.run(3000);
@@ -690,10 +703,11 @@ test("a slow network: no car goes on long after its trigger, and it is said", as
 
 test("a sheet that waits for a pad: one that has another car, at rest, is one like the others; one that drives is not", () => {
   const x = table(), rest = x.join(pad(0), 0), busy = x.join(pad(1), 1);
-  x.run(2000);
-  busy.set(7, 0.8); x.run(100);
+  rest.set(7, 1); busy.set(7, 0.8); x.run(1000);
+  rest.set(7, 0); x.run(300);                                      // it stops to tap the other car
   const n = x.log.pressed.length;
   x.hub.expect(true);
+  x.run(1500);
   rest.set(7, 1); x.run(100);
   assert.deepEqual(x.log.pressed.slice(n), [[SONY, 0]]);           // squeezed as the sheet says
   assert.equal(x.last(0).v, 0);                                    // and its car stands
