@@ -9,7 +9,8 @@ drivers held a corner, it can be brought to those speeds (`as_held`), never over
 
 The speed told jumps by 0.2 to 0.4 m/s; in between, the car can only do what its motor does on the orders it was sent. So the pilot
 keeps its own reckoning from those, which what it is told corrects little by little: simulated with the real sensor's noise, that
-halves the offs. All the rest stays the MPC pilot's: following a car, passing a wreck, finding its place again, lanes, learning.
+halves the offs. Behind a car or by a wreck the table drives on, no faster than leaves it the room to brake (`FreeRoad._ahead`).
+All the rest stays the MPC pilot's: finding its place again, lanes, learning.
 """
 
 from __future__ import annotations
@@ -162,8 +163,8 @@ class TableProfile(FreeRoad):
 
     # 0: corners as before; 1: as its drivers held them, by the car's sheet (docs/calibration.md). Over 0, never faster than they did
     as_held: float = 1.0
-    # how bold its table is while `risk` is "auto": 0 careful .. 1 bold (0.5: as before). `risk` itself is also the MPC pilot's, behind a
-    # car and by a wreck: at 1 its price of an off falls there from about 16 m to 3
+    # how bold its table is while `risk` is "auto": 0 careful .. 1 bold (0.5: as before). `risk` itself is also the MPC pilot's, wherever that
+    # one drives (`trial`, `far_off` 0, no table yet): at 1 its price of an off falls there from about 16 m to 3
     bold: float = 0.5
     rear_care: float = 1.0  # 1: it weighs the chance that the rear goes as it pushes out of a corner; 0: as before
 

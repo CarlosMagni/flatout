@@ -52,7 +52,7 @@ def test_it_orders_only_what_drives_the_car_and_no_more_than_its_cap(monkeypatch
         assert got in (sent, 3) if best == 2 else got == sent
 
 
-def test_other_cars_other_tracks_and_a_car_without_a_sheet_are_the_mpc_pilots(monkeypatch):
+def test_other_tracks_and_a_car_without_a_sheet_are_the_mpc_pilots(monkeypatch):
     asked = []
     monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: asked.append(1) or 5.0)
     p = pilot()
@@ -60,17 +60,17 @@ def test_other_cars_other_tracks_and_a_car_without_a_sheet_are_the_mpc_pilots(mo
     drive(p, 1.0, 0.3)
     assert not asked  # a free road: the network
     drive(p, 1.1, 0.3, others=[{"slot": 1, "s": 0.3 + 1.0 / GEO["length_m"][0], "lane": 0, "v": 1.0, "off": False}])
-    assert len(asked) == 1
+    assert not asked  # nor does a car ahead take the throttle from it
     drive(pilot(here=False), 1.0, 0.3)
-    assert len(asked) == 2  # another track than the one it was trained on
+    assert len(asked) == 1  # another track than the one it was trained on
     p._net_motors = np.array([[2 * p._sheet[k], 3 * p._sheet[k]] for k in net.KEYS])
     drive(p, 1.3, 0.3)
-    assert len(asked) == 3  # a motor unlike those it was trained on
+    assert len(asked) == 2  # a motor unlike those it was trained on
     p = NetProfile(a_lat=10, ramp_s=0)
     drive(p, 0.0, 0.3)
     p._net_length = p._geo["length"]
     drive(p, 1.0, 0.3)
-    assert len(asked) == 5  # no motor sheet at all
+    assert len(asked) == 4  # no motor sheet at all
 
 
 def test_from_the_envelope_the_brake_makes_every_turn():

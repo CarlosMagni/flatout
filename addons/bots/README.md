@@ -6,11 +6,11 @@ The race brain and its pilots, as an extension of RaceLab kept in this repositor
   arbiter ([api.md](../../docs/api.md#race-brain-profile-brain));
 - `corners.py`: corner speed from the positions and the track shape (kind `corners`, the default pilot),
   with what each bot learns per corner (limits, confidences, crash speeds, fair learning);
-- `table.py`: the MPC pilot with, on a free road, the throttle read in a table (beta): for every place, speed and lane, the one that
+- `table.py`: the MPC pilot with the throttle read in a table (beta): for every place, speed and lane, the one that
   gets the car round soonest, its risk of an off priced in seconds. Worked out in about 2 s from the car's motor sheet, the track map and
   the chance of leaving a corner measured on 7900 real ones; made again when a corner proves to hold less. `risk` sets how much an off
   costs (12 s careful, 4 s bold) and how unsure of its place and speed the car takes itself to be. Left on auto it is `bold` (0.5, 0 to 1)
-  that says so, for the table alone: `risk` is the MPC pilot's too, behind a car and by a wreck. No motor sheet: the MPC pilot drives.
+  that says so, for the table alone: `risk` is the MPC pilot's too, on the laps it drives. No motor sheet: the MPC pilot drives.
   `as_held` (0, the default, to 1; live with `bot.params`) brings its corners from what they were to what the car's drivers held there,
   by its sheet ([calibration.md](../../docs/calibration.md)), never faster. Real passes whose place and lane were sure, each session
   judged with a sheet made without it: 34 cars lost in 7237 under that bound, 273 in 4415 over it. The bound is there as soon as the
@@ -78,6 +78,11 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   they are of (`a_lat` in the learned file) and keep their speeds under another one; the ceiling cuts neither a
   corner the bot proved (confidence 0.8+, never crashed at) nor the humans' floor; the per-setting motor and
   `held_at` are untouched. `tools/closed_loop.py --physics FILE` drives a model car with it.
+- **Behind a car, the same hand.** A pilot with a table (or a network) keeps the throttle behind a car and by a wreck: what is ahead only
+  says how fast it may go, the speed from which 85 % of its sheet's brake stops it in the room there is and in what that car needs to
+  stop. So it lifts when it must and not from 4 m, follows 1.2 m behind (centres) at 1.5 m/s and 1.7 m at 3, and stops only behind a car
+  that crawls (under about 0.6 m/s). The MPC used to take over there, 42 to 54 % of the time on the table's own laps of 2026-12-26
+  (`far_off` 0: it does again).
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.

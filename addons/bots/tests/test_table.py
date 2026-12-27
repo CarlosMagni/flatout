@@ -95,33 +95,17 @@ def test_a_corner_it_left_is_taken_more_slowly():
     assert p._gas.astype(int)[0, there].sum() < before[0, there].sum() and (p._gas[1, there] == before[1, there]).all()
 
 
-def test_a_car_ahead_a_lost_place_and_a_car_without_a_sheet_are_the_mpc_pilots(monkeypatch):
+def test_the_mpc_pilot_drives_only_a_car_without_a_sheet(monkeypatch):
+    """A car ahead, or one that went off, anywhere, gave it the throttle: on the laps of the table it drove 42 to 54 % of the time (2026-12-26)."""
     asked = []
     monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: asked.append(1) or 5.0)
-    p = pilot()
-    drive(p, 1.0, 0.3)
-    assert not asked
-    drive(p, 1.1, 0.3, others=[{"slot": 1, "s": 0.3 + 1.0 / GEO["length_m"][0], "lane": 0, "v": 1.0, "off": False}])
-    assert len(asked) == 1
-    p = TableProfile(a_lat=10, ramp_s=0)
-    p.real_car(True)
-    drive(p, 1.0, 0.3)
-    assert len(asked) == 2
-
-
-def test_a_car_off_on_the_other_side_of_the_track_leaves_it_the_throttle(monkeypatch):
-    """Any car off, anywhere on the track, gave the throttle to the MPC pilot: 12 % of the table's laps on 2026-12-23."""
-    asked = []
-    monkeypatch.setattr(MPCProfile, "_plan", lambda self, *a, **k: asked.append(1) or 5.0)
-    length = GEO["length_m"][0]
-    off = lambda gap: [{"slot": 1, "s": (0.3 + gap / length) % 1.0, "lane": 1, "v": 0.0, "off": True, "conf": 0.9}]  # noqa: E731
     p, old, bare = pilot(), pilot(far_off=0), TableProfile(a_lat=10, ramp_s=0)
     bare.real_car(True)  # (no sheet: no table, and nothing to work out a braking distance from)
-    for k, (v, gap, table_drives) in enumerate(((3.0, length / 2, True), (3.0, 5.5, True), (3.0, 3.0, False), (1.0, 3.5, True), (3.0, -0.5, False), (3.0, -1.5, True))):
-        for q, mine in ((p, table_drives), (old, False), (bare, False)):
+    for k, (gap, lane, v, off) in enumerate(((1.0, 0, 1.0, False), (0.6, 0, 0.0, False), (9.0, 1, 0.0, True), (0.5, 1, 0.0, True), (-0.2, 1, 0.0, True))):
+        for q, mpc in ((p, False), (old, True), (bare, True)):  # (far_off 0: as before)
             asked.clear()
-            drive(q, 1.0 + k, 0.3, v=v, others=off(gap))
-            assert bool(asked) != mine and not q._warned, (v, gap)
+            drive(q, 1.0 + k, 0.3, others=[{"slot": 1, "s": (0.3 + gap / GEO["length_m"][0]) % 1.0, "lane": lane, "v": v, "off": off, "conf": 0.9}])
+            assert (bool(asked) == mpc or gap == 0.6) and not q._warned, (gap, off)  # (0.6 m behind one that stands: the stop rule)
 
 
 def test_until_its_table_is_made_the_mpc_pilot_drives(monkeypatch):

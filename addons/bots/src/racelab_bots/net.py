@@ -4,8 +4,8 @@ The network learnt to drive in a simulator of our own cars (tools/train_net.py):
 the delay of an order, a place and a lane that are wrong or not known as often as on the track, turns left by chance as
 fast as they were for real. It is told what the bot knows and no more: place, speed, confidence, lane, its last orders,
 the road ahead, the corner limits this car has learnt, the throttle it is allowed, and what it saw and did at its last
-eight decisions. All the rest stays the MPC pilot's: learning the limits,
-following a car, passing a wreck, finding its place again. And it is the MPC pilot that drives a car without a motor
+eight decisions. A car or a wreck ahead only says how fast it may go (`FreeRoad._ahead`). All the rest stays the MPC pilot's:
+learning the limits, finding its place again. And it is the MPC pilot that drives a car without a motor
 sheet, one with a motor unlike those the network learnt on, or any car on another track.
 """
 
@@ -20,7 +20,9 @@ from typing import Any
 
 import numpy as np
 
-from .mpc import CAR_M, ORDER_S, MPCProfile
+from racelab.bots.profiles import STOP_GAP_M
+
+from .mpc import BRAKE_REACH, CAR_M, STOPPED_MS, MPCProfile
 
 WEIGHTS = Path(__file__).with_name("net.json")
 DT, TICKS = 0.05, 4  # s: the bots' tick; ticks from a position's time to the first effect of an order given on it
@@ -32,7 +34,11 @@ KEYS = ("k", "c", "tau_acc", "tau_coast", "b0", "b1", "drag")
 MID = np.array([0.25, 0.7, 0.35, 0.7, 3.0, 2.0, 0.35])
 FREE_GRIP, V_TOP = 11.0, 6.0  # m/s² where no corner is, m/s
 PRICE_S = (14.0, 2.0)  # s: what an off costs to a careful driver (risk 0), to a bold one (risk 1)
-HAND_M = 1.5  # m kept over what it needs to slow down, for the MPC pilot to take over (FreeRoad._clear): the place told of a car off is that much too far one time in eight
+# kept behind a car that drives, over its length and the margin that its place and ours ask for (MPCProfile._leader): this many m, and this many s of its speed.
+# With neither, and the sheet's whole brake (the BMW had 0.8 of it on 2026-12-26), a bot 0.8 m behind ran into the car it followed 51 times in 100 when
+# that one crashed, 40 as before (42 crashes of that day, simulated); a car that crashes is told driving on for 1.1 s, no distance to race at covers that
+ROOM_M, GAP_S = 0.3, 0.2
+OVER = 0.15  # m/s over what it may go: under that it eases off, over it it brakes
 
 
 def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
@@ -49,10 +55,10 @@ def envelope(lim: np.ndarray, car: dict[str, float], ds: float) -> np.ndarray:
 @dataclass
 class FreeRoad(MPCProfile):
     """The MPC pilot with another hand on the throttle of a free road (`_think`), once it is ready for this track and car
-    (`_taught`); behind a car, by a wreck and when its place is lost it stays the MPC pilot."""
+    (`_taught`), behind a car and by a wreck too (`_ahead`); when its place is lost it stays the MPC pilot."""
 
     trial: int = 0  # 1: lap by lap, drawn by lot, this pilot or the MPC pilot; tools/trial.py says which is worth more
-    far_off: int = 1  # 1: a car that went off takes the throttle from it only once it is near enough to matter; 0: anywhere on the track
+    far_off: int = 1  # 1: a car or a wreck ahead leaves it the throttle (`_ahead`); 0: the MPC pilot drives behind a car, and while one is off, wherever it lies
 
     rate_step = 15  # it does not go through the MPC's slower squeeze of the trigger
     arm = None  # who drives this lap of a trial, `kind` or "mpc" (the snapshot's `brain.arm`, kept in the recordings)
@@ -60,7 +66,7 @@ class FreeRoad(MPCProfile):
     def __post_init__(self) -> None:
         super().__post_init__()
         self._ctx = None
-        self._bag, self._lap, self._lead_t = [], None, -math.inf
+        self._bag, self._lap = [], None
 
     def output(self, ctx: Any) -> int:
         self._ctx = ctx
@@ -73,26 +79,34 @@ class FreeRoad(MPCProfile):
 
     def _plan(self, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None = None,
               slow: list | tuple = (), unsure: float = 0.0, lanes: tuple[int, ...] | None = None) -> float:
-        mine = self.arm != "mpc" and self._taught(geo)
-        if lead is not None:
-            self._lead_t = now
-        wreck = any(not (mine and self.far_off and self._clear(z, s0, v0, unsure, geo["length"])) for z in slow)
-        follow = wreck or now - self._lead_t < 1.0  # a car ahead that is not seen for a moment is still there
-        self.rate_step = (type(self) if mine and not follow else MPCProfile).rate_step
-        if not mine or follow:
+        if self.arm == "mpc" or not self._taught(geo) or not self.far_off and (lead is not None or slow):
             self._left()
+            self.rate_step = MPCProfile.rate_step
             return super()._plan(geo, lane, s0, v0, now, lead, slow, unsure, lanes)
-        self._mu = self._keep = None
-        self._brake_now = False
-        return self._think(geo, now)
+        self.rate_step, self._mu, self._keep, self._brake_now = type(self).rate_step, None, None, False
+        u = self._think(geo, now)
+        return self._ahead(u, geo, lane, s0, v0, now, lead, slow, unsure) if lead is not None or slow else u
 
-    def _clear(self, zone: tuple[float, float, float], s: float, v: float, unsure: float, length: float) -> bool:
-        """The slow zone (start m, length m, speed) of a car that went off is still far: from `v` there is room to brake to its speed."""
-        if (s - zone[0]) % length < zone[1]:
-            return False  # in it
-        brake = lambda u: u * u / (2 * (self._sheet["b0"] + self._sheet["b1"] * u / 2))  # noqa: E731  (m from this speed to a stop)
-        need = v * (self._sheet["latency_s"] + ORDER_S + DT) + max(0.0, brake(v) - brake(zone[2])) + CAR_M + HAND_M + unsure
-        return (zone[0] - s) % length > need
+    def _ahead(self, u: float, geo: dict[str, Any], lane: int, s0: float, v0: float, now: float, lead: tuple | None, slow: list | tuple, unsure: float) -> float:
+        """What is ahead never gives the throttle to another pilot: it only says how fast this one may go, the speed from which it can still slow
+        down, in the room there is, to that of a car that drives, to walking pace before one that stands or lies there. `u`: what a free road gets."""
+        m, length, late = self._sheet, geo["length"], self._lat
+        low = math.ceil(self.min_move - 1e-9)
+        walk = m["k"] * low + m["c"]
+        gone, v, h = 0.0, v0, late / 3
+        for i in range(3):  # where the car is when this order reaches it, and its speed: what was sent before is still on its way
+            after = float(self._dyn(np.float64(v), self._sent_at(now - late + (i + 0.5) * h), float(self._kd[lane][int((s0 % length) / geo["ds"]) % geo["n"]]), h))
+            gone, v = gone + (v + after) / 2 * h, after
+        ahead = [(0.0 if (s0 - start) % length < long else (start - s0) % length - gone - unsure, walk) for start, long, _v in slow]
+        if lead is not None:
+            gap, there, _slot, margin = lead
+            ahead.append((gap - CAR_M - margin - ROOM_M + there * (late - GAP_S) - gone, there) if there >= STOPPED_MS else (gap - STOP_GAP_M - unsure - gone, walk))
+        b0, b1 = BRAKE_REACH * m["b0"], BRAKE_REACH * m["b1"]
+        for room, there in ahead:
+            far = max(0.0, room) + there * there / (2 * m["b0"] + m["b1"] * there)  # m it has to a stop, if that car brakes as hard as it can now
+            top = (b1 * far + math.sqrt((b1 * far) ** 2 + 8 * b0 * far)) / 2
+            u = 0.0 if v > top + OVER or top < walk / 2 else min(u, float(max(low, math.floor((top - m["c"]) / m["k"] + 1e-6))))
+        return u
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         raise NotImplementedError
