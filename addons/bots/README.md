@@ -88,6 +88,8 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   again, crosses the line, or the session changes, 25 s at most (`[safety] wreck_s`; 0: as it is told), and 1.5 s more for the hand that
   puts it back. In its lane they stop a metre before it; in the other they pass at the lowest throttle, from 1 m before it to 0.3 m
   after. A cut of the rails is no crash, and a car told off that moves, no reason given, drives with a silent sensor.
+- **What was behind is not ahead.** A car that came up behind a standing bot and touches it is told up to 0.3 m ahead of it: each waited for
+  the other, 12 s (2026-12-26). Told over 0.6 m behind while the bot stands, a car is ahead of it only once told over 0.6 m ahead.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.

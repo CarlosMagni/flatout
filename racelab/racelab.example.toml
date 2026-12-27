@@ -40,7 +40,7 @@ release_on_exit = true       # on exit: throttle 0 then hand control back to the
 release_all_on_connect = true
 confirm_throttle_above = 12  # safety notch of the fader in the UI
 max_throttle = 15            # global throttle ceiling for bots
-wreck_s = 25                 # a car that went off lies there for the bots until it is heard again, at most this long (0: as it is told)
+wreck_s = 25                 # a car that went off lies there for the bots until it is heard again, at most this long (0: other cars as they are told)
 
 [race]
 min_lap_ms = 2000        # debounce: two passes closer together count as one

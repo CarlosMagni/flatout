@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from racelab.bots.profiles import Context
+from racelab.config import SafetyConfig
 from racelab_bots.mpc import MPCProfile
 from test_corners import GEO
 from test_table import at_once, drive, pilot  # noqa: F401  (at_once: a fixture)
@@ -47,3 +49,25 @@ def test_a_wreck_is_waited_for_on_its_lane_passed_slowly_on_the_other_and_forgot
     free, low = order(), order(other(0.5, lane=1, v=0.0, off=True))
     assert low == 3 and order(other(0.9, v=0.0, off=True)) == 0 and order(other(0.9, lane=0, lane_known=False, v=0.0, off=True)) == 0
     assert order(other(-0.4, v=0.0, off=True)) == order(other(5.0, lane=1, v=0.0, off=True)) == free
+
+
+def stand(p, t, others=(), v=0.0, in_pit=False, **safety):
+    """What it sends at rest, with those settings of [safety]."""
+    return p.output(Context(now=t, since_cross_s=None, laps=0, geometry=GEO, others=list(others), in_pit=in_pit, safety=SafetyConfig(**safety),
+                            pos={"s": 0.3, "lane": 0, "v": v, "off": False, "age_ms": 0, "conf": 0.9}))
+
+
+def test_a_car_that_came_from_behind_as_it_stood_is_not_ahead_of_it():
+    """Live 2026-12-26, 21:44: a car driven by hand came up behind a bot that stood for a wreck, was told 0.1 to 0.3 m ahead, and each waited 12 s for the other."""
+    wreck = [{**other(0.8, v=0.0, off=True)[0], "slot": 3}]
+
+    def waited(**safety):  # it stands for the wreck; the car comes from 1.5 m behind to touch it, and is told 0.25 m ahead
+        p = pilot()
+        assert all(stand(p, 1.0 + 0.05 * k, wreck + other(min(0.25, -1.5 + 0.06 * k), v=0.0 if k > 28 else 1.2), **safety) == 0 for k in range(40))
+        return p
+
+    p = waited()
+    assert stand(p, 3.0, other(0.25, v=0.0)) > 0  # the wreck is gone: it leaves
+    assert stand(pilot(), 1.0, other(0.25, v=0.0)) == 0  # (a car that was not behind it: it waits)
+    assert stand(p, 3.05, other(0.7, v=0.0)) == stand(p, 3.1, other(0.5, v=0.0)) == 0  # told further on: really ahead
+    assert stand(waited(wreck_s=0), 3.0, other(0.25, v=0.0), wreck_s=0) == 0  # never without the memory of wrecks, which it may hide

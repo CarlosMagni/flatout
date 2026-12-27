@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 
 from racelab.calibration import motor
-from racelab.bots.profiles import (MIN_MOVE, OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, curvature, maybe_same_lane,
+from racelab.bots.profiles import (MIN_MOVE, OTHER_CONF, POS_MAX_AGE_MS, Context, _conf, _in_zones, _unit_length, curvature, maybe_same_lane,
                                    moving, pos_sigma)
 
 from .corners import CONF0, CornersProfile
@@ -81,6 +81,7 @@ FOLLOW_M, FOLLOW_S = 0.4, 0.15  # safe gap: car length + 0.4 m + 0.15 s of closi
 TRUST_S, TRUST_CUT = 10.0, 0.6  # a leader not off for TRUST_S drives well: the 0.4 m shrinks by TRUST_CUT (a real car: `follow_trust`)
 ZONE_LOOK_M = 1.5  # a single-file zone this close ahead already counts as "in it"
 STOPPED_MS = 0.15  # a car slower than this is stopped (deslotted, waiting)
+PAST_M = 0.6  # a car told over this far behind us as we stood is ahead of us only once told over this far ahead
 PACE_ALPHA = 0.1  # EWMA of each other car's pace (its speed over our reference speed at the same place)
 LEADER_BRAKE = 0.5  # the leader brakes at this share of vm / tb (m/s^2) when we predict its speed
 UNSURE_M = 0.4  # more room per unit of position uncertainty (1 - conf) of the leader, and of us
@@ -198,6 +199,7 @@ class MPCProfile(CornersProfile):
         self._brake_now = False  # the plan must brake for a corner now: a decrease is not rate-limited
         self._pace: dict[int, float] = {}  # per other car: its pace ratio against our reference profile
         self._off_t: dict[int, float] = {}  # per other car: when we last saw it off the track
+        self._behind: dict[int, float] = {}  # the cars told behind us as we stood -> where we stood (see _not_past)
         self._env_cache: tuple | None = None  # cached reference-speed envelope per lane
         self.lane_wish = False  # set by the race brain: a lane change is wanted (an overtake)
         self.risk_now = 0.5  # the boldness in use (not a field): the manual risk, or the automatic one
@@ -352,7 +354,32 @@ class MPCProfile(CornersProfile):
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             pass
 
+    def _not_past(self, ctx: Context) -> list[dict[str, Any]]:
+        """The others without those told just ahead that were behind us as we stood: nobody drives through a standing car, so their place is
+        told too far. Live 2026-12-26, evening: 22 of the 47 s that bots stood for a car, it was level with them or behind, and waited
+        for them too. Until told PAST_M ahead, off or doubtful (a hand may have moved it), a changer or merge between us, or we went PAST_M on.
+        Only where wrecks are remembered (`wreck_s`): a bot that waited for one behind such a car else left into it (replayed, that evening)."""
+        pos, geo = ctx.pos or {}, ctx.geometry or {}
+        length, s = _unit_length(geo), pos.get("s")
+        if not ctx.safety.wreck_s or not length or not isinstance(s, (int, float)) or pos.get("off"):
+            self._behind.clear()
+            return ctx.others
+        self._behind = {k: at for k, at in self._behind.items() if abs((s - at + 0.5) % 1.0 - 0.5) * length < PAST_M}
+        joins = [((c - (geo.get("finish") or 0.0) - s) % 1.0) * length for c in [*(geo.get("changers") or []), *(m["at"] for m in geo.get("merges") or [])]]
+        out = []
+        for o in ctx.others:
+            k, at = o.get("slot", 0), o.get("s")
+            rel = ((at - s + 0.5) % 1.0 - 0.5) * length if isinstance(at, (int, float)) else 99.0
+            if o.get("off") or _conf(o.get("conf")) < OTHER_CONF or rel > PAST_M or rel > 0 and min(joins, default=99.0) < rel:
+                self._behind.pop(k, None)
+            elif -FOLLOW_RANGE_M < rel < -PAST_M and (pos.get("v") or 0.0) < STOPPED_MS:
+                self._behind[k] = s
+            if rel <= 0 or k not in self._behind:
+                out.append(o)
+        return out
+
     def output(self, ctx: Context) -> int:
+        ctx.others = self._not_past(ctx)
         self._brake_now = False
         value = super().output(ctx)
         # steadier throttle: at most RATE_STEP notches per planning step, up or down, except where the plan must brake

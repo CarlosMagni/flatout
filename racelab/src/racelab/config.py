@@ -87,7 +87,9 @@ class SafetyConfig:
     release_all_on_connect: bool = True  # first connection: A on 0-5 (clean state)
     confirm_throttle_above: int = 12  # the UI asks for confirmation above this
     max_throttle: int = 15  # global bot ceiling
-    wreck_s: float = 25.0  # a car that went off lies there for the bots until it is heard again, at most this long (0: as it is told)
+    # a car that went off lies there for the bots until it is heard again, at most this long, and one that was behind a bot as it stood is not
+    # ahead of it (0: both as they are told)
+    wreck_s: float = 25.0
 
 
 @dataclass

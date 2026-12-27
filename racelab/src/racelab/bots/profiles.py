@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from ..config import SafetyConfig
+
 logger = logging.getLogger(__name__)
 
 MIN_CONF = 0.3  # below this a car's own position (`conf`) is too doubtful to drive on
@@ -77,6 +79,7 @@ class Context:
     position: int | None = None  # race position (1 = leading), cars[].position
     # the car's CU settings {"speed": 0..15, "brake": 0..15, "fuel": 0..15} (cars[].settings), None = unknown
     settings: dict[str, Any] | None = None
+    safety: SafetyConfig = field(default_factory=SafetyConfig)  # racelab.toml's [safety]
 
 
 @dataclass

@@ -431,7 +431,7 @@ class BotManager:
                       # and in the pit lane only the cars in it count (the CU's pit flag)
                       others=[self._as_seen(c, now) for c in fresh if c["slot"] != s.slot and (not self._cars or c["slot"] in self._cars)
                               and self._in_pit(c["slot"]) == self._in_pit(s.slot)],
-                      refs=self.references)
+                      refs=self.references, safety=self._safety)
         try:
             return s.profile.output(ctx)
         except Exception:
