@@ -71,7 +71,7 @@ function follow(state) {
 function reconnected() {
   for (const p of [...hub.players]) {
     if (!standsForUs(p.slot)) hub.drop(p, false);
-    else request("car.drive", { slot: p.slot, who: "hand", was: store.was }).then((r) => { p.since = r.t; }, () => hub.drop(p, false));
+    else request("car.drive", { slot: p.slot, who: "hand", was: store.was }).then((r) => { p.since = r.t; hub.renewed(p); }, () => hub.drop(p, false));
   }
 }
 

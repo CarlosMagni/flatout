@@ -278,6 +278,9 @@ export class PlayerHub {
     this.letGo();
   }
 
+  // The server has the player's car under this page's new name: its pad gone or the window behind, nobody holds it all the same
+  renewed(p) { if (!p.run.here || !attended()) this._tell(p, 0, false, false); }
+
   // `hold` false: the cars are the window's that is now in front, if it asks
   letGo(hold = true) {
     this.keys.clear();
@@ -452,6 +455,7 @@ export class PlayerHub {
     const drive = pads.filter((o) => o !== pad && this.playerOf(o.id, o.index)), same = drive.length ? this._same(pad, drive) : false;
     if (same === null) return;
     m.yes = false;
+    if (!same && this.pads.get(pad.index).sure < TWICE) this.pads.get(pad.index).echo = null;  // it only looked like one
     m.on(same ? "gone" : "ok");
   }
 

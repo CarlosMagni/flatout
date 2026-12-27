@@ -144,6 +144,14 @@ test("a pad that goes stops its car at once; it comes back with a press, whereve
   x.run(16);
   assert.deepEqual([x.value(0), x.value(1)], [[0, false], [15, true]]);
   assert.deepEqual([x.log.lost, x.last(0).hold], [[0], false]);  // the car is anybody's meanwhile: the page may be in another room
+  // the page's connection breaks and is back: its car is not held again by a pad that is not there, the other's is
+  x.log.sent.length = 0;
+  for (const p of x.hub.players) x.hub.renewed(p);
+  assert.deepEqual(x.log.sent.map((m) => [m.slot, m.v, m.hold]), [[0, 0, false]]);
+  env.focus = false;
+  x.hub.renewed(x.hub.playerFor(1));
+  assert.deepEqual([x.last(1).slot, x.last(1).v, x.last(1).hold], [1, 0, false]);   // nor by a window that is behind
+  env.focus = true; b.set(7, 0).set(0, 0); x.run(50); b.set(7, 1).set(0, 1); x.run(50);
   env.pads[2] = pad(2);                                        // the same model, lying there: nothing by itself
   x.run(100);
   assert.deepEqual([x.log.pressed.length, x.log.lost, x.hub.playerFor(0).run.here], [2, [0], false]);  // said once
@@ -573,6 +581,11 @@ test("one pad that the browser lists twice drives one car", () => {
   v.hub.choose(1, (k) => said.push(k)); v.run(100);
   first.set(7, 1); v.run(300); v.press(copy);                      // a real second hand, while the first one drives
   assert.deepEqual(said, ["gone", "ok"]);
+  // a real second hand whose "yes" falls on the lane change of the first: heard, and it still counts as a pad
+  const u = table(), one = u.join(pad(0), 0), two = u.press(pad(1)), yes = [];
+  u.hub.choose(1, (k) => yes.push(k)); u.run(100);
+  one.set(0, 1); u.run(48); two.set(0, 1); u.run(300); one.set(0, 0); u.run(300);
+  assert.deepEqual([yes, u.hub.real().length, u.hub.twin(two)], [["ok"], 2, 2]);
   // two hands that happen to press together are two hands: the second is heard as it lets go apart from the first
   const y = table(), c = pad(0), d = pad(1);
   env.pads = [c, d];

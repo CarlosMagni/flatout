@@ -159,7 +159,8 @@ the new one: any trigger, button or stick direction can be the throttle) and ano
 
 The red **STOP** button at the top, the **Esc** key, or **Options / Menu / +** held for 1 second on any pad: every car that
 RaceLab drives stops at once. It does not stop the cars on Carrera controllers: for those, let go of the controller.
-A click on STOP releases it; each pad has to let go of everything before its car moves again.
+A click on STOP releases it: **the computer's cars start again at once**, so look at the track first. A car with a game pad
+waits until everything is let go.
 
 ### The car does not move?
 

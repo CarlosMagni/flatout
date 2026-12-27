@@ -389,18 +389,21 @@ class Help {
 // The CU's own procedure: CODE, then the lane button of the controller whose number the car must take, every throttle at 0.
 // CODE goes out once: a second one while the CU still waits would make a car that drives by itself. So "try again" first has
 // a person look at the CU's lights, which RaceLab does not see. ESC goes out once too, and only between CODE and the
-// first lane press: later, it would send the pace car out.
+// first lane press: later, it would send the pace car out. Coding cuts the rails, and with them the link of a CU reached by
+// radio: that cut is waited for, and an ESC that it stopped is left to the person too.
+let codeOut = false;      // CODE went out, and neither a lane button nor ESC after it: the CU may still wait
+
 class Guide {
   constructor(sheet) {
     this.sheet = sheet;
     this.slot = sheet.slot;
     this.step = 1;
-    this.again = false;
+    this.again = codeOut;
     this.waits = false;   // CODE is out, no lane button was pressed yet
   }
 
   end() {
-    if (this.waits) request("cu.press", { button: "pace" }).catch(() => {});
+    if (this.waits) request("cu.press", { button: "pace" }).then(() => { codeOut = false; }, () => {});
     this.waits = false;
   }
 
@@ -411,20 +414,29 @@ class Guide {
 
   async start(button) {
     button.disabled = true;
-    this.waits = true;    // before anything else: whatever becomes of the answer, it is not sent twice
-    try { await run("cu.press", { button: "code" }); } catch { return this.go(1, true); }
+    this.waits = codeOut = true;    // before anything else: whatever becomes of the answer, it is not sent twice
+    try { await run("cu.press", { button: "code" }); } catch (e) {
+      if (e.code) this.waits = codeOut = false;  // refused: it never went out
+      return this.go(1, codeOut);
+    }
     this.go(3);
   }
 
   pressed() {
-    this.waits = false;
+    this.waits = codeOut = false;
     this.go(4);
+  }
+
+  // the person has looked at the CU
+  looked() {
+    codeOut = false;
+    this.go(2);
   }
 
   paint(state) {
     const w = carWords(this.slot, state), p = w.player, byHand = p ? p.run.here && p.input !== SCREEN : w.who === "carrera";
     // (its link lost, the CU hears nothing: what is pressed meanwhile must not reach it later)
-    const blocked = state.link.state !== "connected" ? "state.link" : !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
+    const blocked = state.link.state !== "connected" ? (this.waits ? "code.cut" : "state.link") : !idle(state) ? "code.blocked_session" : state.estop ? "code.blocked_stop" : !byHand ? "code.need_hand" : null;
     const sig = JSON.stringify([blocked, this.step, this.again, w.label, w.detail]);
     if (sig === this.sig && this.el.isConnected) return;
     this.sig = sig;
@@ -434,7 +446,7 @@ class Guide {
     const lane = !p ? t("code.lane_carrera", { n: this.slot + 1 }) : isKeys(p.input) ? keyLabel(set.lane) : buttonLabel(set.lane?.[0] ?? 0, hub.padOf(p));
     let body;
     if (blocked) body = [h("p.code-line", { text: t(blocked) })];
-    else if (this.step === 1) body = [this.again && h("p.code-line.caution", { text: t("code.again") }), h("p.code-line", { text: t("code.1") }), act("code.ok", () => this.go(2))];
+    else if (this.step === 1) body = [this.again && h("p.code-line.caution", { text: t("code.again") }), h("p.code-line", { text: t("code.1") }), act("code.ok", () => this.looked())];
     else if (this.step === 2) body = [h("p.code-line", { text: t("code.2") }), act("code.start", (b) => this.start(b))];
     else if (this.step === 3) {
       this.lamp = h("span.lamp.big", { "aria-hidden": "true" });
@@ -449,7 +461,7 @@ class Guide {
       h("h4", { text: t("sheet.code", { n: this.slot + 1 }) }),
       !blocked && h("div.code-dots", { role: "img", "aria-label": t("code.step", { k: at }) }, [1, 2, 3].map((k) => h(`i${k === at ? ".on" : k < at ? ".done" : ""}`, { text: k }))),
       ...body.filter(Boolean),
-      h("button.btn.ghost", { type: "button", onclick: () => this.sheet.turn(null) }, t(blocked ? "common.close" : "common.cancel")));
+      blocked !== "code.cut" && h("button.btn.ghost", { type: "button", onclick: () => this.sheet.turn(null) }, t(blocked ? "common.close" : "common.cancel")));
     this.sheet.pages.replaceChildren(this.el);
     this.el.querySelector(".btn.lg")?.focus();
   }
