@@ -145,8 +145,8 @@ the new one: any trigger, button or stick direction can be the throttle) and ano
 - **Two identical pads** are called game pad 1 and game pad 2. The one that is asked is the one that has just buzzed, or
   that moves the choice on the screen.
 - **To change car**, tap the car you want, **Game pad**, then press a button of your pad: it leaves its car for that one.
-- **During a session nobody loses a car.** A friend who comes along may take over the car of the computer, after a "yes".
-  Otherwise RaceLab says that every car is taken, and your friend plays after the session.
+- **During a session nobody loses a car.** A friend who comes along may take over the car of the computer, or one whose pad
+  went away, after a "yes". Otherwise RaceLab says that every car is taken, and your friend plays after the session.
 - A player who stops during a session leaves the car standing. Somebody else can go on with it; at the end it goes back to
   its Carrera controller.
 
