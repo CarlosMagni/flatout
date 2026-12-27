@@ -112,7 +112,7 @@ The pin map is in `include/board.h` and [`docs/hw8-pins.md`](docs/hw8-pins.md).
 
 ## On the real CU (2026-12-13/14)
 
-The stock 8339 was erased (RDP 1 -> 0) and this firmware runs on Charles's CU, updated over SWD or
+The stock 8339 was erased (RDP 1 -> 0) and this firmware runs on our CU, updated over SWD or
 over the Carrera BLE module (OTA). Bench findings, the details are in the code comments:
 
 - Rails: same words as the 8339 (cycle 75.13 ms vs 75.18 ms), captured with an ESP32 rail sniffer.
