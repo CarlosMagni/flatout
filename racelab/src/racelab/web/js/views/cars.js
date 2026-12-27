@@ -59,6 +59,7 @@ class Card {
     this.gauge.el.hidden = w.live == null;
     this.gauge.set(w);
     setText(this.state, w.text);
+    this.state.title = w.text;
     this.state.className = `car-state ${w.tone}`;
     this.state.hidden = !w.text;
     toggle(this.el, "ours", w.live != null);  // RaceLab drives it

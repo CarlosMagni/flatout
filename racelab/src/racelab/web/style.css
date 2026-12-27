@@ -562,7 +562,9 @@ h1.page {
 .gauge.big .gauge-gas { font-size: 30px; }
 .gauge.big .gauge-lane { padding: 7px; font-size: 15px; }
 .car-state { font-size: 12.5px; font-weight: 550; line-height: 1.35; color: var(--text-2); }
-.car-state[hidden] { display: none; }
+/* room for two lines: what the computer does changes all the time, the row must not jump */
+.car-card .car-state { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; min-height: 2.7em; overflow: hidden; }
+.car-card .car-state[hidden] { display: none; }
 .car-state.go { color: var(--go); }
 .car-state.caution { color: var(--caution); }
 .car-state.stop { color: #ff6b61; }
@@ -972,7 +974,7 @@ body.fw-on main { padding-top: 56px; }
   .car-who .icon-open { display: none; }
   .car-card .gauge { grid-area: 1 / 2 / 3 / 3; }
   .car-card:not(.ours)::after { content: "›"; grid-area: 1 / 2 / 3 / 3; justify-self: end; font-size: 26px; color: var(--text-3); }
-  .car-state { grid-area: 3 / 1 / 4 / 3; }
+  .car-card .car-state { grid-area: 3 / 1 / 4 / 3; min-height: 0; }
   .pad-sheet { bottom: 0; width: 100vw; padding: 16px 14px calc(12px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; }
   .pad-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pad-sheet footer { flex-wrap: wrap; }
