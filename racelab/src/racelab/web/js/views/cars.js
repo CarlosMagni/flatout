@@ -85,7 +85,7 @@ export class CarsStrip {
     this.grid = h("div.cars-grid");
     this.old = h("p.cars-old", { hidden: true }, h("span", { text: t("line.cu_old") }), h("a", { href: GUIDE, target: "_blank", rel: "noopener", text: t("line.why") }));
     this.el = h("section.cars", { "aria-labelledby": "cars-title" },
-      h("div.cars-head", {}, h("h2", { id: "cars-title", text: t("cars.title") }), h("span.dim", { text: t("cars.help") })), this.old, this.grid);
+      h("div.cars-head", {}, h("h2", { id: "cars-title", text: t("cars.title") }), this.help = h("span.dim", { text: t("cars.help") })), this.old, this.grid);
     this.timer = setInterval(() => this.paint(), 80); // the gauges, faster than the state
   }
 
@@ -95,6 +95,7 @@ export class CarsStrip {
     if (!state) return;
     toggle(this.el, "hidden", state.link.transport === "none"); // no track yet: the page asks how it is plugged in
     this.old.hidden = state.link.bots_supported !== false;
+    toggle(this.help, "hidden", !this.old.hidden);
     for (let slot = this.cards.length; slot < state.who.length; slot++) this.grid.append((this.cards[slot] = new Card(slot)).el);
     this.cards.forEach((card, slot) => {
       const there = slot < state.who.length; // car 7, once on a CU that does not drive it

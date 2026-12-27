@@ -503,6 +503,7 @@ h1.page {
 .cars-head h2 { margin: 0; font-size: 15px; font-weight: 620; }
 .cars-old { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0 2px 10px; color: var(--caution); }
 .cars-old[hidden] { display: none; }
+.cars-old a { padding: 13px 0; margin: -13px 0; }
 /* no session: the cars are what the page is about */
 .race-grid.quiet { grid-template-areas: "cars side" "timing side"; }
 .quiet .timing { align-self: start; }
