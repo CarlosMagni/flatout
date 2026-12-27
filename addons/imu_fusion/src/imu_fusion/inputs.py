@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import statistics
 import time
 from collections import deque
 from typing import Any
@@ -39,6 +40,7 @@ def _apply(r: tuple, x) -> tuple:
     return tuple(sum(r[i][j] * x[j] for j in range(3)) for i in range(3))
 
 LEVEL_JUMP_DEG, LEVEL_JUMP_S = 8.0, 5.0  # a chip does not move on its car: another vertical is believed after this long only
+WOKE_N, WOKE_X, WOKE_Z, WOKE_G = 60, 3.5, 2.4, 2.0  # samples; m/s² forward, upward, and in all: see Node._zeroed
 
 
 class Node:
@@ -62,6 +64,9 @@ class Node:
         # curve radii match the other cars', so x / y are right). Learnt while the car is quiet, else it is never seen
         # standing (|a| off 1 g) and learns no gyro bias nor level.
         self.zoff, self.quiet_t = 0.0, 0.0
+        # what its accelerometer was found to read too much after its last start; its first samples, until that is known
+        self.zero: tuple | None = None
+        self._woke: list[tuple[float, tuple]] | None = None
         self.gyro = [0.0, 0.0, 0.0]
         self.last_rx: float | None = None
         self.t_node = 0.0
@@ -82,6 +87,7 @@ class Node:
             return
         self.sheet, self.seen_up, self.seen_n = sheet, (0.0, 0.0, 0.0), 0
         self.up, self.zoff = (0.0, 0.0, 1.0), 0.0
+        self.zero, self._woke = None, []
         if sheet:
             self.zoff = float(sheet.get("z_offset") or 0.0)
             self.up = tuple(sheet["up"])
@@ -124,6 +130,8 @@ class Node:
         # a restarted node's clock starts from a random value: one that moved by no more than the silence never stopped
         dropout = odd and dseq <= dt + 0.05 and dt <= self.gap + self._owed + 0.1
         self.rebooted = odd and not dropout
+        if odd:
+            self.zero, self._woke = None, []
         self._owed = max(0.0, self._owed + self.gap - dt) if dropout else 0.0
         self.gap, self._held = self.gap + self._held, 0.0
         self.straddle = dropout and self._owed > 0.1
@@ -158,6 +166,8 @@ class Node:
             target = a[2] - math.sqrt(G * G - h2)  # only learnt when 1 g is out of reach: a chip near 1 g keeps 0
             self.zoff += (target - self.zoff) * (1.0 if not self.zoff else min(1.0, dt / p.bias_tau_s))
         a = (a[0], a[1], a[2] - self.zoff)
+        if self.sheet and p.acc_zero_s:
+            a = self._zeroed(a, p.acc_zero_s)
         # dead quiet too: a car that brakes on a straight does not turn either, and |a| of 1 g and a braking of 5 m/s² is
         # 11. Taken for standing (until 2026-12-22), its braking became its vertical: 29 degrees for a chip at 10, a
         # third of gravity read as acceleration, and a car that stood was told at 4.6 m/s
@@ -190,6 +200,25 @@ class Node:
         g = tuple(g - b for g, b in zip(graw, self.bias))
         return self.clock.to_local(self.t_node, p.link_latency_s), _apply(self.rot, a), _apply(self.rot, g)
 
+    def _zeroed(self, a: tuple, look_s: float) -> tuple:
+        """The acceleration without what the chip reads too much. Its zero can be off by 1 or 2 g until it starts again: the Porsche's by
+        [-18, 0, 0] m/s² from a start on, or by [4, -11, -3], 120 s of 2026-12-26 in all. Looked for after each start only, by the median of the first
+        `look_s` against the sheet's vertical: far from it forward or upward (sideways alone it may be a turn), and not 1 g long (or it is the car
+        that lies askew). Of 3579 starts of five days that lasted as long, 47 said so, right each of the 35 times that could be checked; no other
+        came over three quarters of both. A zero that moves later, in mid-drive (at least four times in those days), is not seen before the next start."""
+        if self._woke is not None:
+            self._woke.append((self.t_node, a))
+            if self.t_node - self._woke[0][0] < look_s:
+                return a
+            m = [statistics.median(x) for x in zip(*(x for _, x in self._woke))]
+            off = tuple(x - G * u for x, u in zip(m, self.up))
+            fwd, _, high = _apply(self.rot, off)  # (as the car is, not as its chip leans)
+            if (len(self._woke) >= WOKE_N and (abs(fwd) > WOKE_X or abs(high) > WOKE_Z)
+                    and abs(math.sqrt(sum(x * x for x in m)) - G) > WOKE_G):
+                self.zero = off
+            self._woke = None
+        return a if self.zero is None else tuple(x - z for x, z in zip(a, self.zero))
+
     def level(self, a: tuple, k: float) -> None:
         """Standing car: its gravity is the vertical. However the chip sits (tilted on its mount), accel and gyro
         are turned so that z is up and x stays as close as it can to the chip's x (the car's forward)."""
@@ -204,7 +233,7 @@ class Node:
                 "age_s": None if self.last_rx is None else round(now - self.last_rx, 2),
                 "gyro": [round(g, 3) for g in self.gyro], "bias": [round(b, 4) for b in self.bias],
                 "tilt_deg": round(math.degrees(math.acos(max(-1.0, min(1.0, self.up[2])))), 1),
-                "still": self.still, "sheet": bool(self.sheet), "off_sheet_deg": None if self.off_sheet_deg is None else round(self.off_sheet_deg, 1),
+                "zero": self.zero and [round(x, 1) for x in self.zero], "still": self.still, "sheet": bool(self.sheet), "off_sheet_deg": None if self.off_sheet_deg is None else round(self.off_sheet_deg, 1),
                 **self._vib()}
 
     def _vib(self) -> dict:

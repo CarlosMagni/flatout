@@ -232,6 +232,15 @@ while driving, wrong by up to 19 degrees, it said nothing of the speed there.
 A node reboot is told from a radio hole by its sample counter and its clock no longer agreeing on the time since the
 last sample (`Node.rebooted`); its clock map then starts anew.
 
+Two faults of an accelerometer whose gyro is right (the Porsche's, and the BMW's on 2026-12-21; why is not known):
+
+- stuck at the end of its range, one axis or three: such a sample is not heard (`acc_stuck`). It is the mean of 5 readings, so a knock costs one of
+  them at most. The car is then silent: off, or driving unheard (`mute_line`);
+- its zero off by 1 to 2 g until it starts again (`Node._zeroed`, `acc_zero_s`): the median of the 1.5 s after each start of the node, or of its sensor
+  alone, against the vertical of the car's sheet. Over 3.5 m/s² off along the car or 2.4 upward (sideways alone it may be a turn), and its length over
+  2 m/s² from 1 g (or the car lies askew), it is taken off every sample until the next start. Nothing is put back in those 1.5 s, nor when the zero
+  moves later, in mid-drive (at least four times in five days, 4 to 17 s after a start). The status shows it (`nodes[].zero`).
+
 The CU's clock restarts with each session start: RaceLab's `session` event with state `grid` resets the CU clock map
 (`Hub.session`); without the event, two crossings in a row the same amount later than the clock says do.
 

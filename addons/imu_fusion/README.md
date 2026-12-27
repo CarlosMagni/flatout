@@ -33,6 +33,14 @@ A car put back by hand may be near where it left or anywhere: its `conf` is 0.25
 meanwhile, and is then looked for in the wrong place first: over the two races of 2026-12-26 the cars were sure and wrong for 7 s after such
 cuts, with the rule or without.
 
+An accelerometer can lie while its gyro is right: the Porsche's did, on and off, on 2026-12-26. Stuck at the end of its range, for up to
+44 s, its samples are not heard (`acc_stuck`): its car is told as one that nobody hears, not as one that stands on the track while it drives.
+Its zero can be off by 1 to 2 g too, until its next start. That is looked for in the 1.5 s after each start and put back (`acc_zero_s`; for a car
+with its calibration sheet): 47 times in 3579 starts of five days, right each of the 35 times that lasted long enough to be checked. A zero that
+moves in mid-drive is not seen before the next start. In the race where it was off for 60 s, replayed, the Porsche was more than 0.5 m wrong
+4.3 % of its time in place of 10.1 (by another way to rebuild where it was, that counts the 44 s above too, 11 % in place of 16), and the other
+cars were told as before.
+
 A car whose lane is not known is published without `lane`: RaceLab then draws it between the lanes and a bot drives the
 tighter one; the page / `GET /api/status` show `lane_known` and `lane_confidence`. A car with no IMU whose crossing is
 `overdue_laps` lap times late stops where the speed model had it, with `conf` 0; a human car with no sample

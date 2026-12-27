@@ -112,6 +112,54 @@ def test_a_car_with_a_sheet_is_level_from_the_first_sample_and_for_good():
     assert node.sheet is None and node.up == (0.0, 0.0, 1.0)
 
 
+@pytest.mark.parametrize("off", [(4.0, -11.1, -3.0), (-18.5, 0.0, 0.0), (0.8, -1.0, -9.7)])
+def test_a_chip_that_wakes_with_its_zero_off_has_it_put_back_until_it_starts_again(off):
+    """Two of the Porsche's, one of the BMW's, 2026-12-21 to 26: 1 to 2 g too much after some starts, for 2 to 42 s. In the race of the 26th, 17:25, the
+    Porsche was told over 0.5 m wrong 10 % of its time, 4 with its zero put back (replayed)."""
+    p, node, rng, rest = Params(), Node(1), np.random.default_rng(1), np.array(SHEET["sensor"]["up"]) * G + [0, 0, 1.16]
+    node.use_sheet(SHEET["sensor"])
+    seq = t = born = 0
+
+    def wakes(off=(0, 0, 0), feels=(0, 0, 0), reads=rest, alone=False):
+        """It is silent for 1.1 s, starts again (`alone`: the sensor, not its node) and drives for 3 s. What it says: before 1.4 s, after 1.6 s."""
+        nonlocal seq, t, born
+        t, said = t + 1.1, []
+        if not alone:
+            seq, born = 0, born + 777
+        for _ in range(300):
+            seq, t = seq + 1, t + 0.01
+            a = reads + np.array(off) + feels + rng.normal(0, 1.0, 3)
+            said.append(node.convert(raw_sample(1, seq, born + t, tuple(a), (0, 0, 0), t, p), p, False)[1])
+        return np.mean(said[:140], 0), np.mean(said[160:], 0)
+
+    right = pytest.approx((0, 0, G), abs=0.4)
+    assert wakes()[1] == right and node.zero is None
+    wrong = wakes(off)
+    assert np.linalg.norm(wrong[0] - (0, 0, G)) > 8 and wrong[1] == right  # not before it is known: a car restarts 180 times in a race
+    first, then = wakes()
+    assert first == right and then == right and node.zero is None  # it woke well this time
+    assert wakes(off, alone=True)[1] == right and wakes(alone=True)[0] == right
+    for feels, reads in (((5.0, 0, 0), rest), ((2.0, 14.0, 0), rest), ((0, 0, 0), np.array([0, G, 1.16]))):  # a launch, a turn, a car on its side
+        first, then = wakes(feels=feels, reads=reads)
+        assert then == pytest.approx(first, abs=0.4) and node.zero is None
+    p.acc_zero_s = 0.0  # as it was
+    first, then = wakes(off)
+    assert then == pytest.approx(first, abs=0.4) and np.linalg.norm(then - (0, 0, G)) > 8
+
+
+def test_a_long_corner_is_no_zero_that_is_off_for_a_chip_that_leans_sideways():
+    """15 to 20 degrees to the side, the corner's own acceleration reads as upward along the chip: its node starting again in a long one, half of the
+    starts to all of them were taken for a bad zero (a made-up oval)."""
+    p, q, rng = Params(), math.radians(20), np.random.default_rng(1)
+    chip = np.array([[1, 0, 0], [0, math.cos(q), math.sin(q)], [0, -math.sin(q), math.cos(q)]])  # car -> chip
+    for turn, off, found in (((0, 14.0, G), (0, 0, 0), False), ((0, -14.0, G), (0, 0, 0), False), ((0, 14.0, G), (-18.0, 0, 0), True)):
+        node = Node(1)
+        node.use_sheet({**SHEET["sensor"], "up": list(chip @ (0, 0, 1.0)), "z_offset": 0.0})
+        for i in range(1, 200):
+            node.convert(raw_sample(1, i, 0.01 * i, tuple(chip @ turn + off + rng.normal(0, 1.0, 3)), (0, 0, 3.0), 0.01 * i, p), p, False)
+        assert (node.zero is not None) == found
+
+
 def test_the_sheet_says_which_car_a_node_is_in():
     from imu_fusion.hub import Hub
 
