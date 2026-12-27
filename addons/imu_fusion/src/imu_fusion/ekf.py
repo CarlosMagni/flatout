@@ -606,7 +606,7 @@ class Car:
     @property
     def unheard(self) -> bool:
         """By hand, it drives without being heard: `mute`, or the CU sees it pass lap after lap with its sensor silent (`blind`), and it did not tumble."""
-        return self.mute or bool(self.p.mute_line) and self.blind and self.throttle is None and not self.tumbled
+        return self.mute or self.p.mute_line >= 2 and self.blind and self.throttle is None and not self.tumbled
 
     def off(self, now: float) -> bool:
         silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and not self.unheard and (
@@ -623,7 +623,7 @@ class Car:
 
     @property
     def tumbled(self) -> bool:
-        return bool(self.p.mute_line) and self._last_roll() > TUMBLE_ROLL
+        return self.p.mute_line >= 2 and self._last_roll() > TUMBLE_ROLL
 
     def why_off(self) -> str:
         """Why an IMU car is off, from its last half second before the silence. 1594 silences of 2026-12-21 and 22:

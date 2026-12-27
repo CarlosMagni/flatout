@@ -129,8 +129,9 @@ class Params:
     # reboots in that range): at 1.0 a car that drove on was told off for an instant, and its bot started carefully again.
     # With every node updated (that hole is then 20 ms) it can go back to 1.0 ...
     off_silence_s: float = 1.1
-    mute_line: int = 1                # a hand-driven car the CU sees cross the line after its last sample, or again and again in its silences, drives, its sensor
-                                      # alone is silent: it is not off, unless it tumbled; 0: only if it had been silent for off_silence_s at the line, as until 2026-12-23
+    mute_line: int = 2                # a hand-driven car whose sensor alone is silent drives, it is not off: 1: one the CU sees cross the line after its last
+                                      # sample, as until 2026-12-26; 2: and one it sees again and again in its silences, unless it tumbled as it was last heard;
+                                      # 0: only if it had been silent for off_silence_s at the line, as until 2026-12-23
     cut_stays: int = 1                # after a short circuit (the CU cuts all the rails for 7 s) a car is looked for where it rolled out first, and believed as
                                       # soon as it is sure enough; 0: as one that went off and was put back by hand, after its first turn, as until 2026-12-26
     silent_forget_s: float = 10.0     # the confidence of a silent car's place falls to 0 over this long: after that it
