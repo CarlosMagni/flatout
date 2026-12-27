@@ -86,8 +86,9 @@ cd addons/bots && ../../.venv/bin/python -m pytest
 - **A wreck lies where it was last heard.** A car that crashed has no power: it is told driving on for 1.1 s, then off, over 0.5 m from
   where it lies half of the time, and less and less surely. So the bots are told the place it had when last heard, until it is heard
   again, crosses the line, or the session changes, 25 s at most (`[safety] wreck_s`; 0: as it is told), and 1.5 s more for the hand that
-  puts it back. In its lane they stop a metre before it; in the other they pass at the lowest throttle, from 1 m before it to 0.3 m
-  after. A cut of the rails is no crash, and a car told off that moves, no reason given, drives with a silent sensor.
+  puts it back. In its lane they let go of the throttle a metre before it and stand 0.7 m from it (centres, median); in the other they
+  pass at the lowest throttle, from 1 m before it to 0.3 m after. Taken away for good, it is waited for all the same: 23 s, where it was
+  6 (simulated). A cut of the rails is no crash, and a car told off that moves, no reason given, drives with a silent sensor.
 - **Not sure: the lowest throttle, neither a stop nor a race.** A car told standing with a confidence under 0.2, believed less than 15 s
   before, stands near 91 times in 100 but within 1 m of there only 47 (2026-12-26). In its lane, or in a single-file zone, the bots go by
   that place at the lowest throttle, from 1 m before to 1 m after; the same for a wreck whose place was told at 0.2 to 0.5, or 25 to 40 s
