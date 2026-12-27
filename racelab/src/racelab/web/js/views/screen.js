@@ -3,7 +3,7 @@
 import { STATE_LABEL, clock, gap, h, inkOn, lapTime, setText, toggle } from "../dom.js";
 import { t } from "../i18n.js";
 import { hub } from "../input.js";
-import { onEvent, readJson, request, sessionCounter, sessionLabel, store, writeJson } from "../store.js";
+import { onEvent, readJson, request, sessionCounter, sessionTitle, store, writeJson } from "../store.js";
 import { FuelGauge, estopButton, run } from "../ui/components.js";
 import { keepAwake } from "../wakelock.js";
 
@@ -161,7 +161,7 @@ export class ScreenView {
   update(state) {
     const sess = state.session;
     this.updateStop(state);
-    setText(this.title, sess.state === "idle" ? "RaceLab" : sess.title || (sess.type ? sessionLabel(sess.type) : ""));
+    setText(this.title, sess.state === "idle" ? "RaceLab" : sessionTitle(sess.title, sess.type));
     setText(this.state, sess.false_start ? t("state.false_start") : STATE_LABEL[sess.state] || "");
     this.state.className = `bs-state ${sess.false_start ? "stop" : sess.state}`;
 

@@ -136,7 +136,7 @@ function detail(sec) {
     row(t("gphys.vibration"), t("gphys.vibration_hint"), z, "m/s²", 1, bad),
     row(t("gphys.rest"), t("gphys.rest_hint"), d.calibration?.rest_accel_ms2, "m/s²", 1),
     h("p.dim.small.phy-foot", { text: t("gphys.foot") }),
-  ];
+  ].filter(Boolean); // replaceChildren writes a null as the word "null"
 }
 
 export function openPhysics(car) {

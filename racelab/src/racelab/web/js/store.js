@@ -159,6 +159,10 @@ export const carOf = (slot) => store.state?.cars?.find((c) => c.slot === slot) |
 // switched on in Session > Drivers, as of now (meta may be older)
 export const driverOn = (slot) => !!store.state?.cars?.some((c) => c.slot === slot && c.enabled);
 // Labels the server also sends: the dictionary wins, the server text is the fallback.
+/** A session's title; one saved without a name of its own carries the server's English label: said in the page's language. */
+export const sessionTitle = (title, type) => (!title || title === store.meta?.session_types?.[type]?.label ? sessionLabel(type) : title);
+/** Its type, unless the title already says it ("Race, 10 laps" is a race). */
+export const typeBeside = (title, type) => (title.toLowerCase().includes(sessionLabel(type).toLowerCase()) ? "" : sessionLabel(type));
 export const sessionLabel = (type) => tOr(`session.${type}.label`, store.meta?.session_types?.[type]?.label) || type || t("session.fallback");
 export const sessionDescription = (type) => tOr(`session.${type}.description`, store.meta?.session_types?.[type]?.description) || "";
 // Session-type facts sent by the server (modes.py SESSION_TYPES): the views never name a type.

@@ -2,7 +2,7 @@
 // (standings + lap time chart).
 import { clock, dateTime, gap, h, inkOn, lapTime, s, setText } from "../dom.js";
 import { driverName, t } from "../i18n.js";
-import { authHeaders, rankedByBestLap, request, sessionLabel, store } from "../store.js";
+import { authHeaders, rankedByBestLap, request, sessionLabel, sessionTitle, store, typeBeside } from "../store.js";
 import { Choice, Segmented, confirmModal, run, toast } from "../ui/components.js";
 import { carThumb } from "./garage.js";
 
@@ -30,7 +30,6 @@ function epochOf(started, id) {
 
 // the dictionary knows every built-in type, so labels also work before `meta` has
 // arrived (direct load of a #/history/… URL)
-const typeLabel = sessionLabel;
 
 function driverInfo(slot) {
   return store.meta?.drivers?.find((d) => d.slot === slot);
@@ -131,7 +130,7 @@ export class HistoryView {
       h("div", { text: t("history.col.date") }), h("div", { text: t("history.col.session") }), h("div.r", { text: t("history.col.duration") }),
       h("div", { text: t("history.col.winner") }), showLaps ? h("div.r", { text: t("history.col.laps") }) : null));
     for (const r of items) {
-      const type = r.type || parseId(r.id).type;
+      const type = r.type || parseId(r.id).type, title = sessionTitle(r.title, type), beside = typeBeside(title, type);
       const driver = r.winner_slot != null ? driverInfo(r.winner_slot) : null;
       const winner = r.winner
         ? h("div.h-winner", {},
@@ -141,7 +140,7 @@ export class HistoryView {
       const laps = num(r.laps ?? r.total_laps);
       list.append(h("a.hrow.link", { href: `#/history/${encodeURIComponent(r.id)}` },
         h("div.dim.num", { text: r.epoch != null ? dateTime(r.epoch) : "—" }),
-        h("div.h-title", {}, h("span.name", { text: r.title || typeLabel(type) }), r.title ? h("span.faint", { text: typeLabel(type) }) : null,
+        h("div.h-title", {}, h("span.name", { text: title }), beside ? h("span.faint", { text: beside }) : null,
           r.grid_from ? h("span.faint", { text: gridFrom(r.grid_from) }) : null,
           r.winner ? h("span.faint.h-winner-m", { text: t("history.winner", { name: r.winner }) }) : null),
         h("div.r.num", { text: r.duration_s != null ? clock(r.duration_s) : "—" }),
@@ -262,7 +261,7 @@ export class HistoryView {
     }, t("history.export"));
 
     const head = h("header.hist-head", {},
-      h("div", {}, h("div.eyebrow", { text: typeLabel(data.type) }),
+      h("div", {}, h("div.eyebrow", { text: typeBeside(data.title, data.type) }),
         h("h1.page", { text: data.title }),
         data.gridFrom ? h("a.grid-from", { href: `#/history/${encodeURIComponent(data.gridFrom)}` }, gridFrom(data.gridFrom)) : null,
         data.partial ? h("span.chip.caution", { text: t("history.partial") }) : null),
@@ -340,7 +339,7 @@ function normalize(doc, id) {
   const results = doc?.results || null;
   const session = results?.session || {};
   const type = session.type || meta.type || meta.session?.type || parseId(id).type || null;
-  const title = session.title || meta.title || meta.session?.title || typeLabel(type);
+  const title = sessionTitle(session.title || meta.title || meta.session?.title, type);
 
   let laps = Array.isArray(results?.laps) ? results.laps : null;
   let partial = false;

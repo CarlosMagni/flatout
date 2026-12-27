@@ -1,7 +1,7 @@
 // Race screen: session, live timing, track map (simulator); the plugins' panels (bots...) below the timing.
 import { STATE_CHIP, STATE_LABEL, clock, gap, h, inkOn, lapTime, s, setText, toggle, wallTime } from "../dom.js";
 import { logText, t } from "../i18n.js";
-import { carOf, onEvent, request, sessionCounter, sessionInfo, sessionLabel, store } from "../store.js";
+import { carOf, onEvent, request, sessionCounter, sessionInfo, sessionLabel, sessionTitle, store, typeBeside } from "../store.js";
 import { FuelGauge, fillConnectors, Lights, confirmModal, run } from "../ui/components.js";
 import { ConnectChooser } from "./connect.js";
 import { CarsStrip, icon } from "./cars.js";
@@ -69,7 +69,7 @@ export class RaceView {
     this.timing = h("section.panel.timing", {}, this.head, this.tbody, this.startBox, this.welcome);
 
     // right column
-    this.bestValue = h("div.value", { text: "—" });
+    this.bestValue = h("div.value");
     this.bestWho = h("div.who-line");
     this.best = h("section.panel.best", {}, h("div.eyebrow", { text: t("race.best_lap") }), this.bestValue, this.bestWho);
     this.mapSource = h("span.chip");
@@ -122,13 +122,16 @@ export class RaceView {
 
   updateBar(state, sess) {
     const type = sessionInfo(sess.type);
-    setText(this.typeLabel, sess.state === "idle" ? "RaceLab" : sessionLabel(sess.type));
-    setText(this.title, sess.state === "idle" ? t(state.link.state === "connected" ? "race.idle_title" : "race.idle_no_cu") : sess.title);
+    const idle = sess.state === "idle", title = sessionTitle(sess.title, sess.type);
+    toggle(this.bar, "idle", idle); // nothing to count yet: no empty lap counter, no clock at zero
+    setText(this.typeLabel, idle ? "" : typeBeside(title, sess.type));
+    setText(this.title, idle ? t(state.link.state === "connected" ? "race.idle_title" : "race.idle_no_cu") : title);
     const shorted = (state.cu?.phase ?? 0) >= 10;
     this.stateChip.className = `chip ${STATE_CHIP[sess.state] || ""}`;
     setText(this.stateChip, shorted ? t("state.short_circuit")
       : sess.false_start ? t("state.false_start") : STATE_LABEL[sess.state] || sess.state);
     if (sess.false_start || shorted) this.stateChip.className = "chip stop";
+    toggle(this.stateChip, "hidden", idle && !shorted); // the title says it
     this.shortBanner.hidden = !shorted;
 
     const running = state.cars.filter((c) => c.enabled && !c.eliminated).length;
@@ -390,7 +393,7 @@ export class RaceView {
   updateBest(state, sess) {
     const best = sess.best;
     if (!best) {
-      setText(this.bestValue, "—");
+      setText(this.bestValue, "");
       this.bestWho.replaceChildren(h("span.faint", { text: t("race.best_lap_none") }));
       this.bestSig = null;
       return;
