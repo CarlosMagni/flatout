@@ -36,12 +36,15 @@ PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone f
 # A car that crashed has no power, so it is not heard until a hand puts it back: 6 s in the median, over 9 s for 1 in 3, over 25 s for 1 in 11
 # (428 wrecks, 2026-12-21 to 26). Told driving on for HEARD_S, it is then told off, over 0.5 m from where it lies 51 times in 100, and less and
 # less surely: after 9 s no bot saw it any more. So it is believed where it was told when last heard (HEARD_S ago, or `heard`, where its place
-# comes with it), if it was told so with SURE_CONF or more, for `wreck_s` ([safety])
-HEARD_S, SURE_CONF, WRECK_CONF = 1.1, 0.5, 0.3
+# comes with it), for `wreck_s` ([safety])
+HEARD_S, WRECK_CONF = 1.1, 0.3
 # ... and for BACK_S after it is heard again, unless it is told surely or drives off at BACK_V. It is put back 0.05 m from there (median), leaves
 # 0.6 s later, and is told metres away meanwhile: a bot that waited for it drove into it, and into the hand, 6 times in 60, never with this (47 put
 # back on 2026-12-26, simulated). A cut of the rails is no crash: every car goes silent at once, and the link is told lost 3 s later (CUT_S)
 BACK_S, BACK_V, CUT_S = 1.5, 0.8, 3.5
+# a car told standing that nobody is sure of any more, though it was believed not so long ago, or remembered from a place that was itself told under SURE_CONF:
+# it stands somewhere near 91 times in 100, but within 1 m of there 47 times (2026-12-26). The bots pass there at walking pace: they neither stop nor race
+DOUBT_S, DOUBT_V, SURE_CONF = 15.0, 0.3, 0.5
 MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (pads, keys every 500 ms): silent longer -> let go
 
 
@@ -103,6 +106,7 @@ class BotManager:
         self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
         self._out_since: dict[int, float] = {}  # slot -> seen out of the pits since, its pit flag still up (-inf: it is out)
         self._past: dict[int, deque] = {}  # slot -> (time, position) while it was told on the track, the last seconds
+        self._sure: dict[int, float] = {}  # slot -> last believed
         # slot -> [told off since, as it was last heard (None: not known), heard again since (None: silent)]
         self._wrecks: dict[int, list[Any]] = {}
         self._watch = CarWatch()  # what the human drivers show of their cars (bots/cardata.py)
@@ -468,11 +472,13 @@ class BotManager:
             k, v, sure = c["slot"], c.get("v"), _conf(c.get("conf")) >= OTHER_CONF
             v = v if isinstance(v, (int, float)) else math.inf
             past, w = self._past.setdefault(k, deque(maxlen=80)), self._wrecks.get(k)
+            if sure:
+                self._sure[k] = now
             if c["off"]:
                 if w is None:
                     heard = now - c.get("heard", HEARD_S)
                     last = next((p for t, p in reversed(past) if heard - HEARD_S <= t <= heard), None)
-                    self._wrecks[k] = [now, last if c.get("why") and last and _conf(last.get("conf")) >= SURE_CONF else None, None]
+                    self._wrecks[k] = [now, last if c.get("why") and last and _conf(last.get("conf")) >= OTHER_CONF else None, None]
                 else:
                     w[2] = None  # silent again
                 continue
@@ -486,14 +492,20 @@ class BotManager:
     def _as_seen(self, c: dict[str, Any], now: float) -> dict[str, Any]:
         """Another car as the bots are to see it. One that went off lies where it was last heard. One told off without a reason that moves is
         not off: its sensor is silent and the CU saw it cross the line since (told over 1 m from where it is 2 times in 3, the bots stopped for it 15
-        times in the race of 2026-12-26, evening; a car driven by hand ran into the back of one)."""
+        times in the race of 2026-12-26, evening; a car driven by hand ran into the back of one). `doubt`: it stands there or near, or it is gone."""
         keep, v = self._safety.wreck_s, c.get("v")
         if not keep or "blocks" in c:
             return c
         v = v if isinstance(v, (int, float)) else math.inf
         since, last, back = self._wrecks.get(c["slot"], (now, None, None))
-        if last is not None and (c["off"] or back is not None) and now - since < keep:
-            return {**c, "off": True, "s": last["s"], "lane": last["lane"], "lane_known": last.get("lane_known"), "conf": max(_conf(c.get("conf")), WRECK_CONF)}
+        if last is not None and (c["off"] or back is not None):
+            if now - since >= keep + DOUBT_S:
+                return c  # taken away for good
+            sure = _conf(last.get("conf")) >= SURE_CONF and now - since < keep  # (else both bots stood 10 s for a place nobody was sure of, simulated)
+            return {**c, "off": True, "s": last["s"], "lane": last["lane"], "lane_known": last.get("lane_known"),
+                    "conf": max(_conf(c.get("conf")), WRECK_CONF) if sure else 0.0, "doubt": not sure}
+        if _conf(c.get("conf")) < OTHER_CONF and v < DOUBT_V and now - self._sure.get(c["slot"], -math.inf) < DOUBT_S:
+            return {**c, "doubt": True}
         return {**c, "off": False} if c["off"] and not c.get("why") and STOP_V <= v < math.inf else c
 
     def _in_pit(self, slot: int) -> bool:

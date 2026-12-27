@@ -685,6 +685,9 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
+            if o.get("doubt") and (maybe_same_lane(ctx.pos, o) or _in_zones(self._zones(ctx), o["s"])):  # it stands about there, or it does not: walking pace
+                out.append(((((o["s"] + geo["finish"]) % 1.0) * length - WRECK_M["unknown"]) % length, 2 * WRECK_M["unknown"], 1.0))
+                continue
             if not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF:
                 continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")

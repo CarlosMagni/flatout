@@ -51,6 +51,10 @@ def test_a_wreck_is_waited_for_on_its_lane_passed_slowly_on_the_other_and_forgot
     assert order(other(-0.4, v=0.0, off=True)) == order(other(5.0, lane=1, v=0.0, off=True)) == free
 
 
+def test_a_doubtful_car_that_stands_is_passed_slowly_never_stopped_for():
+    assert order(other(0.6, v=0.0, conf=0.1, doubt=True)) == 3 and order(other(0.6, v=0.0, conf=0.1)) == order()  # (never believed: a phantom)
+
+
 def stand(p, t, others=(), v=0.0, in_pit=False, **safety):
     """What it sends at rest, with those settings of [safety]."""
     return p.output(Context(now=t, since_cross_s=None, laps=0, geometry=GEO, others=list(others), in_pit=in_pit, safety=SafetyConfig(**safety),

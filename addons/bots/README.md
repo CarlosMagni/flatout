@@ -88,6 +88,10 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   again, crosses the line, or the session changes, 25 s at most (`[safety] wreck_s`; 0: as it is told), and 1.5 s more for the hand that
   puts it back. In its lane they stop a metre before it; in the other they pass at the lowest throttle, from 1 m before it to 0.3 m
   after. A cut of the rails is no crash, and a car told off that moves, no reason given, drives with a silent sensor.
+- **Not sure: the lowest throttle, neither a stop nor a race.** A car told standing with a confidence under 0.2, believed less than 15 s
+  before, stands near 91 times in 100 but within 1 m of there only 47 (2026-12-26). In its lane, or in a single-file zone, the bots go by
+  that place at the lowest throttle, from 1 m before to 1 m after; the same for a wreck whose place was told at 0.2 to 0.5, or 25 to 40 s
+  after its crash. A car that was never believed is nobody.
 - **What was behind is not ahead.** A car that came up behind a standing bot and touches it is told up to 0.3 m ahead of it: each waited for
   the other, 12 s (2026-12-26). Told over 0.6 m behind while the bot stands, a car is ahead of it only once told over 0.6 m ahead.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the

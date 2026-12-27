@@ -305,12 +305,18 @@ def test_a_car_that_went_off_lies_where_it_was_last_heard_until_it_is_heard_agai
         if i == 200:
             bots.on_engine_event("session", {"state": "finishing"})
         o = told(s=0.36, off=True, why="crash", conf=max(0.0, 0.33 - i * 0.002))
-        assert (o["s"], o["lane"], o["off"]) == (pytest.approx(0.30, abs=0.003), 1, True) and o["conf"] >= 0.3
+        assert (o["s"], o["lane"], o["off"]) == (pytest.approx(0.30, abs=0.003), 1, True) and o["conf"] >= 0.3 and not o["doubt"]
     for _ in range(40):
         o = told(s=0.36, off=True, why="crash", conf=0.0)
-    assert o["s"] == 0.36 and o["conf"] == 0.0  # after 25 s nobody waits any more
+    assert o["doubt"] and o["conf"] == 0.0 and o["s"] == pytest.approx(0.30, abs=0.003)  # after 25 s nobody waits any more, but it may still lie there
+    for _ in range(300):
+        o = told(s=0.36, off=True, why="crash", conf=0.0)
+    assert o["s"] == 0.36 and not o.get("doubt")  # taken away for good
     told(s=0.2, v=1.0)
-    assert crash(conf=0.4)["s"] == 0.36  # nobody was sure of where it was
+    assert crash(conf=0.1)["s"] == 0.36  # nobody knew where it was
+    told(s=0.2, v=1.0)
+    o = crash(conf=0.4)
+    assert o["doubt"] and o["conf"] == 0.0 and o["s"] == pytest.approx(0.30, abs=0.003)  # nobody was sure of where it was: to be passed slowly
     told(s=0.2, v=1.0)
     crash()
     bots.on_engine_event("session", {"state": "paused"})
@@ -342,7 +348,7 @@ def test_the_hand_that_puts_a_car_back_has_a_moment(env):
     assert all(o["off"] and o["s"] == pytest.approx(0.30, abs=0.003) for o in held)
     for _ in range(4):
         o = told(**away)
-    assert not o["off"] and o["s"] == 0.55  # after 1.5 s: as it is told
+    assert not o["off"] and o["s"] == 0.55 and o["doubt"]  # after 1.5 s: as it is told
     crash()
     told(**away)
     assert not told(**{**away, "v": 1.0})["off"]  # it drives off: nobody waits
@@ -370,6 +376,20 @@ def test_a_cut_of_the_rails_is_no_crash(env):
     for _ in range(80):
         told(s=0.36, off=True, why="crash", conf=0.2, phase=10)
     assert told(s=0.36, off=True, why="crash", conf=0.1)["s"] == pytest.approx(0.30, abs=0.003)
+
+
+def test_a_car_that_stands_is_doubted_only_if_it_was_believed(env):
+    _bots, told, _crash = seen_by_a_bot(env)
+    for _ in range(320):
+        o = told(s=0.4, conf=0.1)
+    assert not o.get("doubt")  # never believed: a car without a sensor, told standing through a whole race (2026-12-26)
+    for _ in range(1200):  # one minute
+        o = told(s=0.4)
+    assert not o.get("doubt") and o["conf"] == 0.9  # parked there: it is waited for as long as it stands
+    assert told(s=0.4, conf=0.1)["doubt"]
+    for _ in range(320):
+        o = told(s=0.4, conf=0.1)
+    assert not o.get("doubt")  # 16 s later: nobody
 
 
 def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
