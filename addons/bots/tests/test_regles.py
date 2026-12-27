@@ -52,6 +52,7 @@ def test_a_wreck_is_waited_for_on_its_lane_passed_slowly_on_the_other_and_forgot
 
 
 def test_a_doubtful_car_that_stands_is_passed_slowly_never_stopped_for():
+    assert order(other(0.5, lane=1, v=0.0, off=True, conf=0.0, doubt=True)) == 3  # (off, on the other lane too: a hand may be reaching for it)
     assert order(other(0.6, v=0.0, conf=0.1, doubt=True)) == 3 and order(other(0.6, v=0.0, conf=0.1)) == order()  # (never believed: a phantom)
 
 
@@ -75,6 +76,16 @@ def test_a_car_that_came_from_behind_as_it_stood_is_not_ahead_of_it():
     assert stand(pilot(), 1.0, other(0.25, v=0.0)) == 0  # (a car that was not behind it: it waits)
     assert stand(p, 3.05, other(0.7, v=0.0)) == stand(p, 3.1, other(0.5, v=0.0)) == 0  # told further on: really ahead
     assert stand(waited(wreck_s=0), 3.0, other(0.25, v=0.0), wreck_s=0) == 0  # never without the memory of wrecks, which it may hide
+
+
+def test_a_car_that_came_from_behind_on_the_other_lane_has_driven_past_and_is_not_hidden():
+    """A hand-driven car that passes beside a bot that stands and stops just ahead, in the narrow stretch: hidden, the bot left into it."""
+    p = pilot()
+    for k in range(40):
+        stand(p, 1.0 + 0.05 * k, other(min(0.25, -1.5 + 0.06 * k), lane=1, v=0.0 if k > 28 else 1.2))
+    ctx = Context(now=3.0, since_cross_s=None, laps=0, geometry=GEO, others=other(0.25, lane=1, v=0.0), in_pit=False, safety=SafetyConfig(),
+                  pos={"s": 0.3, "lane": 0, "v": 0.0, "off": False, "age_ms": 0, "conf": 0.9})
+    assert p._not_past(ctx) == ctx.others
 
 
 def test_it_lets_go_when_it_is_stuck_says_so_until_it_rolls_and_never_in_the_pits():

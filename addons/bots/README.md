@@ -85,7 +85,7 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   says how fast it may go, the speed from which 85 % of its sheet's brake stops it in the room there is and in what that car needs to
   stop. So it lifts when it must and not from 4 m, follows 1.2 m behind (centres) at 1.5 m/s and 1.7 m at 3, and stops only behind a car
   that crawls (under about 0.6 m/s). The MPC used to take over there, 42 to 54 % of the time on the table's own laps of 2026-12-26
-  (`far_off` 0: it does again).
+  (`far_off` 0: it does again, and for a car off anywhere on the track).
 - **A wreck lies where it was last heard.** A car that crashed has no power: it is told driving on for 1.1 s, then off, over 0.5 m from
   where it lies half of the time, and less and less surely. So the bots are told the place it had when last heard, until it is heard
   again, crosses the line, or the session changes, 12 s at most (`[safety] wreck_s`; 0: as it is told), and 1.5 s more for the hand that

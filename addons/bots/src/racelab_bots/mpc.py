@@ -382,7 +382,7 @@ class MPCProfile(CornersProfile):
                 self._behind.pop(k, None)
             elif -FOLLOW_RANGE_M < rel < -PAST_M and (pos.get("v") or 0.0) < STOPPED_MS:
                 self._behind[k] = s
-            if rel <= 0 or k not in self._behind:
+            if rel <= 0 or k not in self._behind or not maybe_same_lane(pos, o):  # (on the other lane it can have driven past us)
                 out.append(o)
         return out
 
@@ -705,7 +705,8 @@ class MPCProfile(CornersProfile):
         out, length, ds = [], geo["length"], geo["ds"]
         env = self._envelope(lane, ds)
         for o in ctx.others:
-            doubt = o.get("doubt") and (maybe_same_lane(ctx.pos, o) or _in_zones(self._zones(ctx), o["s"]))  # it stands about there, or it does not
+            # it stands about there, or it does not; one that went off is passed slowly on either lane: a hand may be reaching for it
+            doubt = o.get("doubt") and (o.get("off") or maybe_same_lane(ctx.pos, o) or _in_zones(self._zones(ctx), o["s"]))
             if not doubt and (not o.get("off") or not isinstance(o.get("s"), (int, float)) or _conf(o.get("conf")) < OTHER_CONF):
                 continue  # not off, or nobody knows where it is any more (picked up, moved)
             blocks = o.get("blocks")
