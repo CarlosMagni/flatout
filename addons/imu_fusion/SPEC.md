@@ -159,9 +159,10 @@ is believed (`conf` over 0.25) after one turn or the line, not two.
 - after a hole of 0.25 s or more a small network (comeback.py: 26 inputs, 32 wide) says how far the car went, give or take,
   the chance that it is around there at all, and its speed; the grid is moved and widened by that much. It starts from the
   physics (the motor of the car's sheet on the orders really given, or a human's pace) and says how far from there;
-- a car back within 9 s of a short circuit (RaceLab's `short_circuit` event: the CU cuts all the rails for 7 s) was not put back by hand: it is
-  where it rolled out (`coast_decel`), 0.3 m give or take, with a chance of 0.8, else anywhere, on the slot it was on, and is believed as soon as
-  its spread says so (`cut_stays`). Told 7 s late, as the car is back already (once in 12: the CU's own link went first), the event does nothing;
+- a car back within 9 s of a short circuit (RaceLab's `short_circuit` event: the CU cuts all the rails for 7 s) was most likely not put back by hand:
+  it is where it rolled out (`coast_decel`), or stood, 0.3 m give or take, with a chance of 0.8, else anywhere, on the slot it was on, and is believed
+  as soon as its spread says so (`cut_stays`). That lap teaches no pace. Told 7 s late, as the car is back already (once in 12: the CU's own link
+  went first), the event does nothing;
 - a changer's rails cross 0.2 m after its place on the map: a hypothesis goes over there, once, in a hole too (the power is cut
   where the rail is, at the changers);
 - a crossing of the line always wins, however sure the grid was of another place, however late it is heard (the grid keeps its

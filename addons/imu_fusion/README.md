@@ -28,10 +28,10 @@ Each car also carries `conf` (0..1, from the position standard deviation: 1 at <
 `conf_sigma_hi_m` / `conf_sigma_lo_m`), published in `track.positions` and `/api/status`.
 
 A car put back by hand may be near where it left or anywhere: its `conf` is 0.25 at most until a turn or the line has settled it
-(with `grid` = 0: two turns). After a short circuit, which cuts every car's power for 7 s, a car is looked for where it rolled out first
-(`cut_stays`): in a race of 12 of them, replayed, the bots were right and sure of their place 0.5 s sooner. One car in ten is carried elsewhere
-meanwhile, and is then looked for in the wrong place first: over the two races of 2026-12-26 the cars were sure and wrong for 7 s after such
-cuts, with the rule or without.
+(with `grid` = 0: two turns). After a short circuit, which cuts every car's power for 7 s, a car is looked for where it rolled out, or stood,
+first (`cut_stays`): in a race of 12 of them, replayed, the bots were right and sure of their place 0.3 to 0.5 s sooner (by two ways to rebuild
+where they were). One car in ten is carried elsewhere meanwhile, and is then looked for in the wrong place first: one that drove into the cut is
+believed there for 0.3 s in place of 0.2 (25 such returns, made up of real pieces).
 
 An accelerometer can lie while its gyro is right: the Porsche's did, on and off, on 2026-12-26. Stuck at the end of its range, for up to
 44 s, its samples are not heard (`acc_stuck`): its car is told as one that nobody hears, not as one that stands on the track while it drives.

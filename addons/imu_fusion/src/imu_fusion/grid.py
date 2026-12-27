@@ -276,11 +276,11 @@ class GridLocator:
         g, p = GRID, self.p
         self._heard.clear()
         off = rebooted and dt >= p.off_silence_s and not kept  # no power that long: it stopped, or left the slot and was put back
-        self.jumps += off
+        self.jumps += off or kept  # (a lap with a cut in it teaches no pace: its 7 s are not his)
         if off:
             self.turns_left, self._turned = OFF_TURNS, 0.0
         went = 0.0
-        if self.mean_v == 0.0 and not off:  # it stood: it still does, or has just started
+        if self.mean_v == 0.0 and not off and not kept:  # it stood: it still does, or has just started
             self._wander(0.0, 0.1)
         elif off or guess is not None:
             here, v = self.P.sum(1), self.speeds

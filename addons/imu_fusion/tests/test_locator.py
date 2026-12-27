@@ -434,6 +434,27 @@ def test_a_car_back_after_a_short_circuit_was_not_put_back_by_hand(world):
         assert back(cut_at, **settings)[0].turns_left == 1
 
 
+def test_a_car_that_stood_as_the_rails_were_cut_may_have_been_carried_too(world):
+    """One car in ten is found elsewhere after a short circuit. Told at once where it stood, with 0.7 to 0.98 (25 returns made up of real pieces of
+    2026-12-26), a bot carried 6 m further drove off on that place until its first turn."""
+    hub = hub_for(world)
+    run(hub, world, T=6.0)
+    car = hub.cars[0]
+    t = car.imu_t
+    for k in range(1, 121):  # it stands, its sensor dead quiet
+        hub.ingest(raw_sample(1, 600 + k, t + 0.01 * k, (0.0, 0.0, 9.8), (0.0, 0.0, 0.03), t + 0.01 * k, hub.p))
+    t = car.imu_t
+    assert car.loc.mean_v == 0.0 and car.loc.near > 0.9
+    jumps = car.loc.jumps
+    hub.short_circuit(t + 0.1)
+    for k in range(1, 69):
+        hub.tick(t + 0.1 * k)
+    for k in range(20):
+        hub.ingest(raw_sample(1, k, 1000 + 0.01 * k, (0.0, 0.0, 9.8), (0.0, 0.0, 0.03), t + 6.9 + 0.01 * k, hub.p))
+    assert 0.7 < car.loc.near < 0.9 and car.position(t + 7.1)["conf"] < 0.3  # most likely there, not surely
+    assert car.loc.jumps > jumps  # ... and the lap that holds the 7 s of the cut teaches no pace (Car._sector)
+
+
 def test_a_car_put_back_by_hand_is_not_sure_of_its_place_before_two_turns_or_the_line():
     """One turn and a straight look the same in several places: put back at the end of a U a bot took the straight after
     it for the start straight and accelerated into the next U (live 2026-12-22)."""
