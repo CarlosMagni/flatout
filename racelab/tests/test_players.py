@@ -878,6 +878,21 @@ test("a keyboard goes on only with a car its page left standing: the arrows also
   assert.equal(y.log.pressed.length, 1);                          // never played with
 });
 
+test("the controls changed on the page before this one are kept, and which car is asked again", () => {
+  const was = (more) => JSON.stringify([{ enabled: true, slot: 1, type: "gamepad", up: "ArrowUp", down: "ArrowDown", lane: "Space", gas: "b7", rest: 0, full: 1,
+    laneButton: 0, estopButton: 9, pad: SONY, padIndex: 0, key_mode: "hold", deadzone: 0.08, curve: 1, ramp_ms: 600, ...more }, { type: "keyboard", up: "KeyW", lane: "Space", ramp_ms: 900 }]);
+  const setup = (more, id = SONY, mapping) => { env.store = { "racelab.controllers": was(more) }; const x = table({ reload: true }); return [x, x.hub.setup(id, pad(0, id, mapping))]; };
+  assert.deepEqual(setup({ gas: "b0", laneButton: 2, curve: 1.6 })[1], { deadzone: 0.08, curve: 1.6, gas: { button: 0 }, lane: [2], estop: 9 });
+  assert.deepEqual(setup({ pad: ODD, gas: "a5", rest: -1, full: 1 }, ODD)[1], { deadzone: 0.08, curve: 1, gas: { axis: 5, rest: -1, full: 1 }, lane: [0], estop: null });
+  const [x, plain] = setup({});
+  assert.deepEqual(plain, { deadzone: 0.08, curve: 1, gas: { button: 7 }, lane: [0, 2], estop: 9 });  // nothing was changed: as for a new pad
+  assert.deepEqual([x.hub.setup("keys1").up, x.hub.setup("keys1").lane, x.hub.setup("keys1").ramp, x.hub.cars], ["KeyW", "KeyS", 900, []]);
+  for (const bad of [{ gas: "a5", rest: 1, full: 1 }, { gas: null }, { gas: "x9" }, { pad: "", gas: "b1" }, { pad: 3 }]) assert.deepEqual(setup(bad)[1].gas, { button: 7 }, JSON.stringify(bad));
+  x.hub.change(SONY, { deadzone: 0.2 });  // from now on the new record is the one that counts
+  assert.ok(env.store["racelab.controllers"] && env.store["racelab.pads"]);
+  for (const bad of ["null", "3", "[null,7]", '[{"type":"gamepad"}]', "{"]) { env.store = { "racelab.controllers": bad }; assert.deepEqual(table({ reload: true }).hub.setups, {}, bad); }
+});
+
 test("a broken storage is an empty table", () => {
   for (const bad of ["null", "3", "{", '{"cars":{},"setups":3}', '{"cars":[null,{"input":3},{"input":"x","slot":"1"}]}']) {
     env.store = { "racelab.pads": bad };

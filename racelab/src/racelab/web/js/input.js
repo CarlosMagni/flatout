@@ -47,6 +47,33 @@ const STANDARD = { ...PAD, gas: { button: 7 }, lane: [0, 2], estop: 9 };
 const NINTENDO = { ...STANDARD, gas: { axis: 1, rest: 0, full: -1 } }; // its triggers are on or off: the left stick, up
 const ODD = { ...PAD, gas: null, lane: null, estop: null };
 
+// What the page kept before (two players, each a pad or a keyboard, until 2026-12-27): the controls that were changed stay changed.
+// Which car each drives is asked again. The old record is left where it is: an older RaceLab still finds it.
+function former() {
+  const setups = {}, old = readJson("racelab.controllers", null);
+  for (const [i, p] of Array.isArray(old) ? old.entries() : []) {
+    if (!p || typeof p !== "object") continue;
+    const own = {}, [, kind, n] = /^([ab])(\d+)$/.exec(p.gas) || [], feel = (key, was) => { if (Number.isFinite(p[key]) && p[key] !== was) own[key] = p[key]; };
+    if (p.type === "gamepad") {
+      const [rest, full] = [Number(p.rest) || 0, Number(p.full ?? 1)];
+      if (typeof p.pad !== "string" || !p.pad || !kind || kind === "a" && !(Math.abs(full - rest) > 0.1)) continue; // "the first pad there is", or no gas shown
+      if (p.gas !== "b7" || p.laneButton) {
+        own.gas = kind === "b" ? { button: Number(n) } : { axis: Number(n), rest, full };
+        own.lane = [Number(p.laneButton) || 0];
+      }
+      if (Number.isInteger(p.estopButton) && p.estopButton !== 9) own.estop = p.estopButton;
+      feel("deadzone", PAD.deadzone); feel("curve", PAD.curve);
+      if (Object.keys(own).length) setups[p.pad] = own;
+    } else if (`keys${i}` in KEYBOARDS) {
+      for (const [key, was] of [["up", "ArrowUp"], ["down", "ArrowDown"], ["lane", "Space"]]) if (typeof p[key] === "string" && p[key] !== was) own[key] = p[key];
+      if (p.key_mode === "updown") own.mode = p.key_mode;
+      if (Number.isFinite(p.ramp_ms) && p.ramp_ms !== KEYS.ramp) own.ramp = p.ramp_ms;
+      if (Object.keys(own).length) setups[`keys${i}`] = own;
+    }
+  }
+  return setups;
+}
+
 export const SCREEN = "screen"; // the slider of a car's sheet (views/car.js)
 export const isKeys = (input) => input in KEYBOARDS;
 export const isPad = (input) => input !== SCREEN && !isKeys(input);
@@ -155,7 +182,7 @@ export class PlayerHub {
   // ------------------------------------------------------------ what this device remembers
 
   load() {
-    const { cars, setups } = readJson(STORAGE_KEY, {});
+    const { cars, setups } = readJson(STORAGE_KEY, null) ?? { setups: former() };
     this.setups = setups && typeof setups === "object" ? setups : {}; // input -> what was changed of its defaults
     // the last car of each input; `ask`: its player left it, or it was taken away: a press does not take it back by itself
     this.cars = (Array.isArray(cars) ? cars : []).filter((c) => typeof c?.input === "string" && Number.isInteger(c.slot));
