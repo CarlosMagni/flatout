@@ -153,3 +153,11 @@ def test_the_program_is_found_where_st_installs_it(tmp_path, monkeypatch, place)
     program.parent.mkdir(parents=True)
     program.touch()
     assert flash.find_programmer((None, tmp_path)) == str(program)
+
+
+def test_the_guide_quotes_what_the_script_says():
+    guide, script = (ROOT / "docs/flash-the-cu.md").read_text(), Path(flash.__file__).read_text()
+    for words in ("the probe sees", "the erase did not finish", "the image is not written", "Done: our firmware is in the CU",
+                  "this chip is not set like the one we know", "this is not the chip of a hardware 8 CU",
+                  "All as expected, and nothing was written: Carrera's firmware is still in the CU."):
+        assert words in guide and words in script, words

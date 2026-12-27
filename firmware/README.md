@@ -73,8 +73,8 @@ the app then shows it in red and refuses to flash it.
 
 ## Flash
 
-From the app: System → Advanced options (see the
-[user guide](../docs/user-guide.md#updating-the-cu-firmware)). The factory bootloader
+From the app: System → Advanced options (step by step:
+[Flash the Control Unit](../docs/flash-the-cu.md)). The factory bootloader
 (`0x3800+`) is never written: a failed update can always be re-flashed.
 
 ## Contribute

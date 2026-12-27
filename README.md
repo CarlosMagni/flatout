@@ -19,10 +19,15 @@ switched on per car with one click; the car you don't switch on stays with its h
 connect over WebSocket/REST, with a Python client and a Gymnasium-style environment
 ([`docs/api.md`](docs/api.md)).
 
+## Do I have to flash my CU?
+
+To race, no. For bots, it depends on your CU and on the adapter: [`docs/flash-the-cu.md`](docs/flash-the-cu.md) starts
+with the answer, then says how, and what cannot be undone.
+
 ## Hardware 5 CU (AVR)
 
-Nothing to flash: the stock firmware (V338/V339) has a command, `C`, that lets the computer hold a car's
-throttle ([`docs/bot-protocol.md`](docs/bot-protocol.md)). For going further, the V339 firmware is rebuilt
+Nothing to flash: on a USB-serial cable, the stock firmware (V338/V339) takes a command, `C`, that lets the computer
+hold a car's throttle ([`docs/bot-protocol.md`](docs/bot-protocol.md)). For going further, the V339 firmware is rebuilt
 from C, byte for byte, with an optional bot module ([`firmware/`](firmware/README.md)).
 
 ## Hardware 8 CU (STM32)
@@ -35,7 +40,8 @@ hardware 5 does: untested, our 8339 was erased before we found out it was the mo
   the CU stays stock. Everything is described ([`docs/controller-interface.md`](docs/controller-interface.md)),
   with a Raspberry Pi Pico as the worked example ([`controller_interfaces/pico/`](controller_interfaces/pico/README.md));
 - **our own firmware** for the CU, running on a real one: bots, over-the-air updates, same track signal as
-  the original ([`firmware/hw8/`](firmware/hw8/README.md)). Installing it erases the stock firmware.
+  the original ([`firmware/hw8/`](firmware/hw8/README.md)). Installing it erases the stock firmware for good
+  ([what you lose, and how](docs/flash-the-cu.md#hardware-8-the-first-time)).
 
 ## The Carrera Bluetooth module, on both CUs
 
@@ -82,8 +88,8 @@ gives every car back to its controller within a second.
 
 ## More
 
-[User guide](docs/user-guide.md) · [CU protocol](docs/protocol.md) · [Architecture](docs/architecture.md) ·
-[All docs](docs/README.md) · [Contributing](CONTRIBUTING.md)
+[User guide](docs/user-guide.md) · [Flash the CU](docs/flash-the-cu.md) · [CU protocol](docs/protocol.md) ·
+[Architecture](docs/architecture.md) · [All docs](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 MIT ([`LICENSE`](LICENSE)). `carreralib/` is a modified copy of [carreralib](https://github.com/tkem/carreralib)
 by Thomas Kemmer (MIT). Not affiliated with or endorsed by Carrera or Stadlbauer Marketing + Vertrieb GmbH;

@@ -4,6 +4,7 @@
 |---|---|---|
 | [getting-started.md](getting-started.md) | everyone | install, first launch, first race |
 | [user-guide.md](user-guide.md) | users | the app in detail: modes, screens, bot safety, firmware update, development |
+| [flash-the-cu.md](flash-the-cu.md) | users | flashing the Control Unit: do you need it, what you lose, how, step by step |
 | [api.md](api.md) | agent and script authors | WebSocket / REST API, track connectors, Python client |
 | [architecture.md](architecture.md) | contributors | modules and their contracts |
 | [protocol.md](protocol.md) | protocol / tool authors | CU serial and Bluetooth protocol |

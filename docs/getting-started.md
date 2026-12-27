@@ -44,8 +44,8 @@ the computer should drive: in **Auto**, a bot waits for the race to start, then
 drives on its own. The other cars stay on their controllers. **Turn bots off**
 hands every car back.
 
-Nothing to install on the CU: bots work with the CU as it is (firmware V339, the
-current one).
+Nothing to install on a hardware 5 CU with firmware V338 or V339 and a USB-serial cable. The other cases:
+[Flash the Control Unit](flash-the-cu.md#do-you-need-this).
 
 ## 6. Quit
 
@@ -60,9 +60,8 @@ The first time, do a bench test with the car lifted: a car switched on in
 single lane change per press; STOP really cuts. Details in the
 [user guide](user-guide.md#before-the-first-real-test-the-bench).
 
-If the app says bots are unavailable, the CU is older than V338: update it to the
-stock V339 in System → Advanced options (see the
-[user guide](user-guide.md#updating-the-cu-firmware)).
+If the app says bots are unavailable, it is your CU's version or the adapter:
+[Flash the Control Unit](flash-the-cu.md#do-you-need-this) says which, and what to do.
 
 ## If something goes wrong
 
