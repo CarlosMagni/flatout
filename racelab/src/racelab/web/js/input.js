@@ -28,7 +28,8 @@ const LEARN_MOVE = 0.35;     // showing the throttle: a control moved this far..
 const LEARN_STILL_MS = 1500; // ...then still this long where such a thing rests: let go
 const LEARN_KNOWN_MS = 300;  // the same where the rest is known to be 0 (buttons; the sticks of a pad the browser knows)
 const LEARN_MS = 10000;      // a control asked for in the car's sheet: as before if none came
-const SAME_MS = 80;          // two pads that go down and up this close together are one in the hands
+const SAME_MS = 120;         // two pads that go down and up this close together are one in the hands
+const ALONE = 3;             // one known to be the same as another is heard again after so many presses that were only its own
 const SILENT_MS = 1000;      // a pad heard all the time, moving or not, that is not heard for this long: gone
 const LATE_MS = 500;         // the server answers this late: a car would go on that long after its trigger is let go
 const RESTED_MS = 1500;      // a car standing for this long is not being driven: its pad may be the one a sheet waits for
@@ -107,7 +108,6 @@ function together(a, b, t) {
   if (a.down || b.down) return t - Math.max(a.up, b.up) < SAME_MS ? null : false;
   return Math.abs(a.up - b.up) < SAME_MS;
 }
-const alike = (a, b) => a.buttons.every((x, i) => Math.abs(x.value - (b.buttons[i]?.value ?? 0)) < 0.3);
 
 export class PlayerHub {
   constructor() {
@@ -119,8 +119,8 @@ export class PlayerHub {
     this.paused = false;      // E-STOP engaged
     this.keys = new Set();    // keys down
     // pad index -> { id, down: a button is, at, up: when it last went down and up, held: the E-STOP one has been (ms), ask: a
-    // press to tell, n: order of its first one, echo: the index of the pad it seems to be, sure: it is; mute, still, worst,
-    // beat: _heard }
+    // press to tell, n: order of its first one, echo: the index of the pad it seems to be, sure: it is, alone: its presses
+    // that were not that one's; mute, still, worst, beat: _heard }
     this.pads = new Map();
     this.count = 0;
     this.menu = null;         // choose()
@@ -346,7 +346,7 @@ export class PlayerHub {
         this.sinks.estop();
       }
       const down = pad.buttons.some((b) => b.value > (was.down ? 0.25 : 0.5)); // a trigger held half way does not flicker
-      const now = { id: pad.id, held, down, n: was.n || 0, ...(pads.some((g) => g.index === was.echo) ? { echo: was.echo, sure: was.sure } : { echo: null }), ...this._heard(pad, was, dt),
+      const now = { id: pad.id, held, down, n: was.n || 0, ...(pads.some((g) => g.index === was.echo) ? { echo: was.echo, sure: was.sure, alone: was.alone } : { echo: null }), ...this._heard(pad, was, dt),
         at: down && !was.down ? this.t : was.at, up: !down && was.down ? this.t : was.up,
         ask: down && !was.down ? attended() && this.menu?.index !== pad.index && this.learn?.index !== pad.index && this._free(pad) : was.ask };
       this.pads.set(pad.index, now);
@@ -358,23 +358,30 @@ export class PlayerHub {
     for (const pad of pads) {
       const me = this.pads.get(pad.index);
       if (!me.ask) continue;
-      let same = false, twin = null;
-      for (const o of pads) {
-        const it = this.pads.get(o.index);
-        if (o === pad || (it.ask && o.index > pad.index)) continue;
-        same = together(me, it, this.t);
-        if (same === false && me.sure && me.echo === o.index) same = alike(pad, o); // a press that one of the two just missed
-        if (same !== false) { twin = o.index; break; }
-      }
-      if (same) Object.assign(me, { ask: false, echo: twin, sure: true });
-      else if (same === null) Object.assign(me, { echo: twin, sure: me.sure && me.echo === twin });
-      else if (this.t - me.at >= SAME_MS) { me.echo = null; told.push(pad); }
+      const same = this._same(pad, pads.filter((o) => !this.pads.get(o.index).ask || o.index < pad.index));
+      if (same) me.ask = false;
+      else if (same === false && me.sure && ++me.alone < ALONE) me.ask = false; // one of the two came late, or just missed it
+      else if (same === false) { me.echo = null; told.push(pad); }
     }
     for (const pad of told) {
       const me = this.pads.get(pad.index), free = this._free(pad);
       if (free) me.n ||= ++this.count;
       me.ask = free && this.sinks.press(pad.id, pad) === false; // nobody there to hear it yet (the page is loading): told again
     }
+  }
+
+  // Is this press that of one of the `others` too? true: the pad is known as its copy from now on | null: not known yet
+  _same(pad, others) {
+    const me = this.pads.get(pad.index);
+    for (const o of others) {
+      const same = o === pad ? false : together(me, this.pads.get(o.index), this.t);
+      if (same === false) continue;
+      if (me.echo !== o.index) me.sure = false;
+      me.echo = o.index;
+      if (same) Object.assign(me, { sure: true, alone: 0 });
+      return same;
+    }
+    return this.t - me.at < SAME_MS ? null : false;
   }
 
   _free(pad) {
@@ -438,7 +445,14 @@ export class PlayerHub {
     const before = m.last;
     m.last = now;
     m.push = push;
-    if (now && now !== before) m.on(now);
+    if (now === "ok" && before !== "ok") m.yes = true;
+    else if (now && now !== before) m.on(now);
+    if (!m.yes) return;
+    // a "yes" is this hand's alone: the copy of a pad that drives must not take a second car with that one's lane change
+    const drive = pads.filter((o) => o !== pad && this.playerOf(o.id, o.index)), same = drive.length ? this._same(pad, drive) : false;
+    if (same === null) return;
+    m.yes = false;
+    m.on(same ? "gone" : "ok");
   }
 
   _drive(p, pads, live, dt) {

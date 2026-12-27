@@ -77,7 +77,7 @@ test("a pad without a car says so at its first press, and the squeeze that joine
   env.pads = pads;
   x.run(100);
   assert.deepEqual(x.log.pressed, []);                        // there, not touched
-  for (const p of pads) { p.set(7, 1); x.run(100); }
+  for (const p of pads) { p.set(7, 1); x.run(150); }
   x.run(300);
   assert.deepEqual(x.log.pressed, [[SONY, 0], [SONY, 1], [XBOX, 2]]);  // once each, however long it is held
   pads.forEach((p, slot) => x.hub.give(p.id, p.index, slot, 0));
@@ -496,7 +496,7 @@ test("a trigger that never quite rests is no press, one held half way is one", (
   x.run(500);
   assert.equal(x.log.pressed.length, 0);
   p.set(0, 1);
-  x.run(100);
+  x.run(150);
   assert.equal(x.log.pressed.length, 1);
   p.set(0, 0); x.run(100);
   for (const v of [0.6, 0.49, 0.52, 0.47, 0.55, 0.45, 0.6]) { p.set(7, v); x.run(150); }
@@ -518,7 +518,11 @@ test("one pad that the browser lists twice drives one car", () => {
     a.set(7, 0.6); b.set(7, 0.6); x.run(300);
     for (const v of [0.502, 0.498, 0.505, 0.499]) { b.set(7, v); x.run(200); }   // half throttle: one of the two reads just under
     a.set(7, 0); b.set(7, 0); x.run(300);
-    for (let i = 0; i < 3; i++) { a.set(7, 0.48); b.set(7, 0.53); x.run(300); a.set(7, 0); b.set(7, 0); x.run(300); }
+    // one of the two reads just over, the other never; or comes far too late: twice in a row at most, they are still one
+    for (let i = 0; i < 2; i++) { a.set(7, 0.48); b.set(7, 0.53); x.run(300); a.set(7, 0); b.set(7, 0); x.run(300); }
+    press(x, a, b, 0);
+    press(x, a, b, 0, 200); press(x, a, b, 7, 200);
+    press(x, a, b, 0);
     a.set(7, 0.6); b.set(7, 0.6); x.run(300);
     assert.equal(x.log.pressed.length, n, `${id} ${first}`);        // no sheet, no car for the second
     assert.deepEqual([x.log.sent.every((m) => m.slot === 0), x.last(0).v > 0], [true, true]);
@@ -543,6 +547,17 @@ test("one pad that the browser lists twice drives one car", () => {
   z.hub.sinks.press = (input) => { plan = ask(z, input, race()); };
   press(z, a, b, 3);
   assert.deepEqual(plan, { back: 4 });
+  // taken for a second one all the same (its first press came late), it takes no second car with the lane change of the first
+  const v = table(), first = v.join(pad(0), 0), copy = pad(1), said = [];
+  env.pads[1] = copy;
+  press(v, first, copy, 0, 200);
+  assert.deepEqual(v.log.pressed.at(-1), [SONY, 1]);
+  v.hub.choose(1, (k) => said.push(k)); v.run(100);
+  press(v, first, copy, 0);
+  assert.deepEqual([said, v.hub.doubled(first)], [["gone"], true]);
+  v.hub.choose(1, (k) => said.push(k)); v.run(100);
+  first.set(7, 1); v.run(300); v.press(copy);                      // a real second hand, while the first one drives
+  assert.deepEqual(said, ["gone", "ok"]);
   // two hands that happen to press together are two hands: the second is heard as it lets go apart from the first
   const y = table(), c = pad(0), d = pad(1);
   env.pads = [c, d];
@@ -708,7 +723,7 @@ test("a sheet that waits for a pad: one that has another car, at rest, is one li
   const n = x.log.pressed.length;
   x.hub.expect(true);
   x.run(1500);
-  rest.set(7, 1); x.run(100);
+  rest.set(7, 1); x.run(150);
   assert.deepEqual(x.log.pressed.slice(n), [[SONY, 0]]);           // squeezed as the sheet says
   assert.equal(x.last(0).v, 0);                                    // and its car stands
   rest.set(7, 0);
