@@ -8,9 +8,9 @@ exactly as if someone held a controller.
 RaceLab can reach the cars two ways through the CU. Both give the same result on
 the track and the same per-slot model in the app (human / bot at throttle *n* /
 lane change); RaceLab picks one by itself (`bot_transport = "auto"` in the
-[configuration](../racelab/racelab.example.toml)). A CU that takes neither
-(hardware 8) can still have bots, around its firmware: see
-[controller interfaces](controller-interface.md).
+[configuration](../racelab/racelab.example.toml)). Where neither gets through (the
+AppConnect drops both; a stock hardware 8 on a cable was never tried), a CU can still
+have bots, around its firmware: see [controller interfaces](controller-interface.md).
 
 | | `C` — stock CU | `B` — bot firmware module |
 |---|---|---|

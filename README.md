@@ -26,9 +26,10 @@ with the answer, then says how, and what cannot be undone.
 
 ## Hardware 5 CU (AVR)
 
-Nothing to flash: on a USB-serial cable, the stock firmware (V338/V339) takes a command, `C`, that lets the computer
-hold a car's throttle ([`docs/bot-protocol.md`](docs/bot-protocol.md)). For going further, the V339 firmware is rebuilt
-from C, byte for byte, with an optional bot module ([`firmware/`](firmware/README.md)).
+Nothing to flash: on a cable ([not any cable](docs/flash-the-cu.md#do-you-need-this)), the stock firmware (V338/V339)
+takes a command, `C`, that lets the computer hold a car's throttle ([`docs/bot-protocol.md`](docs/bot-protocol.md)).
+For going further, the V339 firmware is rebuilt from C, byte for byte, with an optional bot module
+([`firmware/`](firmware/README.md)).
 
 ## Hardware 8 CU (STM32)
 

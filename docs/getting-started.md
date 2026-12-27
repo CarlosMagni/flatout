@@ -24,8 +24,9 @@ Launching RaceLab while it is already running just reopens the window.
 - **AppConnect Bluetooth** — CU switched on, AppConnect plugged in, the phone
   Carrera app closed (the AppConnect accepts a single connection), then
   "Connect". macOS asks to allow Bluetooth for RaceLab: accept.
-- **Serial cable** — a USB-serial adapter plugged directly into the CU; pick the
-  port in the list. On Linux, add yourself to the `dialout` group first
+- **Serial cable** — a USB-serial link to the CU's PC UNIT socket, never an ordinary
+  RS-232 cable ([why](flash-the-cu.md#do-you-need-this)); pick the port in the list.
+  On Linux, add yourself to the `dialout` group first
   (`sudo usermod -aG dialout $USER`, then log in again).
 - **Virtual CU** — to try RaceLab without hardware.
 
