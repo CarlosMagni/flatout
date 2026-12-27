@@ -87,6 +87,7 @@ class SafetyConfig:
     release_all_on_connect: bool = True  # first connection: A on 0-5 (clean state)
     confirm_throttle_above: int = 12  # the UI asks for confirmation above this
     max_throttle: int = 15  # global bot ceiling
+    wreck_s: float = 25.0  # a car that went off lies there for the bots until it is heard again, at most this long (0: as it is told)
 
 
 @dataclass
@@ -360,6 +361,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[safety] heartbeat_ms too low (min 100)")
     if cfg.safety.min_bot_interval_ms < 20:
         raise ConfigError("[safety] min_bot_interval_ms too low (min 20)")
+    if not cfg.safety.wreck_s >= 0:
+        raise ConfigError("[safety] wreck_s: seconds, 0 or more")
     for key in ("allowed_hosts", "allowed_origins"):
         value = getattr(cfg.api, key)
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):

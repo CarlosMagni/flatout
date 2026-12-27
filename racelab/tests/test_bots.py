@@ -271,6 +271,107 @@ def test_the_profiles_see_every_position_field_and_never_a_car_on_the_other_road
     assert [o["slot"] for o in seen[-1].others] == [1]
 
 
+def seen_by_a_bot(env):
+    """A bot on slot 0 and what it is given of the car of slot 1: told(...) -> the car as the bot sees it."""
+    bots, _link, clock = env
+    bots.set_profile(0, {"kind": "constant"})
+    bots.take(0, "profile")
+    seen = []
+    bots.slots[0].profile.output = lambda ctx: seen.append(ctx) or 0
+
+    def told(phase=0, since=None, **car):
+        clock.t += 0.05
+        cars = [{"slot": 0, "laps": 3}, {"slot": 1, "laps": 3, "since_cross_ms": since}]
+        bots.tick(snap(cars=cars, phase=phase), {"source": "imu", "age_ms": 0, "stale": False, "cars": [
+            {"slot": 0, "s": 0.1, "lane": 0, "v": 1.0, "off": False, "conf": 0.9},
+            {"slot": 1, "lane": 0, "lane_known": True, "v": 0.0, "off": False, "conf": 0.9, **car}]}, {"points": [[0, 0]], "length_m": 20.0})
+        return next((o for o in seen[-1].others if o["slot"] == 1), None)
+
+    def crash(conf=0.9, **kw):
+        for i in range(40):  # driving, then heard for the last time at s = 0.30, lane 1
+            told(s=0.20 + i * 0.1 / 39, v=1.0, lane=1, conf=conf)
+        for i in range(22):  # silent: its motor takes it on
+            told(s=0.30 + i * 0.004, v=1.5, conf=max(0.1, conf - 0.03 * i), **kw)
+        return told(s=0.36, off=True, why="crash", conf=min(conf, 0.33), **kw)
+
+    return bots, told, crash
+
+
+def test_a_car_that_went_off_lies_where_it_was_last_heard_until_it_is_heard_again(env):
+    """Live 2026-12-26: told driving on for 1.1 s, then off up to 2 m from where it lay, less and less sure: the bots drove into it."""
+    bots, told, crash = seen_by_a_bot(env)
+    crash()
+    for i in range(480):  # 24 s, the flag in between
+        if i == 200:
+            bots.on_engine_event("session", {"state": "finishing"})
+        o = told(s=0.36, off=True, why="crash", conf=max(0.0, 0.33 - i * 0.002))
+        assert (o["s"], o["lane"], o["off"]) == (pytest.approx(0.30, abs=0.003), 1, True) and o["conf"] >= 0.3
+    for _ in range(40):
+        o = told(s=0.36, off=True, why="crash", conf=0.0)
+    assert o["s"] == 0.36 and o["conf"] == 0.0  # after 25 s nobody waits any more
+    told(s=0.2, v=1.0)
+    assert crash(conf=0.4)["s"] == 0.36  # nobody was sure of where it was
+    told(s=0.2, v=1.0)
+    crash()
+    bots.on_engine_event("session", {"state": "paused"})
+    assert told(s=0.36, off=True, why="crash", conf=0.3)["s"] == 0.36  # hands were at every car
+    # off, no reason told, and it moves: the CU saw it at the line, it drives with a silent sensor
+    told(s=0.4, v=2.0)
+    assert told(s=0.5, v=2.0, off=True, conf=0.7)["off"] is False and told(s=0.5, v=0.0, off=True, conf=0.7)["off"] is True
+    told(s=0.2, v=1.0)
+    bots._safety.wreck_s = 0  # as before
+    assert crash()["s"] == 0.36 and told(s=0.5, v=2.0, off=True, conf=0.7)["off"] is True
+
+
+def test_a_place_that_says_how_long_ago_the_car_was_heard_leaves_nothing_to_guess(env):
+    """Told off 0.4 s after its last sample, it lies where it was 0.4 s ago, not 1.1: 1.4 m further, at 2 m/s."""
+    _bots, told, _crash = seen_by_a_bot(env)
+    for i in range(41):
+        told(s=0.10 + 0.005 * i, v=2.0, heard=0.0)
+    for i in range(1, 8):
+        told(s=0.30 + 0.005 * i, v=2.0, heard=0.05 * i)
+    assert told(s=0.34, off=True, why="crash", heard=0.4)["s"] == pytest.approx(0.30, abs=0.006)  # (to a tick)
+
+
+def test_the_hand_that_puts_a_car_back_has_a_moment(env):
+    """The bot that waited for the wreck was let go by its first sample: told metres away, unsure, the car still stood there 0.6 s (2026-12-26, 47 put back)."""
+    _bots, told, crash = seen_by_a_bot(env)
+    away = dict(s=0.55, conf=0.0)
+    crash()
+    held = [told(**away) for _ in range(28)]  # 1.4 s: heard again, and told anywhere
+    assert all(o["off"] and o["s"] == pytest.approx(0.30, abs=0.003) for o in held)
+    for _ in range(4):
+        o = told(**away)
+    assert not o["off"] and o["s"] == 0.55  # after 1.5 s: as it is told
+    crash()
+    told(**away)
+    assert not told(**{**away, "v": 1.0})["off"]  # it drives off: nobody waits
+    crash()
+    told(**away)
+    assert told(s=0.31, conf=0.5)["s"] == 0.31  # surely told again
+    crash()
+    told(**away)
+    assert not told(**away, since=300)["off"]  # the CU saw it cross the line
+
+
+def test_a_cut_of_the_rails_is_no_crash(env):
+    """Every car falls silent at once and is told off 1.1 s later, the CU says why 3 s later: remembered as wrecks, the bots stood for them once the power was back."""
+    _bots, told, crash = seen_by_a_bot(env)
+    crash()
+    for _ in range(40):
+        told(s=0.36, off=True, why="cut", conf=0.3)
+    for _ in range(80):
+        told(s=0.36, off=True, why="cut", conf=0.2, phase=10)
+    assert told(s=0.36, off=True, why="cut", conf=0.1)["s"] == 0.36  # as it is told
+    told(s=0.2, v=1.0)
+    crash()
+    for _ in range(80):  # one that had crashed 4 s before still lies there
+        told(s=0.36, off=True, why="crash", conf=0.3)
+    for _ in range(80):
+        told(s=0.36, off=True, why="crash", conf=0.2, phase=10)
+    assert told(s=0.36, off=True, why="crash", conf=0.1)["s"] == pytest.approx(0.30, abs=0.003)
+
+
 def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
     bots, _link, _clock = env
     saved = {"kind": "some_extension_kind", "x": 1}

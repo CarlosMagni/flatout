@@ -21,9 +21,10 @@ def test_overrides_roundtrip_in_custom_data_dir(tmp_path):
 
 def test_toml_validation(tmp_path):
     bad = tmp_path / "bad.toml"
-    bad.write_text('[safety]\nmax_throttle = 20\n')
-    with pytest.raises(ConfigError):
-        load_config(str(bad), overrides=False)
+    for line in ("max_throttle = 20", "wreck_s = -1", "wreck_s = nan"):
+        bad.write_text(f"[safety]\n{line}\n")
+        with pytest.raises(ConfigError):
+            load_config(str(bad), overrides=False)
     typo = tmp_path / "typo.toml"
     typo.write_text('[app]\nmdoe = "classic"\n')
     with pytest.raises(ConfigError):

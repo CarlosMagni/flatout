@@ -219,6 +219,23 @@ def test_a_real_car_keeps_room_for_the_error_of_the_gap_it_is_told():
     assert margin(True) == pytest.approx(0.28) and margin(False) == margin(True, follow_trust=0.6) == pytest.approx(0.16)
 
 
+def test_no_bot_stands_beside_a_wreck_it_has_passed():
+    """Live 2026-12-26, 21:54: 6.8 s at 0, half a metre after a wreck, asked to pass it slower than the lowest throttle drives."""
+    lap, fin = GEO["length_m"][0], GEO.get("finish") or 0.0
+
+    def slow_road(gap_m):
+        """Is the bot in it, and how slow is it."""
+        p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)
+        others = [{"slot": 1, "s": (0.3 + gap_m / lap) % 1.0, "lane": 1, "v": 0.0, "off": True}]
+        ctx = Context(now=1.0, since_cross_s=None, laps=0, geometry=GEO, others=others, pos={"s": 0.3, "lane": 0, "v": 0.0, "off": False, "age_ms": 0})
+        p.output(ctx)
+        (start, long, v), lowest = p._wrecks(ctx, p._geo, 0)[0], min(float(p._dyn(1.0, 5, float(k), 5.0)) for k in p._kd[0])
+        return ((0.3 + fin) % 1.0 * lap - start) % lap < long, v > 0.9 * lowest
+
+    assert slow_road(0.5)[0] and slow_road(-0.2)[0] and not slow_road(-0.5)[0]
+    assert all(slow_road(gap)[1] for gap in range(int(lap)))  # never less than what 5 drives at
+
+
 def test_the_mpc_slows_to_pass_a_wreck_in_the_other_lane_or_off_the_road():
     def throttle(**wreck):
         p = MPCProfile(a_lat=10, risk=0.5, ramp_s=0)

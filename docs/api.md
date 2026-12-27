@@ -421,6 +421,8 @@ Conventions:
   lanes, the bots drive the tighter of the two.
 - `why`, with `off: true`, when the connector can tell: `"crash"` (it tumbled out of its slot), `"stall"` (it stopped on a
   dead spot) or `"cut"` (it lost its power or its radio while driving). Any other value is ignored.
+- `off: true` with no `why` and a `v` of 0.15 m/s or more: the bots take that car for one that drives with a silent sensor, and follow it.
+  A connector that does not say why tells a car that left the track at `v` 0, or leaves `v` out.
 - `points`: closed centre line, in the driving direction, in the connector's
   units (pixels of a top-down image, centimetres…), 8 to 4000 points.
   `y_axis: "down"` for image coordinates. RaceLab maps everything into [0, 1]²,

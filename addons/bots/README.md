@@ -83,6 +83,11 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   stop. So it lifts when it must and not from 4 m, follows 1.2 m behind (centres) at 1.5 m/s and 1.7 m at 3, and stops only behind a car
   that crawls (under about 0.6 m/s). The MPC used to take over there, 42 to 54 % of the time on the table's own laps of 2026-12-26
   (`far_off` 0: it does again).
+- **A wreck lies where it was last heard.** A car that crashed has no power: it is told driving on for 1.1 s, then off, over 0.5 m from
+  where it lies half of the time, and less and less surely. So the bots are told the place it had when last heard, until it is heard
+  again, crosses the line, or the session changes, 25 s at most (`[safety] wreck_s`; 0: as it is told), and 1.5 s more for the hand that
+  puts it back. In its lane they stop a metre before it; in the other they pass at the lowest throttle, from 1 m before it to 0.3 m
+  after. A cut of the rails is no crash, and a car told off that moves, no reason given, drives with a silent sensor.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.

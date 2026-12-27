@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -22,7 +23,8 @@ from ..config import SafetyConfig
 from ..events import BOT_SLOTS, LinkState
 from .cardata import CarWatch, merge_held
 from .learned import LearnedStore
-from .profiles import POS_MAX_AGE_MS, Context, Profile, _conf, _in_zones, _unit_length, default_profile, profile_from_dict
+from .profiles import (OTHER_CONF, POS_MAX_AGE_MS, STOP_V, Context, Profile, _conf, _in_zones, _unit_length, default_profile,
+                       profile_from_dict)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,15 @@ RUNNING_STATES = ("running", "finishing")
 LIGHT_PHASES = (1, 2, 3, 4, 5, 6, 8, 9)  # lights on / false start: throttle 0
 SHORT_PHASES = (10, 11)  # the CU's short-circuit protection (track power cut a few seconds): throttle 0
 PIT_GONE_S, PIT_MARGIN_M = 1.5, 0.5  # a car seen this far out of the pit zone for this long has left the pits
+# A car that crashed has no power, so it is not heard until a hand puts it back: 6 s in the median, over 9 s for 1 in 3, over 25 s for 1 in 11
+# (428 wrecks, 2026-12-21 to 26). Told driving on for HEARD_S, it is then told off, over 0.5 m from where it lies 51 times in 100, and less and
+# less surely: after 9 s no bot saw it any more. So it is believed where it was told when last heard (HEARD_S ago, or `heard`, where its place
+# comes with it), if it was told so with SURE_CONF or more, for `wreck_s` ([safety])
+HEARD_S, SURE_CONF, WRECK_CONF = 1.1, 0.5, 0.3
+# ... and for BACK_S after it is heard again, unless it is told surely or drives off at BACK_V. It is put back 0.05 m from there (median), leaves
+# 0.6 s later, and is told metres away meanwhile: a bot that waited for it drove into it, and into the hand, 6 times in 60, never with this (47 put
+# back on 2026-12-26, simulated). A cut of the rails is no crash: every car goes silent at once, and the link is told lost 3 s later (CUT_S)
+BACK_S, BACK_V, CUT_S = 1.5, 0.8, 3.5
 MANUAL_DEADMAN_S = 1.5  # the UI slider re-sends every 400 ms (pads, keys every 500 ms): silent longer -> let go
 
 
@@ -91,6 +102,9 @@ class BotManager:
         self._positions_at = 0.0
         self.references: Callable[[str], dict[str, Any] | None] | None = None  # the "copy" pilot's laps
         self._out_since: dict[int, float] = {}  # slot -> seen out of the pits since, its pit flag still up (-inf: it is out)
+        self._past: dict[int, deque] = {}  # slot -> (time, position) while it was told on the track, the last seconds
+        # slot -> [told off since, as it was last heard (None: not known), heard again since (None: silent)]
+        self._wrecks: dict[int, list[Any]] = {}
         self._watch = CarWatch()  # what the human drivers show of their cars (bots/cardata.py)
         # what bots learn per (layout, car), kept between sessions; all three set = persistence on
         self.store: LearnedStore | None = None
@@ -265,9 +279,13 @@ class BotManager:
                 skip = data.get("neutralized", False) or self._fuel_empty(s.slot)
                 s.profile.on_lap(data["lap"], data["ms"], skip)
                 self._save(s)
-        elif name == "session" and data.get("state") == "grid":
-            for s in self.slots:
-                self._reset(s)
+        elif name == "session":
+            if data.get("state") != "finishing":  # (the flag is out: what lies on the track still does)
+                self._wrecks.clear()  # a pause: hands were at every car
+                self._past.clear()
+            if data.get("state") == "grid":
+                for s in self.slots:
+                    self._reset(s)
 
     def tick(self, engine_snapshot: dict[str, Any], positions: dict[str, Any] | None = None,
              geometry: dict[str, Any] | None = None) -> None:
@@ -293,6 +311,7 @@ class BotManager:
             self._link.resume_bots()
             self._on_event("bots_reset", {"reason": "reconnection"})
         fresh = {c["slot"]: c for c in self._fresh_positions(now)} if positions and geometry else {}
+        self._see_wrecks(fresh.values(), now)
         self._see_pits(fresh, now)
         for s in self.slots:
             if s.driver is None:
@@ -410,7 +429,7 @@ class BotManager:
                       session_laps=laps_target, remaining_s=self._session.get("remaining_s"),
                       # the pit lane is another road: a car refuelling there is nobody's obstacle on the track,
                       # and in the pit lane only the cars in it count (the CU's pit flag)
-                      others=[c for c in fresh if c["slot"] != s.slot and (not self._cars or c["slot"] in self._cars)
+                      others=[self._as_seen(c, now) for c in fresh if c["slot"] != s.slot and (not self._cars or c["slot"] in self._cars)
                               and self._in_pit(c["slot"]) == self._in_pit(s.slot)],
                       refs=self.references)
         try:
@@ -439,6 +458,43 @@ class BotManager:
                 self._out_since.pop(slot, None)
             elif now - self._out_since.setdefault(slot, now) >= PIT_GONE_S:
                 self._out_since[slot] = -math.inf  # out for good
+
+    def _see_wrecks(self, cars: Any, now: float) -> None:
+        if self._phase in SHORT_PHASES or self.link_state != "connected":
+            self._wrecks = {k: w for k, w in self._wrecks.items() if now - w[0] > CUT_S}
+            self._past.clear()
+            return
+        for c in cars:
+            k, v, sure = c["slot"], c.get("v"), _conf(c.get("conf")) >= OTHER_CONF
+            v = v if isinstance(v, (int, float)) else math.inf
+            past, w = self._past.setdefault(k, deque(maxlen=80)), self._wrecks.get(k)
+            if c["off"]:
+                if w is None:
+                    heard = now - c.get("heard", HEARD_S)
+                    last = next((p for t, p in reversed(past) if heard - HEARD_S <= t <= heard), None)
+                    self._wrecks[k] = [now, last if c.get("why") and last and _conf(last.get("conf")) >= SURE_CONF else None, None]
+                else:
+                    w[2] = None  # silent again
+                continue
+            past.append((now, c))
+            if w is not None:
+                w[2] = w[2] if w[2] is not None else now
+                since = self._cars.get(k, {}).get("since_cross_ms")
+                if w[1] is None or sure or v >= BACK_V or now - w[2] >= BACK_S or since is not None and since < 1000 * HEARD_S:
+                    del self._wrecks[k]
+
+    def _as_seen(self, c: dict[str, Any], now: float) -> dict[str, Any]:
+        """Another car as the bots are to see it. One that went off lies where it was last heard. One told off without a reason that moves is
+        not off: its sensor is silent and the CU saw it cross the line since (told over 1 m from where it is 2 times in 3, the bots stopped for it 15
+        times in the race of 2026-12-26, evening; a car driven by hand ran into the back of one)."""
+        keep, v = self._safety.wreck_s, c.get("v")
+        if not keep or "blocks" in c:
+            return c
+        v = v if isinstance(v, (int, float)) else math.inf
+        since, last, back = self._wrecks.get(c["slot"], (now, None, None))
+        if last is not None and (c["off"] or back is not None) and now - since < keep:
+            return {**c, "off": True, "s": last["s"], "lane": last["lane"], "lane_known": last.get("lane_known"), "conf": max(_conf(c.get("conf")), WRECK_CONF)}
+        return {**c, "off": False} if c["off"] and not c.get("why") and STOP_V <= v < math.inf else c
 
     def _in_pit(self, slot: int) -> bool:
         return bool(self._cars.get(slot, {}).get("pit")) and self._out_since.get(slot) != -math.inf

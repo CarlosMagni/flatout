@@ -89,7 +89,10 @@ REACH_M = 8.0  # auto risk: a changer this close ahead is within reach of an ove
 CLEAR_M = 0.6  # ... and the other lane is free when no car is this close to it
 # passing a car that went off (a marshal reaches in there), as a share of the speed we would take there:
 WRECK_SHARE = {"beside": 0.5, "out": 0.7, "unknown": 0.5}  # lying in the other lane / off the road / not known
-WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to this far after it
+WRECK_M = {"beside": 0.5, "out": 0.5, "unknown": 1.0}  # that slow from this far before it to WRECK_END_M after it,
+# and never slower than the lowest throttle drives: 0.65 m/s where it drives at 0.84, up to 1 m past the wreck, was a place to stand in
+# for as long as the wreck was told (live 2026-12-26: 6.8 s, the wreck half a metre behind; simulated 3.2 s, mean of 12, 0.15 now)
+WRECK_END_M = 0.3
 WRECK_PEN = 20.0  # planning cost (m of progress) per m/s over that speed there
 SWITCH_PEN = 30.0  # planning cost (m of progress) per second spent on a switch piece, per m/s under `switch_speed`
 # ... of which a corner on a switch piece is asked no more than this share of what it holds. Live 2026-12-22 stalls elsewhere
@@ -662,8 +665,9 @@ class MPCProfile(CornersProfile):
             if kind != "unknown" and lane in blocks:
                 continue
             at, m = ((o["s"] + geo["finish"]) % 1.0) * length, WRECK_M[kind]
-            span = [int(((at + d) % length) / ds) % geo["n"] for d in np.arange(-m, m, ds)] or [int(at / ds) % geo["n"]]
-            out.append(((at - m) % length, 2 * m, WRECK_SHARE[kind] * float(env[span].min())))
+            span = [int(((at + d) % length) / ds) % geo["n"] for d in np.arange(-m, WRECK_END_M, ds)]
+            slowest = float(self._dyn(np.float64(1.0), moving(1, self.min_move, rising=True), float(self._kd[lane][span].max()), 5.0))
+            out.append(((at - m) % length, m + WRECK_END_M, max(WRECK_SHARE[kind] * float(env[span].min()), slowest)))
         return out
 
     def _prepare_room(self, geometry: dict[str, Any], n: int) -> None:

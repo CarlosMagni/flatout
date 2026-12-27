@@ -41,3 +41,9 @@ def test_it_keeps_more_room_behind_a_faster_car():
         return max(g / 50 for g in range(1, 200) if p._ahead(15.0, p._geo, 0, 6.0, v, 5.0, (g / 50, v, 1, 0.28), (), 0.0) <= (v - c) / k + 1e-6)
 
     assert gap(3.0) > gap(1.5) + 0.2 and gap(1.5) > 0.9
+
+
+def test_a_wreck_is_waited_for_on_its_lane_passed_slowly_on_the_other_and_forgotten_once_behind():
+    free, low = order(), order(other(0.5, lane=1, v=0.0, off=True))
+    assert low == 3 and order(other(0.9, v=0.0, off=True)) == 0 and order(other(0.9, lane=0, lane_known=False, v=0.0, off=True)) == 0
+    assert order(other(-0.4, v=0.0, off=True)) == order(other(5.0, lane=1, v=0.0, off=True)) == free
