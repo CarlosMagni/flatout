@@ -94,6 +94,10 @@ cd addons/bots && ../../.venv/bin/python -m pytest
   after its crash. A car that was never believed is nobody.
 - **What was behind is not ahead.** A car that came up behind a standing bot and touches it is told up to 0.3 m ahead of it: each waited for
   the other, 12 s (2026-12-26). Told over 0.6 m behind while the bot stands, a car is ahead of it only once told over 0.6 m ahead.
+- **Stuck, it lets go and says so.** 70 real starts in 71 rolled within 0.65 s, whatever the first throttle; twice on 2026-12-26 a bot
+  stood at throttle 10 for 5 and 6 s until a hand came. Told under 0.25 m/s for 2 s with its throttle on (`[safety] stuck_s`; 0: it
+  pushes on), a bot lets go for 2 s, starts again from its breakaway throttle, and says it is stuck until it rolls. Not under the
+  lights, nor in the pits.
 - **The split:** the brain decides strategy (lane wanted, pit or not, which changer); speed and throttle are the
   pilot's. The default of a bot slot is the brain with the MPC (`profiles.DEFAULT_PROFILE`).
 - `brain.confidence` = `{corner, position, risk}` (0..1, live): where the pilot is not sure.

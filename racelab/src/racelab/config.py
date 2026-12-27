@@ -90,6 +90,7 @@ class SafetyConfig:
     # a car that went off lies there for the bots until it is heard again, at most this long, and one that was behind a bot as it stood is not
     # ahead of it (0: both as they are told)
     wreck_s: float = 25.0
+    stuck_s: float = 2.0  # a bot that does not move after this long on the throttle lets go for 2 s, says so, and tries again (0: it pushes on)
 
 
 @dataclass
@@ -363,8 +364,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("[safety] heartbeat_ms too low (min 100)")
     if cfg.safety.min_bot_interval_ms < 20:
         raise ConfigError("[safety] min_bot_interval_ms too low (min 20)")
-    if not cfg.safety.wreck_s >= 0:
-        raise ConfigError("[safety] wreck_s: seconds, 0 or more")
+    if not (cfg.safety.wreck_s >= 0 and cfg.safety.stuck_s >= 0):
+        raise ConfigError("[safety] wreck_s, stuck_s: seconds, 0 or more")
     for key in ("allowed_hosts", "allowed_origins"):
         value = getattr(cfg.api, key)
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):

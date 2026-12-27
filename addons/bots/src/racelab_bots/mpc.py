@@ -54,6 +54,9 @@ ROOM_LIMITS = (0.5, 1.3)  # less room outside the slot = less margin: bounds of 
 BRAKE_NOW = 0.7  # a corner needs braking now when the speed it would take on entering is this share of its limit
 START_V = 0.25  # m/s: under this the car is standing; a plan that wants to drive it starts it now
 KICK_WAIT_S, KICK_STEP_S, KICK_MAX = 0.25, 0.2, 10  # a standing car that does not start: +1 notch every 0.2 s, up to 10
+# ... for `stuck_s` ([safety], 2 s: 70 real starts in 71 rolled within 0.65 s, whatever the first throttle, 2026-12-26), then it lets go for this long:
+# a hand may reach for it
+REST_S = 2.0
 RATE_STEP = 2  # throttle notches per planning step: the most the output moves, braking for a corner apart
 HOLD_STEPS = 2  # a plan holds each throttle for this many planning steps (0.15 s): a hand on a trigger, not a relay
 MOVE_COST = 0.03  # planning cost (m of progress) per move of the trigger, whatever its size: one clean move, not eight small ones
@@ -200,6 +203,7 @@ class MPCProfile(CornersProfile):
         self._pace: dict[int, float] = {}  # per other car: its pace ratio against our reference profile
         self._off_t: dict[int, float] = {}  # per other car: when we last saw it off the track
         self._behind: dict[int, float] = {}  # the cars told behind us as we stood -> where we stood (see _not_past)
+        self._stuck = False
         self._env_cache: tuple | None = None  # cached reference-speed envelope per lane
         self.lane_wish = False  # set by the race brain: a lane change is wanted (an overtake)
         self.risk_now = 0.5  # the boldness in use (not a field): the manual risk, or the automatic one
@@ -354,6 +358,10 @@ class MPCProfile(CornersProfile):
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             pass
 
+    def relaunch(self) -> None:
+        super().relaunch()
+        self._kick_t = None  # (held by the lights, a short circuit: it is not stuck)
+
     def _not_past(self, ctx: Context) -> list[dict[str, Any]]:
         """The others without those told just ahead that were behind us as we stood: nobody drives through a standing car, so their place is
         told too far. Live 2026-12-26, evening: 22 of the 47 s that bots stood for a car, it was level with them or behind, and waited
@@ -411,17 +419,23 @@ class MPCProfile(CornersProfile):
         if self._blind_t is not None and value:  # nobody sees it stand: at once what gets it rolling, no ramp
             return max(value, min(brk, math.floor(self.cap)))
         if v is None or self._instant or value < mm or pos.get("off"):  # (0 is an order: a wreck ahead, a cap of 0)
-            self._kick_t = None
+            self._kick_t, self._stuck = None, False
             return value
         if v >= START_V:
             if self._sheet is None and getattr(self, "_kick_t", None) is not None and self._last_out and self._last_out > mm:
                 # it moved: the throttle that broke it away (a running mean, never under min_move)
                 self._breakaway = max(mm, round(0.5 * brk + 0.5 * self._last_out))
-            self._kick_t = None
+            self._kick_t, self._stuck = None, False
             return value
         if getattr(self, "_kick_t", None) is None:
             self._kick_t = ctx.now
-        waited = ctx.now - self._kick_t
+        waited, stuck_s = ctx.now - self._kick_t, ctx.safety.stuck_s
+        self._stuck = self._stuck or waited > stuck_s > 0 and not ctx.in_pit  # (in the pits it is the brain that has it stand)
+        if self._stuck:
+            self.why = "pilot.why.stalled_switch"
+            if waited > stuck_s:
+                self._kick_t = self._kick_t if waited < stuck_s + REST_S else None
+                return 0
         extra = 0 if waited < KICK_WAIT_S else 1 + int((waited - KICK_WAIT_S) / KICK_STEP_S)
         cap = max(mm, min(KICK_MAX, math.floor(self.cap * self.level)))
         return int(max(value, min(cap, brk + extra)))

@@ -427,7 +427,7 @@ const en = {
   "brain.why.error": "planner error, the pilot drives alone",
   "brain.why.reference": "needs a reference lap (drive a clean lap with recording on)",
   "brain.intent.copy": "Copying the reference lap",
-  "pilot.why.stalled_switch": "Stalled on the switch: give it a push",
+  "pilot.why.stalled_switch": "Stuck: give it a push",
   "pilot.why.no_place": "No place yet: is this car on the track, is its tracking running?",
   "pilot.why.no_tracking": "nothing tells where it is: start its tracking, then push it over the line",
 
@@ -1727,7 +1727,7 @@ const fr = {
   "brain.why.error": "erreur du planificateur, le pilote conduit seul",
   "brain.why.reference": "il faut un tour de référence (roule un tour propre, enregistrement actif)",
   "brain.intent.copy": "Copie le tour de référence",
-  "pilot.why.stalled_switch": "Calée sur l'aiguillage : pousse-la",
+  "pilot.why.stalled_switch": "Bloquée : pousse-la",
   "pilot.why.no_place": "Pas encore de place : cette voiture est-elle sur la piste, son suivi tourne-t-il ?",
   "pilot.why.no_tracking": "rien ne dit où elle est : lance son suivi, puis pousse-la sur la ligne",
 

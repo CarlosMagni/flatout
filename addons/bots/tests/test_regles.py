@@ -75,3 +75,20 @@ def test_a_car_that_came_from_behind_as_it_stood_is_not_ahead_of_it():
     assert stand(pilot(), 1.0, other(0.25, v=0.0)) == 0  # (a car that was not behind it: it waits)
     assert stand(p, 3.05, other(0.7, v=0.0)) == stand(p, 3.1, other(0.5, v=0.0)) == 0  # told further on: really ahead
     assert stand(waited(wreck_s=0), 3.0, other(0.25, v=0.0), wreck_s=0) == 0  # never without the memory of wrecks, which it may hide
+
+
+def test_it_lets_go_when_it_is_stuck_says_so_until_it_rolls_and_never_in_the_pits():
+    p, out, why = pilot(), [], []
+    for k in range(60):  # three seconds of lights: the manager tells it at every tick that its next throttle is a start
+        stand(p, 1.0 + 0.05 * k)
+        p.relaunch()
+    for k in range(140):
+        out.append(stand(p, 4.0 + 0.05 * k, v=0.02 * (k % 2)))
+        why.append(p.why == "pilot.why.stalled_switch")
+    assert 0 not in out[:40] and out[39] == max(out) == 10 and set(out[42:78]) == {0}  # it pushed for 2 s, the last half at the top; a hand has 2 s
+    assert 0 not in out[82:118] and set(out[124:138]) == {0} and not any(why[:40]) and all(why[42:])  # and again, the message does not blink
+    stand(p, 12.0, v=1.0)
+    assert p.why is None
+    for how in ({"in_pit": True}, {"stuck_s": 0}):  # a stop to refuel is no stall; as before
+        q = pilot()
+        assert all(stand(q, 1.0 + 0.05 * k, **how) > 0 and q.why is None for k in range(100)), how

@@ -41,6 +41,7 @@ release_all_on_connect = true
 confirm_throttle_above = 12  # safety notch of the fader in the UI
 max_throttle = 15            # global throttle ceiling for bots
 wreck_s = 25                 # a car that went off lies there for the bots until it is heard again, at most this long (0: other cars as they are told)
+stuck_s = 2                  # a bot that does not move after this long on the throttle lets go for 2 s, and says so (0: it pushes on)
 
 [race]
 min_lap_ms = 2000        # debounce: two passes closer together count as one
