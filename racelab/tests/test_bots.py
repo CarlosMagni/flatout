@@ -402,6 +402,20 @@ def test_a_saved_profile_of_a_missing_extension_is_kept_untouched(env):
     assert bots.dump_profiles()["0"]["value"] == 2
 
 
+def test_a_trigger_first_squeezed_during_a_stop_is_seen_empty_before_it_counts(env):
+    bots, link, _ = env
+    bots.estop()
+    bots.take(0, "manual")
+    bots.set_manual(0, 15, "ui", lane=False)
+    bots.clear_estop()
+    bots.set_manual(0, 15, "ui", lane=False)  # still held as the STOP is lifted
+    bots.tick(snap())
+    assert link.sent[0] == 0
+    bots.set_manual(0, 0, "ui", lane=False)
+    bots.set_manual(0, 15, "ui", lane=False)
+    assert link.sent[0] == 13  # max_throttle
+
+
 def test_the_manual_slider_has_a_dead_man_and_follows_its_client(env):
     bots, link, clock = env
     bots.take(0, "manual")

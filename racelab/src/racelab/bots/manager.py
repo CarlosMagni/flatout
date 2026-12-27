@@ -165,7 +165,7 @@ class BotManager:
             raise ValueError("this car is driven from another screen")
         value = _clamp(value)
         if lane is not None:
-            s.manual_cut = s.manual_cut and bool(value or lane)
+            s.manual_cut = (s.manual_cut or self.estopped) and bool(value or lane)
         if self.estopped or (s.manual_cut and lane is not None):
             value, lane = 0, False  # a page that does not know yet: nothing of it is left for after the cut
         s.manual = value
