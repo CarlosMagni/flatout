@@ -132,6 +132,8 @@ class Params:
     # reboots in that range): at 1.0 a car that drove on was told off for an instant, and its bot started carefully again.
     # With every node updated (that hole is then 20 ms) it can go back to 1.0 ...
     off_silence_s: float = 1.1
+    tumble_s: float = 0.4             # ... for a car that rolled or pitched over 3.5 rad/s in its last half second: it lies where it was last heard. Of the silences
+                                      # that began so, 362 lasted over 1.1 s and 69 were over by then (2026-12-21 to 26). As much as off_silence_s: like any other
     mute_line: int = 2                # a hand-driven car whose sensor alone is silent drives, it is not off: 1: one the CU sees cross the line after its last
                                       # sample, as until 2026-12-26; 2: and one it sees again and again in its silences, unless it tumbled as it was last heard;
                                       # 0: only if it had been silent for off_silence_s at the line, as until 2026-12-23

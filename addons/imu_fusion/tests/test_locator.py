@@ -388,6 +388,25 @@ def test_a_car_silent_for_a_moment_rolls_on_instead_of_reading_as_stopped(world)
     assert car.position(t + hub.p.off_silence_s + 0.2)["v"] == 0.0 and car.off(t + hub.p.off_silence_s + 0.2)
 
 
+def test_a_car_that_tumbled_is_off_at_once_where_it_was_last_heard(world):
+    """Told driving on for 1.1 s, a car that had tumbled out of its slot was 0.9 m from there after half a second, and one was run into (2026-12-26)."""
+    def told(roll, **settings):
+        hub = hub_for(world)
+        hub.p.update(settings)
+        run(hub, world, T=6.0)
+        car, t = hub.cars[0], hub.cars[0].imu_t
+        for k in range(20):
+            hub.ingest(raw_sample(1, 600 + k, 6.0 + 0.01 * (k + 1), (0.3 * (-1) ** k, 0.0, 9.8), (roll, 0.0, 0.03), 6.0 + 0.01 * (k + 1), hub.p))
+        t, s = car.imu_t, float(car.x[0])
+        for k in range(1, 6):
+            hub.tick(t + 0.1 * k)
+        pos = car.position(t + 0.5)
+        return pos["off"], pos.get("why"), hub.tm.wrap(pos["s"] * hub.tm.L - s)
+    off, why, far = told(5.0)
+    assert off and why == "crash" and abs(far) < 0.35
+    assert not told(1.0)[0] and not told(5.0, tumble_s=1.1)[0]  # it may be a braid bounce; the setting
+
+
 def test_a_sensor_that_starts_again_is_not_a_car_off_the_track(world):
     """An older node takes 1.00 to 1.08 s to start its silent sensor again: 42 of the 79 offs told on the evening of
     2026-12-22, replayed, were that, for an instant."""

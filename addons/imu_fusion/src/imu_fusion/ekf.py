@@ -206,9 +206,9 @@ class Car:
                 # and went back on the throttle. After 1 s: 0.5 m/s wrong instead of 2.3 (33 real holes of bots).
                 silent = t - self.imu_t if self.imu_t is not None else math.inf
                 h = t - self.t if self.t is not None else 0.0
-                if self.loc is not None and silent < self.p.off_silence_s and self.t is not None:
+                if self.loc is not None and silent < self.quiet_s and self.t is not None:
                     fresh = self._coast is None
-                    s, v = self._coast or (self.x[0], self.x[1])
+                    s, v = self._coast or (self.x[0], 0.0 if self.quiet_s < self.p.off_silence_s else self.x[1])  # (one that tumbled does not roll on)
                     v1 = max(0.0, v - self.p.coast_decel * h) if silent > self.p.boot_s else v
                     self._coast = ((s + (v + v1) / 2 * h) % self.tm.L, v1)  # where it is if it had no power: told if it is off
                     dead = min(DEAD_S, h) if fresh and self.p.motor and self.throttle is not None else 0.0
@@ -609,7 +609,7 @@ class Car:
         return self.mute or self.p.mute_line >= 2 and self.blind and self.throttle is None and not self.tumbled
 
     def off(self, now: float) -> bool:
-        silent = self.imu_t is not None and self.p.off_silence_s < now - self.imu_t and not self.unheard and (
+        silent = self.imu_t is not None and self.quiet_s < now - self.imu_t and not self.unheard and (
             self.loc is not None or self.tumbled or now - self.imu_t < self.p.imu_lost_s)
         # a node is powered by the rails: a car really off the track goes silent. A jolt while the samples keep
         # coming is a hard corner or a knock, not a deslot: it only counts for impact_hold_s.
@@ -624,6 +624,11 @@ class Car:
     @property
     def tumbled(self) -> bool:
         return self.p.mute_line >= 2 and self._last_roll() > TUMBLE_ROLL
+
+    @property
+    def quiet_s(self) -> float:
+        """How long a silence is an off: sooner for a car that tumbled as it was last heard (not one whose radio comes and goes: `blind`)."""
+        return min(self.p.tumble_s, self.p.off_silence_s) if self.tumbled and not self.blind else self.p.off_silence_s
 
     def why_off(self) -> str:
         """Why an IMU car is off, from its last half second before the silence. 1594 silences of 2026-12-21 and 22:

@@ -132,7 +132,8 @@ lane 1 its lane. Camera, CU lane sensor and crossings weigh or move the same hyp
   From then on the car is doubtful (`conf` at most 0.25), as it is after a put-back: until it went through two turns or
   crossed the line, or, not after a put-back, until it is found again (one cluster, the gyro explained) within 2 s where
   it can have driven since the last place it was sure of: from 1 m behind it to 1 m further than its speed takes it;
-- while an IMU car is silent it stands still (`off`), it is not driven by the speed model. Exception: a car seen
+- while an IMU car is silent it stands still (`off`), it is not driven by the speed model. One that tumbled (roll or pitch over 3.5 rad/s in
+  its last half second) is `off` after `tumble_s`, 0.4 s, where it was last heard; any other after `off_silence_s`, where it rolled out. Exception: a car seen
   crossing the line while silent drives without its IMU (`blind`): speed model through the silences, a wide locator
   at each return, used once it has found the car, until a whole lap with the node alive. Driven by hand it is not `off` in
   its silences, `conf` 0 from 1.4 s after the last sample or line on (`mute_line`; one packet in ten of a car was heard on
