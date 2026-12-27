@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -75,14 +75,28 @@ def bound(geo: dict[str, Any], held: tuple, force: np.ndarray, before_m: float) 
     return out
 
 
+def cares(geo: dict[str, Any], at: tuple) -> np.ndarray:
+    """Per place, how many times the price an off counts: `at` = (m after the line where a corner begins, times), from there to the next
+    corner. Where none begins within 0.3 m of it, or past the end of the lap (another track): nothing."""
+    n, length, inside = geo["n"], geo["length"], np.abs(np.asarray(geo["kappa"])) > CORNER_K
+    starts, out = np.flatnonzero(inside & ~np.roll(inside, 1)), np.ones(n)
+    begun = (np.searchsorted(starts, np.arange(n), "right") - 1) % max(1, len(starts))  # per place, the corner begun last
+    for m, times in (x for x in at if 0 <= x[0] < length):
+        away = np.abs(((starts / n - geo["finish"]) * length - m + length / 2) % length - length / 2)
+        out[np.isin(begun, np.flatnonzero(away < 0.3))] = times
+    return out
+
+
 def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int, price: float, v_unsure: float, s_unsure: float,
           force: np.ndarray, laps: int = 3, held: np.ndarray | None = None, as_held: float = 0.0, cuts: tuple = (),
-          rear: bool = False) -> np.ndarray:
+          rear: bool = False, care: np.ndarray | float = 1.0) -> np.ndarray:
     """throttle[lane, place, speed]. `force`: per lane and place, how much stronger than measured the corner's sideways force counts.
     `held`: per lane and place, the fastest it may ever go there (NaN: no such bound); a corner with one is entered at the risk
     counted on real drives (LEFT) as far as `as_held` says, 0 to 1. `cuts`: the changers (fraction of the road), after which the rail is cut.
-    `rear`: throttle out of a corner has its own risk (REAR)."""
+    `rear`: throttle out of a corner has its own risk (REAR). `care`: per place, how many times the price an off at the entry of its corner or
+    out of it counts (`cares`)."""
     n, ds, v = geo["n"], geo["ds"], np.arange(SPEEDS) * DV
+    care = np.broadcast_to(care, n)
     road, bend = np.asarray(geo["kappa"]), np.abs(np.array(geo["lanes"]))
     stretch = 1 / (1 - np.array(geo["offs"]) * road)  # metres of the road's middle per metre of slot
     inside = np.abs(road) > CORNER_K
@@ -98,7 +112,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
                 end += 1
             tightest = max(bend[lane][i % n] * force[lane][i % n] for i in range(j, end))
             law, left = (np.interp(v ** 2 * tightest, *zip(*x)) for x in (LEAVE, LEFT))
-            risk[lane, j] += law + (left - law) * (as_held if held is not None and np.isfinite(held[lane, j]) else 0.0)
+            risk[lane, j] += care[j] * (law + (left - law) * (as_held if held is not None and np.isfinite(held[lane, j]) else 0.0))
     risk = risk.clip(0, 0.9)
     blur = np.exp(-0.5 * ((v[:, None] - v) / v_unsure) ** 2)
     risk = risk @ (blur / blur.sum(1, keepdims=True)).T
@@ -131,7 +145,7 @@ def solve(geo: dict[str, Any], merges: tuple, motor: dict[str, float], cap: int,
         asked = np.where(u[:, None] == 0, 0.0, ((goal - v) / motor["tau_acc"]).clip(0, 12))
         side = (v ** 2 * bend[:, :, None]).clip(0, 20)
         rate = np.exp(REAR[0] + REAR[1] * asked[None, None] + REAR[2] * side[:, :, None, :] + REAR[3] * v)
-        spin = (1 - np.exp(-rate * np.minimum(lasts, 1.0))) * (price + 1.0) * near[None, :, None, None]
+        spin = (1 - np.exp(-rate * np.minimum(lasts, 1.0))) * (price + 1.0) * (near * care)[None, :, None, None]
     end = n * laps
     left = np.zeros((2, end + 60, SPEEDS))  # s to the far end of the road, from there at that speed
     sums = np.concatenate([np.zeros((2, 1, SPEEDS)), np.cumsum(np.tile(risk, (1, laps + 1, 1)), 1)], 1)  # risk met along the road
@@ -166,6 +180,11 @@ class TableProfile(FreeRoad):
     # how bold its table is while `risk` is "auto": 0 careful .. 1 bold (0.5: as before). `risk` itself is also the MPC pilot's, wherever that
     # one drives (`trial`, `far_off` 0, no table yet): at 1 its price of an off falls there from about 16 m to 3
     bold: float = 0.5
+    # corners it must not be bold in, {m after the line where one begins: how many times}. Over `bold` 0.5 an off there costs up to so many times
+    # more (at 1): it takes them about as before; at 0.5 and under, no difference. For those that this car leaves more often than the laws above
+    # say (the BMW's bots: 24 times in 628 passes of two of them, 12 in 1865 of the six others, 2026-12-21 to 26), or where being bold would have
+    # it come in at speeds that it was lost at
+    care_at: dict = field(default_factory=dict)
     rear_care: float = 1.0  # 1: it weighs the chance that the rear goes as it pushes out of a corner; 0: as before
 
     _sheet_held, _sheet_length = (), 0.0  # the sheet's corners, (lane, from m, speeds) each, and the length of their track; not fields
@@ -177,9 +196,19 @@ class TableProfile(FreeRoad):
             raise ValueError("bold: number between 0 and 1 expected")
         if self.rear_care not in (0, 1):
             raise ValueError("rear_care: 0 or 1 expected")
+        try:
+            self._care = tuple(sorted((float(m), float(x)) for m, x in self.care_at.items()))
+            if not all(math.isfinite(m) and 1 <= x <= 10 for m, x in self._care):
+                raise ValueError
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("care_at: {m after the line: 1 to 10} expected") from None
         super().__post_init__()
         self._gas = self._gas_key = self._gas_job = None  # the table in use, what it was made for, what is being made
         self._own = None  # (time, place m, speed): its own reckoning
+
+    def to_dict(self) -> dict[str, Any]:
+        d = super().to_dict()  # `care_at` is saved only where it is used: a RaceLab from before it refuses the whole pilot (an update undone)
+        return d if self.care_at else {k: v for k, v in d.items() if k != "care_at"}
 
     def car_sections(self, sections: dict[str, Any] | None) -> None:
         super().car_sections(sections)
@@ -197,7 +226,7 @@ class TableProfile(FreeRoad):
                 tuple(round(a + (b - a) * risk, 3) for a, b in zip(CAREFUL, BOLD)), tuple(map(tuple, share)),
                 (round(self.as_held, 2), self._sheet_held) if self.as_held and abs(geo["length"] - self._sheet_length) < 0.05 else (0.0, ()),
                 tuple(float(c) % 1.0 for c in (self._ctx.geometry or {}).get("changers") or ()) if self.cut_care else (),
-                bool(self.rear_care))
+                bool(self.rear_care), tuple((m, round(1 + (x - 1) * (2 * risk - 1), 2)) for m, x in self._care) if risk > 0.5 else ())
 
     def _taught(self, geo: dict[str, Any]) -> bool:
         if self._sheet is None:
@@ -224,7 +253,8 @@ class TableProfile(FreeRoad):
             price, v_unsure, s_unsure, harder = key[6]
             as_held, held = key[8]
             held = bound(geo, held, force, s_unsure) if held else None
-            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder, held=held, as_held=as_held, cuts=key[9], rear=key[10])
+            table = solve(geo, key[3], motor, key[5], price, v_unsure, s_unsure, force * harder, held=held, as_held=as_held, cuts=key[9], rear=key[10],
+                          care=cares(geo, key[11]))
             while len(_made) > 15:
                 _made.pop(next(iter(_made)))
             _made[key] = table

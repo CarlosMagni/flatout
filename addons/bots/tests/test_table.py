@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import sys
 from pathlib import Path
 
@@ -82,6 +84,36 @@ def test_its_own_boldness_is_the_free_roads_and_leaves_the_mpc_pilot_its_own():
     assert made["bold"][1] == made["auto"][1] < made["risk 1"][1] == 1
     with pytest.raises(ValueError):
         TableProfile(bold=2)
+
+
+def test_bold_elsewhere_it_takes_the_corners_that_this_car_often_leaves_about_as_before():
+    """Boldness 100 also put the BMW 0.14 m/s faster into its hairpin, where it is lost most, to gain 0.01 s there (planned, 2026-12-27)."""
+    def made(**kw):
+        p = pilot(risk="auto", **kw)
+        drive(p, 0.0, 0.3)
+        return p
+    calm, bold = made(), made(bold=1.0)
+    g, inside = bold._geo, corners(bold)
+    starts = np.flatnonzero(inside & ~np.roll(inside, 1))
+    m = (starts[4] / g["n"] - g["finish"]) % 1 * g["length"]
+    care = json.loads(json.dumps({round(m + 0.1, 2): 3}))  # (as settings.json hands it back: its keys are texts)
+    kept = made(bold=1.0, care_at=care)
+    there = np.arange(g["n"]) - starts[4]
+    entry, out = (there >= 0) & (there < 4), ~inside & (there > 0) & (there < starts[5] - starts[4])
+    others = inside & ((there < 0) | (there >= starts[5] - starts[4]))
+    speeds = [[v[w & (v > 0)].mean() for w in (entry, others)] for v in (along(p, 0) for p in (calm, bold, kept))]
+    (slow, slow_else), (fast, _), (v, v_else) = speeds
+    assert fast > slow + 0.2 and v < slow + 0.1 and v_else > slow_else + 0.15
+    assert kept._gas[0, out, 32:52].mean() < bold._gas[0, out, 32:52].mean()  # (1.6 to 2.6 m/s) less throttle out of it too
+    # no difference with the slider at 50, nor where no corner begins within 0.3 m of there (another track)
+    assert (made(care_at=care)._gas == calm._gas).all() and (made(bold=1.0, care_at={m + 1.0: 3})._gas == bold._gas).all()
+    assert (made(bold=1.0, care_at={m + g["length"]: 3})._gas == bold._gas).all()  # (a place past the end of a shorter lap is no corner of its)
+    # saved only where it is used: a RaceLab from before it refuses the whole pilot for a setting it does not know
+    said = [BrainProfile(pilot="table", pilot_params=x).to_dict()["pilot_params"] for x in ({}, {"care_at": {}}, {"care_at": care})]
+    assert [x.get("care_at") for x in said] == [None, None, care] and "care_at" not in said[1]
+    for bad in ({"5.5": 0.5}, {"5.5": 11}, {"5.5": None}, {"5.5": math.nan}, {"x": 2}, {"nan": 2}, [5.5], None):
+        with pytest.raises(ValueError):
+            TableProfile(care_at=bad)
 
 
 def test_a_corner_it_left_is_taken_more_slowly():
