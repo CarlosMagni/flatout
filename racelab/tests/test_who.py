@@ -245,6 +245,24 @@ def test_car_7_has_no_carrera_controller(tmp_path):
     run(main())
 
 
+def test_a_car_taken_by_hand_on_the_grid_is_not_filed_as_the_computer_s(tmp_path):
+    """Its driver's laps were saved as the computer's and never reached the records."""
+    async def main():
+        app, client = await started(make_config(tmp_path))
+        try:
+            for slot in (0, 1):
+                assert (await drive(client, slot, "computer"))["ok"]
+            assert (await op(client, "race.setup", settings={"type": "practice"}))["ok"]
+            assert (await drive(client, 0, "hand", sure=True))["ok"]
+            assert (await op(client, "race.start"))["ok"] and (await op(client, "race.stop"))["ok"]
+            (path,) = (tmp_path / "sessions").glob("*.json")
+            assert json.loads(path.read_text())["results"]["bot_slots"] == [1]
+        finally:
+            await stopped(app, client)
+
+    run(main())
+
+
 class Page:
     """A page (or a program, by its `agent` name) as the server sees it: a connection, with the name it was given."""
 

@@ -999,6 +999,7 @@ class RaceLabApp:
             raise OpError("no CU chosen: choose one before starting")
         self._require_link()
         self.engine.start()
+        self._bot_slots = set(self.bots.computer_slots())  # who has the cars now: they may have changed hands on the grid
 
     def _op_pause(self, args, client):
         self.engine.pause()
