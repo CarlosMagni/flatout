@@ -301,14 +301,14 @@ def test_a_car_that_went_off_lies_where_it_was_last_heard_until_it_is_heard_agai
     """Live 2026-12-26: told driving on for 1.1 s, then off up to 2 m from where it lay, less and less sure: the bots drove into it."""
     bots, told, crash = seen_by_a_bot(env)
     crash()
-    for i in range(480):  # 24 s, the flag in between
+    for i in range(230):  # 11.5 s, the flag in between
         if i == 200:
             bots.on_engine_event("session", {"state": "finishing"})
         o = told(s=0.36, off=True, why="crash", conf=max(0.0, 0.33 - i * 0.002))
         assert (o["s"], o["lane"], o["off"]) == (pytest.approx(0.30, abs=0.003), 1, True) and o["conf"] >= 0.3 and not o["doubt"]
     for _ in range(40):
         o = told(s=0.36, off=True, why="crash", conf=0.0)
-    assert o["doubt"] and o["conf"] == 0.0 and o["s"] == pytest.approx(0.30, abs=0.003)  # after 25 s nobody waits any more, but it may still lie there
+    assert o["doubt"] and o["conf"] == 0.0 and o["s"] == pytest.approx(0.30, abs=0.003)  # after 12 s nobody waits any more, but it may still lie there
     for _ in range(300):
         o = told(s=0.36, off=True, why="crash", conf=0.0)
     assert o["s"] == 0.36 and not o.get("doubt")  # taken away for good

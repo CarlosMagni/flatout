@@ -89,7 +89,7 @@ class SafetyConfig:
     max_throttle: int = 15  # global bot ceiling
     # a car that went off lies there for the bots until it is heard again, at most this long, and one that was behind a bot as it stood is not
     # ahead of it (0: both as they are told)
-    wreck_s: float = 25.0
+    wreck_s: float = 12.0  # 31 of the 33 wrecks of 2026-12-26 were over by then; at 25 a bot stood 23 s before an empty rail (replayed)
     stuck_s: float = 2.0  # a bot that does not move after this long on the throttle lets go for 2 s, says so, and tries again (0: it pushes on)
 
 
