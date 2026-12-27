@@ -8,8 +8,8 @@ without a controller.
 
 The app runs a race as the official app does, everyone with a Carrera controller. Any car can be given another
 driver, one tap away on the Race page: a game pad or the keyboard, the computer, or a program through the API
-([Who drives each car](#who-drives-each-car)). It takes a CU with firmware V339 (the current one) or V338, or one
-flashed with the bot module; an older CU can be updated to the stock V339 from System → Advanced options.
+([Who drives each car](#who-drives-each-car)). Which CU lets RaceLab drive, and through which adapter:
+[Flash the Control Unit](flash-the-cu.md#do-you-need-this).
 
 Screens: **Race**, **Session**, **History** and **System**.
 
@@ -115,6 +115,11 @@ there is: **who drives it?**
 | **Computer** | The car drives by itself during a session: somebody to race against. |
 
 You can mix them: a parent on a Carrera controller, two children on game pads, the computer in the fourth car.
+
+> **First, does it work with your track?** Game pads and the computer need a way through to the cars, and not every set gives
+> one: with Carrera's own Bluetooth adapter and Carrera's firmware, only the Carrera controllers drive. RaceLab says so above
+> the cards. [Flash the Control Unit](flash-the-cu.md#do-you-need-this) starts with what works on which set. Timing and races
+> work everywhere, and you can try all of this without a track, on the virtual one.
 
 ### Play with a game pad
 
@@ -422,48 +427,36 @@ window meanwhile: RaceLab opens it again.
 
 ## Updating the CU firmware
 
-**Which CU do I have?** System → Connection shows its version, e.g. `5339`: the first digit
-is the hardware, the rest the firmware.
+**[Flash the Control Unit](flash-the-cu.md)** says which CU needs an update, what it brings, and how to do it, step by
+step. In short: nobody needs one to race, and a V338/V339 CU takes bots as it is on a cable
+([not any cable](flash-the-cu.md#do-you-need-this)).
 
-| Version | Hardware | Firmware update from RaceLab | Bots |
-|---|---|---|---|
-| `5336`, `5337` | 5 (AVR) | yes: update to the stock `5339` | after the update |
-| `5338`, `5339` | 5 (AVR) | not needed | yes, as it is (`C`) |
-| `8339` and other stock `8…` | 8 (STM32, newer sets) | no: RaceLab's images are for hardware 5, and the app refuses to flash another one | through a [controller interface](controller-interface.md); most likely also as it is (`C`) on a USB-serial cable in the PC-Unit socket (untested; never through the Carrera Bluetooth module, which drops `C`) |
-| `8400` and up | 8, with [our firmware](../firmware/hw8/README.md) | yes, over the Bluetooth module, the cable or the radio (hardware 8 images only) | yes (`C`, or `E` through the Bluetooth module) |
+What the panel does (**System → Advanced options**, folded by default; it opens by itself during an update or a
+recovery):
 
-**Not needed for bots** on a V338/V339 CU. Panel **System → Advanced options** (folded
-by default; it opens by itself during an update or a recovery): the app lists the repository's `.HMF` images
-and the ones you imported (import button), then flashes the CU through the AppConnect or the serial
-cable, using the procedure of `carreralib.fw` (`GB`, then one `.HMF` line per
-`E` command, split into 18-byte `F` blocks over BLE). The frames are described
-in [protocol.md](protocol.md).
-
+- It lists the images built from source (`firmware/build/`, with their tag, e.g. `v339-bot.5`) and the `.HMF` files you
+  imported, only those for your CU's hardware. If the first ones are not built yet, **Build the images** builds them on
+  this computer (`firmware/build.py`; needs Docker, a few minutes the first time).
+- It flashes through the AppConnect or the serial cable, using the procedure of `carreralib.fw` (`GB`, then one `.HMF`
+  line per `E` command, split into 18-byte `F` blocks over BLE). The frames are described in [protocol.md](protocol.md).
 - Only outside a session, with the CU connected; confirm by typing `FLASH`.
-- Before `GB`: bots at throttle 0 then handed back to the controllers, command
-  queue emptied; during the flash nothing else is sent to the CU and the app
-  refuses any other command (orange banner on every screen).
-- After the last line, the app waits for the restart, reads the version again
-  and probes the bot module: "bots module" after a bot image, "stock firmware"
-  after the stock one = the flash worked.
-- If interrupted (button, link lost, app closed): the CU stays in its factory
-  bootloader, which is never rewritten. **Recovery mode** = send the image
-  again from the first line without going through `GB` again.
-- Duration: about 2 to 3 min over BLE for an image of roughly 900 lines, about
-  1 min over serial, 1 to 2 min over the radio (more when exchanges are lost: each lost one costs 0.4 s;
-  10 s without any reply ends the update, and recovery mode works over the radio too).
-- The panel lists the images built from source (`firmware/build/`, with their tag,
-  e.g. `v339-bot.5`) and the ones you imported. If they are not built yet, **Build the
-  images** builds them on this computer (`firmware/build.py`; needs Docker, a few minutes
-  the first time). Images are identified by the
-  SHA-256 of the file, never by its name: known builds are labelled (recommended,
-  stock, superseded), known-defective bot builds are shown in red and **cannot be
-  flashed**, anything else is shown as an unknown image.
-- The `.HMF` is encoded by Carrera: the app checks its structure (hexadecimal
-  lines in quotes, consistent lengths), not its content. To go back to the
-  original firmware, flash `v339-stock` (built with the others, `firmware/build/v339-stock.hmf`).
-- The flash can be tested without risk with `racelab --sim --stock-firmware`:
-  the virtual CU simulates the bootloader and restarts on the flashed image.
+- Before `GB`: bots at throttle 0 then handed back to the controllers, command queue emptied; during the flash nothing
+  else is sent to the CU and the app refuses any other command (orange banner on every screen).
+- After the last line, the app waits for the restart, reads the version again and probes the bot module: "bots module"
+  after a bot image, "stock firmware" after any other one.
+- If interrupted (button, link lost, app closed): the CU stays in its bootloader, which an update never rewrites.
+  **Recovery mode** = send the image again from the first line without going through `GB` again.
+- Duration: 0.8 s per line over the AppConnect, 13 to 14 min for our hardware 8 firmware (measured; the panel announces
+  about 3). About 1 min over serial (estimated). Not over the [ESP32 radio](#the-cu-by-radio-esp32): the only try on a
+  real CU failed at the first line, without harm (`firmware/esp32/README.md`, "Field notes").
+- Images are identified by the SHA-256 of the file, never by its name: known builds are labelled (recommended, stock,
+  superseded), known-defective bot builds are shown in red and **cannot be flashed**, anything else is shown as an
+  unknown image.
+- The `.HMF` is encoded by Carrera: the app checks its structure (hexadecimal lines in quotes, consistent lengths), not
+  its content. To go back to the original firmware of a hardware 5 CU, flash `v339-stock` (built with the others,
+  `firmware/build/v339-stock.hmf`).
+- The flash can be tested without risk with `racelab --sim --stock-firmware`: the virtual CU simulates the bootloader
+  and restarts on the flashed image.
 
 ## RL agent
 

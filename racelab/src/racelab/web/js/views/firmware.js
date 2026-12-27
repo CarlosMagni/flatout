@@ -28,6 +28,8 @@ function typeConfirmParts(word) {
   return [before, h("b", { text: word }), after];
 }
 
+export const GUIDE = "https://github.com/CarlosMagni/flatout/blob/main/docs/flash-the-cu.md";
+
 // firmware images found in the project folder (server value "project"; others are "imported")
 const isLocalSource = (source) => source === "project";
 
@@ -54,7 +56,7 @@ export class FirmwarePanel {
       h("summary.adv-summary", {},
         h("span.adv-text", {}, h("h2", { text: t("fw.adv_title") }), h("span.faint", { text: t("fw.adv_sub") }))),
       h("div.panel-body", {},
-        h("p.note.adv-note", { text: t("fw.adv_note") }),
+        h("p.note.adv-note", {}, `${t("fw.adv_note")} `, h("a", { href: GUIDE, target: "_blank", rel: "noopener", text: t("fw.guide") })),
         h("div.panel-head.fw-head", {}, h("h2", { text: t("fw.title") }), h("span.spacer"), this.importBtn, this.file),
         this.current,
         this.buildBox,

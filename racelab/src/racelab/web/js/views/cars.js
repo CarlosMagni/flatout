@@ -5,6 +5,7 @@ import { t } from "../i18n.js";
 import { carWords } from "../driving.js";
 import { store } from "../store.js";
 import { openCar } from "./car.js";
+import { GUIDE } from "./firmware.js";
 
 const ICONS = {
   carrera: "M9 3h6M12 3v4.5M10.5 7.5h3A3 3 0 0 1 16.5 10.5v5a3.5 3.5 0 0 1-3.5 3.5h-2a3.5 3.5 0 0 1-3.5-3.5v-5a3 3 0 0 1 3-3zM16.5 11.5h2M12 19v2.5", // the hand throttle: its plunger under the thumb, its lane button, its lead
@@ -82,7 +83,7 @@ export class CarsStrip {
   constructor() {
     this.cards = [];
     this.grid = h("div.cars-grid");
-    this.old = h("p.cars-old", { hidden: true }, h("span", { text: t("line.cu_old") }), h("a", { href: "#/system", text: t("nav.system") }));
+    this.old = h("p.cars-old", { hidden: true }, h("span", { text: t("line.cu_old") }), h("a", { href: GUIDE, target: "_blank", rel: "noopener", text: t("line.why") }));
     this.el = h("section.cars", { "aria-labelledby": "cars-title" },
       h("div.cars-head", {}, h("h2", { id: "cars-title", text: t("cars.title") }), h("span.dim", { text: t("cars.help") })), this.old, this.grid);
     this.timer = setInterval(() => this.paint(), 80); // the gauges, faster than the state

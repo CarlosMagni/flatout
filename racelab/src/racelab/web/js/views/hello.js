@@ -9,6 +9,7 @@ import { carOf, onState, store } from "../store.js";
 import { toast } from "../ui/components.js";
 import { openCar } from "./car.js";
 import { icon } from "./cars.js";
+import { GUIDE } from "./firmware.js";
 
 const PATIENCE_MS = 30000; // nobody answers: the pad was pressed by a cushion
 const DONE_MS = 7000;      // the time to squeeze the trigger, and to see that the car does not move
@@ -302,7 +303,8 @@ class Sheet {
     const system = [t("pad.system"), () => { location.hash = "#/system"; this.close(); }];
     const act = { no_cu: [t("pad.connect"), connectTrack], cu_old: system, no_iface: system }[why], [ok, back] = yesBack(pad).map((n) => buttonLabel(n, pad));
     this.say(t(why === "no_iface" ? "car.why.no_iface" : `pad.${why}`), "", act && !this.odd ? t("pad.legend_act", { ok, act: act[0][0].toLowerCase() + act[0].slice(1), back }) : "");
-    this.body.replaceChildren(...(act ? [h("button.btn.primary", { type: "button", onclick: act[1] }, act[0])] : []));
+    this.body.replaceChildren(...(act ? [h("button.btn.primary", { type: "button", onclick: act[1] }, act[0])] : []),
+      ...(why === "cu_old" ? [h("a.btn.ghost", { href: GUIDE, target: "_blank", rel: "noopener" }, t("line.why"))] : [])); // (a pad opens no tab)
   }
 
   paint_confirm() {

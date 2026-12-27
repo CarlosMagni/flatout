@@ -2,10 +2,11 @@
 
 RaceLab's software drivers (bots) normally reach the cars through the CU itself: its `C`
 table (stock firmware V338/V339) or the bot firmware module's `B` command
-([bot-protocol.md](bot-protocol.md)). Some CUs take neither: a hardware-8 CU (STM32) ignores
-both. A **controller interface** is hardware on one of the CU's controller sockets that plays
-the hand controllers instead. The CU only sees controllers, so start lights, false starts and
-fuel apply to bots exactly as to people, on any CU, with no firmware involved.
+([bot-protocol.md](bot-protocol.md)). Often neither gets through: the AppConnect drops both
+(measured on hardware 8, deduced for hardware 5), and nobody has tried a stock hardware-8 CU
+(STM32) on a cable. A **controller interface** is hardware on one of the CU's controller
+sockets that plays the hand controllers instead. The CU only sees controllers, so start lights,
+false starts and fuel apply to bots exactly as to people, on any CU, with no firmware involved.
 
 ```
 RaceLab ──serial (USB, USB-serial, Bluetooth serial)──▶ your device ──controller socket──▶ CU ──rails──▶ cars

@@ -24,8 +24,9 @@ Launching RaceLab while it is already running just reopens the window.
 - **AppConnect Bluetooth** — CU switched on, AppConnect plugged in, the phone
   Carrera app closed (the AppConnect accepts a single connection), then
   "Connect". macOS asks to allow Bluetooth for RaceLab: accept.
-- **Serial cable** — a USB-serial adapter plugged directly into the CU; pick the
-  port in the list. On Linux, add yourself to the `dialout` group first
+- **Serial cable** — a USB-serial link to the CU's PC UNIT socket, never an ordinary
+  RS-232 cable ([why](flash-the-cu.md#do-you-need-this)); pick the port in the list.
+  On Linux, add yourself to the `dialout` group first
   (`sudo usermod -aG dialout $USER`, then log in again).
 - **Virtual CU** — to try RaceLab without hardware.
 
@@ -43,7 +44,9 @@ drive. On the Race page, a tap on a car says who drives it: its Carrera controll
 computer. The first time the computer is chosen, RaceLab downloads it (a small download) and restarts by itself; it drives
 during a session only. The other cars stay on their Carrera controllers.
 
-Nothing to install on the CU: it works with the CU as it is (firmware V339, the current one).
+Whether it works with your track depends on the Control Unit and on what connects it: on a hardware 5 with firmware V338 or
+V339 and a cable there is nothing to install. Which cable, and the other cases:
+[Flash the Control Unit](flash-the-cu.md#do-you-need-this).
 
 ## 6. Quit
 
@@ -58,9 +61,8 @@ on-screen slider at 3, 6, 0; its Carrera controller ignored meanwhile; a
 single lane change per press; STOP really cuts. Details in the
 [user guide](user-guide.md#before-the-first-real-test-the-bench).
 
-If the app says the Control Unit is too old, it is older than V338: update it to the
-stock V339 in System → Advanced options (see the
-[user guide](user-guide.md#updating-the-cu-firmware)).
+If the app says that only the Carrera controllers drive here, it is your CU's version or the adapter:
+[Flash the Control Unit](flash-the-cu.md#do-you-need-this) says which, and what to do.
 
 ## If something goes wrong
 

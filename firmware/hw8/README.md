@@ -8,7 +8,8 @@ serial port or the AppConnect Bluetooth dongle, exactly like the official update
 > **Status: runs on a real hardware 8 CU** (since 2026-12-13): rails, WIRELESS+ receivers, CU keys,
 > lamps, sound, fuel switch, lap counting, the arch and position tower, over-the-air updates. Still to
 > measure: wired controllers (lane buttons, throttle law), current-sense calibration, lap counter and
-> start pulse pins (see "Not done yet"). Flashing it erases the stock 8339 for good.
+> start pulse pins (see "Not done yet"). Flashing it erases the stock 8339 for good: read
+> [Flash the Control Unit](../../docs/flash-the-cu.md) first.
 
 ## What it does
 
@@ -55,6 +56,7 @@ Deliberate differences from V339:
 | `boot/` | bootloader: update through `GB` / `E` / `F` (`.HMF` format), 1.2 s anti-brick window at every reset |
 | `startup/`, `link/` | vector table; bootloader 0x08000000 (8 KB), application 0x08002000 (22 KB), settings in the last flash page |
 | `tools/make_image.py` | application binary → `.HMF` for RaceLab's *Firmware* panel |
+| `tools/flash.py` | the first flash of a CU, through an ST-LINK (tests: `racelab/tests/test_flash_hw8.py`) |
 | `tests/` | the logic on a PC (`test_app.c`, RaceLab parser check), drivers with mocked registers, the V339 emulator recordings |
 | `docs/` | the V339 specifications, the measured hw8 pin map, reference-manual reviews |
 | `third_party/` | ST and Arm CMSIS headers (Apache-2.0) |
@@ -93,21 +95,30 @@ CU: the bootloader listens 1.2 s at every reset.
 
 ## Putting it on a CU
 
+**The guide, with the wiring, what is lost and what to do when it fails:
+[Flash the Control Unit](../../docs/flash-the-cu.md).** In short:
+
 The stock 8339 is read-protected (RDP level 1): leaving that level mass-erases it, so the stock
-firmware is gone for good. Done once over SWD (an ST-Link on the JP1 header: SWDIO, GND, SWCLK, plus
-3.3 V to the probe's VTref; NRST on its pad):
+firmware is gone for good. Done once over SWD (an STLINK-V3SET, its own firmware V3J16, on the JP1
+header: SWDIO, GND, SWCLK, plus 3.3 V to its VTref). NRST stays off the probe: on this silicon (rev Z),
+a change of option bytes that fails, by a reset or a power cut, can lock the chip for good (ES0487,
+2.2.9). After an erase that did not finish, the CU stays on and the erase is run again.
 
 1. `make combined BOARD_MAPPED=1` builds `build/full.bin` (bootloader + app).
-2. With STM32CubeProgrammer's CLI: set RDP to level 0 (mass erase), then write `full.bin` at
-   0x08000000 and verify. Never use its GUI on the CU: it offers option-byte changes.
-3. From then on, updates go over the air from RaceLab (System > Advanced options), through the
+2. `tools/flash.py` looks at the probe, the chip and every option byte, and writes nothing. With
+   `--write`, it sets RDP to level 0 (mass erase), reads the option bytes again, then writes and verifies
+   `full.bin` at 0x08000000. It runs STM32CubeProgrammer's CLI, version 2.21.0 only, with the commands that
+   worked on the real CU (`port=SWD mode=NORMAL freq=4000`). Never use its GUI on the CU: it offers
+   option-byte changes.
+3. Switch the CU off for 10 s: after a first write, only a power-on clears the chip's EMPTY flag.
+4. From then on, updates go over the air from RaceLab (System > Advanced options), through the
    Carrera Bluetooth module or a serial link; the bootloader is never rewritten that way.
 
 The pin map is in `include/board.h` and [`docs/hw8-pins.md`](docs/hw8-pins.md).
 
 ## On the real CU (2026-12-13/14)
 
-The stock 8339 was erased (RDP 1 -> 0) and this firmware runs on Charles's CU, updated over SWD or
+The stock 8339 was erased (RDP 1 -> 0) and this firmware runs on our CU, updated over SWD or
 over the Carrera BLE module (OTA). Bench findings, the details are in the code comments:
 
 - Rails: same words as the 8339 (cycle 75.13 ms vs 75.18 ms), captured with an ESP32 rail sniffer.

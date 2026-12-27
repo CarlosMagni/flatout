@@ -17,7 +17,7 @@ drivers), is specified separately in [bot-protocol.md](bot-protocol.md).
 
 | | |
 |---|---|
-| Serial | 19200 baud, 8N1, on the CU's serial port (USB-serial adapter) |
+| Serial | 19200 baud, 8N1, on the CU's serial port, the PC UNIT socket (USB-serial adapter with logic levels, not RS-232: 0 to 5 V measured on hardware 8) |
 | Bluetooth LE | Carrera AppConnect: a BLE-to-serial bridge plugged into the CU's serial port (19200 8N1 behind the bridge) |
 
 Bluetooth LE parameters:

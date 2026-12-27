@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 664" width="400" height="664" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Where the four wires go on the board of a hardware 8 Control Unit</title>
+<desc id="d">The side with the chips, turned so that the text on IC1 reads upright, not to scale. JP1, a row of three holes, is above and to the left of the chip IC1. Wire 1, CLK: the hole beside the printed letters JP1. Wire 2, GND: the middle hole. Wire 3, DIO: the hole at the other end, on the side of the chip. Wire 4, 3.3 V: the metal tab of IC2, marked 1117M3 33, printed upside down. IC4 beside it looks the same but gives 5 V: nothing goes there. Nothing goes on the pad NRST.</desc>
+<rect x="1" y="1" width="398" height="662" rx="14" fill="#ffffff" stroke="#8c959f"/>
+<rect x="12" y="12" width="376" height="640" rx="10" fill="#12436b"/>
+<!-- IC2, 3.3 V: legs up, tab down -->
+<rect x="181" y="52" width="14" height="18" fill="#c9ced6"/>
+<rect x="210" y="52" width="14" height="18" fill="#c9ced6"/>
+<rect x="239" y="52" width="14" height="18" fill="#c9ced6"/>
+<rect x="194" y="126" width="46" height="26" fill="#c9ced6" stroke="#6fe09a" stroke-width="4"/>
+<rect x="168" y="68" width="98" height="60" rx="3" fill="#1d1f23"/>
+<g transform="rotate(180 217 98)" font-size="16" fill="#ffffff" text-anchor="middle"><text x="217" y="92">1117M3</text><text x="217" y="114">33...</text></g>
+<text x="217" y="42" font-size="17" fill="#ffffff" text-anchor="middle" font-weight="700">IC2</text>
+<path d="M150 139H192" stroke="#6fe09a" stroke-width="3" fill="none"/>
+<circle cx="135" cy="139" r="15" fill="#6fe09a" stroke="#0b0d10" stroke-width="1.5"/><text x="135" y="145" font-size="17" fill="#0b0d10" text-anchor="middle" font-weight="700">4</text>
+<text x="112" y="134" font-size="16" fill="#ffffff" text-anchor="end" font-weight="700">3.3 V</text>
+<text x="112" y="154" font-size="15" fill="#ffffff" text-anchor="end" font-weight="400">metal tab</text>
+<!-- IC4, 5 V: tab left, legs right -->
+<rect x="366" y="76" width="14" height="13" fill="#c9ced6"/>
+<rect x="366" y="99" width="14" height="13" fill="#c9ced6"/>
+<rect x="366" y="122" width="14" height="13" fill="#c9ced6"/>
+<rect x="284" y="86" width="16" height="40" fill="#c9ced6"/>
+<rect x="298" y="66" width="70" height="80" rx="3" fill="#1d1f23"/>
+<g transform="rotate(-90 333 106)" font-size="15" fill="#ffffff" text-anchor="middle"><text x="333" y="100">1117M3</text><text x="333" y="122">50...</text></g>
+<text x="333" y="56" font-size="17" fill="#ffffff" text-anchor="middle" font-weight="700">IC4</text>
+<rect x="262" y="158" width="118" height="28" rx="14" fill="#b3261e"/><text x="321" y="177" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="600">5 V: not here</text>
+<!-- marks to find one's way -->
+<circle cx="232" cy="238" r="40" fill="#ffffff" stroke="#0b0d10"/>
+<text x="232" y="243" font-size="15" fill="#1d1f23" text-anchor="middle" font-weight="400">hole</text>
+<circle cx="152" cy="300" r="13" fill="#e0b04c"/>
+<text x="152" y="279" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="400">PA11</text>
+<circle cx="212" cy="322" r="13" fill="#e0b04c"/>
+<text x="250" y="328" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="400">PB15</text>
+<!-- JP1 -->
+<path d="M66 392V376M112 392V376M158 392V376" stroke="#ffffff" stroke-width="2"/>
+<rect x="51" y="390" width="30" height="42" rx="15" fill="#e0b04c"/>
+<circle cx="66" cy="411" r="8" fill="#0b0d10"/>
+<circle cx="66" cy="362" r="15" fill="#ffd84d" stroke="#0b0d10" stroke-width="1.5"/><text x="66" y="368" font-size="17" fill="#0b0d10" text-anchor="middle" font-weight="700">1</text>
+<text x="66" y="452" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="700">CLK</text>
+<rect x="97" y="390" width="30" height="42" rx="15" fill="#e0b04c"/>
+<circle cx="112" cy="411" r="8" fill="#0b0d10"/>
+<circle cx="112" cy="362" r="15" fill="#ffffff" stroke="#0b0d10" stroke-width="1.5"/><text x="112" y="368" font-size="17" fill="#0b0d10" text-anchor="middle" font-weight="700">2</text>
+<text x="112" y="452" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="700">GND</text>
+<rect x="143" y="390" width="30" height="42" rx="15" fill="#e0b04c"/>
+<circle cx="158" cy="411" r="8" fill="#0b0d10"/>
+<circle cx="158" cy="362" r="15" fill="#ffa45c" stroke="#0b0d10" stroke-width="1.5"/><text x="158" y="368" font-size="17" fill="#0b0d10" text-anchor="middle" font-weight="700">3</text>
+<text x="158" y="452" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="700">DIO</text>
+<text x="0" y="0" font-size="18" fill="#ffffff" text-anchor="middle" font-weight="700" transform="translate(30 411) rotate(90)">JP1</text>
+<!-- IC1 -->
+<path d="M198 468v12M198 588v-12M207.5 468v12M207.5 588v-12M217 468v12M217 588v-12M226.5 468v12M226.5 588v-12M236 468v12M236 588v-12M245.5 468v12M245.5 588v-12M255 468v12M255 588v-12M264.5 468v12M264.5 588v-12M274 468v12M274 588v-12M283.5 468v12M283.5 588v-12M293 468v12M293 588v-12M302.5 468v12M302.5 588v-12M178 476h12M322 476h-12M178 485.5h12M322 485.5h-12M178 495h12M322 495h-12M178 504.5h12M322 504.5h-12M178 514h12M322 514h-12M178 523.5h12M322 523.5h-12M178 533h12M322 533h-12M178 542.5h12M322 542.5h-12M178 552h12M322 552h-12M178 561.5h12M322 561.5h-12M178 571h12M322 571h-12M178 580.5h12M322 580.5h-12" stroke="#c9ced6" stroke-width="4"/>
+<rect x="188" y="478" width="124" height="100" rx="4" fill="#1d1f23"/>
+<text x="250" y="517" font-size="16" fill="#ffffff" text-anchor="middle" font-weight="600">STM32G031</text>
+<text x="250" y="540" font-size="16" fill="#ffffff" text-anchor="middle" font-weight="400">C6T7</text>
+<text x="350" y="534" font-size="17" fill="#ffffff" text-anchor="middle" font-weight="700">IC1</text>
+<!-- NRST -->
+<circle cx="270" cy="622" r="13" fill="#e0b04c"/>
+<text x="292" y="628" font-size="15" fill="#ffffff" text-anchor="start" font-weight="400">NRST</text>
+<rect x="112" y="608" width="136" height="28" rx="14" fill="#b3261e"/><text x="180" y="627" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="600">nothing on NRST</text>
+</svg>

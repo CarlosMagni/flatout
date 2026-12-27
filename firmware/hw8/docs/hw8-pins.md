@@ -1,7 +1,7 @@
 # hw8 pin map from the board itself (videos + photos 2026-12-06, meter 2026-12-12)
 
 Which STM32G031C6T7 pin does what on the Carrera Control Unit "hardware 8" board, read from the
-copper: Charles's two videos (IMG_3228 component side, IMG_3229 other face), the ten close-up photos
+copper: two videos (IMG_3228 component side, IMG_3229 other face), the ten close-up photos
 and the stills IMG_3219/IMG_3220. It replaces `hw8-pins-guess.md`; where the two disagree, this one
 was traced and the old one was not (speaker, lap sensor, crystal: section 6).
 
@@ -22,8 +22,7 @@ Pin data (alternate functions, ADC channels, 5 V tolerance) is copied from DS129
 
 ## 0. Measured 2026-12-12 (continuity / ohms, CU unpowered)
 
-Source: `~/Desktop/cu-hw8/bipbip/RESULTATS.md` and the photos next to it, plus the readings sent the
-same day for R30, socket T-A and IC3. Pad = LQFP48 number; functions and AF numbers from
+Source (not published): the meter's readings and photos of that day, R30, socket T-A and IC3 included. Pad = LQFP48 number; functions and AF numbers from
 `ds12992-g031-lqfp48.md`. `include/board.h` carries each value with the same source.
 
 | Pad | Pin (functions) | Measured | Role | board.h |
@@ -46,7 +45,7 @@ same day for R30, socket T-A and IC3. Pad = LQFP48 number; functions and AF numb
 | 20 | PB1 | D6 reaches **no** MCU pad (it sits by T12: 1.68 k to R41's left end, beeps with R48's right end) | **not** the track power gate | `BOARD_TRACK_POWER` stays `BOARD_TODO` |
 | 26 | PB14 | - | still unknown | - |
 
-Read over SWD the same week (read-only, 2026-12-05, `~/Desktop/cu-hw8/dumps/20261205-202311/openocd.log`):
+Read over SWD the same week (read-only, 2026-12-05):
 `DBGMCU_IDCODE = 0x10016466` (DEV_ID 0x466, REV_ID 0x1001); `FLASH_OPTR = 0xFFFFFFBB`: RDP 0xBB =
 level 1, every other bit 1 (boot from flash, software watchdogs, RAM parity check off, nRST_SHDW = 1,
 NRST_MODE = 11). With RDP 1 the first SWD flash erases the stock 8339 for good.
@@ -115,7 +114,7 @@ to right along the bottom. The silk pads confirm the count: "PA11" = pin 33, "PB
 | Second driver line | **Wrong (measured 2026-12-12): D6 reaches no MCU pad.** 20 PB1 (TIM3_CH4 AF1, TIM14_CH1 AF0, ADC_IN9) | ~~`BOARD_TRACK_POWER` ?~~ | wiring: traced + pin constraint; role: guess | pad 20 -> upper bus -> VA10 -> J1 -> VB9 -> lower pad of D6; D6's other pad is on N1 | a diode between this pin and N1: with the cathode on the pin, pin low holds T12 off (diode AND). Diode direction not readable |
 | 38 kHz sync burst | **8 PF0** (TIM14_CH1 AF2) | `BOARD_CTRL_SYNC` | **measured** (R37) | pad 8 -> around C9 -> **under the body of R57** -> L1 -> J3 -> R1 -> top pad of R37 (3.3 k), next to T10 (`pins2/06`, `pins2/10`, `pins2/11`). Not followed from R37 to the transistor | 3.3 k into a base: idle low expected, as V339 |
 | NRST | 10 | - | traced end to end | pad 10 -> NRST pad; R57 (10 k) from the pad to the C9/3.3 V node | - |
-| SWD | 35 PA13, 36 PA14 | - | traced end to end (and Charles's continuity) | JP1: end pad nearest IC1 = PA13, middle = GND, far end = PA14 | - |
+| SWD | 35 PA13, 36 PA14 | - | traced end to end (and checked for continuity) | JP1: end pad nearest IC1 = PA13, middle = GND, far end = PA14 | - |
 | Test pads | 33 PA11, 27 PB15 | - | traced end to end | each trace ends on its silk pad, nothing else | - |
 
 ### 2.2 Constraint only
@@ -262,7 +261,7 @@ and VR4 (which is which: not resolved). Measured 2026-12-12: OUT2 (pin 1) -> pad
 (1.8 k) sit at the pin 7 / pin 8 end: the threshold, 0.153 x VCC = 0.76 V on 5 V. Comparators 3
 and 4 (pins 8 to 14) show only stubs: unused. The four big pads take the two blue/yellow pairs
 from the track's IR sensor; **R36 and R43 (1 k) are on those pads**, from a small supply island
-with its own via: they are the sensors' load resistors, on the 5 V that Charles measured there.
+with its own via: they are the sensors' load resistors, on the 5 V measured there.
 
 - **Output pull-ups.** No resistor sits on the two output traces between IC3 and VR4/VR5, and the
   top face has no parts. So the open-collector outputs are pulled up either by IC1's internal
@@ -312,7 +311,7 @@ the octagonal pad next to J1.
 
 ## 5. Beep sheet: only what is still unclear, about 27 min
 
-Done on 2026-12-12: results in section 0 (and `~/Desktop/cu-hw8/bipbip/RESULTATS.md`).
+Done on 2026-12-12: results in section 0.
 
 **Preparation.** CU unplugged (power, track, controllers). Multimeter in continuity mode, fine
 probe. IC1 pin numbers: photo `pins2/03` (dot at the bottom left; bottom row 1→12 from
@@ -367,5 +366,5 @@ idle level of the IC3 outputs; idle level of the burst on PF0; a lit lamp = high
 | `11-socket-ba-resistor-row.jpg` | arrivals on R26, R31, R32, R37 |
 | `12-panel-lines-and-keys.jpg` | the eight panel lines on IMG_3219; key names on the top face |
 
-Sources: `/Users/charles/Downloads/IMG_3228.MOV`, `IMG_3229.MOV`; stills IMG_3219/IMG_3220; photos
+Sources (not published): videos IMG_3228 and IMG_3229; stills IMG_3219/IMG_3220; photos
 250e04b3 (power area), 2f2ff406 (lower strip), 3f1c752b (key pads), 5f07fd71, a6bbe63a, 97a5e79e.
