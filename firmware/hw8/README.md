@@ -93,15 +93,17 @@ CU: the bootloader listens 1.2 s at every reset.
 [Flash the Control Unit](../../docs/flash-the-cu.md).** In short:
 
 The stock 8339 is read-protected (RDP level 1): leaving that level mass-erases it, so the stock
-firmware is gone for good. Done once over SWD (an ST-Link on the JP1 header: SWDIO, GND, SWCLK, plus
-3.3 V to the probe's VTref). NRST stays off the probe: on this silicon (rev Z), a change of option bytes
-that fails, by a reset or a power cut, can lock the chip for good (ES0487, 2.2.9).
+firmware is gone for good. Done once over SWD (an STLINK-V3SET, its own firmware V3J16, on the JP1
+header: SWDIO, GND, SWCLK, plus 3.3 V to its VTref). NRST stays off the probe: on this silicon (rev Z),
+a change of option bytes that fails, by a reset or a power cut, can lock the chip for good (ES0487,
+2.2.9). After an erase that did not finish, the CU stays on and the erase is run again.
 
 1. `make combined BOARD_MAPPED=1` builds `build/full.bin` (bootloader + app).
 2. `tools/flash.py` looks at the probe, the chip and every option byte, and writes nothing. With
    `--write`, it sets RDP to level 0 (mass erase), reads the option bytes again, then writes and verifies
-   `full.bin` at 0x08000000. It runs STM32CubeProgrammer's CLI with the commands that worked on the real CU
-   (`port=SWD mode=NORMAL freq=4000`). Never use its GUI on the CU: it offers option-byte changes.
+   `full.bin` at 0x08000000. It runs STM32CubeProgrammer's CLI, version 2.21.0 only, with the commands that
+   worked on the real CU (`port=SWD mode=NORMAL freq=4000`). Never use its GUI on the CU: it offers
+   option-byte changes.
 3. Switch the CU off for 10 s: after a first write, only a power-on clears the chip's EMPTY flag.
 4. From then on, updates go over the air from RaceLab (System > Advanced options), through the
    Carrera Bluetooth module or a serial link; the bootloader is never rewritten that way.

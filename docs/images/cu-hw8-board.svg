@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 664" width="400" height="664" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="t">Where the four wires go on the board of a hardware 8 Control Unit</title>
-<desc id="d">The side with the chips, turned so that the text on IC1 reads upright, not to scale. JP1, a row of three holes, is above and to the left of the chip IC1. Wire 1, CLK: the hole beside the printed letters JP1. Wire 2, GND: the middle hole. Wire 3, DIO: the hole at the other end, on the side of the chip. Wire 4, 3.3 V: the metal tab of IC2, marked 1117M3 33. IC4 beside it looks the same but gives 5 V: nothing goes there. Nothing goes on the pad NRST.</desc>
+<desc id="d">The side with the chips, turned so that the text on IC1 reads upright, not to scale. JP1, a row of three holes, is above and to the left of the chip IC1. Wire 1, CLK: the hole beside the printed letters JP1. Wire 2, GND: the middle hole. Wire 3, DIO: the hole at the other end, on the side of the chip. Wire 4, 3.3 V: the metal tab of IC2, marked 1117M3 33, printed upside down. IC4 beside it looks the same but gives 5 V: nothing goes there. Nothing goes on the pad NRST.</desc>
 <rect x="1" y="1" width="398" height="662" rx="14" fill="#ffffff" stroke="#8c959f"/>
 <rect x="12" y="12" width="376" height="640" rx="10" fill="#12436b"/>
 <!-- IC2, 3.3 V: legs up, tab down -->
@@ -9,8 +9,7 @@
 <rect x="239" y="52" width="14" height="18" fill="#c9ced6"/>
 <rect x="194" y="126" width="46" height="26" fill="#c9ced6" stroke="#6fe09a" stroke-width="4"/>
 <rect x="168" y="68" width="98" height="60" rx="3" fill="#1d1f23"/>
-<text x="217" y="92" font-size="16" fill="#ffffff" text-anchor="middle" font-weight="400">1117M3</text>
-<text x="217" y="114" font-size="16" fill="#ffffff" text-anchor="middle" font-weight="400">33...</text>
+<g transform="rotate(180 217 98)" font-size="16" fill="#ffffff" text-anchor="middle"><text x="217" y="92">1117M3</text><text x="217" y="114">33...</text></g>
 <text x="217" y="42" font-size="17" fill="#ffffff" text-anchor="middle" font-weight="700">IC2</text>
 <path d="M150 139H192" stroke="#6fe09a" stroke-width="3" fill="none"/>
 <circle cx="135" cy="139" r="15" fill="#6fe09a" stroke="#0b0d10" stroke-width="1.5"/><text x="135" y="145" font-size="17" fill="#0b0d10" text-anchor="middle" font-weight="700">4</text>
@@ -22,8 +21,7 @@
 <rect x="366" y="122" width="14" height="13" fill="#c9ced6"/>
 <rect x="284" y="86" width="16" height="40" fill="#c9ced6"/>
 <rect x="298" y="66" width="70" height="80" rx="3" fill="#1d1f23"/>
-<text x="333" y="100" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="400">1117M3</text>
-<text x="333" y="122" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="400">50...</text>
+<g transform="rotate(-90 333 106)" font-size="15" fill="#ffffff" text-anchor="middle"><text x="333" y="100">1117M3</text><text x="333" y="122">50...</text></g>
 <text x="333" y="56" font-size="17" fill="#ffffff" text-anchor="middle" font-weight="700">IC4</text>
 <rect x="262" y="158" width="118" height="28" rx="14" fill="#b3261e"/><text x="321" y="177" font-size="15" fill="#ffffff" text-anchor="middle" font-weight="600">5 V: not here</text>
 <!-- marks to find one's way -->

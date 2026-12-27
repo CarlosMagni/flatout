@@ -4,10 +4,12 @@
     python3 firmware/hw8/tools/flash.py            looks at the image, the probe and the chip, writes nothing
     python3 firmware/hw8/tools/flash.py --write    erases Carrera's firmware FOR GOOD, then writes ours
 
-It runs ST's STM32_Programmer_CLI with the commands that worked on a real CU (2026-12-13, version 2.21.0) and no other,
-and goes on only while the chip reads exactly as that one did: on this chip, a change of option bytes that fails half
-way can close it for ever (ST errata ES0487, 2.2.9). Those commands were run one by one: this script has only met their
-recorded answers so far, never a probe (racelab/tests/test_flash_hw8.py). Standard library only.
+It runs ST's STM32_Programmer_CLI, in the version and with the commands that worked on a real CU (2026-12-13), and goes
+on only while the chip reads exactly as that one did: on this chip, a change of option bytes that is stored half way
+closes it for ever at its next start (ST errata ES0487, 2.2.9). So after an erase that did not finish, the CU stays on
+and the erase is run again: it stores every option byte again (deduced, never needed on the real CU). Those commands
+were run one by one: this script has only met their recorded answers so far, never a probe
+(racelab/tests/test_flash_hw8.py). Standard library only.
 """
 from __future__ import annotations
 
@@ -30,7 +32,9 @@ IMAGE = Path(__file__).resolve().parents[1] / "build" / "full.bin"
 CONNECT = ("-c", "port=SWD", "mode=NORMAL", "freq=4000")  # "under reset" never connected; freq: the program says 3300
 LOOK = ("-ob", "displ")
 ERASE = ("-ob", "RDP=0xAA")  # protection level 1 -> 0: the chip erases itself
+VERSION = "2.21.0"  # of ST's program. RN0109 says that 2.15 to 2.18 cannot do this erase; nobody has tried another one
 PAUSE_S = 2.0
+LIMIT_S = 60  # an answer takes 2 s, the erase took 1.3 s
 PROTECTED, OPEN = 0xBB, 0xAA  # RDP, the only option byte that changes
 # every other option byte of this chip, as read on the real CU before and after its erase
 OPTIONS = {
@@ -40,12 +44,18 @@ OPTIONS = {
     "PCROP1B_END": 0, "WRP1A_STRT": 0x1F, "WRP1A_END": 0, "WRP1B_STRT": 0x1F, "WRP1B_END": 0, "BOOT_LOCK": 0,
     "SEC_SIZE": 0}
 
+# a look reads what the chip loaded at its last start, not what is stored: it cannot tell an erase that was cut half way
+KEEP_ON = """If an erase was started since the CU was last switched on:
+LEAVE THE CU ON, and run this again with --write now.
+If not, to use the CU again: unplug the probe, switch the CU off for
+10 seconds, then on.
+"""
 LOOKED = {True: """
-All as expected, and nothing was written: Carrera's firmware is still in the CU.
-The CU looks dead because the probe stopped it. To use it again: unplug the probe, switch the CU off for 10 seconds,
-then on. To go on: docs/flash-the-cu.md
-""", False: """
-All as expected, and nothing was written. The chip is open: --write only has to write our firmware.
+All as expected, and nothing was written. The chip is protected.
+The CU looks dead because the probe stopped it.
+""" + KEEP_ON, False: """
+All as expected, and nothing was written. The chip is open: --write only
+has to write our firmware.
 """}
 WARNING = """
 ======================================================================
@@ -61,6 +71,7 @@ You lose:
 
 If the CU loses its power during the next seconds, its chip can close
 itself for ever. The CU is then dead, and no program repairs it.
+If anything fails from now on: LEAVE THE CU ON, and read the message.
 
 Before you go on:
   - the CU is on, with its own power supply and no car on the track;
@@ -73,8 +84,8 @@ WARNING_OPEN = """
 The chip is already open: there is no protection left to remove.
 What is in it now will be replaced by our firmware.
 
-If you never erased this CU yourself, stop here. Carrera's firmware may
-still be in it, and could be saved first: open an issue on GitHub.
+If you never started an erase on this CU, stop here. Carrera's firmware
+may still be in it, and could be saved first: open an issue on GitHub.
 ======================================================================
 """
 DONE = """
@@ -85,19 +96,34 @@ Done: our firmware is in the CU, and was read back.
   3. The track gets its power by itself: keep it empty for this first start.
   4. RaceLab shows version 8400 (System > CU link).
 """
-RETRY = """Check that the CU is on and that the four wires hold. Close the programs that may hold the probe (a web browser can).
-Unplug the probe's USB plug, plug it in again, then run this again.
+RETRY = """To try again: close the programs that may hold the probe (a web browser
+can), unplug the probe's USB plug, wait 5 seconds, plug it in again.
+Is the CU on, and do the four wires hold?
 """
 STATE = {  # what a stop leaves behind, by what was being done
     "image": "Nothing was done.",
-    "look": "This run wrote nothing. To use the CU again: unplug the probe, switch the CU off for 10 seconds, then on.\n"
-            "One exception: after an erase that did not finish, leave it on and read \"When it goes wrong\" in the guide.",
-    "erase": "DO NOT SWITCH THE CU OFF, and do not touch the wires.\n"
-             "Unplug the probe's USB plug, wait 5 seconds, plug it in again, then run this again without --write: it says\n"
-             "whether Carrera's firmware is still there. The three times this happened to us, it was.",
-    "write": "The chip is open and Carrera's firmware is gone: the CU stays silent until ours is in. This can be repaired.\n"
-             "Unplug the probe's USB plug, plug it in again, then run the same command again: it only has to write.\n"
-             "If it still fails: switch the CU off for 10 seconds, then on, and try once more."}
+    "look": "This run wrote nothing.\n" + KEEP_ON,
+    "erase": """DO NOT SWITCH THE CU OFF, and do not touch the wires: if the change was
+stored half way, the chip closes itself for ever at its next start.
+While the CU stays on, a new erase stores all of it again.
+
+Unplug the probe's USB plug, wait 5 seconds, plug it in again, then run
+the same command again at once. If it asks for REPLACE this time, the
+erase had worked: go on.
+If it keeps failing: docs/flash-the-cu.md, "When it goes wrong".""",
+    "erased": """DO NOT SWITCH THE CU OFF, and do not touch the wires.
+ST's program has confirmed the erase: Carrera's firmware is gone, and
+the CU stays silent until ours is in.
+
+Unplug the probe's USB plug, wait 5 seconds, plug it in again, then run
+the same command again: it only has to write.""",
+    "write": """The chip is open and Carrera's firmware is gone: the CU stays silent
+until ours is in. This can be repaired.
+
+Unplug the probe's USB plug, wait 5 seconds, plug it in again, then run
+the same command again: it only has to write.
+If it still fails: switch the CU off for 10 seconds, then on, and try
+once more."""}
 
 
 class Stop(Exception):
@@ -109,7 +135,10 @@ class BadLink(Stop):
 
 
 def check_image(path: Path) -> str:
-    """One line about a whole first-flash image, else Stop: with a wrong one, the erased CU would stay silent."""
+    """One line about a first-flash image, else Stop: with a wrong one, the erased CU would stay silent. Only the
+    application has a checksum, the bootloader before it has none."""
+    if re.search(r"[^\w.-]", path.name):
+        raise Stop(f"rename {path.name} to full.bin: ST's program may cut such a name.")
     try:
         data = path.read_bytes()
     except OSError:
@@ -124,7 +153,7 @@ def check_image(path: Path) -> str:
             or crc != zlib.crc32(app[CRC + 4:], zlib.crc32(app[:CRC]))
             or stack >> 16 != 0x2000 or not DEFS["BOOT_START"] < start < DEFS["APP_START"]):
         raise Stop(f"{path} is not a whole first-flash image. The right file is full.bin, not app.bin nor app.HMF.")
-    return f"{path.name}, firmware {version.rstrip(bytes(1)).decode()}, {len(data)} bytes, whole"
+    return f"{path.name}, firmware {version.rstrip(bytes(1)).decode()}, {len(data)} bytes, application whole"
 
 
 def find_programmer(roots: tuple = (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), "/Applications",
@@ -142,17 +171,26 @@ def find_programmer(roots: tuple = (os.environ.get("ProgramFiles"), os.environ.g
 
 
 def run(program: list[str], *args: str, shield: bool = False) -> tuple[bool, str]:
-    """(no error, text) of one command. `shield`: neither Ctrl+C nor closing the window may cut it."""
+    """(no error, text) of one command. `shield`: nothing may cut it, not Ctrl+C, nor closing the window, nor LIMIT_S."""
     before = signal.signal(signal.SIGINT, signal.SIG_IGN) if shield else None
     try:
         with tempfile.TemporaryFile() as out:  # a file, not a pipe: it goes on even if this script is killed
-            code = subprocess.run([*program, *CONNECT, *args], stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=subprocess.STDOUT, start_new_session=True,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+            child = subprocess.Popen([*program, *CONNECT, *args], stdin=subprocess.DEVNULL, stdout=out,
+                                     stderr=subprocess.STDOUT, start_new_session=True,
+                                     env={**os.environ, "LC_ALL": "C"},  # as on the day of the real CU
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            try:
+                code = child.wait(LIMIT_S)
+            except BaseException:
+                if not shield:
+                    child.kill()
+                raise
             out.seek(0)
             raw = out.read().decode("utf-8", "replace")
     except OSError as e:
         raise Stop(f"cannot run {program[0]}: {e}") from None
+    except subprocess.TimeoutExpired:
+        raise BadLink(f"ST's program has not answered for {LIMIT_S} seconds.") from None
     finally:
         if shield:
             signal.signal(signal.SIGINT, before)
@@ -167,13 +205,19 @@ def errors(text: str) -> str:
 
 
 def look(program: list[str]) -> bool:
-    """Read the probe, the chip and its option bytes, twice. True if Carrera's protection is on, False if the chip is
-    open; Stop if anything differs from the real CU."""
+    """Read the probe, the chip and its option bytes, twice. True if the chip is protected, False if it is open; Stop if
+    anything differs from the real CU."""
     reads = []
     for _ in range(2):
         ok, text = run(program, *LOOK)
+        version = re.search(r"STM32CubeProgrammer v(\S+)", text)  # it says so even without a probe
+        if not version or version[1] != VERSION:
+            raise Stop(f"{program[0]}\nis {'version ' + version[1] if version else 'not what was expected'}. The erase "
+                       f"was only done with version {VERSION}\nof STM32CubeProgrammer: install that one, or say where it is:\n"
+                       "--programmer PATH/TO/STM32_Programmer_CLI" + errors(text))
         values = dict(re.findall(r"^[ \t]*(\S[^:\n]*?)[ \t]*: (.*?)[ \t]*$", text, re.M))
-        reads.append({name: values.get(name, "missing") for name in ("Device ID", "Flash size", "RDP", *OPTIONS)})
+        reads.append({name: values.get(name, "missing") for name in ("ST-LINK SN", "Device ID", "Flash size", "RDP",
+                                                                      *OPTIONS)})
         if not ok or len(reads) == 2:
             for label, name in (("Probe", "Board"), ("Its firmware", "ST-LINK FW"), ("Voltage", "Voltage"),
                                 ("Chip", "Device name"), ("Memory", "Flash size"), ("Protection", "RDP")):
@@ -183,13 +227,18 @@ def look(program: list[str]) -> bool:
             raise BadLink("the probe cannot read the chip." + errors(text))
     chip = reads[1]
     if chip["Device ID"] != "0x466" or chip["Flash size"] != "32 KBytes":
-        raise Stop("this is not the chip of a hardware 8 CU (STM32G031, 0x466, 32 KBytes).")
-    volts = float((re.match(r"[\d.]+", values.get("Voltage", "")) or ["0"])[0])
+        raise Stop("this is not the chip of a hardware 8 CU (STM32G031, 0x466, 32 KBytes).\n"
+                   "Is another ST-LINK, Nucleo or Discovery board plugged into the computer?\nUnplug it, and look again.")
+    volts = re.fullmatch(r"(\d+)[.,](\d+) ?V", values.get("Voltage", ""))  # a comma on a French or German computer
+    if not volts:
+        raise BadLink("the probe gives no clear voltage.")
+    volts = float(f"{volts[1]}.{volts[2]}")
     if not 3.1 <= volts <= 3.5:
         raise BadLink(f"the probe sees {volts:.2f} V on the 3.3 V wire. It must see about 3.3 V.")
-    old = re.match(r"V3J(\d+)", values.get("ST-LINK FW", ""))
-    if old and int(old[1]) < 16:
-        raise Stop("the probe's own firmware is older than V3J16. Every erase tried with V3J15 failed: update the probe.")
+    probe = re.match(r"V3J(\d+)", values.get("ST-LINK FW", ""))
+    if not probe or int(probe[1]) < 16:
+        raise Stop("the probe must be an STLINK-V3SET, with its own firmware V3J16 or\n"
+                   "higher. Every erase tried with V3J15 failed: update the probe.")
     wanted = {**{name: {value} for name, value in OPTIONS.items()}, "RDP": {PROTECTED, OPEN}}
     odd = [f"\n  {name} : {chip[name]}" for name, good in wanted.items()
            if not (hexa := re.match(r"0x[0-9A-Fa-f]+", chip[name])) or int(hexa[0], 16) not in good]
@@ -218,7 +267,9 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
     try:
         known = args.write or args.image != IMAGE or IMAGE.exists()
         print(f"  {'Image':<13} {check_image(args.image) if known else 'none yet, see docs/flash-the-cu.md'}")
-        program = program or [args.programmer or find_programmer()]
+        program = program or [os.path.abspath(args.programmer or find_programmer())]
+        if known:
+            os.chdir(args.image.parent)  # ST's program only gets "full.bin": users told ST that it cuts paths at a space
         doing = "look"
         print("Looking at the chip, twice...", flush=True)
         protected = look(program)
@@ -227,26 +278,27 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
             return 0
         print(WARNING if protected else WARNING_OPEN)
         if not confirmed("ERASE CARRERA FIRMWARE" if protected else "REPLACE"):
-            print("Stopped, nothing was written. Switch the CU off for 10 seconds, then on.")
-            return 1
+            raise Stop("the sentence was not typed.")
         if protected:
             doing = "erase"
-            print("Erasing. Hands off until the next message...", flush=True)
+            print("Erasing. Hands off until the next message, a minute at most...", flush=True)
             ok, text = run(program, *ERASE, shield=True)
             if not ok or "Option Bytes successfully programmed" not in text:
                 raise Stop("the erase did not finish." + errors(text))
+            doing = "erased"
             if look(program):
-                raise Stop("the protection is still there: Carrera's firmware was not erased.")
+                doing = "erase"
+                raise Stop("the chip still reads as protected.")
         doing = "write"
         print("The chip is open. Writing our firmware...", flush=True)
-        ok, text = run(program, "-w", str(args.image), "0x08000000", "-v")
+        ok, text = run(program, "-w", args.image.name, "0x08000000", "-v")
         if not ok or "Download verified successfully" not in text:
             raise Stop("the image is not written, or not read back the same." + errors(text))
     except (Stop, KeyboardInterrupt) as e:
         print(f"\nSTOP: {str(e) or 'interrupted.'}\n")
+        print(STATE[doing])
         if isinstance(e, BadLink) and doing == "look":
             print(RETRY)
-        print(STATE[doing])
         return 1
     print(DONE)
     return 0
