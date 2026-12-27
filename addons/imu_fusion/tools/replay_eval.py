@@ -140,7 +140,7 @@ def load(base: str, cache: str | None = None) -> dict:
             except ValueError:
                 continue
             cars = cars or {c["slot"]: c["car"] for c in e.get("cars") or [] if c.get("car")}
-            bots = [{k: b.get(k) for k in ("slot", "active", "applied", "requested", "lane_pending")} for b in e.get("bots") or []]
+            bots = [{k: b.get(k) for k in ("slot", "active", "driver", "applied", "requested", "lane_pending")} for b in e.get("bots") or []]
             if bots == prev and not any(b["active"] for b in bots):
                 continue
             prev = bots

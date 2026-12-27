@@ -202,7 +202,7 @@ def test_a_silent_imu_car_stands_where_it_stopped_until_it_is_seen_again(world):
 def test_a_car_whose_sensor_dies_just_before_the_line_drives_on(world):
     """Live 2026-12-23: a hand-driven car did laps of 9.3, 11.7 and 9.7 s with its chip hung since the line, and was told off for 26 s
     of them: the bots gave way to a wreck that was not there."""
-    for on, bot in ((1, False), (0, False), (1, True)):
+    for on, bot, pad in ((1, False, False), (0, False, False), (1, True, False), (1, False, True)):
         hub = hub_for(world)
         hub.p.mute_line = on
         run(hub, world, T=6.0)
@@ -211,6 +211,8 @@ def test_a_car_whose_sensor_dies_just_before_the_line_drives_on(world):
         if bot:  # (its pilot stops it, told off: there it stands, and the others have to know)
             car.set_throttle(8, t)
             on = 0
+        if pad:  # a game pad: its throttle is known, but a person drives, as with a Carrera controller
+            hub.set_state({"bots": [{"slot": 0, "active": True, "driver": "manual", "applied": 8, "lane_pending": False}]})
         hub.crossing(0, 1, t + 0.2)
         told = []
         for k in range(1, 30):

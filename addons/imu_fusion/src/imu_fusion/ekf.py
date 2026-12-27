@@ -71,7 +71,8 @@ class Car:
         self._roll: deque[tuple[float, float, float]] = deque(maxlen=64)  # (t, roll / pitch rate, a_y): see why_off, _ay
         self._coast: tuple[float, float] | None = None  # a silent car's place and speed if it has no power (see advance)
         self.llr, self.lane_pub = 0.0, 0  # lane log-odds; the lane held (hysteresis)
-        self.throttle: int | None = None  # bot: throttle RaceLab applies; None = a human drives it
+        self.throttle: int | None = None  # throttle RaceLab applies (a bot's, a game pad's); None = a Carrera controller drives it
+        self.by_hand = True  # a person drives, whatever with: their car goes on when nobody hears it, a bot told off stops
         self._orders: deque[tuple[float, int | None]] = deque(maxlen=64)  # (t, throttle) each time it changed
         self.armed_t: float | None = None  # last time a lane request was pending
         self.motor, self.profile = Motor(tm, p), Profile(tm, p)
@@ -171,7 +172,8 @@ class Car:
             self.ear.ask(t, pending)
 
     # ------------------------------------------------------------------ time
-    def set_throttle(self, thr: int | None, t: float = -math.inf) -> None:
+    def set_throttle(self, thr: int | None, t: float = -math.inf, by_hand: bool = False) -> None:
+        self.by_hand = by_hand or thr is None
         if thr != self.throttle:
             self._orders.append((t, thr))
         self.throttle = thr
@@ -601,12 +603,12 @@ class Car:
     def mute(self) -> bool:
         """The CU saw it cross the line after its last sample: it is on the track and drives, only its sensor is silent. By hand: a
         bot told off stops, and stands about where it is told: the others had better see it (one was hit so, 2026-12-22)."""
-        return bool(self.p.mute_line) and self.throttle is None and self.imu_t is not None and self.seen.get("cu0", -math.inf) > self.imu_t
+        return bool(self.p.mute_line) and self.by_hand and self.imu_t is not None and self.seen.get("cu0", -math.inf) > self.imu_t
 
     @property
     def unheard(self) -> bool:
         """By hand, it drives without being heard: `mute`, or the CU sees it pass lap after lap with its sensor silent (`blind`), and it did not tumble."""
-        return self.mute or self.p.mute_line >= 2 and self.blind and self.throttle is None and not self.tumbled
+        return self.mute or self.p.mute_line >= 2 and self.blind and self.by_hand and not self.tumbled
 
     def off(self, now: float) -> bool:
         silent = self.imu_t is not None and self.quiet_s < now - self.imu_t and not self.unheard and (

@@ -169,7 +169,7 @@ class Hub:
             self.throttle[slot] = thr
             car = self.cars.get(slot)
             if car:
-                car.set_throttle(thr, now)
+                car.set_throttle(thr, now, by_hand=b.get("driver") == "manual")  # (a game pad's)
                 car.set_lane_request(bool(b.get("lane_pending")) and thr is not None, now)
 
     # thin entry points for the connector / web / tests; the sources do the work
