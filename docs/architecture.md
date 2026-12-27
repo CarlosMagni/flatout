@@ -51,12 +51,15 @@ bot manager (gate, dead man, E-STOP, the driving ops `bot.take` / `release` / `t
   sessions, the profile drawer and the words about what the computer does (`bots.profile`).
 
 **Who drives each car** is the core's, on or off: one word per car (`state.who`), one command that changes it with all
-that goes with it (`car.drive`, `RaceLabApp._op_car_drive`). `web/js/input.js` reads the
-pads and keyboards and sends what their players hold; it also decides, without the DOM, what a pad without a car is
-offered (`decide`, tested in node: `tests/test_players.py`). `web/js/driving.js` gives and takes cars and puts a car's
-state in words. `web/js/views/`: `hello.js` (the sheet a pad moves), `cars.js` (the cards of the Race page), `car.js` (the
-sheet of a car, its coding guide). A player exists in the page only once the server gave it the car, and is dropped as
-soon as the state says somebody else has it.
+that goes with it (`car.drive`, `RaceLabApp._op_car_drive`). `web/js/input.js` reads every hand, the pads, the keyboards and
+the on-screen slider, and sends what their players hold: all that stops a car driven by hand is there, once, for the three
+of them. It also decides, without the DOM, what a pad without a car is offered (`decide`); both are tested in node
+(`tests/test_players.py`). `web/js/driving.js` gives and takes cars and puts a car's state in words. `web/js/views/`:
+`hello.js` (the sheet a pad moves), `cars.js` (the cards of the Race page), `car.js` (the sheet of a car, what to look at
+when it does not move, its coding guide). A player exists in the page only once the server gave it the car, and is dropped
+as soon as the state says somebody else has it. On the server a hand is a client (`bots[].manual_by`): a page closed, or a
+script over REST that went silent, no longer holds its car, which goes back to its Carrera controller
+(`RaceLabApp._let_gone`). Nothing takes a car out of a hand but that hand and, between two sessions, its Carrera controller.
 
 The ESP32 radio network (the hub on USB, the cars' IMU nodes, the CU's own node) is hardware management
 and belongs to the core, not to a plugin: the CU link goes through it too (transport `radio`). The imu plugin ("Tracking without a

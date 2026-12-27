@@ -105,53 +105,108 @@ All the configuration is documented in
 
 ## Who drives each car
 
-Three answers, on the car's sheet (tap its card on the Race page): its **Carrera controller**, a **game pad** (or the
-keyboard), the **computer**.
+Each car has its own driver. On the **Race** page there is one card per car, and a tap on a card asks the only question
+there is: **who drives it?**
 
-**A game pad.** Press any button of a PlayStation, Xbox, Nintendo or other pad (USB or Bluetooth), on any page: RaceLab
-says hello and asks which car. Choose with the pad itself (its cross or its stick, then ✕ / A; ○ / B is "later"), with a
-finger or with the mouse, let go of everything, and it drives. The next time, on any page, after a reload or a restart, its
-first press gives it its car back; it is asked again when somebody else has the car, when it was put down on purpose ("Stop
-using this game pad"), and when two pads of the same model could each be the one: nobody guesses. A car driven by the
-computer, a program or another pad is only taken after a "yes".
+| Answer | What it means |
+|---|---|
+| **Carrera controller** | The controller plugged into the track, as always. Nothing to set up. |
+| **Game pad** | A PlayStation, Xbox, Nintendo or other pad, or the keyboard of the computer. |
+| **Computer** | The car drives by itself during a session: somebody to race against. |
 
-| | Game pad | Keyboard 1 | Keyboard 2 |
-|---|---|---|---|
-| Throttle | R2 / RT (Nintendo: the left stick, its triggers are on or off) | ↑ | D |
-| Lane | ✕ or □ / A or X | → | S |
-| Emergency stop | Options / Menu held for 1 s | Esc | Esc |
+You can mix them: a parent on a Carrera controller, two children on game pads, the computer in the fourth car.
 
-The car's sheet has everything about its pad: how it is, a test bar, its buttons (**Change**, then press the new one: any
-trigger, button or stick direction can be the throttle), another car, and in the **advanced** corner its dead zone and curve.
-What is changed is kept for that model of pad. A pad the browser does not know (no "standard mapping") is asked to show its
-throttle and its lane button first; it has no emergency stop until one is chosen.
+### Play with a game pad
 
-**Lane**: a changer reads the button while the car passes over it, so keep it down until the car is through.
+1. Connect the pad to the computer RaceLab runs on, with its cable or over Bluetooth.
+2. **Press any of its buttons**, on any page. RaceLab says hello and asks which car.
+3. **Choose with the pad**: the cross or the stick moves, ✕ (A on an Xbox or Nintendo pad) chooses. A finger or the mouse does it too.
+4. **Let go of everything.** The car is yours.
 
-**When a car stops by itself** (throttle 0, lane button up): its pad goes away, RaceLab is no longer the window in front, the
-page is hidden, frozen or closed, a link is lost (the CU's, or the page's to RaceLab), and at the emergency stop. After any of
-these, and after a pad gets a car, everything has to be let go before it drives.
+Next time, one press is enough: the pad finds its car again by itself, even the next day.
 
-**During a session** a car is neither taken from its Carrera controller nor given back to it. A player who stops leaves the
-car standing, free for another pad; it goes back to its Carrera controller at the end, never to the computer.
+| To | PlayStation | Xbox | Nintendo | Keyboard 1 | Keyboard 2 |
+|---|---|---|---|---|---|
+| go | R2 | RT | left stick, up | ↑ | D |
+| change lane | ✕ or □ | A or X | B or Y | → | S |
+| stop every car (keep it down for 1 s) | Options | Menu | + | Esc (one tap) | Esc (one tap) |
 
-**The computer** drives during a session only; **Computer settings** on the car's sheet has its level and the rest (see below).
-The first time, RaceLab offers to download it (Settings › Extensions › **Driving by RaceLab**, which is also the master
-switch: off, every car is on its Carrera controller; the next pad or the next car given to the computer switches it on again).
+**To change lane**, keep the button down until the car has passed the lane changer: a short tap comes too early or too late.
 
-**The advanced corner** of the sheet also has an on-screen slider (0 to 15, with a safety detent above 12; it drives as long as
-the sheet is open) and **a program**, for the [API](api.md).
+**The keyboard**: tap a car, **Game pad**, then one of the two keyboards at the bottom: two people can share one keyboard.
+The keys drive on the Race page and on the big screen; on the other pages they scroll as usual.
 
-**Several screens**: a car driven from one device is not driven from another. Two windows of RaceLab on the same computer
-(the Race page and the big screen): the one in front has the pads.
+**Other buttons**: tap the car. Its sheet has everything about the pad: a bar to try it, its buttons (**Change**, then press
+the new one: any trigger, button or stick direction can be the throttle) and another car.
 
-**A car that does not move** may have no number yet, or another one: **Give a car the number N**, on its sheet, goes through it
-in three steps (CODE on the CU, then the lane button of the pad or of the Carrera controller). RaceLab cannot see the CU's
-lights, so it asks you.
+### Several players
 
-How many pads is up to the browser, which also shows them only after a press of a button: 8 in Chrome, Brave and Edge from
-version 155 on, 4 before; Safari and Firefox set no limit of their own. Connect them to the computer RaceLab runs on: a browser
-may refuse to show pads to a page that comes from another machine without https.
+- Press a button of each pad: they are asked one after the other, and those who already have a car go on driving.
+- **Two identical pads** are called game pad 1 and game pad 2. The one that is asked is the one that has just buzzed, or
+  that moves the choice on the screen.
+- **To change car**, tap the car you want, **Game pad**, then press a button of your pad: it leaves its car for that one.
+- **During a session nobody loses a car.** A friend who comes along may take over the car of the computer, after a "yes".
+  Otherwise RaceLab says that every car is taken, and your friend plays after the session.
+- A player who stops during a session leaves the car standing. Somebody else can go on with it; at the end it goes back to
+  its Carrera controller.
+
+### STOP
+
+The red **STOP** button at the top, the **Esc** key, or **Options / Menu / +** held for 1 second on any pad: every car that
+RaceLab drives stops at once. It does not stop the cars on Carrera controllers: for those, let go of the controller.
+A click on STOP releases it; each pad has to let go of everything before its car moves again.
+
+### The car does not move?
+
+Look at its card first: it says why it stands.
+
+| The card says | What to do |
+|---|---|
+| Let go of everything to start | Take your fingers off every button, then squeeze again. After any stop RaceLab wants to see your hand empty first, so that no car jumps off by surprise. |
+| Game pad lost | Plug it in or switch it on again, then press a button. Or tap the car and use another pad. |
+| RaceLab is not in front | Click the RaceLab window: only the window in front listens to the pads. |
+| The lights hold it | The start lights are on. Press **Free the track**, at the top. |
+| STOP is on | Click STOP, at the top, to release it. |
+| Wait for the start | The race has not started yet. |
+| The network is slow | On a tablet or a phone: get closer to the Wi-Fi. A car that would obey too late is stopped. |
+| Nobody is holding it | Its player is gone. Press a button of a pad to take it. |
+| Ready | RaceLab holds nothing back: look at the car. |
+
+Then tap the card and **Car not moving?**. RaceLab ticks what it knows (STOP, the start lights, your throttle) and asks you
+the rest: is the car in the groove, are its braids clean and touching the rails? Only at the end comes **Give a car the
+number**: a car moves only for the controller whose number it has, and a new car, or one from another set, may have another
+number. RaceLab then leads you through it in three steps; you look at the lights of the Control Unit, which it cannot see.
+
+### Race against the computer
+
+Tap a car, then **Computer**. The first time, RaceLab offers to download it (about 1 MB) and restarts by itself. The car
+starts with the session (**Free practice** on its sheet starts one at once), and its card says what it is doing: driving,
+waiting behind a car, off the track. **Computer settings** has its level: Prudent, Normal, Attack.
+
+### Good to know
+
+- **A car stops by itself** (no throttle, lane button up) when its pad goes away, when RaceLab is no longer the window in
+  front, when the page is hidden, frozen or closed, when a link is lost or too slow, and at the STOP.
+- **A closed page gives its car back** to its Carrera controller 10 seconds later, or as soon as a session is put on the
+  grid. During a session the car stands until the end.
+- **A car is taken from somebody only after a "yes"**: from the computer, a program or, between two sessions, another pad. A
+  car driven from another screen is not taken at all; that one has to let it go, or its Carrera controller has it back.
+- **During a session** a car is neither taken from its Carrera controller nor given back to it. Nothing that a hand drove is
+  ever left to the computer.
+- **Two windows** of RaceLab on the same computer (the Race page and the big screen): the one in front has the pads.
+- **A pad seen twice**, by its cable and Bluetooth, or through Steam or DS4Windows: RaceLab listens to one of the two and
+  says so on the car's sheet.
+- **A pad the browser does not know** is asked to show its throttle and its lane button once. It has no STOP until you choose
+  one on the car's sheet.
+- **How many pads** is up to the browser: 8 in Chrome, Brave and Edge from version 155 on, 4 before; Safari and Firefox set no
+  limit of their own. They show a pad only after a press of one of its buttons, and may show none to a page opened from
+  another computer without https: connect the pads to the computer RaceLab runs on.
+- What you change (buttons, dead zone, curve) is kept in that browser, for that model of pad.
+
+**The advanced corner**, at the bottom of a car's sheet: the dead zone and the curve of a pad, the time the keys take to full
+throttle, an on-screen slider (0 to 15, with a safety detent above 12; it drives as long as it is on screen) and **a program**,
+for the [API](api.md). The switch **Driving by RaceLab** (Settings › Extensions) puts every car back on its Carrera controller;
+the next pad, or the next car given to the computer, switches it on again.
 
 ## Auto driver profiles
 
