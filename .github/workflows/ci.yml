@@ -77,24 +77,28 @@ jobs:
         shell: bash
         run: python tools/try_update.py "$RUNNER_TEMP/Race Lab/flatout-f173e2b772927286abdbf8a1b4f5a2dde7e8bd0d" $GITHUB_SHA --older --ble
       # Python only knows the authorities this PC has already met: without this one RaceLab saw new versions, and could not
-      # download them
-      - name: Forget the authorities that sign github.com
+      # download them. Whoever signs today, read in what GitHub sends (it went from Sectigo to Let's Encrypt on 2026-12-26), and
+      # only for Python: taken off Windows itself, the machine cannot reach GitHub to give the result of its job
+      - name: Python forgets the authorities that sign github.com
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: bash
         run: |
-          # whoever they are today, read in what GitHub sends: it changed them on 2026-12-26
-          $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
-          $names = 'github.com', 'codeload.github.com', 'api.github.com' |
-            ForEach-Object { '' | & $openssl s_client -connect "${_}:443" -servername $_ -showcerts 2>$null } |
-            Select-String '^\s+i:.*CN ?= ?(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Sort-Object -Unique
-          "Signed by: $($names -join ', ')"
-          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot | Where-Object {
-            $subject = $_.Subject
-            $names | Where-Object { $subject -match "CN=$([regex]::Escape($_))(,|$)" }
-          } | Remove-Item -ErrorAction SilentlyContinue
-          python -c "import urllib.request as u; u.urlopen('https://github.com')" 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "Python still trusts github.com: this check proves nothing" }
-          exit 0
+          for host in github.com codeload.github.com api.github.com; do
+            openssl s_client -connect $host:443 -servername $host -showcerts </dev/null 2>/dev/null
+          done | tr -d '\r' | sed -n 's/^ *i:.*CN *= *//p' | sort -u > signers.txt
+          cat signers.txt; test -s signers.txt
+          python - <<'END'
+          import pathlib, ssl
+          names = [name.encode() for name in pathlib.Path("signers.txt").read_text().splitlines()]
+          pathlib.Path(ssl.__file__).with_name("sitecustomize.py").write_text(
+              "import ssl\n"
+              "every = ssl.enum_certificates\n"
+              f"ssl.enum_certificates = lambda store: [c for c in every(store) if not any(name in c[0] for name in {names!r})]\n")
+          END
+          if python -c "import urllib.request as u; u.urlopen('https://github.com')" 2> error.txt; then
+            echo "Python still trusts github.com: this check proves nothing"; exit 1
+          fi
+          grep CERTIFICATE_VERIFY_FAILED error.txt
       - name: This version updates itself, and says so when it cannot
         shell: bash
         run: python tools/try_update.py "$RUNNER_TEMP/Race Lab/flatout-$GITHUB_SHA" $GITHUB_SHA --ble
