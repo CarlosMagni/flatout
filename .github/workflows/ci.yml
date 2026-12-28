@@ -77,11 +77,20 @@ jobs:
         run: python tools/try_update.py "$RUNNER_TEMP/Race Lab/flatout-f173e2b772927286abdbf8a1b4f5a2dde7e8bd0d" $GITHUB_SHA --older --ble
       # Python only knows the authorities this PC has already met: without this one RaceLab saw new versions, and could not
       # download them
-      - name: Forget the authority that signs github.com
+      - name: Forget the authorities that sign github.com
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot | Where-Object { $_.Subject -match 'USERTrust|Sectigo|COMODO' } | Remove-Item -ErrorAction SilentlyContinue
+          # whoever they are today, read in what GitHub sends: it changed them on 2026-12-26
+          $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
+          $names = 'github.com', 'codeload.github.com', 'api.github.com' |
+            ForEach-Object { '' | & $openssl s_client -connect "${_}:443" -servername $_ -showcerts 2>$null } |
+            Select-String '^\s+i:.*CN ?= ?(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Sort-Object -Unique
+          "Signed by: $($names -join ', ')"
+          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot | Where-Object {
+            $subject = $_.Subject
+            $names | Where-Object { $subject -match "CN=$([regex]::Escape($_))(,|$)" }
+          } | Remove-Item -ErrorAction SilentlyContinue
           python -c "import urllib.request as u; u.urlopen('https://github.com')" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "Python still trusts github.com: this check proves nothing" }
           exit 0
