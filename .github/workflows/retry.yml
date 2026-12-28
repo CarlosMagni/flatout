@@ -1,0 +1,27 @@
+name: Try again
+
+# GitHub had no machine to lend: the job is cancelled without having started, nothing is wrong with the commit, yet players are not
+# offered it. Up to three more tries. A test that failed is never tried again: it has something to say.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          ended=$(gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json jobs --jq '[.jobs[].conclusion] | unique | join(" ")')
+          echo "Jobs ended: $ended"
+          case " $ended " in
+            *" failure "*) echo "A test failed: not tried again" ;;
+            *" cancelled "*) gh run rerun "$RUN" -R "$GITHUB_REPOSITORY" --failed ;;
+          esac

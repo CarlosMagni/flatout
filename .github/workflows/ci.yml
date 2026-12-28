@@ -55,8 +55,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # downloads are only offered commits whose checks all passed, so no machine that may not come: from 26 to 28 December 2026
-        # GitHub had no Apple Silicon Mac to lend 5 times (macos-latest, macos-26), an Intel one every time
+        # downloads are only offered commits whose checks all passed, and on 27 December 2026 GitHub had no Apple Silicon Mac
+        # to lend 7 times (macos-latest, macos-26). An Intel one always came, at times after 10 minutes. See also retry.yml
         os: [windows-latest, macos-15-intel]
     env:
       PYTHONIOENCODING: utf-8
