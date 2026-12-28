@@ -55,8 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # not macos-latest: on 2026-12-27 it waited for hours, and downloads are only offered commits whose checks all passed
-        os: [windows-latest, macos-26]
+        # downloads are only offered commits whose checks all passed, so no machine that may not come: from 26 to 28 December 2026
+        # GitHub had no Apple Silicon Mac to lend 5 times (macos-latest, macos-26), an Intel one every time
+        os: [windows-latest, macos-15-intel]
     env:
       PYTHONIOENCODING: utf-8
     steps:
