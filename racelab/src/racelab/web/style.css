@@ -1158,7 +1158,7 @@ body.bigscreen { background: #000; overflow: hidden; }
 }
 .bs-who { min-width: 0; }
 .bs-name { font-size: min(calc(var(--rowh) * .42), 4vw); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bs-tag { margin-top: .4vh; font-size: min(calc(var(--rowh) * .18), 1.6vw); font-weight: 800; letter-spacing: .1em; color: #8fb8ff; }
+.bs-tag { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: .4vh; font-size: min(calc(var(--rowh) * .18), 1.6vw); font-weight: 800; letter-spacing: .1em; color: #8fb8ff; }
 .bs-tag.stop { color: #ff6b61; }
 .bs-tag.caution { color: #ffc15e; }
 .bs-tag.done { color: #d9d9d9; }
